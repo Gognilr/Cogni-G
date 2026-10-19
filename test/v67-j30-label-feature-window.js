@@ -31,7 +31,6 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const Database = require('better-sqlite3');
 const Module = require('module');
 const { execFileSync } = require('child_process');
 
@@ -65,25 +64,50 @@ const WINDOW_END = '2026-06-20T23:00:00';
 const FIELDS = ['fcc_rxn_temp', 'fcc_cat_to_oil'];
 
 /** 造一个"窗内缓慢漂移"的过程序列：1 小时采样，温度每小时 +0.1℃、剂油比 +0.01。 */
-function buildDatabase() {
-  const db = new Database(':memory:');
-  db.exec(`CREATE TABLE historian_samples (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, batch_id INTEGER, field_code TEXT NOT NULL,
-    sampled_at TEXT NOT NULL, value REAL);`);
-  const insert = db.prepare('INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (1,?,?,?)');
+function buildDatabase(options = {}) {
+  const db = require(path.join(root, 'dist', 'main', 'database')).initDatabase(':memory:');
+  const packService = require(path.join(root, 'dist', 'services', 'industry-pack-service'));
+  const pack = packService.parsePackFile(fs.readFileSync(path.join(root, 'resources', 'industry-packs', 'fcc.cgpack'), 'utf8'));
+  packService.importPack(db, { manifest: pack.manifest, payload: pack.payload }, { strategy: 'skip', packId: pack.manifest.pack_id });
   const start = Date.parse(WINDOW_START);
   const pad = n => String(n).padStart(2, '0');
+  const byField = new Map(FIELDS.map(field => [field, []]));
   for (let hour = 0; hour <= 113; hour++) {
+    if (options.gapRange && hour >= options.gapRange[0] && hour <= options.gapRange[1]) continue;
     const d = new Date(start + hour * 3600_000);
     const at = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
       + `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-    insert.run('fcc_rxn_temp', at, 520 + hour * 0.1);
-    insert.run('fcc_cat_to_oil', at, 6 + hour * 0.01);
+    byField.get('fcc_rxn_temp').push({ sampledAt: at, value: 520 + hour * 0.1 });
+    byField.get('fcc_cat_to_oil').push({ sampledAt: at, value: 6 + hour * 0.01 });
   }
+  const receiptService = require(path.join(root, 'dist', 'services', 'import-receipt-service'));
+  const raw = require(path.join(root, 'dist', 'services', 'historian-raw-layer'));
+  const startAt = byField.get(FIELDS[0])[0].sampledAt;
+  const endAt = byField.get(FIELDS[0]).at(-1).sampledAt;
+  const batchId = receiptService.writeImportReceipt({
+    fileName: 'j30-window.csv', fileSha256: require('crypto').createHash('sha256').update('j30-window').digest('hex'),
+    rowCount: 228, timeFrom: startAt, timeTo: endAt, status: 'imported', importedBy: 'J30 gate', processCode: 'fcc',
+    sourceDeclaredBy: 'gate', sourceDeclaredAt: new Date().toISOString(), dataOrigin: 'IMPORTED',
+  }, db);
+  db.prepare(`INSERT INTO historian_receipt_bindings(batch_id,mapping_revision,reason,created_at)
+    VALUES (?,NULL,'IMPORT',?)`).run(batchId, new Date().toISOString());
+  const byTag = new Map();
+  let columnIndex = 0;
+  for (const field of FIELDS) {
+    const tag = `J30-${field}`;
+    raw.writeRawColumn(db, batchId, { tag, columnIndex: ++columnIndex }, byField.get(field));
+    byTag.set(tag.toUpperCase(), { field_code: field, scale: 1, offset: 0 });
+  }
+  db.transaction(() => raw.deriveReceiptFields(db, batchId, { byTag, ignored: new Set() }, new Set(FIELDS)))();
+  const windowId = Number(db.prepare(`INSERT INTO steady_state_windows
+    (batch_id,win_start,win_end,stats_json,status,process_code,data_origin)
+    VALUES (?, ?, ?, ?, 'confirmed', 'fcc', 'IMPORTED')`).run(batchId, WINDOW_START, WINDOW_END,
+    JSON.stringify({ fields: Object.fromEntries(FIELDS.map(field => [field, {}])) })).lastInsertRowid);
+  db.__j30WindowId = windowId;
   return db;
 }
 
-const indexOf = (db) => new SteadyWindowSampleIndex(db, 1, WINDOW_START, WINDOW_END, FIELDS);
+const indexOf = (db) => new SteadyWindowSampleIndex(db, db.__j30WindowId, WINDOW_START, WINDOW_END, FIELDS);
 const atHour = (hour) => Date.parse(WINDOW_START) + hour * 3600_000;
 
 // ── ① 同窗不同时刻的化验值，特征必须不同（本缺陷的本体）────────────────────
@@ -148,10 +172,7 @@ const atHour = (hour) => Date.parse(WINDOW_START) + hour * 3600_000;
 
 // ── ④ 时段内无点时不得用整窗均值顶替 ────────────────────────────────────────
 {
-  const db = buildDatabase();
-  // 把第 40~60 小时的点整段删掉，制造"时段内无数据"
-  db.prepare(`DELETE FROM historian_samples WHERE sampled_at >= ? AND sampled_at <= ?`)
-    .run('2026-06-17T22:00:00', '2026-06-18T18:00:00');
+  const db = buildDatabase({ gapRange: [40, 60] });
   const index = indexOf(db);
   const row = index.buildFeatureRow({
     labelSampledAtMs: atHour(50),

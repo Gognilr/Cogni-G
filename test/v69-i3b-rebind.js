@@ -57,6 +57,7 @@ app.whenReady().then(async () => {
   try {
     const database = require('../dist/main/database');
     const db = database.initDatabase(path.join(dir, 'i3b.db'));
+    const { epochSecondsToWallTime } = require('../dist/services/historian-field-read-service');
     const packSvc = require('../dist/services/industry-pack-service');
     const pack = packSvc.parsePackFile(fs.readFileSync(path.join(root, 'resources', 'industry-packs', 'fcc.cgpack'), 'utf8'));
     packSvc.importPack(db, { manifest: pack.manifest, payload: pack.payload }, { strategy: 'skip', packId: pack.manifest.pack_id });
@@ -132,12 +133,19 @@ app.whenReady().then(async () => {
     // 字段数据快照：回执按文件名标识（重导后 batch_id 会变）
     const snapshot = () => {
       const nameOf = new Map(db.prepare('SELECT batch_id, file_name FROM historian_import_batches').all().map(r => [r.batch_id, r.file_name]));
+      const compactRows = db.prepare(`SELECT o.field_id,o.sampled_second,f.field_code,o.value,s.batch_id
+        FROM historian_observations o JOIN historian_field_keys f USING(field_id)
+        JOIN historian_observation_sources s USING(field_id,sampled_second)
+        ORDER BY f.field_code,o.sampled_second,s.batch_id`).all();
+      const samples = new Map();
+      for (const row of compactRows) {
+        const key = `${row.field_id}\0${row.sampled_second}`;
+        if (!samples.has(key)) samples.set(key, row); // legacy comparison row uses the first canonical source
+      }
       return {
-        samples: db.prepare('SELECT batch_id, field_code, sampled_at, value FROM historian_samples ORDER BY field_code, sampled_at').all()
-          .map(r => [nameOf.get(r.batch_id), r.field_code, r.sampled_at, r.value]),
-        observations: db.prepare(`SELECT o.field_code, o.sampled_at, o.value, s.batch_id FROM historian_observations o
-          JOIN historian_observation_sources s ON s.observation_id=o.observation_id`).all()
-          .map(r => [r.field_code, r.sampled_at, r.value, nameOf.get(r.batch_id)]).sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y))),
+        samples: [...samples.values()].map(r => [nameOf.get(r.batch_id), r.field_code, epochSecondsToWallTime(r.sampled_second), r.value]),
+        observations: compactRows.map(r => [r.field_code, epochSecondsToWallTime(r.sampled_second), r.value, nameOf.get(r.batch_id)])
+          .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y))),
         unmapped: db.prepare('SELECT batch_id, tag_name, sampled_at, value FROM historian_unmapped_rows').all()
           .map(r => [nameOf.get(r.batch_id), r.tag_name, r.sampled_at, r.value]).sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y))),
       };

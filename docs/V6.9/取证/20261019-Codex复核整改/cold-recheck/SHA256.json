@@ -1,0 +1,50 @@
+[
+  {
+    "file": "build.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "build.log",
+    "sha256": "927b4bbeae545fe6ab4f5acf918549baa9d56afb745f0004eed47b75c277f2cb"
+  },
+  {
+    "file": "file-replay.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "file-replay.log",
+    "sha256": "86cc32a149d3f9e30000c437eaf1967611a1711cc99a5fc7bc14af95b251467b"
+  },
+  {
+    "file": "maintainability.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "maintainability.log",
+    "sha256": "3c2967b04c7e9857dcfe0e77ba0527a3e9c2e3d44f68984c8302f5b322a8d238"
+  },
+  {
+    "file": "npm-test.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "npm-test.log",
+    "sha256": "dd108870487d96c371ab49ed32a4a53d4387071e7ce348b43b85d64fc1320aaf"
+  },
+  {
+    "file": "results.json",
+    "sha256": "f484ed6afc5876ad7390177f75a27a3075276b758867b8d1a3abe4eb3b5149bf"
+  },
+  {
+    "file": "review-chain.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "review-chain.log",
+    "sha256": "d119ec7c9fc96d32f68ebddab92febd25e75247d5424f63df3692f8cebe9668a"
+  },
+  {
+    "file": "runner.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  }
+]

@@ -4,7 +4,8 @@
  * contribution proof. It deliberately does not choose or recompute a winner.
  */
 
-export type HistorianReadPurpose = 'task' | 'preview' | 'receipt' | 'training' | 'grouping';
+export type HistorianReadPurpose = 'task' | 'preview' | 'receipt' | 'training' | 'grouping' | 'display' | 'demo_receipt' | 'demo_training';
+export type HistorianReadOrder = 'asc' | 'desc';
 
 export interface HistorianFieldReadRequest {
   processCode: string;
@@ -12,6 +13,7 @@ export interface HistorianFieldReadRequest {
   end?: string;
   allowedBatchIds: readonly number[];
   purpose: HistorianReadPurpose;
+  order?: HistorianReadOrder;
   pageSize: number;
   cursor?: string;
 }
@@ -133,10 +135,11 @@ export interface HistorianFieldReadResult {
   hasMore: boolean;
 }
 
-const ALLOWED_PURPOSES = new Set<HistorianReadPurpose>(['task', 'preview', 'receipt', 'training', 'grouping']);
+const ALLOWED_PURPOSES = new Set<HistorianReadPurpose>(['task', 'preview', 'receipt', 'training', 'grouping', 'display', 'demo_receipt', 'demo_training']);
 // The current historian import writer emits IMPORTED. Unknown/null origins fail closed.
 const ADMITTED_HISTORIAN_ORIGINS = new Set(['IMPORTED']);
-const CORRECTED_WINDOW_EXCLUSION_PURPOSES = new Set<HistorianReadPurpose>(['training', 'grouping']);
+const DISPLAY_HISTORIAN_ORIGINS = new Set(['IMPORTED', 'SYNTHETIC_DEMO', 'V65_SYNTHETIC_DEMO']);
+const CORRECTED_WINDOW_EXCLUSION_PURPOSES = new Set<HistorianReadPurpose>(['training', 'grouping', 'demo_training']);
 
 function emptyCounts(): HistorianFieldReadCounts {
   return {
@@ -184,6 +187,7 @@ function validateRequest(request: HistorianFieldReadRequest): void {
   if (!request || typeof request.processCode !== 'string' || !request.processCode.trim()) throw new Error('FIELD_READ_PROCESS_REQUIRED');
   if (!Array.isArray(request.allowedBatchIds) || request.allowedBatchIds.some(id => !Number.isSafeInteger(id) || id <= 0)) throw new Error('FIELD_READ_ALLOWED_BATCH_IDS_REQUIRED');
   if (!ALLOWED_PURPOSES.has(request.purpose)) throw new Error('FIELD_READ_PURPOSE_INVALID');
+  if (request.order !== undefined && request.order !== 'asc' && request.order !== 'desc') throw new Error('FIELD_READ_ORDER_INVALID');
   if (!Number.isSafeInteger(request.pageSize) || request.pageSize <= 0) throw new Error('FIELD_READ_PAGE_SIZE_INVALID');
   if (request.start !== undefined && !validWallSeconds(request.start)) throw new Error('FIELD_READ_START_INVALID');
   if (request.end !== undefined && !validWallSeconds(request.end)) throw new Error('FIELD_READ_END_INVALID');
@@ -207,7 +211,19 @@ function originState(origin: string | null, counts: HistorianFieldReadCounts): b
   return true;
 }
 
-function isReceiptEligible(source: HistorianFieldContribution, processCode: string, allowed: Set<number>, counts: HistorianFieldReadCounts): boolean {
+function originAllowed(origin: string | null, purpose: HistorianReadPurpose, counts: HistorianFieldReadCounts): boolean {
+  if (purpose === 'demo_receipt' || purpose === 'demo_training') {
+    if (typeof origin !== 'string' || !origin) { counts.excludedUnknownOrigin += 1; return false; }
+    if (!DISPLAY_HISTORIAN_ORIGINS.has(origin)) { counts.excludedIneligibleOrigin += 1; return false; }
+    return true;
+  }
+  if (purpose !== 'display') return originState(origin, counts);
+  if (typeof origin !== 'string' || !origin) { counts.excludedUnknownOrigin += 1; return false; }
+  if (!DISPLAY_HISTORIAN_ORIGINS.has(origin)) { counts.excludedIneligibleOrigin += 1; return false; }
+  return true;
+}
+
+function isReceiptEligible(source: HistorianFieldContribution, processCode: string, purpose: HistorianReadPurpose, allowed: Set<number>, counts: HistorianFieldReadCounts): boolean {
   if (!Number.isSafeInteger(source.receiptId) || source.receiptId <= 0 || !allowed.has(source.receiptId)) {
     counts.excludedAcl += 1;
     return false;
@@ -220,7 +236,7 @@ function isReceiptEligible(source: HistorianFieldContribution, processCode: stri
     counts.excludedWrongProcess += 1;
     return false;
   }
-  return originState(source.dataOrigin, counts);
+  return originAllowed(source.dataOrigin, purpose, counts);
 }
 
 export class HistorianFieldReadService {
@@ -333,7 +349,7 @@ export class HistorianFieldReadService {
         continue;
       }
       const winnerCounts = { ...counts };
-      const winnerAllowed = isReceiptEligible(winner, request.processCode, allowed, winnerCounts);
+      const winnerAllowed = isReceiptEligible(winner, request.processCode, request.purpose, allowed, winnerCounts);
       if (!winnerAllowed) {
         Object.assign(counts, winnerCounts);
         counts.excludedInvalidWinner += 1;
@@ -343,7 +359,7 @@ export class HistorianFieldReadService {
       const eligibleContributionPairs: HistorianFieldContribution[] = [];
       for (const contribution of contributionPairs.values()) {
         const localCounts = { ...counts };
-        if (isReceiptEligible(contribution, request.processCode, allowed, localCounts)) eligibleContributionPairs.push(contribution);
+        if (isReceiptEligible(contribution, request.processCode, request.purpose, allowed, localCounts)) eligibleContributionPairs.push(contribution);
         else Object.assign(counts, localCounts);
       }
       const sourceByReceipt = new Map<number, HistorianFieldReadSource>();
@@ -379,7 +395,8 @@ export class HistorianFieldReadService {
         const visible = Number.isSafeInteger(window.windowId) && window.windowId > 0 &&
           Number.isSafeInteger(window.batchId) && allowed.has(window.batchId) &&
           window.processCode === request.processCode &&
-          typeof window.dataOrigin === 'string' && ADMITTED_HISTORIAN_ORIGINS.has(window.dataOrigin) &&
+          typeof window.dataOrigin === 'string' && (request.purpose === 'display' || request.purpose === 'demo_receipt' || request.purpose === 'demo_training'
+            ? DISPLAY_HISTORIAN_ORIGINS.has(window.dataOrigin) : ADMITTED_HISTORIAN_ORIGINS.has(window.dataOrigin)) &&
           validWallSeconds(window.start) && validWallSeconds(window.end) && window.start <= window.end &&
           fact.sampledAt >= window.start && fact.sampledAt <= window.end;
         if (!visible) continue;

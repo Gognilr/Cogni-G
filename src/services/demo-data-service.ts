@@ -4,6 +4,7 @@ import { DECLARED_TASK_COLUMNS } from '../repositories/task-cascade-policy';
 import { assertDemoSeedAllowed } from './runtime-mode-service';
 import { isEconomicsEnabled } from '../shared/economics-flag';
 import { removeReceiptContribution } from './historian-raw-layer';
+import { createProcessHistorianReader } from './authorized-historian-reader';
 
 const DEMO_PACK_ID = 'builtin-needle-coke-demo';
 
@@ -132,7 +133,7 @@ export class DemoDataService {
      * V6.7 J2：按包清除 DCS 侧演示行，子表处置**从 schema 现算**。
      *
      * 顺序是被外键决定的、不是被人排的：先清稳态窗的子表，再清稳态窗；
-     * 然后清导入批次的子表（`historian_samples` 与刚腾空的稳态窗都在其中），最后清批次。
+     * 然后按外键清导入回执的子表，最后清批次；不依赖任何观测主键形态。
      * SQLite 变量上限 32766，故 id 列表分块（演示包只有个位数批次，但判据不该建立在"够小"上）。
      */
     const clearPackScopedHistorian = (packId: string): void => {
@@ -448,7 +449,6 @@ export class DemoDataService {
       const syntheticProfileIds = collect('source_profiles', 'profile_id',
         '(applicable_scope=? OR created_by_name=? OR created_by_name=?)',
         'V6.5 SYNTHETIC_DEMO', V65_SYNTHETIC_MARKER, V65_SYNTHETIC_DISPLAY_ACTOR);
-      const observationIds = selectIn('historian_observation_sources', 'observation_id', 'batch_id', importBatchIds);
       // 沉淀草稿（R13/R14）的血缘挂在关联表上，规则表本身没有 pack_id。必须在删除演示建议
       // **之前**记下"引用了演示建议的草稿"，删完就再也查不到这层关系了。
       const packRecommendationIds = [...new Set<unknown>([
@@ -525,12 +525,6 @@ export class DemoDataService {
       deleteIn('label_pairings', 'window_id', windowIds);
       deleteIn('historian_import_mapping_receipts', 'batch_id', importBatchIds);
       deleteIn('historian_mapping_exceptions', 'import_batch_id', importBatchIds);
-      // 上一行已删掉本包的回执行，这里只删「不再被任何回执引用」的 canonical 观测行。
-      // 原实现对每个 id 单独 db.prepare 探测——交付规模是 21.6 万次语句编译；判定条件
-      // 直接并进 DELETE 后，语义不变（本语句期间不再有回执行被删）而只剩分块的几百条 SQL。
-      deleteIn('historian_observations', 'observation_id', observationIds,
-        'NOT EXISTS (SELECT 1 FROM historian_observation_sources s WHERE s.observation_id = "historian_observations".observation_id)');
-      deleteMarked('historian_samples');
       deleteForeignKeyChildren('steady_state_windows', 'window_id', windowIds);
       deleteMarked('steady_state_windows');
       deleteForeignKeyChildren('historian_import_batches', 'batch_id', importBatchIds);
@@ -612,6 +606,36 @@ export class DemoDataService {
     };
   }
 
+  private countCanonicalHistorianFacts(packId: string, dataOrigin?: string): number {
+    const db = getDatabase();
+    const receipts = db.prepare(`SELECT b.batch_id,b.process_code,b.time_from,b.time_to
+      FROM historian_import_batches b JOIN process_defs p ON p.process_code=b.process_code
+      WHERE b.pack_id=?${dataOrigin ? ' AND b.data_origin=?' : ''}
+      ORDER BY b.process_code,b.batch_id`).all(...(dataOrigin ? [packId, dataOrigin] : [packId])) as Array<{
+        batch_id: number; process_code: string | null; time_from: string | null; time_to: string | null;
+      }>;
+    const counted = new Set<string>();
+    for (const receipt of receipts) {
+      if (!receipt.process_code) continue;
+      const reader = createProcessHistorianReader(db, { processCode: receipt.process_code, purpose: 'display' });
+      let cursor: string | undefined;
+      do {
+        const page = reader.readReceiptContribution({
+          batchId: Number(receipt.batch_id), start: receipt.time_from || undefined,
+          end: receipt.time_to || undefined, pageSize: 1000, cursor,
+        });
+        for (const point of page.points) {
+          if (!point.sources.some(source => source.receiptId === Number(receipt.batch_id))) continue;
+          counted.add(`${receipt.process_code}\u0000${point.fieldCode}\u0000${point.sampledAt}`);
+        }
+        if (page.hasMore && !page.nextCursor) throw new Error('HISTORIAN_SUMMARY_CURSOR_MISSING');
+        cursor = page.nextCursor || undefined;
+        if (!page.hasMore) break;
+      } while (cursor);
+    }
+    return counted.size;
+  }
+
   needleCokeSummary(): Record<string, number> {
     const db = getDatabase();
     const count = (sql: string, ...params: unknown[]): number => {
@@ -619,10 +643,9 @@ export class DemoDataService {
       catch { return 0; }
     };
     return {
-      // V6.7 J2：DCS 侧三张表此前不在统计里，于是「清除后 summary 全 0」这句话
-      // 在样本还留在库里时照样成立——统计口径漏了，清除漏没漏就看不出来。
+      // 兼容 renderer 的统计属性名；数量来自 display 读口，并按目标回执来源去重。
       historian_batches: count('SELECT COUNT(*) AS n FROM historian_import_batches WHERE pack_id = ?', DEMO_PACK_ID),
-      historian_samples: count('SELECT COUNT(*) AS n FROM historian_samples WHERE pack_id = ?', DEMO_PACK_ID),
+      historian_samples: this.countCanonicalHistorianFacts(DEMO_PACK_ID),
       steady_state_windows: count('SELECT COUNT(*) AS n FROM steady_state_windows WHERE pack_id = ?', DEMO_PACK_ID),
       econ_items: count("SELECT COUNT(*) AS n FROM econ_items WHERE pack_id='builtin-needle-coke-demo'"),
       field_links: count("SELECT COUNT(*) AS n FROM econ_field_links WHERE pack_id='builtin-needle-coke-demo'"),
@@ -642,10 +665,7 @@ export class DemoDataService {
         'SELECT COUNT(*) AS n FROM historian_import_batches WHERE pack_id=? AND data_origin=?',
         V65_SYNTHETIC_PACK_ID, V65_SYNTHETIC_ORIGIN,
       ),
-      synthetic_historian_samples: count(
-        'SELECT COUNT(*) AS n FROM historian_samples WHERE pack_id=? AND data_origin=?',
-        V65_SYNTHETIC_PACK_ID, V65_SYNTHETIC_ORIGIN,
-      ),
+      synthetic_historian_samples: this.countCanonicalHistorianFacts(V65_SYNTHETIC_PACK_ID, V65_SYNTHETIC_ORIGIN),
       synthetic_steady_state_windows: count(
         'SELECT COUNT(*) AS n FROM steady_state_windows WHERE pack_id=? AND data_origin=?',
         V65_SYNTHETIC_PACK_ID, V65_SYNTHETIC_ORIGIN,

@@ -47,6 +47,9 @@ app.whenReady().then(async () => {
 
     const wfs = require(path.join(root, 'dist', 'shared', 'ml', 'window-feature-schema'));
     const mig = require(path.join(root, 'dist', 'main', 'db-migrations'));
+    const mig117 = require(path.join(root, 'dist', 'main', 'migrations', 'v117'));
+    const mig118 = require(path.join(root, 'dist', 'main', 'migrations', 'v118'));
+    const mig119 = require(path.join(root, 'dist', 'main', 'migrations', 'v119'));
     const histSvc = require(path.join(root, 'dist', 'services', 'historian-import-service')).historianImportService;
     const graphRepo = require(path.join(root, 'dist', 'repositories', 'graph-repository')).graphRepository;
     const { taskRepository } = require(path.join(root, 'dist', 'repositories', 'task-repository'));
@@ -55,6 +58,8 @@ app.whenReady().then(async () => {
     const mlBridge = require(path.join(root, 'dist', 'services', 'ml-bridge-service')).mlBridgeService;
     const { recordTrainingSnapshot } = require(path.join(root, 'dist', 'services', 'ml-lineage-invalidation-service'));
     const { ingestObservations } = require(path.join(root, 'dist', 'services', 'observation-ingestion-service'));
+    const { writeImportReceipt } = require(path.join(root, 'dist', 'services', 'import-receipt-service'));
+    const { writeRawColumn, deriveReceiptFields } = require(path.join(root, 'dist', 'services', 'historian-raw-layer'));
 
     // ── TC61-WINFEAT-001：契约定义完整性与哈希钉死 ─────────────────────────
     {
@@ -145,6 +150,10 @@ app.whenReady().then(async () => {
       {
         const BetterSqlite = require('better-sqlite3');
         const d = new BetterSqlite(copyPath);
+        // The v68 round-trip runs on a current-schema copy; unwind later empty packages first.
+        mig119.reverseV119ForTest(d);
+        mig118.reverseV118ForTest(d);
+        mig117.reverseV117ForTest(d);
         d.exec(mig.V68_REVERSE_SQL);
         d.pragma('user_version = 67');
         const gone = d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ml_window_feature_schemas'").get();
@@ -215,18 +224,33 @@ app.whenReady().then(async () => {
     const WIN_POINT_STEP_MIN = 10;
     const WIN_SPAN_MIN = 180;
     {
-      // 过程点挂在一个真实导入回执上：historian_samples.batch_id 是 NOT NULL。
-      const procImpId = db.prepare(`INSERT INTO historian_import_batches
-        (file_name, file_sha256, imported_at, status, row_count, imported_by)
-        VALUES ('m9-proc.csv', ?, ?, 'processed', 38, 'M9测试')`)
-        .run('c'.repeat(64), ts).lastInsertRowid;
-      const insPoint = db.prepare(`INSERT INTO historian_samples (batch_id, field_code, sampled_at, value)
-        VALUES (?, ?, ?, ?)`);
+      // 过程点经正式原值入口推导到规范观测；回执绑定台账使统一读口可证明来源。
+      const tempReadings = [];
+      const pressureReadings = [];
       for (let minute = 0; minute <= WIN_SPAN_MIN; minute += WIN_POINT_STEP_MIN) {
         const at = localNaive(nowMs - 30 * DAY + minute * 60 * 1000);
-        insPoint.run(procImpId, 'M9_TEMP', at, 519 + 3 * (minute / WIN_SPAN_MIN));
-        insPoint.run(procImpId, 'M9_PRES', at, MEAN_PRES);
+        tempReadings.push({ sampledAt: at.replace(' ', 'T'), value: 519 + 3 * (minute / WIN_SPAN_MIN) });
+        pressureReadings.push({ sampledAt: at.replace(' ', 'T'), value: MEAN_PRES });
       }
+      const procImpId = writeImportReceipt({
+        fileName: 'm9-proc.csv', fileSha256: 'c'.repeat(64), rowCount: 38,
+        timeFrom: tempReadings[0].sampledAt, timeTo: tempReadings[tempReadings.length - 1].sampledAt,
+        status: 'imported', importedBy: 'M9测试', processCode: 'M9-PC',
+        sourceDeclaredBy: 'M9测试', sourceDeclaredAt: ts,
+      }, db);
+      db.transaction(() => {
+        writeRawColumn(db, procImpId, { tag: 'M9_TEMP', columnIndex: 0 }, tempReadings);
+        writeRawColumn(db, procImpId, { tag: 'M9_PRES', columnIndex: 1 }, pressureReadings);
+        deriveReceiptFields(db, procImpId, {
+          byTag: new Map([
+            ['M9_TEMP', { field_code: 'M9_TEMP', scale: 1, offset: 0 }],
+            ['M9_PRES', { field_code: 'M9_PRES', scale: 1, offset: 0 }],
+          ]),
+          ignored: new Set(),
+        });
+        db.prepare(`INSERT INTO historian_receipt_bindings(batch_id,reason,created_at)
+          VALUES (?,'IMPORT',?)`).run(procImpId, ts);
+      })();
       // 时滞策略：这条化验值对应"采样前 30~60 分钟"的工况。契约本来就支持逐字段配，
       // 只是训练装配此前从不消费它（J30 的根因）。
       processRepository.saveLagConfig({
@@ -325,11 +349,17 @@ app.whenReady().then(async () => {
       db.prepare(`INSERT INTO batch_process_windows
         (id,batch_id,process_code,window_start,window_end,window_type,steady_state_window_id,confidence,alignment_method,created_at)
         VALUES ('M9-W-1','M9-PB1','M9-PC',?,?,'steady',?,0.9,'manual',?)`).run(winStart, winEnd, winId, ts);
-      const impId = db.prepare(`INSERT INTO historian_import_batches
-        (file_name, file_sha256, imported_at, status, row_count, imported_by)
-        VALUES ('m9-lab.csv', ?, ?, 'processed', 1, 'M9测试')`).run('b'.repeat(64), ts).lastInsertRowid;
       const labelAt = localNaive(nowMs - 30 * DAY + 60 * 60 * 1000); // 窗内 1 小时
-      db.transaction(() => ingestObservations(db, impId, [{ fieldCode: 'M9_SOFT', sampledAt: labelAt, value: 78.5 }]))();
+      const impId = writeImportReceipt({
+        fileName: 'm9-lab.csv', fileSha256: 'b'.repeat(64), rowCount: 1,
+        timeFrom: labelAt, timeTo: labelAt, status: 'imported', importedBy: 'M9测试', processCode: 'M9-PC',
+        sourceDeclaredBy: 'M9测试', sourceDeclaredAt: ts,
+      }, db);
+      db.transaction(() => {
+        db.prepare(`INSERT INTO historian_receipt_bindings(batch_id,reason,created_at)
+          VALUES (?,'IMPORT',?)`).run(impId, ts);
+        ingestObservations(db, impId, [{ fieldCode: 'M9_SOFT', sampledAt: labelAt, value: 78.5 }]);
+      })();
 
       const captured = [];
       const orig = mlBridge.trainFromSamples;

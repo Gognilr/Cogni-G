@@ -42,6 +42,8 @@ export interface ExpertExperience {
   applicable_area_code: string | null;
   applicable_stage_code: string | null;
   applicable_unit_code: string | null;
+  applicability_scope?: 'PROCESS' | 'ALL' | null;
+  applicable_process_code?: string | null;
   trigger_condition: string | null;
   recommended_action: string;
   forbidden_action: string | null;

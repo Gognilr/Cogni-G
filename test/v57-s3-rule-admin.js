@@ -105,7 +105,9 @@ app.whenReady().then(async () => {
     const expertInput = code => ({
       experience_code: code,
       experience_title: code,
-      experience_type: 'parameter_control',
+      experience_type: 'tuning',
+      applicability_scope: 'ALL',
+      applicable_process_code: null,
       recommended_action: 'hold temperature',
       experience_body: 'S3 fixture experience',
       owner_expert_name: 'S3 Expert',
@@ -183,6 +185,17 @@ app.whenReady().then(async () => {
     ];
 
     // Unauthenticated and operator calls stop before token consumption and repository/DB mutation.
+    for (const user of [null, actor(operatorId, 's3-rule-op', 'S3 Rule Operator', 'operator')]) {
+      context.setCurrentUser(user);
+      const denial = user ? /管理员|权限不足/ : /未认证|登录/;
+      const beforeMalformed = { ...counters };
+      await assert.doesNotReject(() => expectThrown(() => invoke('rule:createExpertExperience', {}), denial),
+        'EXPERIENCE_AUTH_PRECEDES_SCHEMA_VALIDATION');
+      await assert.doesNotReject(() => expectThrown(() => invoke('rule:updateExpertExperience', -1, null), denial),
+        'EXPERIENCE_AUTH_PRECEDES_SCHEMA_VALIDATION');
+      assert.deepStrictEqual(counters, beforeMalformed);
+    }
+    console.log('PASS EXPERIENCE_AUTH_PRECEDES_SCHEMA_VALIDATION');
     for (const operation of operations) {
       context.setCurrentUser(null);
       const unauthToken = capabilityManager.issue(operation.op, adminId);

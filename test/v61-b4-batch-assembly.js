@@ -28,19 +28,23 @@ async function main() {
     BatchAssemblyBlockedError,
   } = require(path.join(root, 'dist', 'services', 'batch-assembly-service'));
   const { batchLineageService } = require(path.join(root, 'dist', 'services', 'batch-lineage-service'));
+  const seedCanonicalHistorian = require('./helpers/canonical-historian-fixture');
 
   const OPERATOR = 'B4 测试管理员';
   let seq = 0;
   const now = () => new Date(Date.now() + (seq++) * 1000).toISOString();
 
   // ── 通用夹具工具 ──────────────────────────────────────────────────────────
-  function seedImportBatch(sha) {
-    return db.prepare(`INSERT INTO historian_import_batches (file_name,file_sha256,row_count,status)
-      VALUES (?,?,?,?)`).run(`${sha}.xlsx`, sha, 1, 'imported').lastInsertRowid;
+  function seedImportBatch(sha, processCode) {
+    db.prepare('INSERT OR IGNORE INTO process_defs(process_code,process_name) VALUES (?,?)').run(processCode, `B4 ${processCode}`);
+    return db.prepare(`INSERT INTO historian_import_batches (file_name,file_sha256,row_count,status,process_code,data_origin)
+      VALUES (?,?,?,'imported',?,'IMPORTED')`).run(`${sha}.xlsx`, sha, 1, processCode).lastInsertRowid;
   }
-  function seedSamples(importBatchId, fieldCode, sampledAt) {
-    db.prepare(`INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)`)
-      .run(importBatchId, fieldCode, sampledAt, 1.23);
+  function seedSamples(importBatchId, processCode, fieldCode, sampledAt) {
+    db.prepare(`INSERT OR IGNORE INTO field_dictionary (field_code,field_name,data_type,field_category,unit,process_code)
+      VALUES (?,?,'number','process','u',?)`).run(fieldCode, fieldCode, processCode);
+    seedCanonicalHistorian(db, { batchId: importBatchId, processCode, fieldCode,
+      readings: [{ sampledAt: sampledAt.replace(/\.\d{3}Z$/, ''), value: 1.23 }] });
   }
   function seedMaterialLot(id) {
     db.prepare(`INSERT INTO material_lots (id,material_code,material_name,created_at) VALUES (?,?,?,?)`)
@@ -51,6 +55,7 @@ async function main() {
       VALUES (?,?,?,?,?,?,?)`).run(id, batchId, processCode, start, end, 'steady', now());
   }
   function seedBatch(id, processCode, batchNo, status = 'draft') {
+    db.prepare('INSERT OR IGNORE INTO process_defs(process_code,process_name) VALUES (?,?)').run(processCode, `B4 ${processCode}`);
     const ts = now();
     db.prepare(`INSERT INTO production_batches (id,process_code,batch_type,batch_no,start_time,end_time,status,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?)`).run(id, processCode, 'production', batchNo, ts, ts, status, ts, ts);
@@ -70,8 +75,8 @@ async function main() {
     seedMaterialLot('lot-001');
     seedBatch('batch-001', processCode, 'BN-001');
     seedWindow('win-001', 'batch-001', processCode, '2026-07-01T00:00:00.000Z', '2026-07-01T06:00:00.000Z');
-    const importBatchId = seedImportBatch('sha-001');
-    seedSamples(importBatchId, 'TEMP.001', '2026-07-01T03:00:00.000Z');
+    const importBatchId = seedImportBatch('sha-001', processCode);
+    seedSamples(importBatchId, processCode, 'TEMP.001', '2026-07-01T03:00:00.000Z');
 
     const result = batchAssemblyService.createDraft({
       idempotencyKey: 'idem-001',
@@ -120,7 +125,7 @@ async function main() {
     assert.strictEqual(pre2.ok, false);
     assert.ok(pre2.missing.some(m => m.field === 'process_window'), 'TC61-BATCH-002: 应报缺过程窗');
 
-    // 窗口内无样本：过程窗+原料批齐全，但 historian_samples 没有覆盖该时间段。
+    // 窗口内无样本：过程窗+原料批齐全，但没有该工艺窗口内的规范观测来源。
     seedMaterialLot('lot-002c');
     seedBatch('batch-002c', processCode, 'BN-002C');
     seedWindow('win-002c', 'batch-002c', processCode, '2026-07-02T10:00:00.000Z', '2026-07-02T16:00:00.000Z');
@@ -139,8 +144,8 @@ async function main() {
     seedMaterialLot('lot-003');
     seedBatch('batch-003', processCode, 'BN-003');
     seedWindow('win-003', 'batch-003', processCode, '2026-07-03T00:00:00.000Z', '2026-07-03T06:00:00.000Z');
-    const importBatchId = seedImportBatch('sha-003');
-    seedSamples(importBatchId, 'TEMP.003', '2026-07-03T03:00:00.000Z');
+    const importBatchId = seedImportBatch('sha-003', processCode);
+    seedSamples(importBatchId, processCode, 'TEMP.003', '2026-07-03T03:00:00.000Z');
 
     const created = batchAssemblyService.createDraft({
       idempotencyKey: 'idem-003',
@@ -255,8 +260,8 @@ async function main() {
   {
     const processCode = 'PC-B4-E';
     seedMaterialLot('lot-006');
-    const importBatchId = seedImportBatch('sha-006');
-    seedSamples(importBatchId, 'TEMP.006', '2026-07-06T03:00:00.000Z');
+    const importBatchId = seedImportBatch('sha-006', processCode);
+    seedSamples(importBatchId, processCode, 'TEMP.006', '2026-07-06T03:00:00.000Z');
     // 目标批次已存在（例如由 B2/B3 受控事实导入产生），重复调用 createDraft 必须
     // 复用同一 batch_no 对应的 id，不新增 production_batches 行。
     const beforeCount = countRows('SELECT COUNT(*) n FROM production_batches WHERE batch_no=?', 'BN-006');

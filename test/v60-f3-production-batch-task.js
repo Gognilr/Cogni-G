@@ -28,30 +28,52 @@ app.whenReady().then(() => {
     // 「谁在何时确认锁定了这个批次」作为核验凭据。原夹具只写了 locked_at，没有锁定人，
     // 按新口径就是"凭据不齐"，派生行只能是 UNVERIFIED。补的是夹具的残缺，不是放宽服务端。
     db.prepare(`INSERT INTO production_batches (id,process_code,batch_type,batch_no,start_time,end_time,status,data_quality_grade,locked_at,locked_by,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run('f3-batch', 'F3-PC', 'process', 'F3-001', '2026-07-20T00:00:00.000Z', '2026-07-20T02:00:00.000Z', 'confirmed', 'A', now, 'F3 管理员', now, now);
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run('f3-batch', 'F3-PC', 'process', 'F3-001', '2026-07-20T00:00:00', '2026-07-20T02:00:00', 'confirmed', 'A', now, 'F3 管理员', now, now);
     db.prepare('INSERT INTO process_defs (process_code,process_name) VALUES (?,?)').run('F3-PC', 'F3 测试工艺');
     db.prepare(`INSERT INTO batch_process_windows (id,batch_id,process_code,window_start,window_end,window_type,confidence,created_at)
-      VALUES (?,?,?,?,?,?,?,?)`).run('f3-window', 'f3-batch', 'F3-PC', '2026-07-20T00:00:00.000Z', '2026-07-20T02:00:00.000Z', 'steady', 0.95, now);
-    db.prepare('INSERT INTO historian_import_batches (file_name,file_sha256,imported_at,status) VALUES (?,?,?,?)').run('f3.csv', 'f3sha', now, 'processed');
-    const importBatchId = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
+      VALUES (?,?,?,?,?,?,?,?)`).run('f3-window', 'f3-batch', 'F3-PC', '2026-07-20T00:00:00', '2026-07-20T02:00:00', 'steady', 0.95, now);
     // 单位不可省：C1 要求任务事实与血缘的单位都非空且相等，无单位的字段本就不该成为权威证据。
     db.prepare('INSERT INTO field_dictionary (field_code,field_name,process_code,unit) VALUES (?,?,?,?)').run('f3_temp', 'F3 温度', 'F3-PC', '℃');
     db.prepare('INSERT INTO field_dictionary (field_code,field_name,process_code) VALUES (?,?,?)').run('other_temp', '其他工艺温度', 'OTHER-PC');
-    db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)').run(importBatchId, 'f3_temp', '2026-07-20T00:30:00.000Z', 100);
-    db.prepare('INSERT INTO historian_import_batches (file_name,file_sha256,imported_at,status) VALUES (?,?,?,?)').run('f3-2.csv', 'f3sha2', now, 'processed');
-    const secondImportBatchId = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
-    db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)').run(secondImportBatchId, 'f3_temp', '2026-07-20T01:30:00.000Z', 104);
-    db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)').run(secondImportBatchId, 'other_temp', '2026-07-20T01:00:00.000Z', 999);
+    const { writeImportReceipt } = require(path.join(root, 'dist', 'services', 'import-receipt-service'));
+    const { writeRawColumn, deriveReceiptFields } = require(path.join(root, 'dist', 'services', 'historian-raw-layer'));
+    const fileSha = value => require('crypto').createHash('sha256').update(value).digest('hex');
+    const createReceipt = (fileName, sha, fields) => {
+      const sourceFileSha256 = fileSha(sha);
+      const batchId = writeImportReceipt({ fileName, fileSha256: sourceFileSha256, rowCount: fields.length,
+        timeFrom: '2026-07-20T00:00:00', timeTo: '2026-07-20T02:00:00', status: 'processed', importedBy: 'F3 管理员',
+        processCode: 'F3-PC', sourceDeclaredBy: 'gate', sourceDeclaredAt: now, dataOrigin: 'IMPORTED' }, db);
+      db.prepare(`INSERT INTO historian_receipt_bindings(batch_id,mapping_revision,reason,created_at)
+        VALUES (?,NULL,'IMPORT',?)`).run(batchId, now);
+      const byTag = new Map();
+      let columnIndex = 0;
+      for (const field of fields) {
+        const tag = `${fileName}-${field.fieldCode}`;
+        writeRawColumn(db, batchId, { tag, columnIndex: ++columnIndex }, [{ sampledAt: field.sampledAt, value: field.value }]);
+        byTag.set(tag.toUpperCase(), { field_code: field.fieldCode, scale: 1, offset: 0 });
+      }
+      db.transaction(() => deriveReceiptFields(db, batchId, { byTag, ignored: new Set() }, new Set(fields.map(field => field.fieldCode))))();
+      return { batchId, sourceFileSha256 };
+    };
+    const firstReceipt = createReceipt('f3.csv', 'f3sha', [
+      { fieldCode: 'f3_temp', sampledAt: '2026-07-20T00:30:00', value: 100 },
+    ]);
+    const secondReceipt = createReceipt('f3-2.csv', 'f3sha2', [
+      { fieldCode: 'f3_temp', sampledAt: '2026-07-20T01:30:00', value: 104 },
+      { fieldCode: 'other_temp', sampledAt: '2026-07-20T01:00:00', value: 999 },
+    ]);
+    const importBatchId = firstReceipt.batchId;
+    const secondImportBatchId = secondReceipt.batchId;
     // V6.4 O64-1/O64-3：两条回执的聚合级血缘走真实登记服务补齐（不直插表）。原夹具直接写
     // historian_samples 而从未登记过血缘，于是窗口聚合值没有可追溯上游，派生血缘只能落
     // UNVERIFIED、快照必被 C1_LINEAGE_UNVERIFIED 阻断。这同样是夹具的残缺：现场数据一定经
     // 导入回执进来，回执必带聚合血缘。
     const { recordAggregateFileLineage } = require(path.join(root, 'dist', 'services', 'import-receipt-service'));
-    for (const [receiptId, fileName, sha] of [[importBatchId, 'f3.csv', 'f3sha'], [secondImportBatchId, 'f3-2.csv', 'f3sha2']]) {
+    for (const [receiptId, fileName, sha] of [[importBatchId, 'f3.csv', firstReceipt.sourceFileSha256], [secondImportBatchId, 'f3-2.csv', secondReceipt.sourceFileSha256]]) {
       const lin = recordAggregateFileLineage({
         batchId: receiptId, fileName, fileSha256: sha, sourceSystem: 'DCS_FILE_EXPORT',
         declaredBy: 'F3 管理员', declaredAt: now, qualityCode: 'GOOD', qualityGrade: 'A',
-        fields: [{ fieldCode: 'f3_temp', tag: 'TI-F3', firstTimestamp: '2026-07-20T00:30:00.000Z' }],
+        fields: [{ fieldCode: 'f3_temp', tag: 'TI-F3', firstTimestamp: '2026-07-20T00:30:00' }],
       }, db);
       assert.strictEqual(lin.records, 1, `回执 ${receiptId} 的聚合血缘必须登记成功：${JSON.stringify(lin.skipped)}`);
     }
@@ -95,7 +117,7 @@ app.whenReady().then(() => {
     const task = db.prepare('SELECT production_batch_id,process_code,runtime_mode,evidence_status,data_quality_grade FROM analysis_tasks WHERE id=?').get(created.task_id);
     assert.deepStrictEqual(task, { production_batch_id: 'f3-batch', process_code: 'F3-PC', runtime_mode: 'PRODUCTION', evidence_status: 'batch_confirmed', data_quality_grade: 'A' });
     const metric = db.prepare('SELECT actual_value,current_value,average_value,data_source,sampled_at FROM task_process_metric_values WHERE task_id=? AND field_code=?').get(created.task_id, 'f3_temp');
-    assert.deepStrictEqual(metric, { actual_value: 102, current_value: 102, average_value: 102, data_source: 'historian', sampled_at: '2026-07-20T00:00:00.000Z' }, 'TC-BATCH-003: 不重复手填，过程窗样本自动聚合入任务上下文并附来源');
+    assert.deepStrictEqual(metric, { actual_value: 102, current_value: 102, average_value: 102, data_source: 'historian', sampled_at: '2026-07-20T00:00:00' }, 'TC-BATCH-003: 不重复手填，过程窗样本自动聚合入任务上下文并附来源');
     assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM task_process_metric_values WHERE task_id=? AND field_code=?').get(created.task_id, 'other_temp').n, 0, '重叠时间窗的其他工艺字段不得串入任务上下文');
     const retried = productionBatchTaskService.create({
       batch_id: 'f3-batch', creator_name: 'F3', creator_user_id: assigneeUserId,

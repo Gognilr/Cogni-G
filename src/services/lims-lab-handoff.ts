@@ -1,3 +1,5 @@
+import { createProcessHistorianReader } from './authorized-historian-reader';
+import { historianReadingKey } from './historian-reading-identity';
 /**
  * V6.8 S3-5：化验文件回执 → 任务产品层（task_product_result_values.actual_value_number）。
  *
@@ -28,7 +30,7 @@ import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
 
 export interface LabPick {
   field_code: string;
-  sample_id: number;
+  reading_key: string;
   sampled_at: string;
   value: number;
   lag_minutes_min: number;
@@ -69,7 +71,7 @@ function fail(errorCode: string, message: string): never {
 /** 回执里的样本是否来自 LIMS 化验文件（有 LIMS_FILE_EXPORT 逐值血缘即是）。 */
 export function isLimsLabReceipt(db: Database.Database, batchId: number): boolean {
   return !!db.prepare(`SELECT 1 FROM data_lineage_records
-    WHERE import_batch_id=? AND source_system='LIMS_FILE_EXPORT' AND entity_type='historian_sample' LIMIT 1`).get(batchId);
+    WHERE import_batch_id=? AND source_system='LIMS_FILE_EXPORT' AND entity_type='historian_field_reading' LIMIT 1`).get(batchId);
 }
 
 function lagPolicyFor(db: Database.Database, fieldCode: string, processFields: Set<string>): LagPolicy {
@@ -102,10 +104,17 @@ export function selectLabValues(
   processCode: string,
   evidenceWindow: { start: string; end: string } | null,
 ): LabSelection {
-  const rows = db.prepare(`SELECT id, field_code, sampled_at, value FROM historian_samples
-    WHERE batch_id=? ORDER BY field_code, sampled_at, id`).all(batchId) as Array<{
-      id: number; field_code: string; sampled_at: string; value: number;
-    }>;
+  const receipt = db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?').get(batchId) as {process_code:string|null}|undefined;
+  if (receipt?.process_code !== processCode) fail('LIMS_RECEIPT_PROCESS_MISMATCH','化验回执不属于所选工艺');
+  const rows: Array<{reading_key:string;field_code:string;sampled_at:string;value:number}> = [];
+  const reader = createProcessHistorianReader(db,{processCode,purpose:'task'});
+  let cursor:string|undefined;
+  do {
+    const page=reader.readReceiptContribution({batchId,pageSize:1000,...(cursor?{cursor}:{})});
+    for(const point of page.points) if(point.sources.some(source=>source.receiptId===batchId)) rows.push({
+      reading_key:historianReadingKey(point.fieldCode,point.sampledAt),field_code:point.fieldCode,sampled_at:point.sampledAt,value:point.value});
+    cursor=page.hasMore?page.nextCursor??undefined:undefined;
+  } while(cursor);
   const byField = new Map<string, typeof rows>();
   for (const row of rows) {
     if (!Number.isFinite(Number(row.value)) || !Number.isFinite(Date.parse(row.sampled_at))) continue;
@@ -142,7 +151,7 @@ export function selectLabValues(
       });
     }
     picks.push({
-      field_code: fieldCode, sample_id: Number(chosen.id), sampled_at: chosen.sampled_at, value: Number(chosen.value),
+      field_code: fieldCode, reading_key: chosen.reading_key, sampled_at: chosen.sampled_at, value: Number(chosen.value),
       lag_minutes_min: lag.min, lag_minutes_max: lag.max, candidate_count: candidates.length,
       basis: windowed ? 'LAG_ALIGNED_TO_EVIDENCE_WINDOW' : 'LATEST_SAMPLE',
     });
@@ -180,7 +189,7 @@ export function writeLabValuesToTask(
   if (isScaleupDeductionTask(db, taskId)) fail('SCALEUP_DEDUCTION_TASK_NO_IMPORT', '放大推演任务的数值来自放大基准，不能再补入文件 / 化验 / 历史库数据（混进来源不同的数据，基准值就分不清了）；请回到放大推演页重新发起。');
   const fieldInfo = db.prepare('SELECT field_name, unit FROM field_dictionary WHERE field_code=?');
   const sampleLineage = db.prepare(`SELECT id FROM data_lineage_records
-    WHERE entity_type='historian_sample' AND entity_id=? AND field_code=? AND source_system='LIMS_FILE_EXPORT' ORDER BY rowid DESC LIMIT 1`);
+    WHERE entity_type='historian_field_reading' AND entity_id=? AND field_code=? AND import_batch_id=? AND source_system='LIMS_FILE_EXPORT' ORDER BY rowid DESC LIMIT 1`);
   const placement = new TaskLayerPlacement(db, taskId);
   const planned = selection.picks.map(pick => ({ pick, layer: labLayerFor(db, pick.field_code) }));
 
@@ -242,7 +251,7 @@ export function writeLabValuesToTask(
       file_name: receipt.file_name,
       file_sha256: receipt.file_sha256.toLowerCase(),
       import_batch_id: receipt.batch_id,
-      historian_sample_id: pick.sample_id,
+      historian_reading_key: pick.reading_key,
       sampled_at: pick.sampled_at,
       target_table: target.table,
       target_row_id: rowId,
@@ -275,14 +284,14 @@ export function writeLabValuesToTask(
       // 任务格子血缘不带 timestamp，避免被批次窗口聚合误认成上游（见 task-value-evidence-service）。
       timestamp: null,
     }, db);
-    const upstream = sampleLineage.get(String(pick.sample_id), pick.field_code) as { id: string } | undefined;
+    const upstream = sampleLineage.get(pick.reading_key, pick.field_code, receipt.batch_id) as { id: string } | undefined;
     if (upstream) {
       recordTransformation({
         inputLineageIds: upstream.id,
         outputLineageId: lineage.id,
         transformationType: 'lims_lag_alignment',
         parameters: {
-          historian_sample_id: pick.sample_id,
+          historian_reading_key: pick.reading_key,
           sampled_at: pick.sampled_at,
           lag_minutes_min: pick.lag_minutes_min,
           lag_minutes_max: pick.lag_minutes_max,

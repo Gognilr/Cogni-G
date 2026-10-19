@@ -500,6 +500,8 @@
   function _paint() {
     if (!_container || !_card) return;
     _container.innerHTML = '<div class="data-panel" style="padding:12px 14px">' +
+      (_busy ? '<div role="status" aria-live="polite" style="margin-bottom:10px;color:var(--text-secondary)">' +
+        escapeHtml(t('正在处理批次信息，请等待本次操作完成后再继续。')) + '</div>' : '') +
       _identitySectionHtml() +
       _materialsSectionHtml() +
       _windowsSectionHtml() +

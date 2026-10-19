@@ -1,0 +1,38 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const root = process.env.COGNIG_REPO_ROOT;
+const scratch = process.env.J14_ELECTRON_EVIDENCE;
+const electron = path.join(root, 'node_modules/electron/dist/electron.exe');
+const target = path.join(root, 'test/v67-j14-import-data-origin.js');
+const launcher = path.join(scratch, 'mutation-launcher.js');
+const env = { ...process.env, TEMP: path.join(scratch, 'tmp'), TMP: path.join(scratch, 'tmp') };
+delete env.NODE_ENV;
+function run(name, entry, extraEnv, timeout) {
+  const childEnv = { ...env, ...extraEnv };
+  delete childEnv.NODE_ENV;
+  const args = ['--no-sandbox', `--user-data-dir=${path.join(scratch, 'user-data', name)}`, entry];
+  const result = spawnSync(electron, args, { cwd: root, env: childEnv, encoding: 'utf8', timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 });
+  const output = `${result.stdout || ''}${result.stderr || ''}`;
+  fs.writeFileSync(path.join(scratch, `${name}.log`), output, 'utf8');
+  fs.writeFileSync(path.join(scratch, `${name}.result.json`), JSON.stringify({ status: result.status, signal: result.signal, error: result.error && { code: result.error.code, message: result.error.message }, errorCode: result.error && result.error.code }, null, 2));
+  return { result, output };
+}
+const normal = run('electron-normal', target, {}, 60000);
+assert.equal(normal.result.status, 0, `J14_ELECTRON_NORMAL_EXIT_ZERO: ${normal.result.error?.message || normal.result.status}`);
+assert.match(normal.output, /TC67-J14\/H1 v119 通过：12\/12/, 'J14_ELECTRON_NORMAL_RUNS_ALL_12');
+console.log('PASS J14_ELECTRON_NORMAL_EXIT_ZERO (12/12)');
+const negative = run('electron-negative', target, { J14_HARD_EXIT_NEGATIVE_CONTROL: '1' }, 60000);
+assert.equal(negative.result.status, 1, `J14_ELECTRON_NAMED_FAILURE_EXIT_ONE: ${negative.result.error?.message || negative.result.status}`);
+assert.match(negative.output, /J14_HARD_EXIT_NEGATIVE_CONTROL/, 'J14_ELECTRON_NAMED_FAILURE_REACHED');
+assert.match(negative.output, /TC67-J14\/H1 v119 通过：12\/12/, 'J14_ELECTRON_FAILURE_AFTER_ALL_12');
+console.log('PASS J14_ELECTRON_NAMED_FAILURE_EXIT_ONE');
+const mutation = run('electron-soft-exit-mutation', launcher, { COGNIG_REPO_ROOT: root }, 12000);
+assert.equal(mutation.result.error?.code, 'ETIMEDOUT', `J14_SOFT_EXIT_MUTATION_MUST_HANG: ${mutation.result.error?.code || mutation.result.status}`);
+assert.match(mutation.output, /J14_HARD_EXIT_MUTATION_APPLIED/, 'J14_SOFT_EXIT_MUTATION_WAS_APPLIED');
+assert.match(mutation.output, /J14_HARD_EXIT_NEGATIVE_CONTROL/, 'J14_SOFT_EXIT_MUTATION_REACHED_SAME_NAMED_FAILURE');
+assert.match(mutation.output, /J14_MUTATION_RETURNED_CODE=1/, 'J14_SOFT_EXIT_MUTATION_SET_ONLY_SOFT_CODE');
+console.log('PASS J14_SOFT_EXIT_MUTATION_CAUSES_VERIFIED_ELECTRON_TIMEOUT');
+console.log('J14_ELECTRON_EVIDENCE_SCENARIOS=3/3');

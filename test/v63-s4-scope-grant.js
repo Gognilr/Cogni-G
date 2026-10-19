@@ -14,6 +14,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { app, ipcMain } = require('electron');
+const seedCanonicalHistorianFixture = require('./helpers/canonical-historian-fixture');
 
 function codeOf(result) {
   return result && result.errorCode;
@@ -50,25 +51,23 @@ app.whenReady().then(async () => {
       (id,process_code,batch_type,batch_no,start_time,end_time,status,data_quality_grade,locked_at,locked_by,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       's4-batch', 'S4-PC', 'process', 'S4-001',
-      '2026-08-01T00:00:00.000Z', '2026-08-01T02:00:00.000Z', 'confirmed', 'A', now, 'S4 管理员', now, now,
+      '2026-08-01T00:00:00', '2026-08-01T02:00:00', 'confirmed', 'A', now, 'S4 管理员', now, now,
     );
     db.prepare(`INSERT INTO batch_process_windows
       (id,batch_id,process_code,window_start,window_end,window_type,confidence,created_at)
       VALUES (?,?,?,?,?,?,?,?)`).run(
-      's4-window', 's4-batch', 'S4-PC', '2026-08-01T00:00:00.000Z', '2026-08-01T02:00:00.000Z', 'steady', 0.95, now,
+      's4-window', 's4-batch', 'S4-PC', '2026-08-01T00:00:00', '2026-08-01T02:00:00', 'steady', 0.95, now,
     );
     db.prepare('INSERT INTO historian_import_batches (file_name,file_sha256,imported_at,status) VALUES (?,?,?,?)')
-      .run('s4.csv', 's4sha', now, 'processed');
+      .run('s4.csv', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', now, 'processed');
     const importBatchId = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
     // 单位不可省：C1 要求任务事实与血缘的单位都非空且相等。
     db.prepare('INSERT INTO field_dictionary (field_code,field_name,process_code,unit) VALUES (?,?,?,?)')
       .run('s4_temp', 'S4 温度', 'S4-PC', '℃');
-    db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)')
-      .run(importBatchId, 's4_temp', '2026-08-01T00:30:00.000Z', 100);
     // 回执聚合血缘走真实登记服务：现场数据一定经导入回执进来，夹具直写样本会让窗口聚合值
     // 没有可追溯上游，派生血缘只能落 UNVERIFIED（V6.4 O64-1/O64-3）。
     require(path.join(root, 'dist', 'services', 'import-receipt-service')).recordAggregateFileLineage({
-      batchId: importBatchId, fileName: 's4.csv', fileSha256: 's4sha', sourceSystem: 'DCS_FILE_EXPORT',
+      batchId: importBatchId, fileName: 's4.csv', fileSha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', sourceSystem: 'DCS_FILE_EXPORT',
       declaredBy: 'S4 管理员', declaredAt: now, qualityCode: 'GOOD', qualityGrade: 'A',
       fields: [{ fieldCode: 's4_temp', tag: 'TI-S4', firstTimestamp: '2026-08-01T00:30:00.000Z' }],
     }, db);
@@ -79,6 +78,8 @@ app.whenReady().then(async () => {
     // → process_defs 表；这是工艺字典本身的夹具，不是被审计的 user_access_scopes 写入路径。
     db.prepare(`INSERT INTO process_defs (process_code,process_name,sort_order,is_builtin,created_at,updated_at)
       VALUES (?,?,?,?,?,?)`).run('S4-PC', 'S4 测试工艺', 0, 0, now, now);
+    seedCanonicalHistorianFixture(db, { batchId: importBatchId, processCode: 'S4-PC', fieldCode: 's4_temp',
+      readings: [{ sampledAt: '2026-08-01T00:30:00', value: 100 }] });
 
     // 捕获真实 IPC handler：只信 ipcMain.handle 注册的处理函数，不直调 service。
     const handlers = new Map();

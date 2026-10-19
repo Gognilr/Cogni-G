@@ -1,3 +1,4 @@
+import { RuntimeModeViolationError } from '../shared/runtime-mode-error';
 import type Database from 'better-sqlite3';
 import { getDatabase, appendChainedAuditRow } from '../main/database';
 import { makeLogger } from '../main/logger';
@@ -97,13 +98,7 @@ export interface RuntimeProfile {
 }
 
 /** 违反运行模式禁令时抛出的专属错误（调用方据 errorCode 给人话提示）。 */
-export class RuntimeModeViolationError extends Error {
-  readonly errorCode = 'RUNTIME_MODE_FORBIDDEN';
-  constructor(public readonly mode: RuntimeMode, public readonly rule: string, message: string) {
-    super(message);
-    this.name = 'RuntimeModeViolationError';
-  }
-}
+export { RuntimeModeViolationError } from '../shared/runtime-mode-error';
 
 // 每个 Database 句柄一份缓存（WeakMap：库关闭即随句柄回收；多库并存/测试重开库互不串味）。
 const modeCache = new WeakMap<Database.Database, RuntimeMode>();

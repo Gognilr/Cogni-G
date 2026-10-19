@@ -128,7 +128,11 @@ app.whenReady().then(async () => {
       const job = db.prepare("SELECT job_id FROM historian_rebind_jobs ORDER BY rowid DESC LIMIT 1").get();
       assert.ok(job, '补确认发布必须持久入队');
       assert.strictEqual(require('../dist/services/historian-rebind-service').runRebindJob(db, job.job_id).status, 'DONE');
-      assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM historian_samples WHERE field_code='v69_t_c'").get().n, 18, '补确认的列应进入字段数据');
+      const reader = require('../dist/services/authorized-historian-reader')
+        .createProcessHistorianReader(db, { processCode: pc, purpose: 'receipt' });
+      const confirmedPoints = reader.readReceiptContribution({ batchId: batchB, pageSize: 100 }).points
+        .filter(point => point.fieldCode === 'v69_t_c');
+      assert.strictEqual(confirmedPoints.length, 18, '补确认的列应进入字段数据');
     });
 
     await test('④ 批量入库只接受全部已确认的计划', () => {

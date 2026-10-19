@@ -13,6 +13,8 @@ const ipc = read('src/main/ipc/task.ts');
 const renderer = read('src/renderer/pages/data-gateway/pipeline-batch-list.js');
 const shell = read('src/renderer/pages/data-gateway/pipeline-shell.js');
 const gateway = read('src/renderer/pages/page-data-gateway.js');
+const packageJson = JSON.parse(read('package.json'));
+const pipelineGate = packageJson.scripts['test:v61-t1-batch-task-pipeline'];
 
 // TC61-TASK-001：摘要必须从确认批次的最高置信度窗口派生，且包含计划要求的事实字段。
 assert(/preview\(input: Pick<CreateProductionBatchTaskInput, 'batch_id'>\)/.test(service));
@@ -25,9 +27,16 @@ for (const key of ['batch_no', 'process_code', 'data_quality_grade', 'process_wi
 assert(/production_batch_id: batchId/.test(service));
 assert(/historianImportService\.fillTaskFromWindowStats\(/.test(service));
 assert(/recordConsumption\(\{ lineageIds: lineage\.map/.test(service));
-assert(/JOIN field_dictionary f ON f\.field_code=s\.field_code/.test(service), '任务上下文必须按字段字典归属工艺隔离');
-assert(/f\.process_code=\?/.test(service), '任务上下文不得只按重叠时间窗混入其他工艺');
-assert(/SELECT DISTINCT s\.batch_id/.test(service), '来源回执必须覆盖窗口内全部相关回执，不能每字段只取 MIN(batch_id)');
+assert(/createProcessHistorianReader\(db, \{ processCode: batch\.process_code, purpose: 'task' \}\)/.test(service),
+  '任务上下文必须通过当前工艺的 task-purpose 统一读口取数');
+assert(/reader\.readProcessWindow\(\{ start: window\.window_start, end: window\.window_end/.test(service),
+  '任务聚合必须按已确认工艺窗调用统一读口');
+assert(/for \(const source of point\.sources\) sources\.add\(source\.receiptId\)/.test(service),
+  '每个规范点的完整回执来源必须并入任务来源');
+assert(/sourceImportBatches = \[\.\.\.new Set\(Object\.values\(fieldSourceImportBatchesByField\)\.flat\(\)\)\]/.test(service),
+  '任务来源必须覆盖逐字段所有canonical来源');
+assert(/test\/v60-f3-production-batch-task\.js/.test(pipelineGate),
+  'T1 专项必须串联真实 F3 工艺隔离与多回执行为门');
 
 // TC61-TASK-003 / NEG：同批次同用途重试返回首个任务，且不得再次写入上下文/血缘。
 assert(/WHERE production_batch_id=\? AND task_type=\? AND task_source=\?/.test(service));

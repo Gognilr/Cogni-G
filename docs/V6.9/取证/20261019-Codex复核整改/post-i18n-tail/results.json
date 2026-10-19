@@ -1,0 +1,442 @@
+[
+  {
+    "command": "npm run renderer:build",
+    "code": 0,
+    "log": "001.log"
+  },
+  {
+    "command": "node scripts/i18n-check.js",
+    "code": 0,
+    "log": "002.log"
+  },
+  {
+    "command": "node scripts/i18n-indirect-check.js",
+    "code": 0,
+    "log": "003.log"
+  },
+  {
+    "command": "node scripts/user-facing-task-code-check.js",
+    "code": 0,
+    "log": "004.log"
+  },
+  {
+    "command": "node scripts/design-lint.js",
+    "code": 0,
+    "log": "005.log"
+  },
+  {
+    "command": "node scripts/keyboard-reachability-census.js",
+    "code": 0,
+    "log": "006.log"
+  },
+  {
+    "command": "node scripts/empty-catch-census.js",
+    "code": 0,
+    "log": "007.log"
+  },
+  {
+    "command": "node scripts/inline-handler-census.js",
+    "code": 0,
+    "log": "008.log"
+  },
+  {
+    "command": "node scripts/ipc-new-handler-gate.js",
+    "code": 0,
+    "log": "009.log"
+  },
+  {
+    "command": "npm run test:v64-b1-preload-stepup",
+    "code": 0,
+    "log": "010.log"
+  },
+  {
+    "command": "node scripts/test-exit-code-census.js",
+    "code": 0,
+    "log": "011.log"
+  },
+  {
+    "command": "npm run test:v57-p14-action-delegation",
+    "code": 0,
+    "log": "012.log"
+  },
+  {
+    "command": "node scripts/secret-scan.js",
+    "code": 0,
+    "log": "013.log"
+  },
+  {
+    "command": "node scripts/offline-guard.js",
+    "code": 0,
+    "log": "014.log"
+  },
+  {
+    "command": "node test/v56-f8-outbound-prompt-contract.js",
+    "code": 0,
+    "log": "015.log"
+  },
+  {
+    "command": "npm run test:v64-p1-prompt-wiring",
+    "code": 0,
+    "log": "016.log"
+  },
+  {
+    "command": "npm run test:v64-p2-prompt-content",
+    "code": 0,
+    "log": "017.log"
+  },
+  {
+    "command": "npm run test:v64-p3-prompt-desens",
+    "code": 0,
+    "log": "018.log"
+  },
+  {
+    "command": "node test/v57-w1-w2-ipc-contract.js",
+    "code": 0,
+    "log": "019.log"
+  },
+  {
+    "command": "npm run test:v57-s2a-access",
+    "code": 0,
+    "log": "020.log"
+  },
+  {
+    "command": "npm run test:v57-s2b-access",
+    "code": 0,
+    "log": "021.log"
+  },
+  {
+    "command": "npm run test:v57-s2c-access",
+    "code": 0,
+    "log": "022.log"
+  },
+  {
+    "command": "npm run test:v57-s2d1-access",
+    "code": 0,
+    "log": "023.log"
+  },
+  {
+    "command": "npm run test:v57-s2d2-access",
+    "code": 0,
+    "log": "024.log"
+  },
+  {
+    "command": "npm run test:v57-s2e-access",
+    "code": 0,
+    "log": "025.log"
+  },
+  {
+    "command": "npm run test:v57-s3-admin",
+    "code": 0,
+    "log": "026.log"
+  },
+  {
+    "command": "npm run test:v57-s4-audit-disclosure",
+    "code": 0,
+    "log": "027.log"
+  },
+  {
+    "command": "npm run test:v57-s5-local-protection",
+    "code": 0,
+    "log": "028.log"
+  },
+  {
+    "command": "npm run test:v57-w3-feedback-workflow",
+    "code": 0,
+    "log": "029.log"
+  },
+  {
+    "command": "npm run test:v57-w4-offline-gateway",
+    "code": 0,
+    "log": "030.log"
+  },
+  {
+    "command": "npm run test:v57-w5-workflow-concurrency",
+    "code": 0,
+    "log": "031.log"
+  },
+  {
+    "command": "npm run test:v57-w6-integrity-repair",
+    "code": 0,
+    "log": "032.log"
+  },
+  {
+    "command": "npm run test:gx1-audit-pdf",
+    "code": 0,
+    "log": "033.log"
+  },
+  {
+    "command": "npm run test:v57-m1-training-receipt",
+    "code": 0,
+    "log": "034.log"
+  },
+  {
+    "command": "npm run test:v57-m2-training-adapter",
+    "code": 0,
+    "log": "035.log"
+  },
+  {
+    "command": "npm run test:v57-m3-model-registry",
+    "code": 0,
+    "log": "036.log"
+  },
+  {
+    "command": "npm run test:v67-j38-grant-register",
+    "code": 0,
+    "log": "037.log"
+  },
+  {
+    "command": "npm run test:v67-j39-trainer-identity",
+    "code": 0,
+    "log": "038.log"
+  },
+  {
+    "command": "npm run test:v67-j40-readiness-thresholds",
+    "code": 0,
+    "log": "039.log"
+  },
+  {
+    "command": "npm run test:v67-j41-prediction-ledger",
+    "code": 0,
+    "log": "040.log"
+  },
+  {
+    "command": "npm run test:v67-j42-batch-dropdown",
+    "code": 0,
+    "log": "041.log"
+  },
+  {
+    "command": "npm run test:v67-j43-assembly-candidates",
+    "code": 0,
+    "log": "042.log"
+  },
+  {
+    "command": "npm run test:v67-j44-assembly-write-actions",
+    "code": 0,
+    "log": "043.log"
+  },
+  {
+    "command": "npm run test:v67-j45-batch-card-lab-evidence",
+    "code": 0,
+    "log": "044.log"
+  },
+  {
+    "command": "npm run test:v67-j46-task-composer-entry",
+    "code": 0,
+    "log": "045.log"
+  },
+  {
+    "command": "npm run test:v67-j47-dimensionless-evidence",
+    "code": 0,
+    "log": "046.log"
+  },
+  {
+    "command": "npm run test:v67-j49-window-std",
+    "code": 0,
+    "log": "047.log"
+  },
+  {
+    "command": "npm run test:v67-j50-completion-shape",
+    "code": 0,
+    "log": "048.log"
+  },
+  {
+    "command": "npm run test:v67-j51-drawer-footer",
+    "code": 0,
+    "log": "049.log"
+  },
+  {
+    "command": "npm run test:v67-j52-abstain-diagnosis",
+    "code": 0,
+    "log": "050.log"
+  },
+  {
+    "command": "npm run test:v67-j53-prediction-ledger-auto",
+    "code": 0,
+    "log": "051.log"
+  },
+  {
+    "command": "npm run test:v67-j54-batch-task-relock",
+    "code": 0,
+    "log": "052.log"
+  },
+  {
+    "command": "npm run test:v67-j58-outbound-parity",
+    "code": 0,
+    "log": "053.log"
+  },
+  {
+    "command": "npm run test:v67-j60-outbound-raw-value",
+    "code": 0,
+    "log": "054.log"
+  },
+  {
+    "command": "npm run test:v67-j63-readiness-threshold-roundtrip",
+    "code": 0,
+    "log": "055.log"
+  },
+  {
+    "command": "npm run test:v67-j65-audit-chain",
+    "code": 0,
+    "log": "056.log"
+  },
+  {
+    "command": "npm run test:v67-j66-evidence-drilldown",
+    "code": 0,
+    "log": "057.log"
+  },
+  {
+    "command": "npm run test:v67-j64-capability-card-reachable",
+    "code": 0,
+    "log": "058.log"
+  },
+  {
+    "command": "npm run test:v67-j68-abstain-status",
+    "code": 0,
+    "log": "059.log"
+  },
+  {
+    "command": "npm run test:v67-j69-capability-freeze-coverage",
+    "code": 0,
+    "log": "060.log"
+  },
+  {
+    "command": "npm run test:v67-j70-dashboard-data-consumed",
+    "code": 0,
+    "log": "061.log"
+  },
+  {
+    "command": "npm run test:v67-j72-j76-failure-envelope",
+    "code": 0,
+    "log": "062.log"
+  },
+  {
+    "command": "npm run test:v67-j3-j2-first-run-provenance",
+    "code": 0,
+    "log": "063.log"
+  },
+  {
+    "command": "npm run test:v67-j7-j10-data-onboarding",
+    "code": 0,
+    "log": "064.log"
+  },
+  {
+    "command": "npm run test:v67-j71-j80-backup-restore",
+    "code": 1,
+    "log": "065.log"
+  },
+  {
+    "command": "npm run test:v67-j81-factory-model",
+    "code": 0,
+    "log": "066.log"
+  },
+  {
+    "command": "npm run test:v67-j83-production-restart",
+    "code": 0,
+    "log": "067.log"
+  },
+  {
+    "command": "npm run test:v67-j5-license-audit",
+    "code": 0,
+    "log": "068.log"
+  },
+  {
+    "command": "npm run test:v60-k2-model-qualification",
+    "code": 0,
+    "log": "069.log"
+  },
+  {
+    "command": "npm run test:v57-m5-decision-evidence",
+    "code": 0,
+    "log": "070.log"
+  },
+  {
+    "command": "npm run test:v57-m6-model-card",
+    "code": 0,
+    "log": "071.log"
+  },
+  {
+    "command": "npm run test:v57-a1-ipc-dto-contract",
+    "code": 0,
+    "log": "072.log"
+  },
+  {
+    "command": "npm run test:v57-a2-audit-slice",
+    "code": 0,
+    "log": "073.log"
+  },
+  {
+    "command": "npm run test:v57-a4-industrial-data-contract",
+    "code": 0,
+    "log": "074.log"
+  },
+  {
+    "command": "npm run test:v57-t1-permission-matrix",
+    "code": 0,
+    "log": "075.log"
+  },
+  {
+    "command": "npm run test:v57-t2-core-e2e",
+    "code": 0,
+    "log": "076.log"
+  },
+  {
+    "command": "npm run test:v57-t3-fault-injection",
+    "code": 0,
+    "log": "077.log"
+  },
+  {
+    "command": "npm run test:v59-runtime",
+    "code": 0,
+    "log": "078.log"
+  },
+  {
+    "command": "npm run test:p1-state-auth-audit",
+    "code": 0,
+    "log": "079.log"
+  },
+  {
+    "command": "npm run test:remediation-auth-a11y",
+    "code": 0,
+    "log": "080.log"
+  },
+  {
+    "command": "npm run test:remediation-main-thread",
+    "code": 0,
+    "log": "081.log"
+  },
+  {
+    "command": "npm run test:remediation-core",
+    "code": 0,
+    "log": "082.log"
+  },
+  {
+    "command": "npm run test:v68-def6-coordinates",
+    "code": 0,
+    "log": "083.log"
+  },
+  {
+    "command": "npm run test:v68-obs-c2",
+    "code": 0,
+    "log": "084.log"
+  },
+  {
+    "command": "npm run test:docs-truth",
+    "code": 0,
+    "log": "085.log"
+  },
+  {
+    "command": "npm run test:doc-links",
+    "code": 0,
+    "log": "086.log"
+  },
+  {
+    "command": "npm run test:p1-verify-runner",
+    "code": 0,
+    "log": "087.log"
+  },
+  {
+    "command": "npm run test:p0-e-release",
+    "code": 1,
+    "log": "088.log"
+  }
+]

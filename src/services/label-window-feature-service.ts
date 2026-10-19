@@ -31,6 +31,7 @@
  *    落进未配对队列，**绝不用整窗均值顶替**——那正是本缺陷本身。
  */
 import type Database from 'better-sqlite3';
+import { createDemoHistorianReader, createProcessHistorianReader } from './authorized-historian-reader';
 
 /** 契约里允许的聚合口径（与 `steady-alignment-service.LagPolicy['aggregation']` 同域）。 */
 export type LabelFeatureAggregation = 'mean' | 'median' | 'nearest' | 'window_mean';
@@ -107,32 +108,38 @@ export class SteadyWindowSampleIndex {
     windowStartIso: string,
     windowEndIso: string,
     fieldCodes: readonly string[],
+    demoPackId?: string,
   ) {
     const fields = [...new Set(fieldCodes)].filter(code => typeof code === 'string' && code.trim() !== '');
     if (fields.length === 0) return;
     const startMs = Date.parse(windowStartIso);
     const endMs = Date.parse(windowEndIso);
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return;
-    // 分块查询：SQLite 变量上限 32766，字段再多也不会撞墙（见记忆：IN 子句两条硬上限）。
-    const CHUNK = 400;
-    for (let offset = 0; offset < fields.length; offset += CHUNK) {
-      const slice = fields.slice(offset, offset + CHUNK);
-      const rows = db.prepare(
-        `SELECT field_code, sampled_at, value FROM historian_samples
-          WHERE field_code IN (${slice.map(() => '?').join(',')})
-            AND sampled_at >= ? AND sampled_at <= ? AND value IS NOT NULL
-          ORDER BY field_code, sampled_at`
-      ).all(...slice, windowStartIso, windowEndIso) as Array<{ field_code: string; sampled_at: string; value: number }>;
-      for (const row of rows) {
-        const t = Date.parse(row.sampled_at);
-        const v = Number(row.value);
+    const window = db.prepare('SELECT process_code FROM steady_state_windows WHERE window_id=?').get(windowId) as { process_code: string | null } | undefined;
+    const processCode = typeof window?.process_code === 'string' ? window.process_code.trim() : '';
+    if (!processCode) return;
+    const reader = demoPackId
+      ? createDemoHistorianReader(db, { processCode, packId: demoPackId, purpose: 'training' })
+      : createProcessHistorianReader(db, { processCode, purpose: 'training' });
+    const allowedFields = new Set(fields);
+    let cursor: string | undefined;
+    do {
+      const page = reader.readProcessWindow({ start: windowStartIso, end: windowEndIso, pageSize: 2000, ...(cursor ? { cursor } : {}) });
+      for (const point of page.points) {
+        if (!allowedFields.has(point.fieldCode)) continue;
+        const t = Date.parse(point.sampledAt);
+        const v = Number(point.value);
         if (!Number.isFinite(t) || !Number.isFinite(v)) continue;
-        let list = this.byField.get(row.field_code);
-        if (!list) { list = []; this.byField.set(row.field_code, list); }
+        let list = this.byField.get(point.fieldCode);
+        if (!list) { list = []; this.byField.set(point.fieldCode, list); }
         list.push({ t, v });
       }
+      if (page.hasMore && (!page.nextCursor || page.nextCursor === cursor)) throw new Error('训练字段数据分页游标无效');
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+    for (const list of this.byField.values()) {
+      list.sort((a, b) => a.t - b.t);
     }
-    for (const list of this.byField.values()) list.sort((a, b) => a.t - b.t);
   }
 
   fieldCodes(): string[] { return [...this.byField.keys()]; }

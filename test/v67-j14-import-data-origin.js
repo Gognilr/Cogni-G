@@ -1,246 +1,280 @@
 'use strict';
 
 /*
- * V6.7 J14 · 真实导入的血缘来源门（TC67-J14-IMPORT-DATA-ORIGIN）
+ * V6.7 J14/H1 · v119 来源归属回归门。
  *
- * ── 现场 ────────────────────────────────────────────────────────────────
- * 首客验收真机导入 3478 个样本点之后查库：批次与全部样本的 `data_origin` 都是
- * `LEGACY_EXISTING`（"来源不明的历史遗留"）。继续普查，全库 7 张带该列且非空的表
- * **没有一张被正确写过**——列建好了、`human-labels.js` 的枚举里连
- * `IMPORTED: '导入数据'` 都定义好了、渲染层也在 V6.7 E1 接了角标，
- * **唯独没有任何写入方写过它**，全部吃列默认值。
- *
- * 这对真实导入尤其严重：那批数据经过了完整治理链（来源档案 + 表头强指纹 +
- * 已审批映射版本 + 导入回执 + 文件 SHA256），`pack_id` 为 NULL，
- * `data_origin` 是**唯一**能表达它来源的地方——而它说的是"来源不明"。
- * **把证据最充分的数据标成了证据最少的那一类。**
- *
- * ── 守什么 ───────────────────────────────────────────────────────────────
- * ① 真实导入回执必须写出非默认的来源；
- * ② 样本投影的来源必须**从回执继承**而不是自己抄一份字面量
- *    （本仓库刚在映射签名上犯过"两侧各写一份、迟早分家"的错误，见 K12）；
- * ③ 写出来的值必须落在渲染层已登记的枚举域里，否则界面只会显示裸英文码（J4 同型）。
+ * 业务约束：导入回执持有 data_origin；规范读数必须保留真实贡献回执。v119
+ * 不再以 historian_samples 携带来源；读数身份为 field_code + 严格墙上秒，
+ * 来源由独立回执集合记录。本门同时验证读口、演示来源准入与按包清理边界。
  */
 
-const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const Database = require('better-sqlite3');
-const Module = require('module');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const Module = require('node:module');
 
-const root = path.resolve(__dirname, '..');
+const root = process.env.COGNIG_REPO_ROOT || 'E:/GitHub/Cogni-G';
+const scratchRoot = process.env.J14_V119_SCRATCH || 'E:/CogniG-scratch/v119-j14-upgrade-draft-20261019';
 
-// `observation-ingestion-service` 的依赖链会拉到 `main/logger`，而它在模块加载时就读
-// `app.isPackaged`。本门只测纯写库逻辑，没有任何一行需要真 Electron——
-// 与其把整个门搬到 Electron 下跑（那一段本身就有既有的退出可靠性问题），
-// 不如在这里给出一个最小桩。桩只提供日志所需的两个属性，不介入被测逻辑。
-const _origLoad = Module._load;
-Module._load = function (request, parent, isMain) {
-  if (request === 'electron') {
-    return { app: { isPackaged: false, getPath: () => require('os').tmpdir(), getAppPath: () => root } };
+// Dist services load the logger's Electron facade at require time. This stub only
+// satisfies logger initialization; all database, writer, reader, and cleanup calls
+// below use the real built services and a fresh migrated SQLite database.
+const originalLoad = Module._load;
+let electronApp = null;
+try {
+  // Capture the real app before stubbing Electron for the imported services.
+  // Under ordinary Node this resolves to the package path (or is unavailable).
+  const runtime = require('electron');
+  if (runtime && runtime.app && typeof runtime.app.exit === 'function') electronApp = runtime.app;
+} catch {}
+
+function hardExit(code) {
+  if (electronApp) {
+    electronApp.exit(code);
+    return;
   }
-  return _origLoad.apply(this, arguments);
+  process.exit(code);
+}
+
+Module._load = function loadWithElectronStub(request, parent, isMain) {
+  if (request === 'electron') {
+    return { app: { isPackaged: false, getPath: () => scratchRoot, getAppPath: () => root } };
+  }
+  return originalLoad.apply(this, arguments);
 };
+
 let passed = 0;
-function ok() { passed += 1; }
-
-const receiptSource = fs.readFileSync(path.join(root, 'src', 'services', 'import-receipt-service.ts'), 'utf8');
-const obsSource = fs.readFileSync(path.join(root, 'src', 'services', 'observation-ingestion-service.ts'), 'utf8');
-const labelsSource = fs.readFileSync(path.join(root, 'src', 'renderer', 'human-labels.js'), 'utf8');
-const historianSource = fs.readFileSync(
-  path.join(root, 'src', 'services', 'historian-import-service.ts'), 'utf8');
-const limsImportSource = fs.readFileSync(path.join(root, 'src', 'services', 'lims-import-service.ts'), 'utf8');
-const labReportSource = fs.readFileSync(path.join(root, 'src', 'services', 'lab-report-service.ts'), 'utf8');
-const mappingRevisionSource = fs.readFileSync(path.join(root, 'src', 'repositories', 'mapping-revision-repository.ts'), 'utf8');
-
+function pass(name) {
+  passed += 1;
+  console.log(`PASS ${name}`);
+}
 function executable(source) {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .split('\n')
-    .filter(line => !/^\s*(\/\/|\*)/.test(line))
-    .join('\n');
+  return source.replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n').filter(line => !/^\s*(\/\/|\*)/.test(line)).join('\n');
 }
 
-// J14-1 导入回执必须写 data_origin，且用的是具名常量而不是散落的字面量。
+const readSource = relative => fs.readFileSync(path.join(root, relative), 'utf8');
+const receiptSource = readSource('src/services/import-receipt-service.ts');
+const labelsSource = readSource('src/renderer/human-labels.js');
+const historianSource = readSource('src/services/historian-import-service.ts');
+const limsSource = readSource('src/services/lims-import-service.ts');
+const labReportSource = readSource('src/services/lab-report-service.ts');
+const rebindSource = readSource('src/services/historian-rebind-service.ts');
+const compactWriterSource = readSource('src/services/historian-compact-observation-writer.ts');
+
+// J14-1: a real imported file receives the named receipt origin.
 {
   const exec = executable(receiptSource);
-  assert(/export const IMPORT_DATA_ORIGIN = '(\w+)'/.test(exec),
-    'J14-1：缺少具名的导入来源常量');
-  assert(/originArgs = hasOriginCol \? \[IMPORT_DATA_ORIGIN\]/.test(exec),
-    'J14-1：回执创建没有把来源常量写进去');
-  assert(/data_origin/.test(exec), 'J14-1：回执 INSERT 未涉及 data_origin 列');
-  ok();
+  assert.match(exec, /export const IMPORT_DATA_ORIGIN = 'IMPORTED'/, 'J14_1_NAMED_IMPORT_RECEIPT_ORIGIN');
+  assert.match(exec, /originArgs = hasOriginCol \? \[IMPORT_DATA_ORIGIN\]/, 'J14_1_RECEIPT_INSERT_WRITES_ORIGIN');
+  assert.match(exec, /data_origin/, 'J14_1_RECEIPT_SCHEMA_COLUMN');
+  pass('J14_1_IMPORT_ORIGIN_IS_STORED_ON_RECEIPT');
 }
 
-// J14-2 老库缺列时必须退化为不写，绝不因血缘缺失让导入整条链失败。
+// J14-2: absence of the optional source column on a pre-migration database remains
+// a receipt compatibility behavior; it does not change the v119 read model.
 {
   const exec = executable(receiptSource);
-  assert(/hasOriginCol = batchColumns\.includes\('data_origin'\)/.test(exec),
-    'J14-2：没有检查列是否存在');
-  assert(/hasOriginCol \? ', data_origin' : ''/.test(exec),
-    'J14-2：列缺席时没有退化为不写——血缘是附加信息，不能成为导入的前置条件');
-  ok();
+  assert.match(exec, /hasOriginCol = batchColumns\.includes\('data_origin'\)/, 'J14_2_OPTIONAL_RECEIPT_COLUMN_CHECK');
+  assert.match(exec, /hasOriginCol \? ', data_origin' : ''/, 'J14_2_OPTIONAL_RECEIPT_COLUMN_FALLBACK');
+  pass('J14_2_OLD_RECEIPT_SCHEMA_FALLBACK_REMAINS');
 }
 
-// J14-3 样本投影的来源必须从回执**继承**，不得自己抄字面量。
+// J14-3: compact facts do not duplicate receipt provenance into a retired sample
+// projection. The contribution/source tables carry receipt IDs; the writer never
+// invents a second per-reading data_origin value.
 {
-  const exec = executable(obsSource);
-  const stmt = exec.match(/upsertSample: db\.prepare\(`[\s\S]*?`\),/);
-  assert(stmt, 'J14-3：未找到 upsertSample');
-  assert(/SELECT data_origin FROM historian_import_batches WHERE batch_id = \?/.test(stmt[0]),
-    'J14-3：样本的血缘来源没有从回执继承');
-  assert(!/'IMPORTED'/.test(stmt[0]),
-    'J14-3：投影里出现了写死的来源字面量——"这批数据什么来源"是回执的属性，'
-    + '让投影抄一份迟早和回执分家（K12 就是这么来的）');
-  assert(/DO UPDATE SET[\s\S]*?data_origin = excluded\.data_origin/.test(stmt[0]),
-    'J14-3：冲突更新分支没有同步血缘，重跑映射后来源会停在旧值');
-  ok();
+  const exec = executable(compactWriterSource);
+  const sql = exec.match(/insertObservation:\s*prepare\(db,'([^']+)'\)/);
+  assert(sql, 'J14_3_COMPACT_CANONICAL_INSERT_EXISTS');
+  assert.match(sql[1], /historian_observations\(field_id,sampled_second,value\)/, 'J14_3_COMPACT_FACT_COLUMNS');
+  assert.doesNotMatch(sql[1], /data_origin|batch_id|observation_id/, 'J14_3_FACT_HAS_NO_DUPLICATE_RECEIPT_OR_ROW_ID');
+  assert.match(exec, /historian_observation_contributions/, 'J14_3_VALUE_CANDIDATES_RETAIN_RECEIPT_FACTS');
+  assert.match(exec, /historian_observation_sources/, 'J14_3_CANONICAL_SOURCE_RECEIPTS_RETAINED');
+  assert.doesNotMatch(exec, /historian_samples/, 'J14_3_RETIRED_SAMPLE_PROJECTION_NOT_USED');
+  pass('J14_3_RECEIPT_IS_ORIGIN_AUTHORITY_FOR_COMPACT_FACTS');
 }
 
-// J14-4 继承用的子查询必须真的拿到了 batchId 参数（占位符与实参必须对上）。
+// J14-4: stable identity is the product key, not an invented durable observation ID.
 {
-  const exec = executable(obsSource);
-  const call = exec.match(/upsertSample\.run\([^)]*\)/);
-  assert(call, 'J14-4：未找到 upsertSample 调用');
-  const argCount = call[0].split(',').length;
-  assert.strictEqual(argCount, 5,
-    `J14-4：upsertSample 需要 5 个实参（4 个列值 + 1 个用于继承血缘的 batchId），实际 ${argCount} 个`);
-  ok();
+  const exec = executable(compactWriterSource);
+  assert.match(exec, /interface ObservationKey\s*\{\s*fieldId:\s*number;\s*sampledSecond:\s*number\s*\}/,
+    'J14_4_FIELD_AND_SECOND_ARE_CANONICAL_KEY');
+  assert.match(exec, /observationKeyToken\s*=\s*\(key:\s*ObservationKey\)(?:\s*:\s*string)?\s*=>\s*`\$\{key\.fieldId\}:\$\{key\.sampledSecond\}`/,
+    'J14_4_STABLE_KEY_TOKEN');
+  assert.doesNotMatch(exec, /observation_id|historian_samples/, 'J14_4_NO_RETIRED_ROW_ID');
+  pass('J14_4_FIELD_SECOND_IDENTITY_REPLACES_SAMPLE_IDENTITY');
 }
 
-// J14-5 写出的值必须在渲染层已登记的枚举域里，否则界面显示裸英文码。
+// J14-5: the receipt origin remains displayable in the user-facing enum.
 {
   const value = executable(receiptSource).match(/export const IMPORT_DATA_ORIGIN = '(\w+)'/)[1];
   const enumBlock = labelsSource.match(/dataOrigin:\s*\{([\s\S]*?)\},/);
-  assert(enumBlock, 'J14-5 夹具：未找到 dataOrigin 枚举');
-  assert(new RegExp('\\b' + value + '\\s*:').test(enumBlock[1]),
-    `J14-5：${value} 没有在 human-labels.js 的 dataOrigin 枚举里登记，界面会显示裸英文码`);
-  ok();
+  assert(enumBlock, 'J14_5_DATA_ORIGIN_ENUM_EXISTS');
+  assert(new RegExp('\\b' + value + '\\s*:').test(enumBlock[1]), `J14_5_${value}_LABEL_EXISTS`);
+  assert.match(enumBlock[1], /SYNTHETIC_DEMO\s*:/, 'J14_5_SYNTHETIC_ORIGIN_LABEL_EXISTS');
+  pass('J14_5_RECEIPT_ORIGINS_HAVE_USER_LABELS');
 }
 
-/**
- * canonical 三表的 DDL **从 v066 迁移里现抽**，不在本门自带副本——
- * 手抄的夹具会和产品表结构慢慢分家（本轮就因为手抄漏了 existing_batch 列当场报错）。
- * 抽不到即断言失败，绝不退化成"跳过本组"的假绿。
- */
-function canonicalDdl() {
-  const src = fs.readFileSync(path.join(root, 'src', 'main', 'migrations', 'v066.ts'), 'utf8');
-  const wanted = [
-    'historian_observations', 'historian_observation_sources', 'historian_observation_conflicts',
-  ];
-  const out = [];
-  for (const table of wanted) {
-    const m = src.match(new RegExp('CREATE TABLE ' + table + ' \\([\\s\\S]*?\\n    \\)'));
-    assert(m, `J14 夹具：无法从 v066.ts 抽取 ${table} 的建表语句`);
-    out.push(m[0] + ';');
+function main() {
+  fs.mkdirSync(scratchRoot, { recursive: true });
+  const tempDir = fs.mkdtempSync(path.join(scratchRoot, 'j14-v119-'));
+  const dbPath = path.join(tempDir, 'j14.db');
+  const { initDatabase, closeDatabase } = require(path.join(root, 'dist/main/database'));
+  let db;
+  try {
+    db = initDatabase(dbPath);
+    const packService = require(path.join(root, 'dist/services/industry-pack-service'));
+    for (const packFile of ['fcc.cgpack', 'needle-coke-demo.cgpack']) {
+      const parsed = packService.parsePackFile(fs.readFileSync(path.join(root, 'resources/industry-packs', packFile), 'utf8'));
+      packService.importPack(db, { manifest: parsed.manifest, payload: parsed.payload },
+        { strategy: 'skip', packId: parsed.manifest.pack_id });
+    }
+    const processRow = db.prepare("SELECT process_code FROM process_defs WHERE process_code='fcc'").get();
+    const needleField = db.prepare(`SELECT field_code FROM field_dictionary WHERE process_code='needle_coke'
+      ORDER BY field_code LIMIT 1`).get();
+    assert(processRow && needleField, 'J14 fixture requires registered FCC and needle-coke packs');
+
+    const receiptService = require(path.join(root, 'dist/services/import-receipt-service'));
+    const seedCanonical = require(path.join(root, 'test/helpers/canonical-historian-fixture'));
+    const { createProcessHistorianReader, createDemoHistorianReader } = require(path.join(root, 'dist/services/authorized-historian-reader'));
+    const { isEngineAdmittedOrigin } = require(path.join(root, 'dist/services/ml-engine-contract'));
+    const demoDataService = require(path.join(root, 'dist/services/demo-data-service')).demoDataService;
+    const fieldCode = 'fcc_cat_to_oil';
+        const at = offset => `2026-10-19T10:00:${String(offset).padStart(2, '0')}`;
+    let receiptIndex = 0;
+    function addReceipt({ label, processCode = 'fcc', field = fieldCode, sampledAt, value, origin = 'IMPORTED', packId = null }) {
+      const name = `j14-v119-${processCode}-${label}-${++receiptIndex}`;
+      const batchId = receiptService.writeImportReceipt({
+        fileName: `${name}.csv`, fileSha256: crypto.createHash('sha256').update(name).digest('hex'),
+        rowCount: 1, timeFrom: sampledAt, timeTo: sampledAt, status: 'imported', importedBy: 'J14 v119 gate',
+        processCode, sourceDeclaredBy: 'J14 v119 gate', sourceDeclaredAt: '2026-10-19T00:00:00.000Z',
+      }, db);
+      db.prepare('UPDATE historian_import_batches SET data_origin=?,pack_id=? WHERE batch_id=?').run(origin, packId, batchId);
+      seedCanonical(db, { batchId, processCode, fieldCode: field, origin, readings: [{ sampledAt, value }] });
+      const stored = db.prepare('SELECT process_code,data_origin,pack_id FROM historian_import_batches WHERE batch_id=?').get(batchId);
+      assert.equal(stored.process_code, processCode, 'J14 fixture receipt process is explicit');
+      assert.equal(stored.data_origin, origin, 'J14 fixture origin remains on its receipt');
+      assert.equal(stored.pack_id, packId, 'J14 fixture pack is explicit');
+      return batchId;
+    }
+    function fieldRead(reader, field, start, end = start) {
+      return reader.readFieldSeries({ fieldCode: field, start, end, pageSize: 100 });
+    }
+
+    // J14-6: real imported receipt origin is available from its source receipt in the
+    // canonical reader; no physical historian_samples data_origin copy is required.
+    const importedA = addReceipt({ label: 'import-a', sampledAt: at(0), value: 10, origin: 'IMPORTED' });
+    const importedB = addReceipt({ label: 'import-b-same', sampledAt: at(1), value: 20, origin: 'IMPORTED' });
+    const importReader = createProcessHistorianReader(db, { processCode: 'fcc', purpose: 'training' });
+    const importedPoint = fieldRead(importReader, fieldCode, at(0));
+    assert.equal(importedPoint.points.length, 1, 'J14_6_IMPORTED_RECEIPT_POINT_VISIBLE_TO_TRAINING');
+    assert.deepEqual(importedPoint.points[0].sources.map(source => source.receiptId), [importedA],
+      'J14_6_CANONICAL_FACT_SOURCE_IS_IMPORTED_RECEIPT');
+    assert.equal(db.prepare('SELECT data_origin FROM historian_import_batches WHERE batch_id=?').get(importedA).data_origin, 'IMPORTED');
+    pass('J14_6_IMPORTED_RECEIPT_ORIGIN_FOLLOWS_CANONICAL_SOURCE');
+
+    // J14-7: no synthetic or unknown origin reaches ordinary training. The explicit
+    // server demo reader admits only the exact process+pack+known-synthetic receipt;
+    // the actual cleanup service removes that pack's contributions while preserving
+    // another synthetic pack and unmarked imported/legacy receipts.
+    const targetPack = 'j14-synthetic-target';
+    const otherPack = 'j14-synthetic-other';
+    const targetSynthetic = addReceipt({ label: 'target-demo', sampledAt: at(2), value: 30, origin: 'SYNTHETIC_DEMO', packId: targetPack });
+    const otherSynthetic = addReceipt({ label: 'other-demo', sampledAt: at(3), value: 40, origin: 'V65_SYNTHETIC_DEMO', packId: otherPack });
+    const legacy = addReceipt({ label: 'legacy', sampledAt: at(4), value: 50, origin: 'LEGACY_EXISTING' });
+    const crossProcess = addReceipt({ label: 'same-pack-other-process', processCode: 'needle_coke', field: needleField.field_code,
+      sampledAt: at(5), value: 60, origin: 'SYNTHETIC_DEMO', packId: targetPack });
+    const allFcc = fieldRead(createProcessHistorianReader(db, { processCode: 'fcc', purpose: 'training' }), fieldCode, at(0), at(4));
+    assert.deepEqual(allFcc.points.map(point => point.sources[0].receiptId), [importedA, importedB],
+      'J14_7_ORDINARY_TRAINING_ADMITS_IMPORTED_ONLY');
+    assert.ok(allFcc.counts.excludedIneligibleOrigin >= 3, 'J14_7_SYNTHETIC_AND_LEGACY_EXCLUSION_COUNT');
+    assert.equal(isEngineAdmittedOrigin('SYNTHETIC_DEMO'), false, 'J14_7_SYNTHETIC_REMAINS_ENGINE_INELIGIBLE');
+    assert.equal(isEngineAdmittedOrigin('V65_SYNTHETIC_DEMO'), false, 'J14_7_V65_SYNTHETIC_REMAINS_ENGINE_INELIGIBLE');
+
+    const demoReader = createDemoHistorianReader(db, { processCode: 'fcc', packId: targetPack, purpose: 'training' });
+    assert.deepEqual(demoReader.allowedBatchIds, [targetSynthetic], 'J14_7_DEMO_READER_BINDS_EXACT_PROCESS_AND_PACK');
+    assert.ok(!demoReader.allowedBatchIds.includes(crossProcess), 'J14_7_DEMO_READER_REJECTS_CROSS_PROCESS_RECEIPT');
+    const targetPoint = fieldRead(demoReader, fieldCode, at(2));
+    assert.deepEqual(targetPoint.points.map(point => point.sources[0].receiptId), [targetSynthetic],
+      'J14_7_EXPLICIT_DEMO_TRAINING_READS_ONLY_ITS_PACK');
+    assert.ok(!demoReader.allowedBatchIds.includes(legacy), 'J14_7_UNKNOWN_OR_LEGACY_ORIGIN_NOT_ADMITTED');
+
+    demoDataService.clearSyntheticSeedData(targetPack);
+    assert.equal(db.prepare('SELECT 1 FROM historian_import_batches WHERE batch_id=?').get(targetSynthetic), undefined,
+      'J14_7_TARGET_SYNTHETIC_RECEIPT_CLEARED');
+    assert.equal(db.prepare('SELECT 1 FROM historian_import_batches WHERE batch_id=?').get(crossProcess), undefined,
+      'J14_7_ALL_TARGET_PACK_RECEIPTS_CLEARED');
+    assert.ok(db.prepare('SELECT 1 FROM historian_import_batches WHERE batch_id=?').get(otherSynthetic),
+      'J14_7_OTHER_SYNTHETIC_PACK_PRESERVED');
+    assert.ok(db.prepare('SELECT 1 FROM historian_import_batches WHERE batch_id=?').get(importedA),
+      'J14_7_IMPORTED_RECEIPT_PRESERVED');
+    assert.ok(db.prepare('SELECT 1 FROM historian_import_batches WHERE batch_id=?').get(legacy),
+      'J14_7_UNMARKED_LEGACY_RECEIPT_PRESERVED');
+    assert.equal(fieldRead(createDemoHistorianReader(db, { processCode: 'fcc', packId: targetPack, purpose: 'receipt' }),
+      fieldCode, at(2)).points.length, 0, 'J14_7_TARGET_CANONICAL_SOURCE_REMOVED');
+    assert.equal(fieldRead(createDemoHistorianReader(db, { processCode: 'fcc', packId: otherPack, purpose: 'receipt' }),
+      fieldCode, at(3)).points.length, 1, 'J14_7_OTHER_PACK_CANONICAL_SOURCE_RETAINED');
+    pass('J14_7_ORIGIN_ADMISSION_PROCESS_PACK_AND_CLEANUP_SCOPE');
+
+    // J14-8: derived steady-state metadata still inherits its source from the receipt.
+    const historianExec = executable(historianSource);
+    const steadyInsert = historianExec.match(/INSERT INTO steady_state_windows[\s\S]*?`\);/);
+    assert(steadyInsert, 'J14_8_STEADY_WINDOW_INSERT_EXISTS');
+    assert.match(steadyInsert[0], /data_origin/, 'J14_8_STEADY_WINDOW_STORES_SOURCE_ORIGIN');
+    assert.match(steadyInsert[0], /SELECT data_origin FROM historian_import_batches WHERE batch_id\s*=\s*\?/,
+      'J14_8_STEADY_WINDOW_INHERITS_RECEIPT_ORIGIN');
+    assert.doesNotMatch(steadyInsert[0], /'IMPORTED'/, 'J14_8_STEADY_WINDOW_DOES_NOT_HARDCODE_IMPORTED');
+    pass('J14_8_STEADY_WINDOW_ORIGIN_IS_RECEIPT_DERIVED');
+
+    // H1: current source-specific writers preserve a receipt ID through the one compact
+    // writer path; none writes the retired projection or a duplicate point-level origin.
+    for (const [name, source, requirements] of [
+      ['LIMS', limsSource, [/writeImportReceipt/, /ingestObservations/]],
+      ['lab report', labReportSource, [/writeRawColumn/, /deriveReceiptFields/]],
+      ['mapping rebind', rebindSource, [/deriveReceiptFields/, /createProcessHistorianReader/]],
+    ]) {
+      const exec = executable(source);
+      for (const requirement of requirements) assert.match(exec, requirement, `H1_${name}_USES_RECEIPT_BOUND_PATH_${requirement}`);
+      assert.doesNotMatch(exec, /historian_samples/, `H1_${name}_DOES_NOT_WRITE_RETIRED_SAMPLE_PROJECTION`);
+      pass(`H1_${name.toUpperCase().replace(/\W+/g, '_')}_SOURCE_PATH_IS_RECEIPT_SCOPED`);
+    }
+
+    // H1 runtime: mapping re-derivation through the real raw layer keeps the same
+    // imported receipt as the canonical source and cannot stamp a second origin.
+    const rebindReceipt = addReceipt({ label: 'mapping-rederive', sampledAt: at(6), value: 70, origin: 'IMPORTED' });
+    const rawLayer = require(path.join(root, 'dist/services/historian-raw-layer'));
+    const rawTag = 'J14-REBIND-CAT';
+    rawLayer.writeRawColumn(db, rebindReceipt, { tag: rawTag, columnIndex: 50 }, [{ sampledAt: at(6), value: 71 }]);
+    db.transaction(() => rawLayer.deriveReceiptFields(db, rebindReceipt, {
+      byTag: new Map([[rawTag, { field_code: fieldCode, scale: 1, offset: 0 }]]), ignored: new Set(),
+    }, new Set([fieldCode])))();
+    const reboundPoint = fieldRead(createProcessHistorianReader(db, { processCode: 'fcc', purpose: 'training' }), fieldCode, at(6));
+    assert.deepEqual(reboundPoint.points.map(point => point.sources[0].receiptId), [rebindReceipt],
+      'H1_REDERIVED_POINT_RETAINS_OWN_RECEIPT_SOURCE');
+    assert.equal(db.prepare('SELECT data_origin FROM historian_import_batches WHERE batch_id=?').get(rebindReceipt).data_origin,
+      'IMPORTED', 'H1_REDERIVATION_DOES_NOT_REWRITE_RECEIPT_ORIGIN');
+    pass('H1_MAPPING_REDERIVATION_PRESERVES_RECEIPT_PROVENANCE');
+
+    assert.equal(passed, 12, `TC67-J14/H1 expected 12 checks, got ${passed}`);
+    console.log(`TC67-J14/H1 v119 通过：${passed}/12`);
+  } finally {
+    try { closeDatabase(); } catch {}
+    try { fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }); } catch {}
   }
-  return out.join('\n');
 }
 
-/** 回执与样本两表：本门只用到血缘相关列，显式写出以便一眼看清被测面。 */
-const SIDE_TABLES = `
-  CREATE TABLE historian_import_batches (
-    batch_id INTEGER PRIMARY KEY AUTOINCREMENT, file_name TEXT, file_sha256 TEXT,
-    data_origin TEXT NOT NULL DEFAULT 'LEGACY_EXISTING'
-  );
-  CREATE TABLE historian_samples (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, batch_id INTEGER, field_code TEXT NOT NULL,
-    sampled_at TEXT NOT NULL, value REAL NOT NULL,
-    data_origin TEXT NOT NULL DEFAULT 'LEGACY_EXISTING',
-    UNIQUE(field_code, sampled_at)
-  );
-`;
-
-function originHarness() {
-  const db = new Database(':memory:');
-  db.exec(SIDE_TABLES + canonicalDdl());
-  return db;
+let exitCode = 0;
+try {
+  main();
+  if (process.env.J14_HARD_EXIT_NEGATIVE_CONTROL === '1') {
+    assert.fail('J14_HARD_EXIT_NEGATIVE_CONTROL: deliberate failure after all 12 business assertions');
+  }
+} catch (error) {
+  console.error(error && error.stack ? error.stack : error);
+  exitCode = 1;
+} finally {
+  Module._load = originalLoad;
 }
-// ════ 运行时：真实 SQLite 上验证继承确实生效 ═══════════════════════════════
-
-// J14-6 批次写什么，样本就继承什么；批次缺失时退回默认值而不是报错。
-{
-  const { ingestObservations } = require(path.join(root, 'dist', 'services', 'observation-ingestion-service'));
-  const db = originHarness();
-  const mk = (origin) => Number(db.prepare(
-    "INSERT INTO historian_import_batches (file_name, file_sha256, data_origin) VALUES ('f','s'||?,?)",
-  ).run(String(Math.random()), origin).lastInsertRowid);
-
-  const imported = mk('IMPORTED');
-  ingestObservations(db, imported, [{ fieldCode: 'temp_a', sampledAt: '2026-06-01T00:00:00', value: 1 }]);
-  const row = db.prepare("SELECT data_origin FROM historian_samples WHERE field_code='temp_a'").get();
-  assert.strictEqual(row.data_origin, 'IMPORTED',
-    `J14-6：样本没有继承回执的血缘来源，实际为 ${row.data_origin}`);
-
-  const demo = mk('SYNTHETIC_DEMO');
-  ingestObservations(db, demo, [{ fieldCode: 'temp_b', sampledAt: '2026-06-01T00:00:00', value: 2 }]);
-  assert.strictEqual(
-    db.prepare("SELECT data_origin FROM historian_samples WHERE field_code='temp_b'").get().data_origin,
-    'SYNTHETIC_DEMO',
-    'J14-6：继承必须如实照搬回执的值，不得写死成 IMPORTED');
-
-  db.close();
-  ok();
-}
-
-// J14-7 反向保证：不得把所有行一律标成 IMPORTED（那只是换了一种说谎）。
-{
-  const { ingestObservations } = require(path.join(root, 'dist', 'services', 'observation-ingestion-service'));
-  const db = originHarness();
-  // 老库形态：批次行本身就是 LEGACY_EXISTING（没有明确来源）
-  const legacy = Number(db.prepare(
-    "INSERT INTO historian_import_batches (file_name, file_sha256) VALUES ('old','sha-old')",
-  ).run().lastInsertRowid);
-  ingestObservations(db, legacy, [{ fieldCode: 'temp_c', sampledAt: '2026-06-01T00:00:00', value: 3 }]);
-  assert.strictEqual(
-    db.prepare("SELECT data_origin FROM historian_samples WHERE field_code='temp_c'").get().data_origin,
-    'LEGACY_EXISTING',
-    'J14-7：来源确实不明的行必须保持 LEGACY_EXISTING——把它们也说成"导入数据"只是换了个方向说谎');
-  db.close();
-  ok();
-}
-
-// J14-8 稳态窗的血缘同样必须从回执继承。
-//       稳态窗是从样本派生的二级产物，样本标 IMPORTED 而窗标「来源不明」，
-//       会让下游（训练样本池、分析任务）拿到一个自相矛盾的血缘链。
-{
-  const exec = executable(historianSource);
-  const stmt = exec.match(/INSERT INTO steady_state_windows[\s\S]*?`\);/);
-  assert(stmt, 'J14-8：未找到稳态窗 INSERT');
-  assert(/data_origin/.test(stmt[0]), 'J14-8：稳态窗 INSERT 没有写 data_origin');
-  assert(/SELECT data_origin FROM historian_import_batches WHERE batch_id = \?/.test(stmt[0]),
-    'J14-8：稳态窗的血缘没有从回执继承');
-  assert(!/'IMPORTED'/.test(stmt[0]),
-    'J14-8：稳态窗 INSERT 里出现了写死的来源字面量——与 J14-3 同一理由，抄一份迟早分家');
-  ok();
-}
-
-// H1：三个绕过 canonical observation 投影的文件写入方也必须从所属回执继承来源。
-for (const [label, source] of [
-  ['LIMS 化验导入', limsImportSource],
-  ['实验室报表回录', labReportSource],
-  ['映射回填', mappingRevisionSource],
-]) {
-  const exec = executable(source);
-  const insert = exec.match(/INSERT(?: OR IGNORE)? INTO historian_samples[\s\S]*?(?:VALUES|SELECT)[\s\S]*?`/);
-  assert(insert && /data_origin/.test(insert[0]), `H1：${label} 的 historian_samples 投影未写 data_origin`);
-  assert(/SELECT data_origin FROM historian_import_batches WHERE batch_id\s*=\s*\?/.test(insert[0]),
-    `H1：${label} 的样本来源未从所属导入回执继承`);
-  ok();
-}
-
-// H1：映射回填运行时必须同样继承来源，而不是只靠源码形状断言。
-{
-  const { MappingRevisionRepository } = require(path.join(root, 'dist', 'repositories', 'mapping-revision-repository'));
-  const db = originHarness();
-  const batchId = Number(db.prepare(`INSERT INTO historian_import_batches (file_name,file_sha256,data_origin)
-    VALUES ('backfill.csv',?,'IMPORTED')`).run('b'.repeat(64)).lastInsertRowid);
-  const repository = new MappingRevisionRepository(db);
-  repository.insertSample({ batch_id: batchId, field_code: 'backfill_temp', sampled_at: '2026-06-02T00:00:00', value: 22 });
-  const sample = db.prepare('SELECT data_origin FROM historian_samples WHERE field_code=?').get('backfill_temp');
-  assert.strictEqual(sample.data_origin, 'IMPORTED', 'H1：映射回填必须沿用原导入回执来源');
-  db.close();
-  ok();
-}
-
-console.log(`TC67-J14/H1 通过：${passed}/12`);
+hardExit(exitCode);

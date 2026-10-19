@@ -1,0 +1,32 @@
+[
+  {
+    "file": "field-delete-green.log",
+    "source": "E:\\CogniG-scratch\\v69-field-history-repository-recheck-20261019\\field-delete-green.log",
+    "sha256": "A4DFF67295C1881F440DC351A282B00E1C151B6BAC3EB5F00D4650545EDDAC6F",
+    "bytes": 20340
+  },
+  {
+    "file": "field-delete-green.exit",
+    "source": "E:\\CogniG-scratch\\v69-field-history-repository-recheck-20261019\\field-delete-green.exit",
+    "sha256": "13BF7B3039C63BF5A50491FA3CFD8EB4E699D1BA1436315AEF9CBE5711530354",
+    "bytes": 3
+  },
+  {
+    "file": "guard-removal-mutation-red.log",
+    "source": "E:\\CogniG-scratch\\v69-field-history-repository-recheck-20261019\\guard-removal-mutation-valid.log",
+    "sha256": "2195E3E4474B606C4164FA8E34167438CCAEA7DBE545A90D2601171DB3273B55",
+    "bytes": 20442
+  },
+  {
+    "file": "guard-removal-mutation-red.exit",
+    "source": "E:\\CogniG-scratch\\v69-field-history-repository-recheck-20261019\\guard-removal-mutation-valid.exit",
+    "sha256": "F1B2F662800122BED0FF255693DF89C4487FBDCF453D3524A42D4EC20C3D9C04",
+    "bytes": 3
+  },
+  {
+    "file": "mutate-field-history-in-memory.js",
+    "source": "E:\\CogniG-scratch\\v69-field-history-repository-recheck-20261019\\mutate-field-history-in-memory.js",
+    "sha256": "F423A1B394386AF62A319EEF634CACC585E52F57A71736E2051C240C8BD8C5B3",
+    "bytes": 1155
+  }
+]

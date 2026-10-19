@@ -50,7 +50,7 @@ import {
 } from './outbound/outbound-preview-binding';
 import { MAX_RESPONSE_BYTES, MAX_OUTBOUND_REQUEST_BYTES, loadRetryConfig, isRetryableHttpStatus, executeHttpAttempt, estimateTokens, pruneContextForTokenBudget, compactObject, extractExternalOnly, extractCoreOnly, sleep, TransportDiagnostic } from './outbound/http-transport';
 import { diagnoseEmptyCompletion, isBudgetExhausted } from './outbound/completion-diagnosis';
-import { isReasoningModel } from './model-config-service';
+import { isProviderOnlineUsable, isReasoningModel } from './model-config-service';
 import { buildProviderHeaders, buildProviderRequestBody } from './outbound/provider-protocol';
 import { applyLlmOutputPolicy, markAiHypothesis } from './llm-output-policy-service';
 import { getDatabase } from '../main/database';
@@ -242,6 +242,7 @@ async function executeGuardedOutboundAttempt(
           && wasOutboundPreviewConfirmed(taskId, contentHash, requestHash, policyVersion),
         can_send: coverageIssues.length === 0,
         coverage_issues: coverageIssues,
+        excluded_unscoped_experience_count: require('../repositories/rule-repository').ruleRepository.countUnscopedManualExperiences({ enabled: true }),
       });
       if (!matchesOutboundRequestApproval(requestHash, preview)) {
         // 原因码进消息：失败弹窗按码给排查指引（_blockReasonGuidance）。覆盖闸拦下时点名字段与处理岗位，
@@ -1180,7 +1181,7 @@ export class ExternalModelCallService {
     }
 
     // OBS-5：纵深保护；直接调用或旧客户端也不能用空凭据发云端请求。
-    if (!isLocalProvider && (!this.config.api_key || this.config.api_key.trim().length <= 4)) {
+    if (!isProviderOnlineUsable({ provider_type: isLocalProvider ? 'local' : 'cloud', api_key: this.config.api_key ?? '' })) {
       return { success: false, request_id: requestId, call_status: CallStatus.FAILED, audit_id: 0,
         error_message: 'PROVIDER_ONLINE_UNAVAILABLE：云端模型未配置有效凭据，在线不可用',
         duration_ms: Date.now() - startTime,
@@ -1497,6 +1498,8 @@ export class ExternalModelCallService {
     let _solutionStage: 'single' | 'solution' = 'single'; // Stage 2 语料的 call_stage 标记
     // V6.0 A1（A-01⑤）：本次调用累计的**管线降级**原因码。生产模式下一旦非空即不得产出正式建议。
     const _degradations: string[] = [];
+    let _stage1FailureCode: string | null = null;
+    let _stage1FailureReason: string | null = null;
     if (_callMode === 'two_stage') {
       const _diagInstruction = this.buildDiagnosisInstruction();
       const _stage1User = `${_diagInstruction}\n\n---\n\n${_contextLabel}\n\`\`\`json\n${contextJson}\n\`\`\`${mlBlock ? '\n\n' + mlBlock : ''}`;
@@ -1528,7 +1531,7 @@ export class ExternalModelCallService {
       }
       if (!isLocalProvider) _sessionBudget.consume('stage1_diagnosis', _s1Tokens);
 
-      let _s1: Awaited<ReturnType<typeof this.runDiagnosisStage>>;
+    let _s1: Awaited<ReturnType<typeof this.runDiagnosisStage>>;
       try {
         _s1 = await this.runDiagnosisStage({
           taskId, operatorName, requestId, isLocalProvider, previewSession: outboundPreviewSession,
@@ -1559,12 +1562,20 @@ export class ExternalModelCallService {
       if (_s1.degraded) {
         // 失败降级：审计降级原因，回退单段（Stage 2 不注入诊断块，按现有协议执行一次）
         _degradations.push(`TWO_STAGE_DEGRADED:${_s1.degradeReason ?? 'Stage1 失败'}`);
+        _stage1FailureCode = _s1.degradeCode ?? 'STAGE1_FAILED';
+        _stage1FailureReason = _s1.degradeReason ?? 'Stage1 失败';
         auditRepository.writeAuditLog({
           action_code: 'TWO_STAGE_DEGRADED',
           action_target_type: 'analysis_task',
           action_target_id: taskId,
           operator_name: operatorName,
-          detail_json: JSON.stringify({ request_id: requestId, reason: _s1.degradeReason ?? 'Stage1 失败' }),
+          detail_json: JSON.stringify({
+            request_id: requestId,
+            reason: _s1.degradeReason ?? 'Stage1 失败',
+            failure_code: _s1.degradeCode ?? 'STAGE1_FAILED',
+            finish_reason: _s1.completionEvidence.finishReason,
+            usage: _s1.completionEvidence.usage,
+          }),
         });
       } else {
         _solutionStage = 'solution';
@@ -1612,10 +1623,13 @@ export class ExternalModelCallService {
         action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
         detail_json: JSON.stringify({ request_id: requestId, degradations: _degradations, rule: 'A-01⑤' }),
       });
+      const _stage1BudgetExhausted = _stage1FailureCode === 'STAGE1_COMPLETION_BUDGET_EXHAUSTED';
       const _blocked = stopForMissingDecisionEvidence({
         state: 'blocked',
-        reasonCode: 'PRODUCTION_PIPELINE_DEGRADED',
-        message: `分析管线已降级（${_degradations.join('、')}），生产模式下不产出正式建议；请修复后重跑`,
+        reasonCode: _stage1BudgetExhausted ? 'TWO_STAGE_DIAGNOSIS_BUDGET_EXHAUSTED' : 'PRODUCTION_PIPELINE_DEGRADED',
+        message: _stage1BudgetExhausted
+          ? `两段式首段诊断未完成：${_stage1FailureReason || '模型输出预算耗尽（finish_reason=length）'}。请按上述提示调整模型输出预算或切换非推理型模型后重新提交；本次未生成正式建议。`
+          : `分析管线已降级（${_degradations.join('、')}），生产模式下不产出正式建议；请修复后重跑`,
         mlStatus: mlEvidenceStatus,
         ruleStatus: 'passed',
         missingEvidence: ['undegraded_pipeline'],
@@ -2791,8 +2805,15 @@ export class ExternalModelCallService {
     promptTemplateCode?: string; promptVersionNo?: number;
     systemPrompt?: string; desensitizedPrompt?: string;
     deferDpBudgetConsumption?: () => void;
-  }): Promise<{ diagnosisBlock: string; diagnosisJson: string | null; degraded: boolean; degradeReason?: string }> {
-    const FAIL = (reason: string) => ({ diagnosisBlock: '', diagnosisJson: null, degraded: true, degradeReason: reason });
+  }): Promise<{
+    diagnosisBlock: string; diagnosisJson: string | null; degraded: boolean; degradeReason?: string;
+    degradeCode?: string; completionEvidence: { finishReason: string | null; usage: Record<string, unknown> | null };
+  }> {
+    let completionEvidence: { finishReason: string | null; usage: Record<string, unknown> | null } = { finishReason: null, usage: null };
+    const FAIL = (reason: string, code = 'STAGE1_FAILED') => ({
+      diagnosisBlock: '', diagnosisJson: null, degraded: true, degradeReason: reason,
+      degradeCode: code, completionEvidence,
+    });
     try {
       const headers = buildProviderHeaders(this.config);
       const body = buildProviderRequestBody(this.config, {
@@ -2817,6 +2838,12 @@ export class ExternalModelCallService {
           await sleep(Math.max(0, Math.round(d)));
         }
       }
+      if (attempt?.completion) {
+        completionEvidence = {
+          finishReason: attempt.completion.finishReason ?? null,
+          usage: attempt.completion.usage ?? null,
+        };
+      }
       if (!attempt || !attempt.ok || !attempt.responseText) {
         return FAIL(`Stage1 HTTP 失败: ${attempt?.httpStatus ?? attempt?.thrownError?.message ?? 'unknown'}`);
       }
@@ -2838,11 +2865,16 @@ export class ExternalModelCallService {
       if (!diag) {
         // 正文为空时"解析失败"是错的归因——先问形态（同 J50）。
         const _shapeMsg = diagnoseEmptyCompletion(attempt.completion, args.apiMaxTokens);
-        return FAIL(_shapeMsg ? 'Stage1 诊断未产出：' + _shapeMsg : 'Stage1 诊断 JSON 解析失败');
+        const _budgetExhausted = attempt.completion.finishReason === 'length' || isBudgetExhausted(attempt.completion);
+        const _failure = _shapeMsg ? 'Stage1 诊断未产出：' + _shapeMsg
+          : _budgetExhausted ? 'Stage1 图谱诊断输出被预算截断（finish_reason=length），请提高该模型的最大输出 Token 后重新提交'
+            : 'Stage1 诊断 JSON 解析失败';
+        return FAIL(_failure,
+          _budgetExhausted ? 'STAGE1_COMPLETION_BUDGET_EXHAUSTED' : 'STAGE1_DIAGNOSIS_PARSE_FAILED');
       }
       if (args.graphDiagnosis) {
         const { isGraphDiagnosisInScope } = require('./outbound/graph-diagnosis-contract') as typeof import('./outbound/graph-diagnosis-contract');
-        if (!isGraphDiagnosisInScope(diag, args.messages, args.graphDiagnosisAliases)) return FAIL('Stage1 图谱诊断结构或别名范围不合法');
+        if (!isGraphDiagnosisInScope(diag, args.messages, args.graphDiagnosisAliases)) return FAIL('Stage1 图谱诊断结构或别名范围不合法', 'STAGE1_GRAPH_DIAGNOSIS_OUT_OF_SCOPE');
       }
       const diagnosisJson = JSON.stringify(diag);
 
@@ -2882,7 +2914,7 @@ export class ExternalModelCallService {
         }),
       });
 
-      return { diagnosisBlock: this.buildDiagnosisBlock(diag), diagnosisJson, degraded: false };
+      return { diagnosisBlock: this.buildDiagnosisBlock(diag), diagnosisJson, degraded: false, completionEvidence };
     } catch (e) {
       if (e instanceof OutboundPreviewRejectedError) throw e;
       return FAIL(`Stage1 异常: ${(e as Error).message}`);

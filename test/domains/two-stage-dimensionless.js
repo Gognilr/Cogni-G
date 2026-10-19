@@ -117,9 +117,9 @@ async function run(ctx) {
         graphRepo.upsertField({ field_code: 'S42_P', field_name: '塔顶压力', field_category: 'process', safe_range_min: 0, safe_range_max: 500 });
         // ③ hist_p50 来源：120 条 historian 样本 50..169 → p50≈109
         const b = xdb.prepare("INSERT INTO historian_import_batches (file_name, file_sha256, row_count) VALUES ('s42.csv', 's42-sha-' || hex(randomblob(8)), 120)").run();
-        const ins = xdb.prepare('INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?,?,?,?)');
-        for (let i = 0; i < 120; i++) ins.run(b.lastInsertRowid, 'S42_H', `2026-01-01T${String(Math.floor(i/60)).padStart(2,'0')}:${String(i%60).padStart(2,'0')}:00`, 50 + i);
-        graphRepo.upsertField({ field_code: 'S42_H', field_name: '回流量', field_category: 'process' });
+        graphRepo.upsertField({field_code:'S42_H',field_name:'回流量',field_category:'process'});
+        const readings=Array.from({length:120},(_,i)=>({sampledAt:'2026-01-01T'+String(Math.floor(i/60)).padStart(2,'0')+':'+String(i%60).padStart(2,'0')+':00',value:50+i}));
+        require('../helpers/canonical-historian-fixture')(xdb,{batchId:Number(b.lastInsertRowid),processCode:'needle_coke',fieldCode:'S42_H',readings});
         // ④ S42_D：三源皆缺 → 降级
         graphRepo.upsertField({ field_code: 'S42_D', field_name: '降级参数', field_category: 'process' });
         // 规则（四字段全配 dimensionless）+ 策略模板（pipeline 仅经模板应用规则）

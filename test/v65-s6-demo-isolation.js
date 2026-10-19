@@ -58,7 +58,7 @@ function countOriginRows(db, packId) {
   return { total, byTable };
 }
 
-// 本门自己也要分块：规模反例的 id 列表就长在 SQLITE_MAX_VARIABLE_NUMBER 之上，
+// 本门自己也要分块：规模反例的回执集合可能超过 SQLITE_MAX_VARIABLE_NUMBER，
 // 探针若不分块会先于被测代码报 `too many SQL variables`，把红态归错给实现。
 const PROBE_CHUNK = 900;
 
@@ -73,35 +73,34 @@ function countByIds(db, table, column, ids) {
 }
 
 /**
- * TC65-DEMO-SCALE（V6.5 R17）：把「id 列表长度」变成被检验的维度。
+ * TC65-DEMO-SCALE（V6.5 R17）：把「来源读数规模」变成被检验的维度。
  *
  * 本门原先只生成 spanDays:3 = 6 个批次，而交付规模的演示包有 21.6 万条
  * historian_observations。「一键清除仍彻底」这句话在 6 个批次上是**恒真**的：
- * 清理走的是 `id IN (?,?,…)`，只有列表长到超过 SQLite 的
- * SQLITE_MAX_VARIABLE_NUMBER（本仓库实测 32766）才会暴露问题——再往上到
- * 12.5 万~15 万还会撞上 V8 的实参展开上限。2026-08-16 实测：交付库上点「清除演示数据」
+ * 清理可能需要处理大量来源关系；若门只生成少量读数，无法验证大批次清理路径。
+ * 本门保留 SQLite 变量上限（本仓库实测 32766）作为规模下界，并避免重新引入样本行身份列表。
+ * 2026-08-16 实测：交付库上点「清除演示数据」
  * 直接抛 RangeError，即这条能力在任何真实规模的库上从来没有跑通过，而本门看不见。
  *
- * 故在生成后直接把观测 id 列表撑到限值之上；修复前这里会 `too many SQL variables`。
+ * 故在生成后通过原值推导接口为单回执增加 33,000 个规范读数与来源，清理仍须全部完成。
  */
 const SCALE_PROBE_FIELD = 'tc65_scale_probe';
 const SCALE_PROBE_ROWS = 33000;
 
 function injectObservationScale(db, importBatchId) {
-  const insertObservation = db.prepare(
-    'INSERT INTO historian_observations (field_code, sampled_at, value, created_at) VALUES (?,?,?,?)'
-  );
-  const insertSource = db.prepare(
-    'INSERT INTO historian_observation_sources (observation_id, batch_id, created_at) VALUES (?,?,?)'
-  );
-  const now = new Date().toISOString();
-  db.transaction(() => {
-    for (let i = 0; i < SCALE_PROBE_ROWS; i++) {
-      const sampledAt = new Date(Date.UTC(2020, 0, 1) + i * 60000).toISOString();
-      const id = Number(insertObservation.run(SCALE_PROBE_FIELD, sampledAt, i, now).lastInsertRowid);
-      insertSource.run(id, importBatchId, now);
-    }
-  })();
+  const processCode = db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?').get(importBatchId)?.process_code;
+  assert.ok(processCode, '规模探针必须绑定到演示回执的真实工艺');
+  db.prepare(`INSERT OR REPLACE INTO field_dictionary
+    (field_code,field_name,process_code,unit,field_category)
+    VALUES (?, 'TC65 清理规模探针', ?, '', 'process')`).run(SCALE_PROBE_FIELD, processCode);
+  const readings = Array.from({ length: SCALE_PROBE_ROWS }, (_, i) => ({
+    sampledAt: new Date(Date.UTC(2020, 0, 1) + i * 60000).toISOString().slice(0, 19),
+    value: i,
+  }));
+  require('./helpers/canonical-historian-fixture')(db, {
+    batchId: importBatchId, processCode, fieldCode: SCALE_PROBE_FIELD,
+    readings, origin: 'SYNTHETIC_DEMO',
+  });
 }
 
 /** 克隆一行并覆盖若干列，返回新主键——避免在门里硬编码整张表的列清单。 */
@@ -181,8 +180,8 @@ async function main() {
 
   database.initDatabase(dbPath);
   try {
-    await seedFactoryService.generate({ scenario: 'needle-coke', spanDays: 3, seed: 8654321, dryRun: false });
     const db = database.getDatabase();
+    await seedFactoryService.generate({ scenario: 'needle-coke', spanDays: 3, seed: 8654321, dryRun: false });
     const generated = count(db, 'SELECT COUNT(*) AS n FROM production_batches WHERE pack_id=?', packId);
     assert.ok(generated > 0, '清理门前必须先存在 V6.5 synthetic 批次');
 
@@ -194,8 +193,9 @@ async function main() {
     assert.ok(packTaskIds.length > 0, '草稿边界反例前提不成立：演示包必须有分析任务');
 
     injectObservationScale(db, importBatchIds[0]);
-    const scaleProbeIds = db.prepare('SELECT observation_id FROM historian_observations WHERE field_code=?')
-      .all(SCALE_PROBE_FIELD).map(row => row.observation_id);
+    const scaleProbeFieldId = db.prepare('SELECT field_id FROM historian_field_keys WHERE field_code=?')
+      .get(SCALE_PROBE_FIELD)?.field_id;
+    assert.ok(scaleProbeFieldId, '规模反例前提不成立：规范字段键必须写入');
     const packObservationIds = countByIds(db, 'historian_observation_sources', 'batch_id', importBatchIds);
     // 反例只有在 id 列表真的越过 SQLITE_MAX_VARIABLE_NUMBER 时才成立，否则这条断言是恒真的。
     assert.ok(packObservationIds > 32766,
@@ -217,11 +217,12 @@ async function main() {
     assert.strictEqual(originResidue.total, 0,
       `一键清理后仍有 SYNTHETIC_DEMO 证据残留：${JSON.stringify(originResidue.byTable)}`);
     assert.strictEqual(orphanEconomic, 0, '一键清理后 batch_economic_results 仍引用已删除演示批次/运行');
-    assert.strictEqual(orphanHistorianSources, 0, '一键清理后 historian observation receipt 仍引用已删除导入批次');
+    assert.strictEqual(orphanHistorianSources, 0, '一键清理后规范观测来源仍引用已删除导入批次');
 
-    // 规模维度：撑到变量上限之上的观测行必须被清干净，而不是在中途抛异常。
-    const scaleProbeLeft = count(db, 'SELECT COUNT(*) AS n FROM historian_observations WHERE field_code=?', SCALE_PROBE_FIELD);
-    const scaleSourceLeft = countByIds(db, 'historian_observation_sources', 'observation_id', scaleProbeIds);
+    // 规模维度：来源回执超过变量上限时，规范事实及来源也必须清干净。
+    const scaleProbeLeft = count(db, 'SELECT COUNT(*) AS n FROM historian_observations WHERE field_id=?', scaleProbeFieldId);
+    const scaleSourceLeft = count(db, `SELECT COUNT(*) AS n FROM historian_observation_sources s
+      JOIN historian_field_keys f USING(field_id) WHERE f.field_code=?`, SCALE_PROBE_FIELD);
     assert.strictEqual(scaleProbeLeft, 0, `一键清理后仍有 ${scaleProbeLeft} 条超限规模观测残留`);
     assert.strictEqual(scaleSourceLeft, 0, '一键清理后仍有超限规模观测回执残留');
 

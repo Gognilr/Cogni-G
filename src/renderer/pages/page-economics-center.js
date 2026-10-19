@@ -313,9 +313,9 @@ function _econWarningsHtml(warnings, items) {
 
 // V5.9-U24：演示数据写入需要管理员能力；业务空态必须携带来源页，完成后原地刷新。
 function _econDemoActions() {
-  if (!currentUserInfo || currentUserInfo.role !== 'admin') return [];
+  if (window._runtimeMode === 'PRODUCTION' || !currentUserInfo || currentUserInfo.role !== 'admin') return [];
   return [{
-    label: t('一键载入演示'),
+    label: t('打开演示数据向导'),
     onclick: "onboardingOpenFromEmpty('page-economics-center','economics')",
     variant: 'primary', icon: 'zap'
   }];

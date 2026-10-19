@@ -49,22 +49,22 @@ for (const channel of ['integrity:scanOrphans', 'integrity:orphanReport']) {
   assert.ok(!current.errors.some(error => error.channel === channel));
 }
 
-const archiveException = BACKEND_ONLY_ALLOWLIST.find(item => item.channel === 'task:archive');
+const archiveException = BACKEND_ONLY_ALLOWLIST.find(item => item.channel === 'task:listArchived');
 assert.ok(archiveException && archiveException.reason.length >= 24 && archiveException.owner && archiveException.reviewDate);
-assert.ok(!current.errors.some(error => error.channel === 'task:archive'));
+assert.ok(!current.errors.some(error => error.channel === 'task:listArchived'));
 
 const missingArchiveException = analyzeProject({
   root: ROOT,
   today: '2026-07-14',
-  backendOnlyAllowlist: BACKEND_ONLY_ALLOWLIST.filter(item => item.channel !== 'task:archive'),
+  backendOnlyAllowlist: BACKEND_ONLY_ALLOWLIST.filter(item => item.channel !== 'task:listArchived'),
 });
-assert.ok(missingArchiveException.errors.some(error => error.code === 'HANDLER_WITHOUT_PRELOAD' && error.channel === 'task:archive'));
+assert.ok(missingArchiveException.errors.some(error => error.code === 'HANDLER_WITHOUT_PRELOAD' && error.channel === 'task:listArchived'));
 
 const expiredArchiveException = analyzeProject({
   root: ROOT,
   today: '2026-07-14',
-  backendOnlyAllowlist: BACKEND_ONLY_ALLOWLIST.map(item => item.channel === 'task:archive' ? { ...item, reviewDate: '2026-07-13' } : item),
+  backendOnlyAllowlist: BACKEND_ONLY_ALLOWLIST.map(item => item.channel === 'task:listArchived' ? { ...item, reviewDate: '2026-07-13' } : item),
 });
-assert.ok(expiredArchiveException.errors.some(error => error.code === 'INVALID_BACKEND_EXCEPTION' && /task:archive/.test(error.message)));
+assert.ok(expiredArchiveException.errors.some(error => error.code === 'INVALID_BACKEND_EXCEPTION' && /task:listArchived/.test(error.message)));
 
 console.log('V5.7 W1/W2 IPC contract tests passed');

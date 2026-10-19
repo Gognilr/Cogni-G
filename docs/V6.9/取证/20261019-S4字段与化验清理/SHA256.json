@@ -1,0 +1,74 @@
+[
+  {
+    "file": "s4-before.log",
+    "source": "E:\\CogniG-scratch\\v69-s4-migration-fixture-20261019\\s4-before.log",
+    "sha256": "B51A60F3B0CA396EF7AF01F102693FFCA1BC799F40E63C3C47915F98AA3BA98B",
+    "bytes": 87276
+  },
+  {
+    "file": "s4-before.exit",
+    "source": "E:\\CogniG-scratch\\v69-s4-migration-fixture-20261019\\s4-before.exit",
+    "sha256": "F1B2F662800122BED0FF255693DF89C4487FBDCF453D3524A42D4EC20C3D9C04",
+    "bytes": 3
+  },
+  {
+    "file": "s4-after.log",
+    "source": "E:\\CogniG-scratch\\v69-s4-migration-fixture-20261019\\s4-after.log",
+    "sha256": "AF9C22DC8554E9AEEFFCA7A3B7DD09A6E26C6759D143D9D360A83D4F34587718",
+    "bytes": 86638
+  },
+  {
+    "file": "s4-after.exit",
+    "source": "E:\\CogniG-scratch\\v69-s4-migration-fixture-20261019\\s4-after.exit",
+    "sha256": "13BF7B3039C63BF5A50491FA3CFD8EB4E699D1BA1436315AEF9CBE5711530354",
+    "bytes": 3
+  },
+  {
+    "file": "field-delete-before-default-runner.log",
+    "source": "E:\\CogniG-scratch\\v69-quality-tail-20261019\\161-test-v69-claude-review.log",
+    "sha256": "C190C3C5A5C137FED58D9F8745DBEFE46124E1B6C739E27EFBA997B2892D1EF0",
+    "bytes": 21310
+  },
+  {
+    "file": "field-delete-before-default-runner.exit",
+    "source": "E:\\CogniG-scratch\\v69-quality-tail-20261019\\161-test-v69-claude-review.exit",
+    "sha256": "6B86B273FF34FCE19D6B804EFF5A3F5747ADA4EAA22F1D49C01E52DDB7875B4B",
+    "bytes": 1
+  },
+  {
+    "file": "field-delete-default-green.log",
+    "source": "E:\\CogniG-scratch\\v69-field-lab-cleanup-20261019\\field-delete-default.log",
+    "sha256": "D5DDE84B6405F4EF874EA9FF1710782B5BB9A8108618330CD2BAEECB9B1CFAAD",
+    "bytes": 20340
+  },
+  {
+    "file": "field-delete-default-green.exit",
+    "source": "E:\\CogniG-scratch\\v69-field-lab-cleanup-20261019\\field-delete-default.exit",
+    "sha256": "13BF7B3039C63BF5A50491FA3CFD8EB4E699D1BA1436315AEF9CBE5711530354",
+    "bytes": 3
+  },
+  {
+    "file": "field-delete-node-check.exit",
+    "source": "E:\\CogniG-scratch\\v69-field-lab-cleanup-20261019\\field-delete-check.exit",
+    "sha256": "13BF7B3039C63BF5A50491FA3CFD8EB4E699D1BA1436315AEF9CBE5711530354",
+    "bytes": 3
+  },
+  {
+    "file": "lab-alignment-cleanup-green.log",
+    "source": "E:\\CogniG-scratch\\v69-field-lab-cleanup-20261019\\lab-alignment-cleanup-check.log",
+    "sha256": "16AFB3661D0E1B7D90B81481A88C7C6B758A23B547818A8341EE85A75E633C37",
+    "bytes": 20627
+  },
+  {
+    "file": "lab-alignment-cleanup-green.exit",
+    "source": "E:\\CogniG-scratch\\v69-field-lab-cleanup-20261019\\lab-alignment-cleanup-check.exit",
+    "sha256": "13BF7B3039C63BF5A50491FA3CFD8EB4E699D1BA1436315AEF9CBE5711530354",
+    "bytes": 3
+  },
+  {
+    "file": "lab-alignment-node-check.exit",
+    "source": "E:\\CogniG-scratch\\v69-field-lab-cleanup-20261019\\lab-check.exit",
+    "sha256": "13BF7B3039C63BF5A50491FA3CFD8EB4E699D1BA1436315AEF9CBE5711530354",
+    "bytes": 3
+  }
+]

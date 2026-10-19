@@ -1,3 +1,4 @@
+import { csvRows } from './file-adapters/csv-rows';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -90,79 +91,6 @@ async function sha256File(filePath: string): Promise<string> {
  * “一个物理读块 + 一个单元格 + 一行”。第一遍只计数/取表头，第二遍才映射写入，
  * 因此越过 50 万行时不会先产生任何 staging 事实。
  */
-async function* csvRows(filePath: string, encoding: 'utf8' | 'gbk'): AsyncGenerator<CellValue[]> {
-  let row: string[] = [];
-  let cell = '';
-  let inQuotes = false;
-  let pendingCr = false;
-  let firstCell = true;
-  const pushCell = (): void => {
-    if (cell.length > DEFAULT_IMPORT_MAX_CELL_CHARS) fail('CELL_TOO_LARGE', 'CSV 单元格超过安全长度上限');
-    if (firstCell && cell.charCodeAt(0) === 0xFEFF) cell = cell.slice(1);
-    firstCell = false;
-    row.push(cell);
-    cell = '';
-    if (row.length > DEFAULT_IMPORT_MAX_COLUMNS) fail('TOO_MANY_COLUMNS', 'CSV 列数超过安全上限');
-  };
-  const takeRow = (): CellValue[] | null => {
-    pushCell();
-    const completed = row;
-    row = [];
-    return completed.some(value => cellText(value) !== '') ? completed : null;
-  };
-  // V6.9 F1：按读法判定的编码流式解码（此前写死 UTF-8，GBK 中文表头在这里变成乱码、映射覆盖率 0）。
-  // 开头窗口判出的编码在文件后部解不干净时如实拦下，不把乱码写进库。
-  const decoder = new TextDecoder(encoding === 'gbk' ? 'gb18030' : 'utf-8');
-  const decodeChecked = (bytes: Buffer | undefined, final: boolean): string => {
-    const text = final ? decoder.decode() : decoder.decode(bytes, { stream: true });
-    if (text.includes('\uFFFD')) {
-      fail('IMPORT_ENCODING_INCONSISTENT', `文件后部有无法按 ${encoding === 'gbk' ? 'GBK' : 'UTF-8'} 解码的字节（与文件开头的编码不一致），请另存为「CSV UTF-8」后重试`);
-    }
-    return text;
-  };
-  const chunks = (async function* (): AsyncGenerator<string> {
-    for await (const raw of fs.createReadStream(filePath, { highWaterMark: 64 * 1024 })) yield decodeChecked(raw as Buffer, false);
-    yield decodeChecked(undefined, true);
-  })();
-  for await (const chunk of chunks) {
-    for (let i = 0; i < chunk.length; i++) {
-      const ch = chunk[i];
-      if (pendingCr) {
-        pendingCr = false;
-        if (ch === '\n') continue;
-      }
-      if (inQuotes) {
-        if (ch === '"') {
-          if (chunk[i + 1] === '"') {
-            cell += '"';
-            i++;
-          } else {
-            inQuotes = false;
-          }
-        } else {
-          cell += ch;
-        }
-      } else if (ch === '"') {
-        if (cell.length !== 0) fail('CSV_QUOTE_INVALID', 'CSV 双引号必须位于字段起始处');
-        inQuotes = true;
-      } else if (ch === ',') {
-        pushCell();
-      } else if (ch === '\r' || ch === '\n') {
-        const completed = takeRow();
-        if (completed) yield completed;
-        if (ch === '\r') pendingCr = true;
-      } else {
-        cell += ch;
-      }
-      if (cell.length > DEFAULT_IMPORT_MAX_CELL_CHARS) fail('CELL_TOO_LARGE', 'CSV 单元格超过安全长度上限');
-    }
-  }
-  if (inQuotes) fail('CSV_UNCLOSED_QUOTE', 'CSV 文件存在未闭合双引号');
-  if (cell.length > 0 || row.length > 0) {
-    const completed = takeRow();
-    if (completed) yield completed;
-  }
-}
 
 async function csvSource(): Promise<{ metadata: Metadata; rows: AsyncIterable<IndexedRow>; tagColumns: Array<{ col: number; tag: string }> }> {
   const realPath = safeRegularFile(input.filePath);
@@ -292,19 +220,30 @@ async function run(): Promise<void> {
   let timeFrom: string | null = null;
   let timeTo: string | null = null;
 
-  const flush = (): void => {
+  const flush = async (): Promise<void> => {
     if (raw.length === 0) return;
+    // Bound outstanding messages as well as each message's size. The receiver
+    // acknowledges only after the staging transaction has consumed this chunk.
+    const consumed = new Promise<void>(resolve => {
+      const acknowledge = (message: { type?: string }): void => {
+        if (message.type !== 'chunk-consumed') return;
+        parentPort?.off('message', acknowledge);
+        resolve();
+      };
+      parentPort?.on('message', acknowledge);
+    });
     parentPort?.postMessage({
       type: 'chunk',
       raw: raw.splice(0, raw.length),
       processedRows,
     });
+    await consumed;
   };
   const noteBad = (rowIndex: number, reason: string): void => {
     badRows++;
     if (badRowExamples.length < 20) badRowExamples.push(`第 ${rowIndex + 1} 行: ${reason}`);
   };
-  const take = (col: number, tag: string, sampledAt: string, value: number): void => {
+  const take = (col: number, tag: string, sampledAt: string, value: number): Promise<void> | undefined => {
     raw.push({ col, tag, sampledAt, value });
     const mapping = mappings.get(tag.trim());
     if (mapping) {
@@ -320,7 +259,8 @@ async function run(): Promise<void> {
       unmappedReadings++;
       unmappedTagCounts.set(tag, (unmappedTagCounts.get(tag) || 0) + 1);
     }
-    if (raw.length >= input.chunkReadings) flush();
+    if (raw.length >= input.chunkReadings) return flush();
+    return undefined;
   };
 
   const recipe = source.metadata.recipe;
@@ -344,7 +284,8 @@ async function run(): Promise<void> {
           noteBad(rowIndex, `位号 ${tag} 数值无法解析: "${String(raw).slice(0, 20)}"`);
           continue;
         }
-        take(col, tag, sampledAt, value);
+        const pending = take(col, tag, sampledAt, value);
+        if (pending) await pending;
       }
     } else {
       const tag = cellText(row[recipe.tagStartColumn]);
@@ -355,13 +296,14 @@ async function run(): Promise<void> {
         else {
           // 长表的位号在行里：按首次出现的顺序给每个位号一个列号，原值块按它分列存放
           if (!longColumns.has(tag)) longColumns.set(tag, longColumns.size);
-          take(longColumns.get(tag) as number, tag, sampledAt, value);
+          const pending = take(longColumns.get(tag) as number, tag, sampledAt, value);
+          if (pending) await pending;
         }
       }
     }
     processedRows++;
   }
-  flush();
+  await flush();
   const totalReadings = mappedReadings + unmappedReadings;
   if (totalReadings === 0) fail('IMPORT_QUALITY_UNASSESSABLE', '文件没有任何可评分的有效读数，已阻断正式导入');
   const round2 = (value: number): number => Math.round(value * 100) / 100;

@@ -51,9 +51,10 @@ app.whenReady().then(async () => {
     const { experienceDraftService } = require(dist('services', 'experience-draft-service'));
 
     const ownerId = Number(db.prepare("INSERT INTO users (username,display_name,password_hash,role) VALUES ('h14-owner','H14 专家','x','operator')").run().lastInsertRowid);
+    db.prepare("INSERT INTO process_defs(process_code,process_name,is_builtin) VALUES('h14_review','经验沉淀回归工艺',0)").run();
     const addTask = db.prepare(`INSERT INTO analysis_tasks
-      (task_code,task_name,task_type,task_status,creator_name,creator_user_id,target_summary)
-      VALUES (?,?,?,'decision_finalized','H14 专家',?,'H14')`);
+      (task_code,task_name,task_type,task_status,creator_name,creator_user_id,target_summary,process_code)
+      VALUES (?,?,?,'decision_finalized','H14 专家',?,'H14','h14_review')`);
     const addRec = db.prepare(`INSERT INTO recommendations
       (task_id,recommendation_code,recommendation_type,goal_type,goal_text,action_target_type,
        action_target_code,action_target_name,action_direction,expert_decision_status,final_execution_value,unit)

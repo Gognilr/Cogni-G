@@ -1,6 +1,6 @@
 'use strict';
 
-/** G11 v117 migration behavior through the production migration runner. */
+/** G11 v117 migration behavior on an isolated legacy-schema fixture reconstructed from empty v119. */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -66,21 +66,25 @@ app.whenReady().then(async () => {
   }
 
   try {
-    // Fresh production initialization must install the registered v117 package and its exact schema.
+    // Fresh production initialization must finish at the registered compact v119 schema.
     let db = database.initDatabase(path.join(scratch, 'fresh.db'));
     check('G11_MIGRATION_FRESH_DATABASE_HAS_V117_SCHEMA', () => {
-      assert.strictEqual(db.pragma('user_version', { simple: true }), 117);
-      assertV117(db);
+      assert.strictEqual(db.pragma('user_version', { simple: true }), 119);
+      require(path.join(root,'dist/main/migrations/v119')).verifyV119CompactHistorian(db);
+      assert.deepStrictEqual(db.prepare('PRAGMA table_info(historian_observation_contributions)').all().map(c=>c.name),
+        ['field_id','sampled_second','batch_id','candidate_value']);
+      assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='historian_samples'").get().n,0);
       assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_observation_contributions').get().n, 0);
     });
     database.closeDatabase();
 
-    // Construct a real v116 state from an initialized schema using the protected reverse helper,
-    // then call finalizeMigrationBaseline (the actual forward migration runner).
+    // Reconstruct a synthetic v116 schema from the empty current schema. This drill is isolated
+    // historical migration evidence; it never introduces a product compatibility/backfill path.
     db = database.initDatabase(path.join(scratch, 'failure.db'));
     database.closeDatabase();
     const failurePath = path.join(scratch, 'failure.db');
     db = new BetterSqlite(failurePath);
+    migrations.reverseV119ForTest(db);
     migrations.reverseV117ForTest(db);
     db.pragma('user_version = 116');
     const original = insertV116Evidence(db);
@@ -88,10 +92,10 @@ app.whenReady().then(async () => {
     // Force failure after CREATE TABLE, at the next DDL statement; the runner must roll the whole package back.
     db.exec('CREATE INDEX idx_obs_contrib_batch ON historian_observations(sampled_at)');
     let migrationError;
-    try { migrations.finalizeMigrationBaseline(db); } catch (error) { migrationError = error; }
+    try { db.transaction(() => migrations.migrateV117ForTest(db))(); } catch (error) { migrationError = error; }
     check('G11_MIGRATION_FAILURE_ROLLS_BACK_TABLE_CONFLICT_SCHEMA_ROWS_AND_VERSION', () => {
       assert.ok(migrationError, 'injected v117 failure must surface');
-      assert.strictEqual(migrationError.name, 'MigrationError');
+      assert.strictEqual(migrationError.name, 'SqliteError', 'injected conflicting index must abort the v117 fixture transaction');
       assert.strictEqual(db.pragma('user_version', { simple: true }), 116);
       assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM sqlite_master WHERE type='table' AND name='historian_observation_contributions'").get().n, 0);
       assert.strictEqual(db.prepare('PRAGMA foreign_key_list(historian_observation_conflicts)').all().length, 2);
@@ -101,8 +105,15 @@ app.whenReady().then(async () => {
       assert.ok(original.a < original.b && original.observationId > 0);
     });
     db.exec('DROP INDEX idx_obs_contrib_batch');
-    migrations.finalizeMigrationBaseline(db);
+    db.transaction(() => migrations.migrateV117ForTest(db))();
+    db.pragma('user_version = 117');
     const migratedConflict = conflictBytes(db);
+    check('G11_MIGRATION_REENTRY_PRESERVES_EXISTING_FACTS', () => {
+      db.transaction(() => migrations.migrateV117ForTest(db))();
+      assertV117(db);
+      assert.deepStrictEqual(conflictBytes(db), migratedConflict);
+      assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_observation_sources').get().n, 1);
+    });
     check('G11_MIGRATION_V116_FORWARD_PRESERVES_ROWS_WITHOUT_BACKFILL', () => {
       assert.strictEqual(db.pragma('user_version', { simple: true }), 117);
       assertV117(db);
@@ -148,7 +159,8 @@ app.whenReady().then(async () => {
       assert.deepStrictEqual(conflictBytes(db), beforeLegalReverse);
     });
     db.pragma('user_version = 116');
-    migrations.finalizeMigrationBaseline(db);
+    db.transaction(() => migrations.migrateV117ForTest(db))();
+    db.pragma('user_version = 117');
     check('G11_MIGRATION_REFORWARD_IS_STRUCTURALLY_AND_AUDIT_EQUIVALENT', () => {
       assert.strictEqual(db.pragma('user_version', { simple: true }), 117);
       assertV117(db);

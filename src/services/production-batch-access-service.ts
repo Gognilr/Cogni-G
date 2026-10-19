@@ -1,3 +1,4 @@
+import { hasHistorianProcessScope, assertHistorianProcessScope, assertHistorianImportBatch } from './historian-receipt-access';
 import {
   assertEntityAccess,
   assertProductionBatchScopeAccess,
@@ -38,19 +39,7 @@ function operatorBatchProjection(row: Record<string, unknown>): Record<string, u
 
 export class ProductionBatchAccessService {
   private operatorHasProcessScope(userId: number, processCode: string): boolean {
-    return Boolean(getDatabase().prepare(`SELECT 1
-      FROM users u
-      JOIN user_access_scopes s ON s.user_id=u.id
-      WHERE u.id=? AND u.is_active=1
-        AND (
-          s.process_code=?
-          OR (
-            s.plant_code IS NULL
-            AND s.unit_code IS NULL
-            AND s.process_code IS NULL
-          )
-        )
-      LIMIT 1`).get(userId, processCode));
+    return hasHistorianProcessScope(getDatabase(), userId, processCode);
   }
 
   /**
@@ -58,11 +47,7 @@ export class ProductionBatchAccessService {
    * 按“授权工艺”收窄；一旦进入 production_batch，仍由完整厂区/装置/工艺 ACL 接管。
    */
   assertProcessScope(actor: CurrentUser, processCode: string | null | undefined): void {
-    if (actor.role === 'admin') return;
-    const normalized = typeof processCode === 'string' ? processCode.trim() : '';
-    if (!normalized || !this.operatorHasProcessScope(actor.id, normalized)) {
-      throw new EntityAccessError('ENTITY_ACCESS_DENIED', '当前账号未获得该工艺范围的访问授权');
-    }
+    assertHistorianProcessScope(getDatabase(), actor, processCode);
   }
 
   filterProcesses<T extends { process_code: string }>(actor: CurrentUser, rows: T[]): T[] {
@@ -79,11 +64,7 @@ export class ProductionBatchAccessService {
   }
 
   assertImportBatch(actor: CurrentUser, batchId: number): void {
-    const row = getDatabase().prepare(
-      'SELECT process_code FROM historian_import_batches WHERE batch_id=?',
-    ).get(batchId) as { process_code: string | null } | undefined;
-    if (!row) throw new EntityAccessError('ENTITY_NOT_FOUND', '文件导入回执不存在');
-    this.assertProcessScope(actor, row.process_code);
+    assertHistorianImportBatch(getDatabase(), actor, batchId);
   }
 
   assertSteadyWindows(actor: CurrentUser, windowIds: number[]): void {

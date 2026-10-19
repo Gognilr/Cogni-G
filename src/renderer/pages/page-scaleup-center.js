@@ -205,7 +205,7 @@ async function renderScaleupCenter() {
   _scaleupDetailCache = detail;
 
   var html = '<div class="page-container h-full" style="display:grid;grid-template-columns:300px 1fr;gap:12px">' +
-    '<div class="gw-card flex-col overflow-hidden">' +
+    '<div class="gw-card flex-col overflow-hidden" style="display:flex;flex-direction:column;min-height:0">' +
       '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px">' +
         '<div style="font-weight:700">' + escapeHtml(t('放大项目')) + '</div>' +
         '<span style="flex:1"></span>' +
@@ -213,14 +213,14 @@ async function renderScaleupCenter() {
       '</div>' +
       '<div class="flex-1 overflow-auto">' + _scaleupRenderProjectList(projects) + '</div>' +
     '</div>' +
-    '<div class="gw-card flex-col overflow-hidden">' +
+    '<div class="gw-card flex-col overflow-hidden" style="display:flex;flex-direction:column;min-height:0">' +
       (detail ? _scaleupRenderDetail(detail, canManage) : '<div class="p-4">' + gwEmptyState({
         icon: 'layers',
         title: '暂无放大项目',
         reason: '先创建一个放大项目，再维护小试/中试/生产三级档案',
-        actions: [
-          { label: '一键载入演示', onclick: 'onboardingOpenFromEmpty()', variant: 'primary', icon: 'zap' },
-        ].concat(canManage ? [{ label: '去新建项目', onclick: 'scaleupShowProjectModal()', variant: 'outline' }] : []),
+        actions: (window._runtimeMode === 'PRODUCTION' ? [] : [
+          { label: t('打开演示数据向导'), onclick: "onboardingOpenFromEmpty('page-scaleup-center','scaleup')", variant: 'primary', icon: 'zap' },
+        ]).concat(canManage ? [{ label: t('去新建项目'), onclick: 'scaleupShowProjectModal()', variant: 'outline' }] : []),
       }) + '</div>') +
     '</div>' +
   '</div>';
@@ -572,7 +572,7 @@ function _scaleupRenderDeduceTab(detail, canManage) {
     window.scaleupDedLoadBasis();
     window.scaleupRenderDeductionList(detail.id);
   }, 0);
-  return '<div style="display:grid;grid-template-columns:minmax(320px,380px) minmax(0,1fr);gap:12px">' + wizard + list + '</div>' +
+  return '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px">' + wizard + list + '</div>' +
     _scaleupRenderLegacySection(detail, canManage);
 }
 
@@ -2663,7 +2663,10 @@ function _mechRenderListHtml(rows, canManage) {
           var st = _mechBindingStatus(r);
           if (st.total === 0) return '<span class="gw-tag tag-success">' + escapeHtml(t('无需绑定')) + '</span>';
           if (st.missing.length === 0) return '<span class="gw-tag tag-success">' + escapeHtml(t('已绑定 {n}/{m}', { n: st.bound, m: st.total })) + '</span>';
-          return '<span class="gw-tag tag-warning" title="' + escapeHtml(st.missing.join('、')) + '">' + escapeHtml(t('待绑定 {n}/{m}', { n: st.bound, m: st.total })) + '</span>';
+          return '<span class="gw-tag tag-warning" title="' + escapeHtml(st.missing.join('、')) + '">' + escapeHtml(t('待绑定 {n}/{m}', { n: st.bound, m: st.total })) + '</span>' +
+            '<div role="status" style="font-size:calc(11px * var(--font-scale));color:var(--warning,var(--color-legacy-d97706));margin-top:3px">' +
+              escapeHtml(t('还缺少以下占位符对应：{fields}', { fields: st.missing.join('、') })) +
+            '</div>';
         } },
         { key: 'enabled', label: t('启停'), align: 'center', render: function(r) {
           if (!canManage) return '<span class="gw-tag ' + (r.enabled ? 'tag-success' : 'tag-draft') + '">' + escapeHtml(r.enabled ? t('启用') : t('禁用')) + '</span>';

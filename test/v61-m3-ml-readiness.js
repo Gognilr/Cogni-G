@@ -28,6 +28,9 @@ app.whenReady().then(() => {
     const insertWindow = db.prepare(`INSERT INTO batch_process_windows
       (id,batch_id,process_code,window_start,window_end,window_type,steady_state_window_id,created_at)
       VALUES (?,?,?,?,?,?,?,?)`);
+    const insertSteadyWindow = db.prepare(`INSERT INTO steady_state_windows
+      (window_id,batch_id,win_start,win_end,stats_json,status,process_code)
+      VALUES (?,?,?,?,?,'confirmed',?)`);
     const insertLineage = db.prepare(`INSERT INTO data_lineage_records
       (id,entity_type,entity_id,field_code,value_kind,acquisition_source,verification_status,quality_grade,batch_id,created_at)
       VALUES (?,?,?,?,?,'INTERNAL',?,?,?,?)`);
@@ -41,6 +44,7 @@ app.whenReady().then(() => {
       const start = new Date(base + index * 86_400_000).toISOString();
       const end = new Date(base + index * 86_400_000 + 3_600_000).toISOString();
       insertBatch.run(batchId, 'M3-PC-A', 'process', batchId, start, end, 'confirmed', 'A', start, start);
+      insertSteadyWindow.run(index + 1, null, start, end, '{}', 'M3-PC-A');
       insertWindow.run(`M3-W-${index + 1}`, batchId, 'M3-PC-A', start, end, index % 2 ? 'high_load' : 'normal', index + 1, start);
       insertLineage.run(`M3-L-${index + 1}`, 'lab_sample_result', `sample-${index + 1}`, 'quality_target',
         'OBSERVED', 'VERIFIED', 'A', batchId, start);
@@ -48,12 +52,14 @@ app.whenReady().then(() => {
       insertLink.run(batchId, `M3-M-${index + 1}`, start);
     }
     // 同一生产批次的额外窗口可以增加有效窗口数，但不能增加独立批次数。
+    insertSteadyWindow.run(99, null, '2026-07-01T02:00:00.000Z', '2026-07-01T03:00:00.000Z', '{}', 'M3-PC-A');
     insertWindow.run('M3-W-DUP', 'M3-A-1', 'M3-PC-A',
       '2026-07-01T02:00:00.000Z', '2026-07-01T03:00:00.000Z', 'normal', 99, '2026-07-01T03:00:00.000Z');
     // 另一工艺的数据必须完全隔离。
     insertBatch.run('M3-B-1', 'M3-PC-B', 'process', 'M3-B-1',
       '2026-07-01T00:00:00.000Z', '2026-07-01T01:00:00.000Z', 'confirmed', 'A',
       '2026-07-01T00:00:00.000Z', '2026-07-01T00:00:00.000Z');
+    insertSteadyWindow.run(200, null, '2026-07-01T00:00:00.000Z', '2026-07-01T01:00:00.000Z', '{}', 'M3-PC-B');
     insertWindow.run('M3-W-B', 'M3-B-1', 'M3-PC-B',
       '2026-07-01T00:00:00.000Z', '2026-07-01T01:00:00.000Z', 'foreign', 200,
       '2026-07-01T00:00:00.000Z');

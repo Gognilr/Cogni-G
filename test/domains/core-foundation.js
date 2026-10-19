@@ -175,7 +175,7 @@ async function run(ctx) {
     await t('listConstraintRules 有数据',()=>{ const l=ruleRepo.listConstraintRules({}); assertArr(l,1); });
     await t('updateConstraintRule',     ()=>{ ruleRepo.updateConstraintRule(ruleId,{rule_name:'温度上限测试-更新'}); assertEq(ruleRepo.getConstraintRuleDetail(ruleId).rule_name,'温度上限测试-更新'); });
     await t('专家经验 createExpertExperience',()=>{
-      const r=ruleRepo.createExpertExperience({ experience_code:'EXP_TEST_001', experience_title:'温度调节经验', experience_type:'parameter_control', recommended_action:'将反应温度控制在85-90℃', experience_body:'反应温度控制在85-90℃时收率最高', owner_expert_name:'测试专家', enabled:true });
+      const r=ruleRepo.createExpertExperience({ experience_code:'EXP_TEST_001', experience_title:'温度调节经验', experience_type:'parameter_control', applicability_scope:'ALL', applicable_process_code:null, recommended_action:'将反应温度控制在85-90℃', experience_body:'反应温度控制在85-90℃时收率最高', owner_expert_name:'测试专家', enabled:true });
       assertGt(r.id||r,0);
     });
     await t('listExpertExperiences',()=>{ const l=ruleRepo.listExpertExperiences({}); assert(l.total>=1||l.items?.length>=1||Array.isArray(l)); });

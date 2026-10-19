@@ -47,6 +47,8 @@ app.whenReady().then(() => {
 
     const processCode = 'I5-PC';
     const fieldCode = 'I5-TEMP';
+    db.prepare('INSERT INTO process_defs (process_code,process_name,industry) VALUES (?,?,?)')
+      .run(processCode, 'I5 Golden Fixture', 'test');
     const insertUser = db.prepare(`INSERT INTO users
       (username,display_name,password_hash,role,is_active,created_at) VALUES (?,?,?,?,1,?)`);
     const actorId = Number(insertUser.run('i5-admin', 'I5 Admin', 'test-hash', 'admin', NOW).lastInsertRowid);

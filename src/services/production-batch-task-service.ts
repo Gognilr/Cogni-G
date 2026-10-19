@@ -9,6 +9,7 @@ import { productionBatchAccessService } from './production-batch-access-service'
 import { auditRepository } from '../repositories/audit-repository';
 import { persistTaskEvidenceWindow } from './task-evidence-window';
 import { autopublishEvidenceSnapshot } from './evidence-snapshot-autopublish';
+import { createProcessHistorianReader } from './authorized-historian-reader';
 
 export interface CreateProductionBatchTaskInput {
   batch_id: string;
@@ -47,6 +48,25 @@ interface BatchRow { id: string; process_code: string; batch_no: string | null; 
 interface WindowRow { id: string; window_start: string; window_end: string; confidence: number | null; }
 interface Stat { mean: number; std: number; slope: number; n: number; }
 
+interface FrozenHistorianTaskConflicts {
+  kind: 'historian_task_conflicts.v1';
+  source_receipts: Array<{
+    receipt_id: number;
+    file_name: string;
+    file_sha256: string;
+    process_code: string;
+    roles: Array<'CANONICAL_BACKING' | 'CONFLICT_ONLY'>;
+  }>;
+  conflicts: Array<{
+    field_code: string;
+    sampled_at: string;
+    existing_receipt_id: number;
+    existing_value: number;
+    incoming_receipt_id: number;
+    incoming_value: number;
+  }>;
+}
+
 export interface ProductionBatchTaskPreview {
   production_batch_id: string;
   batch_no: string | null;
@@ -84,33 +104,103 @@ function validId(value: unknown): string {
 }
 
 class ProductionBatchTaskService {
-  private prepare(batchId: string): { batch: BatchRow; window: WindowRow; rows: Array<{ field_code: string; count: number; mean: number; min: number; max: number; mean_sq: number }>; sourceImportBatches: number[] } {
+  private prepare(batchId: string): {
+    batch: BatchRow;
+    window: WindowRow;
+    rows: Array<{ field_code: string; count: number; mean: number; min: number; max: number; mean_sq: number }>;
+    sourceImportBatches: number[];
+    fieldSourceImportBatchesByField: Record<string, number[]>;
+    historianConflicts: FrozenHistorianTaskConflicts;
+  } {
     const db = getDatabase();
-    const batch = db.prepare('SELECT id,process_code,batch_no,status,data_quality_grade FROM production_batches WHERE id=?').get(batchId) as BatchRow | undefined;
-    if (!batch) throw new Error('生产批次不存在');
-    if (batch.status !== 'confirmed') throw new Error('只能从已确认的生产批次创建任务');
-    const window = db.prepare(`SELECT id,window_start,window_end,confidence FROM batch_process_windows
-      WHERE batch_id=? AND process_code=? ORDER BY confidence DESC,window_end DESC,id DESC LIMIT 1`).get(batchId, batch.process_code) as WindowRow | undefined;
-    if (!window) throw new Error('生产批次缺少已确认的过程时间窗，不能自动生成上下文');
+    return db.transaction(() => {
+      const batch = db.prepare('SELECT id,process_code,batch_no,status,data_quality_grade FROM production_batches WHERE id=?').get(batchId) as BatchRow | undefined;
+      if (!batch) throw new Error('生产批次不存在');
+      if (batch.status !== 'confirmed') throw new Error('只能从已确认的生产批次创建任务');
+      const window = db.prepare(`SELECT id,window_start,window_end,confidence FROM batch_process_windows
+        WHERE batch_id=? AND process_code=? ORDER BY confidence DESC,window_end DESC,id DESC LIMIT 1`).get(batchId, batch.process_code) as WindowRow | undefined;
+      if (!window) throw new Error('生产批次缺少已确认的过程时间窗，不能自动生成上下文');
 
-    const rows = db.prepare(`SELECT s.field_code,COUNT(*) AS count,AVG(s.value) AS mean,
-      MIN(s.value) AS min,MAX(s.value) AS max,AVG(s.value * s.value) AS mean_sq
-      FROM historian_samples s
-      JOIN field_dictionary f ON f.field_code=s.field_code
-      WHERE s.sampled_at>=? AND s.sampled_at<=? AND s.value IS NOT NULL AND f.process_code=?
-      GROUP BY s.field_code ORDER BY s.field_code`).all(window.window_start, window.window_end, batch.process_code) as Array<{
-      field_code: string; count: number; mean: number; min: number; max: number; mean_sq: number;
-    }>;
-    if (!rows.length) throw new Error('过程时间窗内没有属于该工艺的可用离线导入测点，不能用空上下文或跨工艺数据伪造生产任务');
-
-    const sourceImportBatches = (db.prepare(`SELECT DISTINCT s.batch_id
-      FROM historian_samples s
-      JOIN field_dictionary f ON f.field_code=s.field_code
-      WHERE s.sampled_at>=? AND s.sampled_at<=? AND s.value IS NOT NULL AND f.process_code=?
-      ORDER BY s.batch_id`).all(window.window_start, window.window_end, batch.process_code) as Array<{ batch_id: number }>)
-      .map(row => row.batch_id)
-      .filter(id => Number.isSafeInteger(id) && id > 0);
-    return { batch, window, rows, sourceImportBatches };
+      const reader = createProcessHistorianReader(db, { processCode: batch.process_code, purpose: 'task' });
+      const aggregates = new Map<string, { count: number; sum: number; sumSq: number; min: number; max: number }>();
+      const sourcesByField = new Map<string, Set<number>>();
+      const conflictSources = new Set<number>();
+      const openConflicts = new Map<string, FrozenHistorianTaskConflicts['conflicts'][number]>();
+      let cursor: string | undefined;
+      do {
+        const page = reader.readProcessWindow({ start: window.window_start, end: window.window_end, pageSize: 2000, ...(cursor ? { cursor } : {}) });
+        for (const point of page.points) {
+          let aggregate = aggregates.get(point.fieldCode);
+          if (!aggregate) {
+            aggregate = { count: 0, sum: 0, sumSq: 0, min: point.value, max: point.value };
+            aggregates.set(point.fieldCode, aggregate);
+          }
+          aggregate.count += 1;
+          aggregate.sum += point.value;
+          aggregate.sumSq += point.value * point.value;
+          aggregate.min = Math.min(aggregate.min, point.value);
+          aggregate.max = Math.max(aggregate.max, point.value);
+          let sources = sourcesByField.get(point.fieldCode);
+          if (!sources) { sources = new Set<number>(); sourcesByField.set(point.fieldCode, sources); }
+          for (const source of point.sources) sources.add(source.receiptId);
+          for (const conflict of point.openConflicts) {
+            const frozen = {
+              field_code: point.fieldCode,
+              sampled_at: point.sampledAt,
+              existing_receipt_id: conflict.existingReceiptId,
+              existing_value: conflict.existingValue,
+              incoming_receipt_id: conflict.incomingReceiptId,
+              incoming_value: conflict.incomingValue,
+            };
+            const key = JSON.stringify([frozen.field_code, frozen.sampled_at, frozen.existing_receipt_id,
+              frozen.existing_value, frozen.incoming_receipt_id, frozen.incoming_value]);
+            openConflicts.set(key, frozen);
+            conflictSources.add(conflict.existingReceiptId);
+            conflictSources.add(conflict.incomingReceiptId);
+          }
+        }
+        if (page.hasMore && (!page.nextCursor || page.nextCursor === cursor)) throw new Error('字段数据分页游标无效，无法生成生产任务上下文');
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor);
+      const rows = [...aggregates.entries()].sort(([left], [right]) => left.localeCompare(right)).map(([field_code, value]) => ({
+        field_code, count: value.count, mean: value.sum / value.count, min: value.min, max: value.max,
+        mean_sq: value.sumSq / value.count,
+      }));
+      if (!rows.length) throw new Error('过程时间窗内没有属于该工艺的可用离线导入测点，不能用空上下文或跨工艺数据伪造生产任务');
+      const fieldSourceImportBatchesByField = Object.fromEntries([...sourcesByField.entries()]
+        .map(([fieldCode, ids]) => [fieldCode, [...ids].sort((a, b) => a - b)]));
+      const sourceImportBatches = [...new Set(Object.values(fieldSourceImportBatchesByField).flat())].sort((a, b) => a - b);
+      const canonicalIds = new Set(sourceImportBatches);
+      const allReceiptIds = [...new Set([...canonicalIds, ...conflictSources])].sort((a, b) => a - b);
+      const receiptRows = allReceiptIds.length
+        ? db.prepare(`SELECT batch_id,file_name,file_sha256,process_code,data_origin FROM historian_import_batches
+            WHERE batch_id IN (${allReceiptIds.map(() => '?').join(',')})`).all(...allReceiptIds) as Array<{
+              batch_id: number; file_name: string; file_sha256: string; process_code: string | null; data_origin: string | null;
+            }>
+        : [];
+      const receiptById = new Map(receiptRows.map(receipt => [receipt.batch_id, receipt]));
+      if (receiptById.size !== allReceiptIds.length || receiptRows.some(receipt =>
+        receipt.process_code !== batch.process_code || receipt.data_origin !== 'IMPORTED' || !receipt.file_name.trim()
+        || !/^[a-f0-9]{64}$/i.test(receipt.file_sha256))) {
+        throw new Error('生产批次窗口的历史来源回执缺失、越工艺或不可验证，无法冻结来源冲突');
+      }
+      const sourceReceipts = allReceiptIds.map(receiptId => {
+        const receipt = receiptById.get(receiptId)!;
+        const roles: FrozenHistorianTaskConflicts['source_receipts'][number]['roles'] = [];
+        if (canonicalIds.has(receiptId)) roles.push('CANONICAL_BACKING');
+        if (conflictSources.has(receiptId) && !canonicalIds.has(receiptId)) roles.push('CONFLICT_ONLY');
+        return { receipt_id: receipt.batch_id, file_name: receipt.file_name, file_sha256: receipt.file_sha256.toLowerCase(),
+          process_code: receipt.process_code!, roles };
+      });
+      const historianConflicts: FrozenHistorianTaskConflicts = {
+        kind: 'historian_task_conflicts.v1',
+        source_receipts: sourceReceipts,
+        conflicts: [...openConflicts.values()].sort((a, b) => a.field_code.localeCompare(b.field_code)
+          || a.sampled_at.localeCompare(b.sampled_at) || a.existing_receipt_id - b.existing_receipt_id
+          || a.incoming_receipt_id - b.incoming_receipt_id || a.existing_value - b.existing_value || a.incoming_value - b.incoming_value),
+      };
+      return { batch, window, rows, sourceImportBatches, fieldSourceImportBatchesByField, historianConflicts };
+    })();
   }
 
   preview(input: Pick<CreateProductionBatchTaskInput, 'batch_id'>): ProductionBatchTaskPreview {
@@ -136,7 +226,7 @@ class ProductionBatchTaskService {
   create(input: CreateProductionBatchTaskInput): ProductionBatchTaskResult {
     const batchId = validId(input.batch_id);
     const prepared = this.prepare(batchId);
-    const { batch, window, rows, sourceImportBatches } = prepared;
+    const { batch, window, rows, sourceImportBatches, fieldSourceImportBatchesByField, historianConflicts } = prepared;
     const db = getDatabase();
     if (!Number.isInteger(input.responsible_user_id) || input.responsible_user_id <= 0
       || !Number.isInteger(input.executor_user_id) || input.executor_user_id <= 0) {
@@ -273,14 +363,18 @@ class ProductionBatchTaskService {
       }, {
         productionBatchId: batchId,
         upstreamImportBatchIds: sourceImportBatches,
+        upstreamImportBatchIdsByField: fieldSourceImportBatchesByField,
         performedBy: input.creator_name || '系统',
         onLineage: result => aggregateLineage.push(result),
       });
 
-      for (const importBatchId of sourceImportBatches) {
-        const lineage = db.prepare(`SELECT id FROM data_lineage_records
-          WHERE entity_type='import_batch' AND entity_id=? AND field_code IN (${rows.map(() => '?').join(',')})`).all(String(importBatchId), ...rows.map(r => r.field_code)) as Array<{ id: string }>;
-        if (lineage.length) recordConsumption({ lineageIds: lineage.map(r => r.id), consumerType: 'task', consumerId: String(task.id), purpose: 'production_batch_task_context' }, db);
+      for (const row of rows) {
+        const importBatchIds = fieldSourceImportBatchesByField[row.field_code] ?? [];
+        for (const importBatchId of importBatchIds) {
+          const lineage = db.prepare(`SELECT id FROM data_lineage_records
+            WHERE entity_type='import_batch' AND entity_id=? AND field_code=?`).all(String(importBatchId), row.field_code) as Array<{ id: string }>;
+          if (lineage.length) recordConsumption({ lineageIds: lineage.map(item => item.id), consumerType: 'task', consumerId: String(task.id), purpose: 'production_batch_task_context' }, db);
+        }
       }
       // D1：权威证据快照在**同一事务**内发布。这是全部前置事实（任务、冻结证据窗、
       // 事实值、血缘消费记录）都齐备的最早时刻；被阻断则整包回滚，不留"任务已建、
@@ -294,6 +388,7 @@ class ProductionBatchTaskService {
         actor_user_id: input.creator_user_id ?? 0,
         actor_name: input.creator_name || '系统',
         actor_role: input.creator_role === 'admin' ? 'admin' : 'operator',
+        consumer_refs: { historian_conflicts: historianConflicts },
       });
       auditRepository.writeAuditLog({
         action_code: 'PRODUCTION_EVIDENCE_SNAPSHOT_AUTOPUBLISHED',

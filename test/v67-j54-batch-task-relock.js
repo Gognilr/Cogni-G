@@ -25,6 +25,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { app } = require('electron');
 
 app.whenReady().then(() => {
@@ -45,8 +46,8 @@ app.whenReady().then(() => {
     const userId = Number(db.prepare(
       "INSERT INTO users (username, display_name, password_hash, role) VALUES ('j54','J54 工','x','admin')",
     ).run().lastInsertRowid);
-    const WIN_START = '2026-06-01T00:00:00.000Z';
-    const WIN_END = '2026-06-01T02:00:00.000Z';
+    const WIN_START = '2026-06-01T00:00:00';
+    const WIN_END = '2026-06-01T02:00:00';
     const now = new Date().toISOString();
     db.prepare(`INSERT INTO production_batches (id,process_code,batch_type,batch_no,status,data_quality_grade,start_time,end_time,locked_at,locked_by,created_at,updated_at)
       VALUES (?,?,'process','J54-0601','confirmed','A',?,?,?,'J54 管理员',?,?)`)
@@ -55,13 +56,18 @@ app.whenReady().then(() => {
     db.prepare(`INSERT INTO batch_process_windows (id,batch_id,process_code,window_start,window_end,window_type,confidence,created_at)
       VALUES (1,?,?,?,?,'steady',0.95,?)`)
       .run(BATCH, PROCESS, WIN_START, WIN_END, now);
+    db.prepare("INSERT INTO process_defs(process_code,process_name,is_builtin) VALUES(?,? ,0)")
+      .run(PROCESS, 'J54 测试工艺');
+    db.prepare(`INSERT OR REPLACE INTO field_dictionary (field_code,field_name,process_code,unit,field_category)
+      VALUES ('j54_temp','J54 温度',?,'℃','process')`).run(PROCESS);
+    const j54FileSha = crypto.createHash('sha256').update('j54.csv').digest('hex');
     const importBatchId = Number(db.prepare(
-      'INSERT INTO historian_import_batches (file_name,file_sha256,imported_at,status) VALUES (?,?,?,?)',
-    ).run('j54.csv', 'j54sha', now, 'processed').lastInsertRowid);
-    db.prepare("INSERT INTO field_dictionary (field_code,field_name,process_code,unit,field_category) VALUES (?,?,?,?,'process')")
-      .run('j54_temp', 'J54 温度', PROCESS, '℃');
-    db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)')
-      .run(importBatchId, 'j54_temp', WIN_START, 100);
+      'INSERT INTO historian_import_batches (file_name,file_sha256,imported_at,status,process_code) VALUES (?,?,?,?,?)',
+    ).run('j54.csv', j54FileSha, now, 'processed', PROCESS).lastInsertRowid);
+    require('./helpers/canonical-historian-fixture')(db, {
+      batchId: importBatchId, processCode: PROCESS, fieldCode: 'j54_temp',
+      readings: [{ sampledAt: WIN_START.slice(0, 19), value: 100 }],
+    });
     // 建任务同事务冻结权威证据快照：血缘要同时证明值、单位、时间窗、批次与工艺。
     db.prepare(`INSERT INTO data_lineage_records
         (id, entity_type, entity_id, field_code, value_kind, acquisition_source, verification_status,
@@ -71,7 +77,7 @@ app.whenReady().then(() => {
         VALUES (?,?,?,?,'OBSERVED','FILE','VERIFIED','A','GOOD',?,?,?,?,?,?,'historian',?,?,?,?,?)`)
       .run('j54-lin-1', 'import_batch', String(importBatchId), 'j54_temp',
         JSON.stringify(100), JSON.stringify(100), '℃', WIN_START,
-        BATCH, importBatchId, 'j54sha', 'j54.csv!A1', 'J54 工', WIN_START, WIN_START);
+        BATCH, importBatchId, j54FileSha, 'j54.csv!A1', 'J54 工', WIN_START, WIN_START);
     db.prepare(`INSERT INTO data_quality_assessments (id, entity_type, entity_id, batch_id, grade, gate_status, assessed_at)
                 VALUES (?,?,?,?,'A','PASS',?)`).run('assess-' + BATCH, 'batch', BATCH, BATCH, WIN_START);
 

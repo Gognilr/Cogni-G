@@ -44,7 +44,7 @@ app.whenReady().then(() => {
 
     const processCode = 'I3-PROCESS';
     const fieldCode = 'i3_flow';
-    const now = '2026-08-01T00:00:00.000Z';
+    const now = '2026-08-01T00:00:00';
     // TC62-MEASURE-012 走的是 listExceptions，而它内部 evaluateBinding **不传 at**，
     // 按真实墙钟判定标定有效期。此前这里写死 '2026-09-01'，于是该断言在 2026-09-01
     // 之后必然失败——门的成败取决于今天是几号，与被测能力无关（同类教训：反事实夹具
@@ -67,8 +67,8 @@ app.whenReady().then(() => {
       instrument_range_min: 0,
       instrument_range_max: 200,
       sampling_period_s: 10,
-      calibration_valid_from: '2026-07-01T00:00:00.000Z',
-      calibration_valid_until: '2026-09-01T00:00:00.000Z',
+      calibration_valid_from: '2026-07-01T00:00:00',
+      calibration_valid_until: '2026-09-01T00:00:00',
       measurement_status: 'ACTIVE',
       ...patch,
     }, 'i3-admin', 'I3 专项夹具初始化');
@@ -130,8 +130,8 @@ app.whenReady().then(() => {
     ok('TC62-MEASURE-004 来源策略按 authority_rank/substitution_order 进入绑定门');
 
     // 建立两个 scoped 回执和同一 canonical 观测的两条来源，质量码分别可对质。
-    const insertBatch = db.prepare(`INSERT INTO historian_import_batches(file_name,file_sha256,imported_at,process_code)
-      VALUES(?,?,?,?)`);
+    const insertBatch = db.prepare(`INSERT INTO historian_import_batches(file_name,file_sha256,imported_at,process_code,data_origin)
+      VALUES(?,?,?,?,'IMPORTED')`);
     const insertReceipt = db.prepare(`INSERT INTO historian_import_mapping_receipts(
       batch_id,idempotency_key,request_sha256,mapping_scope,profile_id,profile_version,mapping_revision,
       mapping_snapshot_sha256,mapping_plan_json,mapping_plan_sha256,auto_apply_count,needs_confirmation_count,
@@ -142,9 +142,10 @@ app.whenReady().then(() => {
       const batch = Number(insertBatch.run(`${profile.id}.csv`, `${profile.id}-sha`, now, processCode).lastInsertRowid);
       const requestHash = `${profile.id}`.padEnd(64, 'x').slice(0, 64);
       insertReceipt.run(batch, `i3-${profile.id}-receipt`, requestHash, profile.id, 'b'.repeat(64), 'c'.repeat(64), now);
+      db.prepare("INSERT INTO historian_receipt_bindings(batch_id,profile_id,profile_version,mapping_revision,reason,created_at) VALUES(?,?,1,1,'IMPORT',?)").run(batch,profile.id,now);
       batches[profile.id] = batch;
     }
-    const observedAt = '2026-07-31T23:59:50.000Z';
+    const observedAt = '2026-07-31T23:59:50';
     const primaryBatch = batches.I3_PRIMARY;
     const substituteBatch = batches.I3_SUBSTITUTE;
     const first = ingestObservations(db, primaryBatch, [{ fieldCode, sampledAt: observedAt, value: 100 }]);
@@ -162,6 +163,7 @@ app.whenReady().then(() => {
     assert.strictEqual(primarySelection.state, 'VALID');
     assert.strictEqual(primarySelection.evidence_grade, 'MEASURED');
     assert.strictEqual(primarySelection.value, 100);
+    assert.deepStrictEqual(JSON.parse(primarySelection.candidates[0].observation_id),['historian_field_reading.v1',fieldCode,observedAt],'MEASUREMENT_CURRENT_KEY_IS_NOT_A_DATABASE_ROW_ID');
     assert.strictEqual(primarySelection.source_profile_id, 'I3_PRIMARY');
     assert.strictEqual(primarySelection.substitution_order, 0);
     ok('TC62-MEASURE-005 有效主测量按主顺序消费并携带 MEASURED 证据');
@@ -189,25 +191,26 @@ app.whenReady().then(() => {
     db.prepare("UPDATE historian_observation_conflicts SET status='RESOLVED_KEEP',resolved_by='i3',resolved_at=? WHERE conflict_id=?")
       .run(now, conflict.lastInsertRowid);
 
-    const staleSelection = measurementStateService.selectBestObservation(fieldCode, processCode, { at: '2026-08-01T00:02:00.000Z' });
+    const staleSelection = measurementStateService.selectBestObservation(fieldCode, processCode, { at: '2026-08-01T00:02:00' });
     assert.strictEqual(staleSelection.state, 'ABSENT');
     assert(staleSelection.reasons.includes('MEASURE_STALE'));
     ok('TC62-MEASURE-008 超过两倍采样周期且至少 60 秒的数据判 stale');
 
     const outBatch = Number(insertBatch.run('out.csv', 'out-sha', now, processCode).lastInsertRowid);
     insertReceipt.run(outBatch, 'i3-out-receipt', 'e'.repeat(64), 'I3_PRIMARY', 'b'.repeat(64), 'c'.repeat(64), now);
-    ingestObservations(db, outBatch, [{ fieldCode, sampledAt: '2026-08-01T00:09:50.000Z', value: 250 }]);
+    db.prepare("INSERT INTO historian_receipt_bindings(batch_id,profile_id,profile_version,mapping_revision,reason,created_at) VALUES(?,'I3_PRIMARY',1,1,'IMPORT',?)").run(outBatch,now);
+    ingestObservations(db, outBatch, [{ fieldCode, sampledAt: '2026-08-01T00:09:50', value: 250 }]);
     recordAggregateFileLineage({
       batchId: outBatch, fileName: 'out.csv', fileSha256: 'f'.repeat(64), sourceSystem: 'I3_PRIMARY',
       declaredBy: 'i3', declaredAt: now, qualityCode: 'good',
-      fields: [{ fieldCode, tag: 'FI-I3-PRIMARY', firstTimestamp: '2026-08-01T00:09:50.000Z' }],
+      fields: [{ fieldCode, tag: 'FI-I3-PRIMARY', firstTimestamp: '2026-08-01T00:09:50' }],
     }, db);
-    const rangeSelection = measurementStateService.selectBestObservation(fieldCode, processCode, { at: '2026-08-01T00:10:00.000Z' });
+    const rangeSelection = measurementStateService.selectBestObservation(fieldCode, processCode, { at: '2026-08-01T00:10:00' });
     assert.strictEqual(rangeSelection.state, 'ABSENT');
     assert(rangeSelection.reasons.includes('MEASURE_VALUE_OUT_OF_RANGE'));
     ok('TC62-MEASURE-009 实测值超仪表量程进入阻断，不被消费');
 
-    approve({ calibration_valid_until: '2026-07-31T00:00:00.000Z' });
+    approve({ calibration_valid_until: '2026-07-31T00:00:00' });
     const expired = measurementStateService.evaluateBinding(fieldCode, processCode, now);
     assert.strictEqual(expired.allowed, false);
     assert(expired.reasons.includes('MEASURE_CALIBRATION_EXPIRED'));

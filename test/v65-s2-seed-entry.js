@@ -7,6 +7,9 @@ const os = require('os');
 const path = require('path');
 const { app } = require('electron');
 const { startV65MlContractStub } = require('./helpers/v65-ml-contract-stub');
+const countCanonicalDemoReadings = (db) => Number(db.prepare(`SELECT COUNT(DISTINCT c.field_id || ':' || c.sampled_second || ':' || c.batch_id) n
+  FROM historian_observation_contributions c JOIN historian_import_batches b USING(batch_id)
+  WHERE b.source_declared_by='V65_SYNTHETIC_DEMO'`).get().n);
 
 const root = path.join(__dirname, '..');
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-v65-s2-'));
@@ -24,7 +27,7 @@ async function runOne(dbPath) {
   const report = await mod.seedFactoryService.generate({ scenario: 'needle-coke', spanDays: 3, seed: 654321, dryRun: false });
   const db = database.getDatabase();
   const keyCounts = {
-    historian: Number(db.prepare("SELECT COUNT(*) n FROM historian_samples WHERE batch_id IN (SELECT batch_id FROM historian_import_batches WHERE source_declared_by='V65_SYNTHETIC_DEMO')").get().n),
+    historian: countCanonicalDemoReadings(db),
     batches: Number(db.prepare("SELECT COUNT(*) n FROM production_batches WHERE source_system='V65_SYNTHETIC_DEMO'").get().n),
     // V6.7 H2：同上——`target_summary` 是任务列表里人会读的一句话，前缀已改人话；
     // 计数改认血缘列 `data_origin`，与改文案解耦。

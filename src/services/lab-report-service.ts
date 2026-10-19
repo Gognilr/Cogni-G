@@ -1,3 +1,4 @@
+import { historianReadingKey, HISTORIAN_READING_ENTITY_TYPE, readCanonicalReceiptPoint } from './historian-reading-identity';
 /**
  * P0-B3 化验报告（LIMS）模板解析服务
  *
@@ -551,10 +552,10 @@ class LabReportService {
         VALUES (?,NULL,NULL,NULL,'IMPORT',NULL,?)`).run(batchId, new Date().toISOString());
       let lineageRecorded = 0;
       for (const fv of fieldValues) {
-        const sample = db.prepare('SELECT id,value FROM historian_samples WHERE field_code=? AND sampled_at=?').get(fv.field_code, now) as {id:number;value:number}|undefined;
+        const sample = readCanonicalReceiptPoint(db,batchId,fv.field_code,now);
         // 即使是异值冲突也保留本回执真实原值的证据，不给其他来源提供的规范值背书。
-        recordOrigin({ dataClass: 'LAB_RESULT', entityType: sample?.value === fv.value ? 'historian_sample' : 'lab_report_raw_record',
-          entityId: sample?.value === fv.value ? String(sample.id) : batchId + ':' + fv.field_code,
+        recordOrigin({ dataClass: 'LAB_RESULT', entityType: sample?.value === fv.value ? HISTORIAN_READING_ENTITY_TYPE : 'lab_report_raw_record',
+          entityId: sample?.value === fv.value ? historianReadingKey(fv.field_code,now) : batchId + ':' + fv.field_code,
           fieldCode: fv.field_code, valueKind: 'OBSERVED', acquisitionSource: 'FILE', verificationStatus: 'UNVERIFIED', qualityGrade: 'B',
           sourceSystem: 'LAB_REPORT_FILE', sourceFileSha256: realFileSha ?? receiptSha, sourceLocator: path.basename(origFilePath),
           importBatchId: batchId, sourceDeclaredBy: declaration.declaredBy, sourceDeclaredAt: declaration.declaredAt,

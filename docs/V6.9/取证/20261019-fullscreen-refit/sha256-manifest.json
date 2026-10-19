@@ -1,0 +1,62 @@
+[
+  {
+    "file": "baseline.exit",
+    "sha256": "5FECEB66FFC86F38D952786C6D696C79C2DBC239DD4E91B46729D73A27FB57E9",
+    "bytes": 1
+  },
+  {
+    "file": "baseline.log",
+    "sha256": "C46B8BBD0CF4D71C2CA5C54AE744C6C35C7D8BABD31EAC41A69BE32B10E40915",
+    "bytes": 86
+  },
+  {
+    "file": "census-node-check.exit",
+    "sha256": "5FECEB66FFC86F38D952786C6D696C79C2DBC239DD4E91B46729D73A27FB57E9",
+    "bytes": 1
+  },
+  {
+    "file": "helper-node-check.exit",
+    "sha256": "5FECEB66FFC86F38D952786C6D696C79C2DBC239DD4E91B46729D73A27FB57E9",
+    "bytes": 1
+  },
+  {
+    "file": "mutation.exit",
+    "sha256": "6B86B273FF34FCE19D6B804EFF5A3F5747ADA4EAA22F1D49C01E52DDB7875B4B",
+    "bytes": 1
+  },
+  {
+    "file": "mutation.log",
+    "sha256": "F606B34B70745BE392436438044B0B954DF6FE88F59667486D4366966E60501A",
+    "bytes": 233
+  },
+  {
+    "file": "original-verify.exit",
+    "sha256": "6B86B273FF34FCE19D6B804EFF5A3F5747ADA4EAA22F1D49C01E52DDB7875B4B",
+    "bytes": 1
+  },
+  {
+    "file": "original-verify.log",
+    "sha256": "8739518C50F66F81F1985E69494E33BCA8986373265C2A481CD28F04C3082745",
+    "bytes": 846961
+  },
+  {
+    "file": "parent.exit",
+    "sha256": "5FECEB66FFC86F38D952786C6D696C79C2DBC239DD4E91B46729D73A27FB57E9",
+    "bytes": 1
+  },
+  {
+    "file": "parent.log",
+    "sha256": "A2F20AB0ECC0E241D3092EDA8536C7AC8902B4CE7C870450D66132D18D2EE2BB",
+    "bytes": 312
+  },
+  {
+    "file": "README.md",
+    "sha256": "4EF2106C6D52967C8F8EAED5119D99DF1F610C041FCE3123E1CB126A93780AE6",
+    "bytes": 1944
+  },
+  {
+    "file": "standalone-node-check.exit",
+    "sha256": "5FECEB66FFC86F38D952786C6D696C79C2DBC239DD4E91B46729D73A27FB57E9",
+    "bytes": 1
+  }
+]

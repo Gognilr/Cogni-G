@@ -14,6 +14,7 @@ const RULE_UPDATABLE_COLS: Record<string, Set<string>> = {
   expert_experiences: new Set([
     'enabled', 'experience_title', 'experience_body', 'recommended_action',
     'forbidden_action', 'success_signal', 'risk_signal', 'trigger_condition',
+    'applicability_scope', 'applicable_process_code',
   ]),
 };
 
@@ -132,8 +133,8 @@ export class RuleRepository {
       INSERT INTO expert_experiences (experience_code, experience_title, experience_type,
         applicable_goal_type, applicable_area_code, applicable_stage_code, applicable_unit_code,
         trigger_condition, recommended_action, forbidden_action, success_signal, risk_signal,
-        experience_body, owner_expert_name, enabled, source_task_id, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        experience_body, owner_expert_name, enabled, source_task_id, created_at, applicability_scope, applicable_process_code)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(data.experience_code, data.experience_title, data.experience_type,
       data.applicable_goal_type ?? null, data.applicable_area_code ?? null,
       data.applicable_stage_code ?? null, data.applicable_unit_code ?? null,
@@ -143,7 +144,8 @@ export class RuleRepository {
       // 经验沉淀闭环：回填来源任务 id（手工录入/存量为 null）
       data.source_task_id ?? null,
       // S-12c：新建经验写入创建时间（存量行 created_at 为 NULL，前端显示「—」）
-      new Date().toISOString());
+      new Date().toISOString(),
+      ...this.resolveExperienceScope(data));
     return db.prepare('SELECT * FROM expert_experiences WHERE id = ?').get(result.lastInsertRowid) as ExpertExperience;
   }
 
@@ -153,15 +155,48 @@ export class RuleRepository {
     const values: unknown[] = [];
     if (params?.experience_type) { conditions.push('experience_type = ?'); values.push(params.experience_type); }
     if (params?.enabled !== undefined) { conditions.push('enabled = ?'); values.push(params.enabled ? 1 : 0); }
-    // DEF-2：来源任务已知的经验按工艺隔离；手工录入经验仍由调用方匹配适用位置。
+    // 来源任务按任务真实工艺；手工经验仅接受显式 PROCESS/ALL，NULL 一律不进入任何工艺分析。
     if (params && 'process_code' in params) {
-      conditions.push(`(source_task_id IS NULL OR EXISTS (
-        SELECT 1 FROM analysis_tasks source_task WHERE source_task.id=expert_experiences.source_task_id
-        AND source_task.process_code IS ?))`);
-      values.push(params.process_code ?? null);
+      if (params.process_code == null) conditions.push(`source_task_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM analysis_tasks source_task WHERE source_task.id=expert_experiences.source_task_id AND source_task.process_code IS NULL)`);
+      else {
+        conditions.push(`((source_task_id IS NOT NULL AND EXISTS (SELECT 1 FROM analysis_tasks source_task
+          WHERE source_task.id=expert_experiences.source_task_id AND source_task.process_code=?)) OR
+          (source_task_id IS NULL AND (applicability_scope='ALL' OR
+            (applicability_scope='PROCESS' AND applicable_process_code=?))))`);
+        values.push(params.process_code, params.process_code);
+        conditions.push(`(source_task_id IS NOT NULL OR applicability_scope='ALL' OR
+          ((applicable_area_code IS NULL AND applicable_stage_code IS NULL AND applicable_unit_code IS NULL) OR
+          EXISTS (SELECT 1 FROM cp_graph_area_defs a WHERE a.area_code=expert_experiences.applicable_area_code AND a.process_code=?) OR
+          EXISTS (SELECT 1 FROM cp_graph_stage_defs s WHERE s.stage_code=expert_experiences.applicable_stage_code AND s.process_code=?) OR
+          EXISTS (SELECT 1 FROM cp_graph_nodes n WHERE n.process_code=?
+            AND (n.node_code=expert_experiences.applicable_unit_code OR n.node_id=expert_experiences.applicable_unit_code))))`);
+        values.push(params.process_code, params.process_code, params.process_code);
+      }
     }
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     return db.prepare(`SELECT * FROM expert_experiences ${whereClause} ORDER BY id DESC`).all(...values) as ExpertExperience[];
+  }
+
+  private resolveExperienceScope(data: Omit<ExpertExperience, 'id'>): [string | null, string | null] {
+    const db = getDatabase();
+    if (data.source_task_id != null) {
+      const task = db.prepare('SELECT process_code FROM analysis_tasks WHERE id=?').get(data.source_task_id) as { process_code: string | null } | undefined;
+      if (!task?.process_code) throw new Error('来源任务不存在真实工艺，无法沉淀专家经验');
+      return ['PROCESS', task.process_code];
+    }
+    if (data.applicability_scope === 'ALL') return ['ALL', null];
+    if (data.applicability_scope !== 'PROCESS' || !data.applicable_process_code?.trim())
+      throw new Error('手工专家经验必须显式选择适用工艺或所有工艺（通用）');
+    const processCode = data.applicable_process_code.trim();
+    if (!db.prepare('SELECT 1 FROM process_defs WHERE process_code=?').get(processCode)) throw new Error('所选适用工艺不存在');
+    return ['PROCESS', processCode];
+  }
+
+  countUnscopedManualExperiences(params: { enabled: true }): number {
+    if (params?.enabled !== true) throw new Error('仅允许统计启用的未指定范围手工经验');
+    return (getDatabase().prepare(`SELECT COUNT(*) n FROM expert_experiences WHERE enabled=1 AND source_task_id IS NULL
+      AND applicability_scope IS NULL`).get() as { n: number }).n;
   }
 
   getExpertExperienceDetail(expId: number): ExpertExperience | null {
@@ -170,14 +205,28 @@ export class RuleRepository {
   }
 
   /** 更新专家经验（支持启用/禁用、编辑内容）*/
-  updateExpertExperience(expId: number, data: Partial<Pick<ExpertExperience, 'enabled' | 'experience_title' | 'experience_body' | 'recommended_action' | 'forbidden_action' | 'success_signal' | 'risk_signal' | 'trigger_condition'>>): boolean {
+  updateExpertExperience(expId: number, data: Partial<Pick<ExpertExperience, 'enabled' | 'experience_title' | 'experience_body' | 'recommended_action' | 'forbidden_action' | 'success_signal' | 'risk_signal' | 'trigger_condition' | 'applicability_scope' | 'applicable_process_code'>>): boolean {
     const db = getDatabase();
+    if ('applicability_scope' in data || 'applicable_process_code' in data) {
+      const current = db.prepare('SELECT source_task_id FROM expert_experiences WHERE id=?').get(expId) as { source_task_id: number | null } | undefined;
+      if (!current) return false;
+      if (current.source_task_id != null) throw new Error('来源任务派生经验的适用工艺由来源任务确定，不能手工修改');
+      if (data.applicability_scope === 'ALL') data = { ...data, applicable_process_code: null };
+      else if (data.applicability_scope !== 'PROCESS' || !data.applicable_process_code?.trim())
+        throw new Error('必须选择适用工艺或所有工艺（通用）');
+      else {
+        const processCode = data.applicable_process_code.trim();
+        if (!db.prepare('SELECT 1 FROM process_defs WHERE process_code=?').get(processCode)) throw new Error('所选适用工艺不存在');
+        data = { ...data, applicable_process_code: processCode };
+      }
+    }
     const safe = buildSafeRuleUpdate('expert_experiences', data as Record<string, unknown>);
     if (!safe) return false;
     safe.values.push(expId);
     const result = db.prepare(`UPDATE expert_experiences SET ${safe.fields.join(', ')} WHERE id = ?`).run(...safe.values);
     return result.changes > 0;
   }
+
 
   /** 删除专家经验（硬删除；经验为辅助数据，删除不影响已生成的分析任务与建议）。 */
   deleteExpertExperience(expId: number): boolean {

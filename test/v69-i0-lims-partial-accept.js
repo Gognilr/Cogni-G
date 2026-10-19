@@ -51,7 +51,11 @@ app.whenReady().then(async () => {
       assert.strictEqual(result.inserted, 2, '两条完整记录应入库');
       assert.strictEqual(result.excluded.incompleteRecords, 1);
       assert.ok(result.excluded.examples.some(e => /第 3 行/.test(e) && /检测方法标准号/.test(e)), JSON.stringify(result.excluded));
-      assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM historian_samples WHERE field_code='v69_yield'").get().n, 2);
+      const reader = require('../dist/services/authorized-historian-reader')
+        .createProcessHistorianReader(db, { processCode: pc, purpose: 'display' });
+      const importedPoints = reader.readReceiptContribution({ batchId: result.batchId, pageSize: 100 }).points
+        .filter(point => point.fieldCode === 'v69_yield');
+      assert.strictEqual(importedPoints.length, 2);
       assert.strictEqual(result.timeRange.to, '2026-06-03T09:00:00', '回执时间范围按实际入库记录');
     });
 

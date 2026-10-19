@@ -83,6 +83,7 @@ export function buildKnowledgeContext(
             || areaCodes.has(scope) || stageCodes.has(scope) || unitCodes.has(scope) || fieldCodes.has(scope);
         });
       const allExps: Array<Record<string, unknown>> = ruleRepository.listExpertExperiences({ enabled: true, process_code: task.process_code ?? null });
+      const excludedUnscopedExperienceCount = ruleRepository.countUnscopedManualExperiences({ enabled: true });
 
       // 规则：优先命中当前任务字段的规则
       const priorityScore: Record<string, number> = { high: 10, medium: 5, low: 1 };
@@ -128,6 +129,8 @@ export function buildKnowledgeContext(
         total_active_rules: allRules.length,
         total_active_experiences: allExps.length,
         matched_experience_count: matchedExps.length,
+        excluded_unscoped_experience_count: excludedUnscopedExperienceCount,
+        experience_scope_note: `因未指定适用范围排除了 ${excludedUnscopedExperienceCount} 条手工经验。`,
       };
     } catch {
       return { constraint_summary: task.constraint_summary || '', expert_note: task.expert_note || '' };

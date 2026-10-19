@@ -4,6 +4,7 @@ import { settingsRepository } from '../repositories/settings-repository';
 import { auditRepository } from '../repositories/audit-repository';
 import { getDatabase } from '../main/database';
 import { isDemoSeedAllowed } from './runtime-mode-service';
+import { ingestObservations } from './observation-ingestion-service';
 import { BUILTIN_DEMO_PACK_ID, DEMO_DATA_ORIGIN } from '../shared/demo-provenance';
 import { isEconomicsEnabled } from '../shared/economics-flag';
 import {
@@ -489,9 +490,7 @@ export function initializeSeedData(): void {
 function initializeSteadyPairingDemo(): void {
   try {
     const db = getDatabase();
-    // V6.7 J2：这段演示数据此前**完全不受运行模式管**——`isDemoSeedAllowed` 只挡了下面的
-    // S1 反馈样本，而这里和化验报告模板那段直插 `historian_samples`，于是生产库里照样
-    // 出现 81 条演示样本。PRODUCTION 五条禁令的第①条说的就是这件事。
+    // 演示读数与 S1 反馈样本共用运行模式门控；合成来源保持明确标记。
     if (!isDemoSeedAllowed('seed:steady-pairing-demo', db)) return;
     const MARKER = '稳态配对示例数据_seed.csv';
     if (db.prepare('SELECT 1 FROM historian_import_batches WHERE file_name = ?').get(MARKER)) return; // 已播种
@@ -570,7 +569,6 @@ function initializeSteadyPairingDemo(): void {
     // V6.7 J2：血缘两列必须写全。不写 `data_origin` 会落进列默认值 `LEGACY_EXISTING`
     // （人语「存量数据」）⇒ 演示角标整体失效，客户看到的是自己的"历史数据"；
     // 不写 `pack_id` 会让按包清除那条路恒空转（`deleteMarked` 全按 `pack_id=?` 走）。
-    const ins = db.prepare('INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value, pack_id, data_origin) VALUES (?, ?, ?, ?, ?, ?)');
 
     // 5) 平稳段 = 一个【已确认】稳态窗：直接落 confirmed 窗（不依赖识别步骤），使
     //    「稳态样本」页签开箱即见已确认窗、「时滞配对」点预览即见 1 条可配对化验值
@@ -583,7 +581,11 @@ function initializeSteadyPairingDemo(): void {
     for (const k of demoFields) stats[k] = { mean: PLATEAU[k], std: 0, slope: 0, n: plateauN };
 
     db.transaction(() => {
-      for (const r of rows) ins.run(batchId, r.fieldCode, r.sampledAt, r.value, BUILTIN_DEMO_PACK_ID, DEMO_DATA_ORIGIN);
+      // This generated field-code map is an explicit receipt binding.
+      db.prepare(`INSERT INTO historian_receipt_bindings(batch_id,profile_id,profile_version,mapping_revision,reason,job_id,actor_name,created_at)
+        VALUES (?,NULL,NULL,1,'IMPORT',NULL,'system_seed',?)`).run(batchId, new Date().toISOString());
+      // Demo readings share the canonical contribution model with imported readings.
+      ingestObservations(db, batchId, rows);
       db.prepare(
         "INSERT INTO steady_state_windows (batch_id, win_start, win_end, stats_json, status, process_code, pack_id, data_origin) VALUES (?, ?, ?, ?, 'confirmed', ?, ?, ?)"
       ).run(batchId, winStart, winEnd, JSON.stringify(stats), 'needle_coke', BUILTIN_DEMO_PACK_ID, DEMO_DATA_ORIGIN);
@@ -596,12 +598,9 @@ function initializeSteadyPairingDemo(): void {
  *
  * 目的（呼应「化验报告→时滞配对真打通」的端到端演示）：
  *   ① 在「化验报告」页签开箱即见若干**不同**模板（不再空列表）；
- *   ② 每个模板各落一批「经该模板导入」的化验值（写 historian_samples，batch 带 template_id/
- *      template_name，与真实 writeToHistorian 同口径），使「数据导入历史」可见来源模板；
+ *   ② 每个模板各落一批带 template_id/template_name 的演示化验回执，化验值进入规范观测层；
  *   ③ 这些化验值放在与 initializeSteadyPairingDemo 同一【已确认稳态窗】对应的时刻
- *      （t_feat = labTime − lag 落入该窗 [09:00,12:00]），于是「时滞配对」点「预览配对」
- *      即见多条 经化验报告导入 的可配对化验值——证明 化验报告 → historian_samples →
- *      pairLabelsWithFeatures 这条链路真实贯通，而非仅靠直插内部表。
+ *      （t_feat = labTime − lag 落入该窗 [09:00,12:00]），时滞配对与真实读数共用规范读口。
  *
  * 严格幂等：以固定 template_name 判存，任一模板已存在则整体跳过；仅当对应 product/intermediate
  * 字段就绪、且演示稳态窗已存在时执行；lag_minutes 仅当为空时补默认。异常安静跳过，不阻断主播种。
@@ -609,8 +608,7 @@ function initializeSteadyPairingDemo(): void {
 function initializeLabReportTemplatesDemo(): void {
   try {
     const db = getDatabase();
-    // V6.7 J2：与 initializeSteadyPairingDemo 同因——这段也直插 historian_samples，
-    // 此前同样不受 PRODUCTION 演示种子禁令约束。
+    // 化验演示同样经过运行模式门控；带时间的演示读数写入规范贡献层。
     if (!isDemoSeedAllowed('seed:lab-report-templates-demo', db)) return;
 
     // 模板定义：3 个不同模板，覆盖成品/轻烃/中间产物三类化验单。
@@ -697,7 +695,6 @@ function initializeLabReportTemplatesDemo(): void {
     );
     // V6.7 J2：`imported_by` 写的是「化验报告导入」——从人读列上完全看不出这是演示数据，
     // 所以血缘两列在这里尤其不能缺（见 shared/demo-provenance 的说明）。
-    const insSample = db.prepare('INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value, pack_id, data_origin) VALUES (?, ?, ?, ?, ?, ?)');
     const setLag = db.prepare('UPDATE field_dictionary SET lag_minutes = ? WHERE field_code = ? AND (lag_minutes IS NULL OR lag_minutes = 0)');
 
     db.transaction(() => {
@@ -713,9 +710,11 @@ function initializeLabReportTemplatesDemo(): void {
           tp.batchMarker, pseudoSha, samples.length, times[0], times[times.length - 1], 'needle_coke', tplId, tp.name,
           BUILTIN_DEMO_PACK_ID, DEMO_DATA_ORIGIN
         ).lastInsertRowid as number;
+        db.prepare(`INSERT INTO historian_receipt_bindings(batch_id,profile_id,profile_version,mapping_revision,reason,job_id,actor_name,created_at)
+          VALUES (?,NULL,NULL,1,'IMPORT',NULL,'system_seed',?)`).run(batchId, new Date().toISOString());
 
         for (const r of tp.results) setLag.run(r.lag, r.field_code);
-        for (const s of samples) insSample.run(batchId, s.field_code, s.sampledAt, s.value, BUILTIN_DEMO_PACK_ID, DEMO_DATA_ORIGIN);
+        ingestObservations(db, batchId, samples.map(s => ({ fieldCode: s.field_code, sampledAt: s.sampledAt, value: s.value })));
       }
     })();
   } catch { /* 演示种子失败不阻断主播种 */ }

@@ -35,7 +35,8 @@ function loadPanel() {
   assert.ok(source.includes(anchor));
   source = source.replace(anchor, '  window.__probe={ready:_operatorChoicesReady,html:_operatorConfirmationHtml,blockers:_confirmBlockersHtml,'
     + 'step3:_canShowStep3,set:function(p,m){_mode=m;_tsPreview=p;_limsPreview=p;_tsChoices=Object.create(null);_tsDeferred=Object.create(null);},'
-    + 'choose:function(tag,c){_tsChoices[tag]=c;},defer:function(tag){_tsDeferred[_deferKey(tag)]=true;}};\n' + anchor);
+    + 'choose:function(tag,c){_tsChoices[tag]=c;},defer:function(tag){_tsDeferred[_deferKey(tag)]=true;},'
+    + 'handoff:function(h){_taskHandoff=h;return _taskHandoffHtml(42,"FACTS");}};\n' + anchor);
   vm.runInContext(source, e.context);
   return e.window.__probe;
 }
@@ -107,6 +108,18 @@ const preview = decisions => ({ automaticMapping: { status: 'READY', plan: { dec
     assert.ok(/不能同时选择不导入和以后再说/.test(svc) && /已选择以后再说，不得同时携带候选或单位/.test(svc));
     const lims = fs.readFileSync(path.join(root, 'src/main/ipc/lims-import.ts'), 'utf8');
     assert.ok(/LIMS_DEFER_UNSUPPORTED/.test(lims), '化验确认入口必须拒收 defer');
+  });
+
+  await test('I0_ATTACH_MISSING_TASK_SAME_SCREEN_REASON_AND_REAL_NEXT_ACTION', () => {
+    const panel=loadPanel();
+    let html=panel.handoff({mode:'attach',tasks:[],taskId:'',purpose:'',loading:false,saving:false});
+    assert.ok(html.includes('没有可编辑的草稿任务，请用这份数据创建新任务。'),'I0_ATTACH_EMPTY_DRAFT_REASON');
+    assert.ok(/op\.openTaskHandoff/.test(html),'I0_ATTACH_EMPTY_DRAFT_CREATE_ACTION');
+    html=panel.handoff({mode:'attach',tasks:[{id:7,task_name:'可编辑任务'}],taskId:'',purpose:'',loading:false,saving:false});
+    assert.ok(html.includes('请先选择要补入的草稿任务。'),'I0_ATTACH_MISSING_SELECTION_REASON');
+    assert.ok(/op\.focusHandoffTask/.test(html),'I0_ATTACH_MISSING_SELECTION_FOCUS_ACTION');
+    html=panel.handoff({mode:'attach',tasks:[{id:7,task_name:'可编辑任务'}],taskId:'7',purpose:'',loading:false,saving:false});
+    assert.ok(!html.includes('data-handoff-missing-task'),'I0_ATTACH_SELECTED_REMOVES_BLOCKER');
   });
 
   console.log(`[V69-I0-CONFIRM-REASONS] ${passed}/${passed + failed} 通过`);

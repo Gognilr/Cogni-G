@@ -105,13 +105,16 @@ async function main() {
       const assignee = db.prepare('SELECT id FROM users LIMIT 1').get();
       const assigneeUserId = assignee ? assignee.id : null;
       db.prepare(`INSERT INTO production_batches (id,process_code,batch_type,batch_no,start_time,end_time,status,data_quality_grade,locked_at,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run('u4-batch', 'U4-PC', 'process', 'U4-001', '2026-08-01T00:00:00.000Z', '2026-08-01T02:00:00.000Z', 'confirmed', 'A', now, now, now);
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run('u4-batch', 'U4-PC', 'process', 'U4-001', '2026-08-01T00:00:00', '2026-08-01T02:00:00', 'confirmed', 'A', now, now, now);
       db.prepare(`INSERT INTO batch_process_windows (id,batch_id,process_code,window_start,window_end,window_type,confidence,created_at)
-        VALUES (?,?,?,?,?,?,?,?)`).run('u4-window', 'u4-batch', 'U4-PC', '2026-08-01T00:00:00.000Z', '2026-08-01T02:00:00.000Z', 'steady', 0.9, now);
+        VALUES (?,?,?,?,?,?,?,?)`).run('u4-window', 'u4-batch', 'U4-PC', '2026-08-01T00:00:00', '2026-08-01T02:00:00', 'steady', 0.9, now);
+      db.prepare("INSERT OR IGNORE INTO process_defs (process_code,process_name,is_builtin) VALUES ('U4-PC','U4测试工艺',1)").run();
       db.prepare('INSERT INTO field_dictionary (field_code,field_name,process_code) VALUES (?,?,?)').run('u4_temp', 'U4 温度', 'U4-PC');
-      db.prepare('INSERT INTO historian_import_batches (file_name,file_sha256,imported_at,status) VALUES (?,?,?,?)').run('u4.csv', 'u4sha', now, 'processed');
+      db.prepare('INSERT INTO historian_import_batches (file_name,file_sha256,imported_at,status) VALUES (?,?,?,?)').run('u4.csv', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', now, 'processed');
       const importBatchId = Number(db.prepare('SELECT last_insert_rowid() AS id').get().id);
-      db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)').run(importBatchId, 'u4_temp', '2026-08-01T00:30:00.000Z', 100);
+      const seedCanonicalHistorianFixture = req(nodePath.join(electronApp.getAppPath(), 'test', 'helpers', 'canonical-historian-fixture'));
+      seedCanonicalHistorianFixture(db, { batchId: importBatchId, processCode: 'U4-PC', fieldCode: 'u4_temp',
+        readings: [{ sampledAt: '2026-08-01T00:30:00', value: 100 }] });
       // D1（另一并行任务，⬜ 未完成，非本门范围）已把"权威证据快照自动发布"接进同一个
       // 建任务事务并 fail-closed：它要求逐字段的 task-usage 血缘同时证明值/单位/时间窗/
       // 批次/工艺全部匹配，而这条数据链（六步流水线→批次组装→血缘登记）正是 D1 自己

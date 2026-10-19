@@ -114,7 +114,7 @@ export function registerMeasurementHandlers(ctx: IpcContext): void {
     try {
       ctx.requireAdmin();
       const semantic = industrialSemanticService.get(parsed.data.field_code);
-      return semantic ? ipcOk(semantic) : ipcErr('MEASURE_FIELD_NOT_FOUND', '测点字段不存在');
+      return semantic ? ipcOk({ ...semantic, field_name: graphRepository.getField(parsed.data.field_code)?.field_name ?? null }) : ipcErr('MEASURE_FIELD_NOT_FOUND', '测点字段不存在');
     } catch (error) {
       return serviceError(error, 'MEASUREMENT_GET_FAILED');
     }

@@ -7,7 +7,7 @@
  *   ③ 来源不是本厂真实来源 / R 统计未判稳 / 没有包含它的批次 → 同样不确认（且不算歧义）；
  *   ④ B4 批次对齐歧义：不再写 PENDING_REVIEW 待办、不自动选最近一个；审计 TASK_BATCH_ALIGNMENT_AMBIGUOUS；
  *      样本不入训练；已有 PENDING_REVIEW 行保留只读；后来对齐成功即解除排除；「无候选」不算歧义；
- *   ⑤ 数据接入高级工具三页（稳态样本 / 时滞配对 / 化验报告）前端写入口移除。
+ *   ⑤ 稳态确认、配对提交与化验模板管理的前端写入口移除；化验报告预览中的受控写入入口保留。
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -173,15 +173,19 @@ app.whenReady().then(async () => {
       assert.strictEqual(align.isTaskExcludedFromTrainingByBatchAmbiguity(db, old.taskId), true);
     });
 
-    // ── ⑤ 前端写入口移除 ─────────────────────────────────────────────────
-    await test('⑤ 数据接入高级工具三页只读：稳态确认 / 拒绝、提交配对入池、化验模板与写入的按钮不再渲染（IPC 留到 S5）', () => {
+    // ── ⑤ 前端入口收口 ───────────────────────────────────────────────────
+    await test('⑤ 收起稳态/配对/模板管理写入口，保留受控化验预览写入且服务端校验权限', () => {
       const src = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-data-gateway.js'), 'utf8');
       const rendered = (action) => src.split('\n').filter(l => l.includes("gwAction('" + action) && /<button/.test(l));
       for (const action of ['dg.confirmSelected', 'dg.rejectSelected', 'dg.pairCommit', 'dg.labOpenPresetMenu', 'dg.labOpenCreateModal',
-        'dg.labOpenEditModal', 'dg.labDeleteTemplate', 'dg.labDoWriteHistorian', 'dg.labDoWriteTaskModal']) {
+        'dg.labOpenEditModal', 'dg.labDeleteTemplate']) {
         assert.deepStrictEqual(rendered(action), [], `${action} 的按钮不得再渲染`);
       }
       assert.ok(rendered('dg.pairPreview').length === 1 && rendered('dg.labPickAndApply').length === 1, '预览类入口保留（只读）');
+      assert.strictEqual(rendered('dg.labDoWriteHistorian').length, 1, '化验报告解析预览保留受控历史写入入口');
+      assert.strictEqual(rendered('dg.labDoWriteTaskModal').length, 1, '化验报告解析预览保留受控任务写入入口');
+      const lab = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'lab-report.ts'), 'utf8');
+      assert.ok(lab.includes("capabilityManager.verify(capabilityToken || '', 'historian.import'") && lab.includes('const guard = requireImportToken(params.capabilityToken)') && lab.includes('productionBatchAccessService.assertProcessScope(ctx.currentUser(), params.process_code)'), '历史写入仍由服务端能力令牌和工艺范围守卫');
       const ipc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'historian.ts'), 'utf8');
       assert.ok(ipc.includes("'historian:confirmWindows'") && ipc.includes("'historian:commitLabelPairing'"), 'IPC 通道本批保留（R28-Q5，S5 统一清理）');
     });

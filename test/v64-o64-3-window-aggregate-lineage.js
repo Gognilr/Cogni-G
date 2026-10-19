@@ -17,6 +17,7 @@
  * 用法：npx electron --no-sandbox test/v64-o64-3-window-aggregate-lineage.js
  */
 const assert = require('assert');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -34,15 +35,15 @@ const PROCESS = 'needle_coke';
 const BATCH_ID = 'o643-batch-001';
 const WIN_ID = 'o643-win-001';
 const LOT_ID = 'o643-lot-001';
-const WIN_START = '2026-07-02T00:00:00.000Z';
-const WIN_END = '2026-07-02T06:00:00.000Z';
+const WIN_START = '2026-07-02T00:00:00';
+const WIN_END = '2026-07-02T06:00:00';
 const FIELD = 'o643_reactor_temp';
 const UNIT = '℃';
 // 三个样本，均值 103 不等于其中任何一个——修复前这正是"结构上不可得"的那种窗口。
 const SAMPLES = [
-  ['2026-07-02T00:30:00.000Z', 100],
-  ['2026-07-02T03:00:00.000Z', 102],
-  ['2026-07-02T05:30:00.000Z', 107],
+  ['2026-07-02T00:30:00', 100],
+  ['2026-07-02T03:00:00', 102],
+  ['2026-07-02T05:30:00', 107],
 ];
 const MEAN = (100 + 102 + 107) / 3;
 
@@ -61,18 +62,22 @@ async function main() {
   const gate = require(path.join(root, 'dist', 'services', 'production-evidence-gate-service'));
 
   // ── ① 导入回执 + 三个样本 + 字段字典 ────────────────────────────────────
-  const importBatchId = Number(db.prepare(
-    `INSERT INTO historian_import_batches (file_name, file_sha256, row_count, status)
-     VALUES ('o643.xlsx', 'o643sha', 3, 'imported')`).run().lastInsertRowid);
   db.prepare(`INSERT OR REPLACE INTO field_dictionary (field_code, field_name, process_code, unit, field_category)
               VALUES (?,?,?,?,?)`).run(FIELD, 'O64-3 反应温度', PROCESS, UNIT, 'process');
-  for (const [at, value] of SAMPLES) {
-    db.prepare('INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?,?,?,?)')
-      .run(importBatchId, FIELD, at, value);
-  }
+  const o643FileSha = crypto.createHash('sha256').update('o643.xlsx').digest('hex');
+  const importBatchId = Number(db.prepare(
+    `INSERT INTO historian_import_batches (file_name, file_sha256, row_count, status, process_code)
+     VALUES ('o643.xlsx', ?, 3, 'imported', ?)`)
+    .run(o643FileSha, PROCESS).lastInsertRowid);
+  require('./helpers/canonical-historian-fixture')(db, {
+    batchId: importBatchId, processCode: PROCESS, fieldCode: FIELD,
+    readings: SAMPLES.map(([sampledAt, value]) => ({ sampledAt: sampledAt.slice(0, 19), value })),
+  });
 
   check('前置：窗内确有多个样本，且均值不等于任何一条原始样本值（这正是修复前不可得的场景）', () => {
-    const rows = db.prepare('SELECT value FROM historian_samples WHERE field_code=? ORDER BY sampled_at').all(FIELD);
+    const reader = require(path.join(root, 'dist', 'services', 'authorized-historian-reader'))
+      .createProcessHistorianReader(db, { processCode: PROCESS, purpose: 'task' });
+    const rows = reader.readFieldSeries({ fieldCode: FIELD, start: WIN_START.slice(0, 19), end: WIN_END.slice(0, 19), pageSize: 10 }).points;
     assert.strictEqual(rows.length, 3, `窗内样本数应为 3，实际 ${rows.length}——单样本窗口证明不了本门`);
     for (const row of rows) {
       assert.notStrictEqual(row.value, MEAN, `样本值 ${row.value} 恰等于均值，夹具退化成单样本等价情形`);

@@ -1,0 +1,144 @@
+{
+  "build": {
+    "log": "build-lims-alignment.log",
+    "exit": 0,
+    "source": "E:/CogniG-scratch/v69-final-20261019/build-lims-alignment.log"
+  },
+  "date": "2026-10-19",
+  "title": "G8 old fixture and LIMS alignment evidence",
+  "tests": [
+    {
+      "result": "regression passed",
+      "exit": 0,
+      "name": "v57-a4-industrial-data-contract"
+    },
+    {
+      "result": "regression passed",
+      "exit": 0,
+      "name": "v60-g2-lims-production"
+    },
+    {
+      "result": "7/7",
+      "exit": 0,
+      "name": "v61-b4-batch-assembly"
+    },
+    {
+      "result": "TC61-MLADMIT-001..010 (10/10)",
+      "exit": 0,
+      "name": "v61-m6-training-admission"
+    },
+    {
+      "result": "3/3",
+      "exit": 0,
+      "name": "v61-p8-lims-rule-reuse"
+    },
+    {
+      "result": "TC61-RECOVER-001..006 (6/6)",
+      "exit": 0,
+      "name": "v61-q1-recovery"
+    },
+    {
+      "result": "9 chain cases + 7 negative cases",
+      "exit": 0,
+      "name": "v61-q3-full-chain-e2e"
+    }
+  ],
+  "sourceScratch": "E:/CogniG-scratch/v69-v119-test-migrations-20261019",
+  "artifacts": [
+    {
+      "file": "build-lims-alignment.exit",
+      "bytes": 3,
+      "sha256": "13bf7b3039c63bf5a50491fa3cfd8eb4e699d1ba1436315aef9cbe5711530354"
+    },
+    {
+      "file": "build-lims-alignment.log",
+      "bytes": 567,
+      "sha256": "e7003c103c3a102c17d75b8b1ac0fc3e251a9616da9a38487e57750076cd4277"
+    },
+    {
+      "file": "v57-a4-industrial-data-contract.v119-final.exit",
+      "bytes": 1,
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "file": "v57-a4-industrial-data-contract.v119-final.log",
+      "bytes": 20224,
+      "sha256": "91af9c84fe97bd741d65b9779e4413641f27f008e36ff3099a00e7be1aec3dec"
+    },
+    {
+      "file": "v60-g2-lims-production.iterate-mutation.exit",
+      "bytes": 1,
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+      "file": "v60-g2-lims-production.iterate-mutation.log",
+      "bytes": 20508,
+      "sha256": "26d805e73757a9e3634ee37d0efe8de178ee13bb793a90c7444f2a2c45058f85"
+    },
+    {
+      "file": "v60-g2-lims-production.v119-final.exit",
+      "bytes": 1,
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "file": "v60-g2-lims-production.v119-final.log",
+      "bytes": 20221,
+      "sha256": "ce62bdb03c21f42d9f2c87eb0141885d9bde1eb807b2044ff5b2dbeecaf59a85"
+    },
+    {
+      "file": "v61-b4-batch-assembly.v119-final.exit",
+      "bytes": 1,
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "file": "v61-b4-batch-assembly.v119-final.log",
+      "bytes": 20207,
+      "sha256": "26552b1a38a90953204e26cc0222004d52e98aa0ad9649af35547c3480e4b352"
+    },
+    {
+      "file": "v61-m6-training-admission.v119-final.exit",
+      "bytes": 1,
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "file": "v61-m6-training-admission.v119-final.log",
+      "bytes": 21877,
+      "sha256": "18df7e214b2ba5bffffd4383dee0982a085418a11874212bfd5fbd929d733751"
+    },
+    {
+      "file": "v61-p8-lims-rule-reuse.v119-final.exit",
+      "bytes": 1,
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "file": "v61-p8-lims-rule-reuse.v119-final.log",
+      "bytes": 20208,
+      "sha256": "2c1486421ab21cc27095273a5e00afc76d014110aef93e32d7912cc62e7c65db"
+    },
+    {
+      "file": "v61-q1-recovery.v119-final.exit",
+      "bytes": 1,
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "file": "v61-q1-recovery.v119-final.log",
+      "bytes": 20852,
+      "sha256": "7182df44aacb408d59cc7fd4608aaa768fe0d51035f0637ce86369aad250a190"
+    },
+    {
+      "file": "v61-q3-full-chain-e2e.v119-final.exit",
+      "bytes": 1,
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "file": "v61-q3-full-chain-e2e.v119-final.log",
+      "bytes": 21664,
+      "sha256": "f85fe117083b1c3524538fc889d78b279fde05abe47e160f140cbac8de93968a"
+    }
+  ],
+  "limsAlignmentMutation": {
+    "log": "v60-g2-lims-production.iterate-mutation.log",
+    "exit": 1,
+    "failedAssertion": "LIMS_ALIGNMENT_LIST_SUPPORTS_CANONICAL_NESTED_READ"
+  }
+}

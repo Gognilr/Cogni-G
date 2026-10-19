@@ -55,6 +55,7 @@ function main() {
   } });
   const normal = service.readProcessWindow(request());
   assert.equal(lastFilter.pageSize, 20);
+  assert.equal(lastFilter.order, undefined, 'omitted order remains the adapter default ascending order');
   assert.equal(normal.points.length, 1);
   assert.deepEqual(normal.points[0].sources.map(source => source.receiptId), [1, 2]);
   assert.equal(normal.points[0].sources[0].currentBindingRevision, 7);
@@ -158,6 +159,19 @@ function main() {
   assert.deepEqual(selfReceipt.points[0].receiptContributions.map(item => item.value), [9, 10]);
   assert.equal(selfReceipt.points[0].receiptContributions.find(item => item.value === 9).supportsCanonical, false,
     'same-valued rejected candidates do not count as canonical support unless observation_sources records them');
+
+  const display = new HistorianFieldReadService({ readPage: () => ({ facts: [baseFact({
+    canonicalSourceReceiptIds: [1], contributions: [baseContribution(1, 10, { dataOrigin: 'SYNTHETIC_DEMO' })],
+  })], hasMore: false, nextCursor: null }) });
+  assert.equal(display.readProcessWindow(request({ allowedBatchIds: [1] })).points.length, 0,
+    'task purpose remains production-only');
+  assert.equal(display.readProcessWindow(request({ allowedBatchIds: [1], purpose: 'display' })).points.length, 1,
+    'display purpose explicitly admits synthetic demo origin');
+  let descendingFilter;
+  new HistorianFieldReadService({ readPage(filter) { descendingFilter = filter; return { facts: [baseFact()], hasMore: false, nextCursor: null }; } })
+    .readProcessWindow(request({ order: 'desc' }));
+  assert.equal(descendingFilter.order, 'desc', 'requested ordering reaches the storage adapter');
+  assert.throws(() => service.readProcessWindow(request({ order: 'sideways' })), /ORDER_INVALID/);
 
   const overflowing = new HistorianFieldReadService({ readPage: () => ({ facts: [baseFact(), baseFact({ fieldCode: 'fcc_feed_preheat_temp', sampledAt: '2026-10-16T12:01:00' })], hasMore: false, nextCursor: null }) });
   assert.throws(() => overflowing.readProcessWindow(request({ pageSize: 1 })), /PAGE_OVERFLOW/);

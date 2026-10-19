@@ -49,7 +49,9 @@ function freshDb(database, dir, name) {
 }
 
 function countSamples(db, where, ...params) {
-  const row = db.prepare(`SELECT COUNT(*) AS n FROM historian_samples ${where}`).get(...params);
+  const normalizedWhere = String(where || '').replace(/\bpack_id\b/g, 'b.pack_id');
+  const row = db.prepare(`SELECT COUNT(DISTINCT c.field_id || ':' || c.sampled_second || ':' || c.batch_id) AS n
+    FROM historian_observation_contributions c JOIN historian_import_batches b USING(batch_id) ${normalizedWhere}`).get(...params);
   return Number((row || {}).n || 0);
 }
 
@@ -193,7 +195,7 @@ app.whenReady().then(async () => {
     });
 
     const originRows = dbDev.prepare(
-      "SELECT DISTINCT COALESCE(data_origin, '') AS origin FROM historian_samples"
+      "SELECT DISTINCT COALESCE(b.data_origin, '') AS origin FROM historian_observation_contributions c JOIN historian_import_batches b USING(batch_id)"
     ).all().map(r => r.origin);
 
     check('B1 演示样本的血缘必须落在「非证据来源」取值域内（不得伪装成客户存量数据）', () => {
@@ -214,11 +216,11 @@ app.whenReady().then(async () => {
     demoDataService.clearNeedleCokeDemoData();
     const afterTotal = countSamples(dbDev, '');
     const afterNonEvidence = Number(dbDev.prepare(
-      'SELECT COUNT(*) AS n FROM historian_samples WHERE data_origin IN ('
+      'SELECT COUNT(DISTINCT c.field_id || \':\' || c.sampled_second || \':\' || c.batch_id) AS n FROM historian_observation_contributions c JOIN historian_import_batches b USING(batch_id) WHERE b.data_origin IN ('
       + provenance.NON_EVIDENCE_DATA_ORIGINS.map(() => '?').join(',') + ')'
     ).get(...provenance.NON_EVIDENCE_DATA_ORIGINS).n);
 
-    check('B3 一键清除后 historian_samples 里的演示行必须归零', () => {
+    check('B3 一键清除后规范读数中的演示行必须归零', () => {
       assert.ok(plantedTotal > 0, '前置 B0 未成立');
       assert.strictEqual(afterNonEvidence, 0, `清除后仍有 ${afterNonEvidence} 条非证据来源样本留在库里`);
       assert.strictEqual(afterTotal, 0, `清除后 historian_samples 仍有 ${afterTotal} 条`);
@@ -242,15 +244,12 @@ app.whenReady().then(async () => {
         '首启向导需要据此防止把一套工艺的演示数据装进另一套工艺');
     });
 
-    // B6 守形态：下一个往 historian_samples 插演示行的种子不许再漏血缘两列。
-    check('B6 演示种子对 historian_samples 的每条 INSERT 都必须写全血缘两列', () => {
+    // B6 守形态：演示读数通过统一原值摄入路径写入，回执保留来源血缘。
+    check('B6 演示种子通过统一原值摄入且不直写退役投影', () => {
       const seedSrc = fs.readFileSync(path.join(root, 'src', 'services', 'seed-data.ts'), 'utf-8');
-      const inserts = seedSrc.match(/INSERT[^;]*?INTO historian_samples\s*\(([^)]*)\)/g) || [];
-      assert.ok(inserts.length > 0, 'seed-data.ts 里没有扫到对 historian_samples 的 INSERT——扫描口径失效了');
-      for (const stmt of inserts) {
-        assert.ok(/\bdata_origin\b/.test(stmt), `有 INSERT 不写 data_origin：${stmt.slice(0, 90)}…`);
-        assert.ok(/\bpack_id\b/.test(stmt), `有 INSERT 不写 pack_id：${stmt.slice(0, 90)}…`);
-      }
+      assert.match(seedSrc, /ingestObservations/,'seed-data.ts 必须使用统一原值摄入');
+      assert.doesNotMatch(seedSrc, /INSERT[^;]*?INTO historian_samples\b/i,'seed-data.ts 不得直写退役投影');
+      assert.match(seedSrc, /data_origin[\s\S]{0,120}pack_id|pack_id[\s\S]{0,120}data_origin/,'种子回执需带来源与包血缘');
     });
 
     // B7 · J3 与 J2 的交界：新库即将是 PRODUCTION 时，随包演示语料必须整段跳过。
@@ -266,7 +265,7 @@ app.whenReady().then(async () => {
     });
 
     // B8 · 演示种子必须受运行模式管（PRODUCTION 五条禁令的第①条）。
-    check('B8 直插 historian_samples 的演示种子必须过运行模式闸', () => {
+    check('B8 统一规范写入的演示种子必须过运行模式闸', () => {
       const seedSrc = fs.readFileSync(path.join(root, 'src', 'services', 'seed-data.ts'), 'utf-8');
       const demoFns = ['initializeSteadyPairingDemo', 'initializeLabReportTemplatesDemo'];
       for (const name of demoFns) {
@@ -275,6 +274,7 @@ app.whenReady().then(async () => {
         const body = seedSrc.slice(at, seedSrc.indexOf('\n}', at + 1));
         assert.ok(/isDemoSeedAllowed\(/.test(body),
           `${name} 不过运行模式闸——生产库照样被植入演示样本`);
+        assert.ok(/ingestObservations/.test(body),`${name} 必须通过统一原值摄入`);
       }
     });
 

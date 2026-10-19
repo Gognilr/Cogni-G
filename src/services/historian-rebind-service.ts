@@ -14,9 +14,8 @@
 import * as crypto from 'crypto';
 import { markRebindDownstream } from './rebind-downstream';
 import { readLabRawRecords, recordReboundLabLineage } from './lims-raw-layer';
-import { recordAggregateFileLineage } from './import-receipt-service';
-import { auditRepository } from '../repositories/audit-repository';
 import { readColumnMappingChoices } from './column-mapping-choices';
+import { createProcessHistorianReader } from './authorized-historian-reader';
 import type Database from 'better-sqlite3';
 import {
   bindingFromFrozenPlan,
@@ -239,6 +238,8 @@ export function getRebindJob(db: Database.Database, jobId: string): RebindJobVie
  * 返回作业最新状态。每个回执：读当前对应 → 与目标版本比对 → 只重算变了的字段 → 台账追加一行，同一事务。
  */
 export function runRebindJob(db: Database.Database, jobId: string, options: { maxReceipts?: number } = {}): RebindJobView {
+  const { recordAggregateFileLineage } = require('./import-receipt-service') as typeof import('./import-receipt-service');
+  const { auditRepository } = require('../repositories/audit-repository') as typeof import('../repositories/audit-repository');
   const row = readJobRow(db, jobId);
   if (!row) throw new Error(`重算作业 ${jobId} 不存在`);
   if (row.status === 'DONE' || row.status === 'FAILED') return getRebindJob(db, jobId)!;
@@ -274,11 +275,24 @@ export function runRebindJob(db: Database.Database, jobId: string, options: { ma
             const receipt = db.prepare(`SELECT file_name,file_sha256,source_declared_by,source_declared_at FROM historian_import_batches WHERE batch_id=?`).get(batchId) as {
               file_name: string; file_sha256: string; source_declared_by: string | null; source_declared_at: string | null;
             };
+            const receiptScope = db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?').get(batchId) as { process_code: string | null } | undefined;
+            if (!receiptScope?.process_code) throw new Error(`回执 #${batchId} 没有可验证的工艺范围，不能读取更正后的字段事实`);
+            const reader = createProcessHistorianReader(db, { processCode: receiptScope.process_code, purpose: 'receipt' });
+            const firstByField = new Map<string, string>();
+            let cursor: string | undefined;
+            do {
+              const page = reader.readReceiptContribution({ batchId, pageSize: 1000, cursor, order: 'asc' });
+              for (const point of page.points) {
+                if (!point.receiptContributions?.some(item => item.receiptId === batchId && item.supportsCanonical)) continue;
+                if (derived.fields.includes(point.fieldCode) && !firstByField.has(point.fieldCode)) firstByField.set(point.fieldCode, point.sampledAt);
+              }
+              if (page.hasMore && !page.nextCursor) throw new Error('更正后的字段读口分页缺少续页游标，拒绝写入文件血缘');
+              cursor = page.hasMore ? page.nextCursor! : undefined;
+            } while (cursor);
             const fields = derived.fields.flatMap(field => {
-              const first = db.prepare(`SELECT MIN(o.sampled_at) sampled_at FROM historian_observations o JOIN historian_observation_sources s ON s.observation_id=o.observation_id WHERE s.batch_id=? AND o.field_code=?`)
-                .get(batchId, field) as { sampled_at: string | null };
+              const firstTimestamp = firstByField.get(field) ?? null;
               const tag = [...target.byTag.entries()].find(([, entry]) => entry.field_code === field)?.[0] ?? null;
-              return first.sampled_at ? [{ fieldCode: field, tag, firstTimestamp: first.sampled_at }] : [];
+              return firstTimestamp ? [{ fieldCode: field, tag, firstTimestamp }] : [];
             });
             const originalLineage = db.prepare('SELECT source_system,quality_code FROM data_lineage_records WHERE import_batch_id=? ORDER BY rowid LIMIT 1').get(batchId) as { source_system: string; quality_code: string | null } | undefined;
             const lineage = hasLabRaw ? { skipped: [] } : recordAggregateFileLineage({ batchId, fileName: receipt.file_name, fileSha256: receipt.file_sha256,

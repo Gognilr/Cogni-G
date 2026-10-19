@@ -844,7 +844,7 @@
         return '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
           escapeHtml(it.text) + ' ' +
           (isAdmin
-            ? '<button class="gw-btn gw-btn-sm" ' + (it.action && _bindingFingerprint ? 'disabled ' : '') + (it.action ? gwAction(it.action) : gwAction('dg.switchTab', it.tab)) + '>' + escapeHtml(it.label) + '</button>'
+            ? '<button class="gw-btn gw-btn-sm" ' + (it.action && _bindingFingerprint ? 'disabled ' : '') + (it.action ? gwAction(it.action) : gwAction('dg.switchTab', it.tab)) + '>' + escapeHtml(it.action && _bindingFingerprint ? t('正在保存来源表头…') : it.label) + '</button>'
             : '<span style="color:var(--text-muted)">' + escapeHtml(t('（需管理员配置）')) + '</span>') +
         '</div>';
       }).join('') +
@@ -1116,9 +1116,13 @@
       detail = escapeHtml(t('证据时段：{start} — {end}（约 {hours} 小时）', {
         start: _handoffTime(sel.start), end: _handoffTime(sel.end), hours: Math.round(Number(sel.hours) * 10) / 10,
       })) + '<br>' + escapeHtml(t(sel.hint || '')) + _handoffTrendSvg(preview.trend) +
-        _handoffOmittedHtml(preview.omitted_field_names, true);
+        _handoffOmittedHtml(preview.omitted_field_names, true) +
+        '<div>' + escapeHtml(t('所选时段覆盖 {n} 份来源回执（含冲突证据）。', { n: preview.source_receipt_count || 0 })) + '</div>' +
+        (preview.conflict_count ? '<div style="color:var(--warning)">' + escapeHtml(t('本任务用到 {n} 个有冲突的读数。', { n: preview.conflict_count })) + '</div>' : '') +
+        ((preview.excluded_counts && Object.keys(preview.excluded_counts).some(function (key) { return key.indexOf('excluded') === 0 && preview.excluded_counts[key] > 0; }))
+          ? '<div>' + escapeHtml(t('有数据因来源范围或证据不完整被排除，未参与汇总。')) + '</div>' : '');
     } else {
-      detail = escapeHtml(h.previewError || t('暂时读不到证据时段；提交时仍按所选方式汇总。'));
+      detail = escapeHtml(h.previewError || t('暂时读不到证据时段，请刷新后再提交。'));
     }
     return '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
       '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px*var(--font-scale));color:var(--text-primary)">' + escapeHtml(t('证据时段')) +
@@ -1126,6 +1130,8 @@
       '</label>' +
       '<div style="margin-top:4px">' + detail + '</div>' +
       '<div style="margin-top:4px">' + escapeHtml(t('这只是汇总用的证据时段，不会创建或冒充稳态窗。')) + '</div>' +
+      '<div>' + escapeHtml(t('自动选窗仍按入口文件识别，跨文件稳态段可能被切开。')) + '</div>' +
+      '<button class="gw-btn" ' + gwAction('op.refreshHandoffPreview') + (h.previewLoading ? ' disabled' : '') + '>' + escapeHtml(t('刷新证据时段')) + '</button>' +
     '</div>';
   }
 
@@ -1183,6 +1189,13 @@
           ? escapeHtml(t('正在读取可编辑的草稿任务…'))
           : gwSelect({ id: 'opHandoffTask', value: h.taskId, options: taskOptions, placeholder: t('请选择草稿任务'), attrs: gwAction.on('change', 'op.setHandoffTask') })) + '</div>'
         : '') +
+      (h.mode === 'attach' && !h.loading && !h.taskId
+        ? '<div role="status" data-handoff-missing-task style="margin-top:6px;color:var(--warning)">' +
+          escapeHtml(taskOptions.length ? t('请先选择要补入的草稿任务。') : t('没有可编辑的草稿任务，请用这份数据创建新任务。')) + ' ' +
+          (taskOptions.length
+            ? '<button class="gw-btn" ' + gwAction('op.focusHandoffTask') + '>' + escapeHtml(t('选择草稿任务')) + '</button>'
+            : '<button class="gw-btn" ' + gwAction('op.openTaskHandoff', 'create', batchId, kind) + '>' + escapeHtml(t('用这份数据建任务')) + '</button>') + '</div>'
+        : '') +
       '<label style="display:block;margin-top:8px;font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('分析目的')) +
         '<textarea class="gw-input" rows="2" maxlength="1000" style="display:block;width:100%;margin-top:4px;resize:vertical" ' + gwAction.on('input', 'op.setHandoffPurpose') + '>' + escapeHtml(h.purpose || '') + '</textarea>' +
       '</label>' +
@@ -1197,6 +1210,8 @@
 
   // ── 动作 ─────────────────────────────────────────────────────────────────
   gwRegisterActions({
+    'op.focusHandoffTask': function () { var el = document.getElementById('opHandoffTask'); if (el) { if (el.scrollIntoView) el.scrollIntoView({ block: 'center' }); el.focus(); } },
+    'op.refreshHandoffPreview': function () { return _loadHandoffPreview(); },
     'op.setProcess': function (el) {
       _process = (el && el.value) ? el.value : '';
       _clearReceiptRecovery();
@@ -1749,7 +1764,7 @@
     if (seq !== h.previewSeq) return;   // 已有更新的请求，丢弃这次（过期）结果
     h.previewLoading = false;
     h.preview = res && res.ok ? (res.data || null) : null;
-    if (!res || !res.ok) h.previewError = gwApiErr(res, t('暂时读不到证据时段；提交时仍按所选方式汇总。'));
+    if (!res || !res.ok) h.previewError = gwApiErr(res, t('暂时读不到证据时段，请刷新后再提交。'));
   }
 
   async function _loadHandoffPreview() {
@@ -1778,7 +1793,15 @@
       analysis_purpose: _taskHandoff.purpose.trim(),
     };
     if (_taskHandoff.mode === 'attach') input.task_id = Number(_taskHandoff.taskId);
-    if (kind === 'TIMESERIES') input.window_mode = _taskHandoff.windowMode === 'whole_file' ? 'whole_file' : 'auto';
+    if (kind === 'TIMESERIES') {
+      if (!_taskHandoff.preview || !_taskHandoff.preview.prepared_sha256) {
+        _taskHandoff.saving = false;
+        _taskHandoff.error = t('请先刷新证据时段，确认预览后再提交。');
+        _paint(); return;
+      }
+      input.window_mode = _taskHandoff.windowMode === 'whole_file' ? 'whole_file' : 'auto';
+      input.expected_prepared_sha256 = _taskHandoff.preview.prepared_sha256;
+    }
     var result = null;
     try { result = await window.api.task.handoffImportedReceipt(input); } catch (e) { result = null; }
     _taskHandoff.saving = false;

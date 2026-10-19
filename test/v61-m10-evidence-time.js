@@ -134,12 +134,16 @@ app.whenReady().then(async () => {
       VALUES ('M10-W-HIGH','M10-PB1','M10-PC',?,?,'steady',NULL,0.95,'manual',?)`).run(bWinStart, bWinEnd, ts);
 
     // prepare() 要求过程窗内有属于该工艺的真实测点，否则拒绝用空上下文伪造任务。
-    // 测点一律经 ingestObservations 写入：M7 起 historian_samples 是 canonical observation
-    // 的投影表，夹具直接 INSERT 会让两表从头不同步（M7 复核里已因此栽过一次）。
+    // 测点经当前导入写口写入原值与字段时间键；退役投影表不再作为事实来源。
     const { ingestObservations } = require(path.join(root, 'dist', 'services', 'observation-ingestion-service'));
-    const newReceipt = (name, sha) => db.prepare(`INSERT INTO historian_import_batches
-      (file_name, file_sha256, imported_at, status, row_count, imported_by)
-      VALUES (?, ?, ?, 'processed', 0, 'M10测试')`).run(name, sha, ts).lastInsertRowid;
+    const newReceipt = (name, sha) => {
+      const id = Number(db.prepare(`INSERT INTO historian_import_batches
+        (file_name, file_sha256, imported_at, status, row_count, imported_by, process_code, data_origin)
+        VALUES (?, ?, ?, 'processed', 0, 'M10测试', 'M10-PC', 'IMPORTED')`).run(name, sha, ts).lastInsertRowid);
+      db.prepare(`INSERT INTO historian_receipt_bindings(batch_id,mapping_revision,reason,created_at)
+        VALUES (?,NULL,'IMPORT',?)`).run(id, ts);
+      return id;
+    };
     {
       const impId = newReceipt('m10-fixture.csv', 'a'.repeat(64));
       const rows = [];

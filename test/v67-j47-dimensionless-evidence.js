@@ -20,6 +20,7 @@
  *   ③ 阻断原因必须指向**真因**（差单位就报单位），不得报成顺带成立的那几条。
  */
 const assert = require('assert');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -34,8 +35,8 @@ function check(name, fn) {
 }
 
 const PROCESS = 'needle_coke';
-const WIN_START = '2026-07-01T00:00:00.000Z';
-const WIN_END = '2026-07-01T06:00:00.000Z';
+const WIN_START = '2026-07-01T00:00:00';
+const WIN_END = '2026-07-01T06:00:00';
 
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v67-j47-'));
@@ -59,13 +60,17 @@ async function main() {
     const batchId = `j47-batch-${tag}`;
     const winId = `j47-win-${tag}`;
     const lotId = `j47-lot-${tag}`;
-    const importBatchId = db.prepare(
-      `INSERT INTO historian_import_batches (file_name, file_sha256, row_count, status)
-       VALUES (?,?,1,'imported')`).run(`j47-${tag}.xlsx`, `j47sha${tag}`).lastInsertRowid;
-    db.prepare('INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?,?,?,?)')
-      .run(importBatchId, fieldCode, WIN_START, value);
     db.prepare(`INSERT OR REPLACE INTO field_dictionary (field_code, field_name, process_code, unit, field_category)
                 VALUES (?,?,?,?,?)`).run(fieldCode, `J47 ${tag}`, PROCESS, unit, 'process');
+    const fileName = `j47-${tag}.xlsx`;
+    const fileSha = crypto.createHash('sha256').update(fileName).digest('hex');
+    const importBatchId = Number(db.prepare(
+      `INSERT INTO historian_import_batches (file_name, file_sha256, row_count, status, process_code)
+       VALUES (?,?,1,'imported',?)`).run(fileName, fileSha, PROCESS).lastInsertRowid);
+    require('./helpers/canonical-historian-fixture')(db, {
+      batchId: importBatchId, processCode: PROCESS, fieldCode,
+      readings: [{ sampledAt: WIN_START.slice(0, 19), value }],
+    });
     db.prepare(`INSERT INTO production_batches (id, process_code, batch_type, batch_no, start_time, end_time, status, created_at, updated_at)
                 VALUES (?,?,?,?,?,?,'draft',?,?)`)
       .run(batchId, PROCESS, 'production', `J47-BN-${tag}`, WIN_START, WIN_END, WIN_START, WIN_START);
@@ -86,7 +91,7 @@ async function main() {
         VALUES (?,?,?,?,'OBSERVED','FILE','VERIFIED','A','GOOD',?,?,?,?,?,?,'historian',?,?,?,?,?)`)
       .run(`j47-lin-${tag}`, 'import_batch', String(importBatchId), fieldCode,
         JSON.stringify(value), JSON.stringify(value), lineageUnit, WIN_START,
-        batchId, importBatchId, `j47sha${tag}`, `j47-${tag}.xlsx!A1`, 'J47 管理员', WIN_START, WIN_START);
+        batchId, importBatchId, fileSha, `${fileName}!A1`, 'J47 管理员', WIN_START, WIN_START);
     batchAssemblyService.confirmBatch({
       batchId, processWindowId: winId, materialLotIds: [lotId],
       labLineageIds: [], productBatchId: null, confidence: 0.9, note: 'J47',

@@ -1788,6 +1788,10 @@ async function renderDangerZoneTab(tabEl) {
         '<button class="btn btn-danger btn-sm" ' + gwAction('settings.openClearDatabaseModal') + ' ' + (!pwStatus.isSet ? 'disabled title="' + t('请先设置超级密码') + '"' : '') + '>' +
           t('打开一键清库') +
         '</button>' +
+        (!pwStatus.isSet ? '<div role="status" style="margin-top:8px;color:var(--warning,var(--color-legacy-d97706));font-size:calc(12px * var(--font-scale))">' +
+          escapeHtml(t('还未设置超级密码，完成设置后才能打开一键清库。')) + ' ' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('settings.openSetSuperDevPasswordModal') + '>' +
+            escapeHtml(t('现在设置超级密码')) + '</button></div>' : '') +
       '</div>' +
     '</div>') +
   '</div>';

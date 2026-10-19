@@ -11,7 +11,9 @@
 
 import * as crypto from 'crypto';
 import type Database from 'better-sqlite3';
-import { ingestObservations, removeReceiptContribution as removeObservationReceiptContribution, pruneEmptyObservationKeys } from './observation-ingestion-service';
+import { ingestObservations, removeReceiptContribution as removeObservationReceiptContribution, pruneEmptyObservationKeys,
+  observationKeyToken } from './observation-ingestion-service';
+import type { ObservationKey } from './historian-compact-observation-writer';
 import { readLabRawColumns, readLabRawRecords } from './lims-raw-layer';
 
 export const RAW_BLOCK_MAX = 65_536;
@@ -92,25 +94,33 @@ export function writeRawColumn(
 }
 
 /** 读出回执的原值（可按规范化位号筛选），按列号、块序、块内顺序。 */
-export function readRawReadings(db: Database.Database, batchId: number, tagsNormalized?: Set<string>): StoredRawReading[] {
-  const filter = tagsNormalized ? [...tagsNormalized] : null;
-  const rows = db.prepare(`SELECT raw_tag, raw_tag_normalized, column_index, t0, payload, payload_sha256 FROM historian_raw_blocks
-    WHERE batch_id=?${filter ? ` AND raw_tag_normalized IN (${filter.map(() => '?').join(',')})` : ''}
-    ORDER BY column_index, block_seq`).all(batchId, ...(filter ?? [])) as Array<{
-      raw_tag: string; raw_tag_normalized: string; column_index: number; t0: string; payload: Buffer; payload_sha256: string;
-    }>;
-  const out: StoredRawReading[] = [];
-  if (!rows.length) return readLabRawRecords(db, batchId).filter(row => !tagsNormalized || tagsNormalized.has(row.tagNormalized));
-  for (const row of rows) {
-    if (tagsNormalized && !tagsNormalized.has(row.raw_tag_normalized)) continue;
-    if (crypto.createHash('sha256').update(row.payload).digest('hex') !== row.payload_sha256) {
+export function* iterateRawReadings(db: Database.Database, batchId: number, tagsNormalized?: Set<string>): Generator<StoredRawReading> {
+  const filter=tagsNormalized?[...tagsNormalized]:null;
+  // A live SQLite iterate() cursor prevents writes on this connection. Fetch one
+  // immutable block completely, release its query, then derive/write its values.
+  const next=db.prepare(`SELECT raw_tag,raw_tag_normalized,column_index,block_seq,t0,payload,payload_sha256 FROM historian_raw_blocks
+    WHERE batch_id=?${filter?` AND raw_tag_normalized IN (${filter.map(()=>'?').join(',')})`:''}
+      AND (? IS NULL OR column_index>? OR (column_index=? AND block_seq>?))
+    ORDER BY column_index,block_seq LIMIT 1`);
+  let found=false,columnIndex:number|null=null,blockSeq:number|null=null;
+  for(;;){
+    const row=next.get(batchId,...(filter??[]),columnIndex,columnIndex,columnIndex,blockSeq) as {
+      raw_tag:string;raw_tag_normalized:string;column_index:number;block_seq:number;t0:string;payload:Buffer;payload_sha256:string;
+    }|undefined;
+    if(!row)break;
+    found=true;columnIndex=row.column_index;blockSeq=row.block_seq;
+    if(crypto.createHash('sha256').update(row.payload).digest('hex')!==row.payload_sha256)
       throw new Error(`回执 #${batchId} 位号 ${row.raw_tag} 的原值块指纹不符，原值已损坏`);
-    }
-    for (const reading of decodeRawBlock(row.t0, row.payload)) {
-      out.push({ tag: row.raw_tag, tagNormalized: row.raw_tag_normalized, columnIndex: row.column_index, ...reading });
-    }
+    for(const reading of decodeRawBlock(row.t0,row.payload))
+      yield {tag:row.raw_tag,tagNormalized:row.raw_tag_normalized,columnIndex:row.column_index,...reading};
   }
-  return out;
+  if(!found)for(const row of readLabRawRecords(db,batchId))
+    if(!tagsNormalized||tagsNormalized.has(row.tagNormalized))yield row;
+}
+
+/** Explicit materialization for small UI/inspection callers; derivation consumes blocks directly. */
+export function readRawReadings(db: Database.Database, batchId: number, tagsNormalized?: Set<string>): StoredRawReading[] {
+  return [...iterateRawReadings(db,batchId,tagsNormalized)];
 }
 
 /** 候选只需要列事实与少量样例，不为打开下拉而解码整份历史列。 */
@@ -177,8 +187,8 @@ export interface DeriveResult {
 
 /** 本回执当前在哪些字段上有贡献（重算时这些字段都要先清掉）。 */
 function contributedFields(db: Database.Database, batchId: number): string[] {
-  return (db.prepare(`SELECT DISTINCT o.field_code FROM historian_observations o
-    JOIN historian_observation_contributions c ON c.observation_id=o.observation_id WHERE c.batch_id=?`).all(batchId) as Array<{ field_code: string }>)
+  return (db.prepare(`SELECT DISTINCT f.field_code FROM historian_observation_contributions c
+    JOIN historian_field_keys f USING(field_id) WHERE c.batch_id=?`).all(batchId) as Array<{ field_code: string }>)
     .map(row => row.field_code);
 }
 
@@ -186,14 +196,19 @@ function contributedFields(db: Database.Database, batchId: number): string[] {
  * 删除指定回执的有效贡献，并从剩余候选重判规范值、来源和当前冲突。
  * 已裁决记录原样保留；无候选键回收。供回执删除和演示清理共用，必须在调用方事务内。
  */
-export function removeReceiptContribution(db: Database.Database, batchId: number, fields?: Iterable<string>): number[] {
-  return removeObservationReceiptContribution(db,batchId,fields);
+export function removeReceiptContribution(db: Database.Database, batchId: number, fields?: Iterable<string>): void {
+  // Deletion callers do not consume removed keys. Bound their lifetime to one
+  // field; include source-only fields so damaged backing still fails closed.
+  const selected = fields ? [...new Set(fields)] : (db.prepare(
+    'SELECT DISTINCT f.field_code FROM historian_field_keys f WHERE EXISTS(SELECT 1 FROM historian_observation_contributions c WHERE c.field_id=f.field_id AND c.batch_id=?) OR EXISTS(SELECT 1 FROM historian_observation_sources s WHERE s.field_id=f.field_id AND s.batch_id=?)'
+  ).all(batchId, batchId) as Array<{field_code:string}>).map(row => row.field_code);
+  for (const field of selected) removeObservationReceiptContribution(db, batchId, [field]);
 }
 
 /**
  * 统一推导：原值 + 对应关系 → 字段数据。必须在调用方事务内执行。
  * fieldsScope 为空时推导全部字段（导入）；给定时只重算这些字段（改对应），并据原值重建本回执的未映射暂存。
- * 同一字段由多个位号列提供时，按时间、再按列号合并写入（接近原先逐行的顺序）。
+ * 同一字段由多个位号列提供时，按列/块流式写入；同键值的取舍由 R43 候选规则统一裁定。
  */
 export function deriveReceiptFields(
   db: Database.Database,
@@ -209,30 +224,40 @@ export function deriveReceiptFields(
     ? [...fieldsScope]
     : [...new Set([...boundFields, ...contributedFields(db, batchId)])];
   const result: DeriveResult = { created: 0, reused: 0, conflicts: 0, rejected: 0, unmappedStored: 0, fields: fields.sort() };
-  const affectedObservationIds = new Set<number>();
+  // Inspect once before deriving any field: newly inserted fields must not turn
+  // a fresh receipt into repeated scans of all previously written contributions.
+  const hasExistingFacts = !!db.prepare(
+    'SELECT 1 WHERE EXISTS(SELECT 1 FROM historian_observation_contributions WHERE batch_id=?) OR EXISTS(SELECT 1 FROM historian_observation_sources WHERE batch_id=?)'
+  ).get(batchId, batchId);
   for (const field of result.fields) {
-    const emptyKeys = new Set(removeObservationReceiptContribution(db, batchId, [field], { preserveEmpty: true }));
-    for (const id of emptyKeys) affectedObservationIds.add(id);
+    const emptyKeys = new Set<ObservationKey>(hasExistingFacts
+      ? removeObservationReceiptContribution(db, batchId, [field], { preserveEmpty: true })
+      : []);
     const fieldTags = new Set(tags.map(t => t.raw_tag_normalized).filter(tag => binding.byTag.get(tag)?.field_code === field));
-    const rows = (fieldTags.size ? readRawReadings(db, batchId, fieldTags) : [])
-      .sort((a, b) => (a.sampledAt < b.sampledAt ? -1 : a.sampledAt > b.sampledAt ? 1 : a.columnIndex - b.columnIndex))
-      .map(reading => {
-        const entry = binding.byTag.get(reading.tagNormalized)!;
-        return { fieldCode: field, sampledAt: reading.sampledAt, value: reading.value * entry.scale + entry.offset };
-      });
-    const ingest = ingestObservations(db, batchId, rows, { allowEmptyObservationIds: emptyKeys });
+    // Different timestamps are independent keys. For duplicate timestamps the writer
+    // retains every candidate and applies R43, so no whole-column sorting is needed.
+    // Column/file order is preserved for equal-key source evidence and result counts.
+    const rows=(function*(){
+      if(!fieldTags.size)return;
+      for(const reading of iterateRawReadings(db,batchId,fieldTags)){
+        const entry=binding.byTag.get(reading.tagNormalized)!;
+        yield {fieldCode:field,sampledAt:reading.sampledAt,value:reading.value*entry.scale+entry.offset};
+      }
+    })();
+    const ingest = ingestObservations(db, batchId, rows, { allowEmptyObservationKeys: new Set([...emptyKeys].map(observationKeyToken)) });
     result.created += ingest.created;
     result.reused += ingest.reused;
     result.conflicts += ingest.conflicts;
     result.rejected += ingest.rejected;
+    // Keys from distinct fields cannot overlap; release each field before the next.
+    pruneEmptyObservationKeys(db, emptyKeys);
   }
-  pruneEmptyObservationKeys(db, affectedObservationIds);
   // 未映射暂存：没有对应、也没有明确「不导入」的位号，原值留在暂存里（例外队列、流水线步数照常读它）
   db.prepare('DELETE FROM historian_unmapped_rows WHERE batch_id=?').run(batchId);
   const insertUnmapped = db.prepare('INSERT INTO historian_unmapped_rows(batch_id,tag_name,sampled_at,value) VALUES (?,?,?,?)');
   for (const { raw_tag_normalized: tag } of tags) {
     if (binding.byTag.has(tag) || binding.ignored.has(tag)) continue;
-    for (const reading of readRawReadings(db, batchId, new Set([tag]))) {
+    for (const reading of iterateRawReadings(db, batchId, new Set([tag]))) {
       insertUnmapped.run(batchId, reading.tag, reading.sampledAt, reading.value);
       result.unmappedStored += 1;
     }

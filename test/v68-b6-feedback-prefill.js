@@ -18,6 +18,7 @@ app.whenReady().then(async () => {
     database.initDatabase(path.join(userData, 'b6.db'));
     const db = database.getDatabase();
     const fieldCode = 'v68_b6_quality';
+    db.prepare("INSERT INTO process_defs(process_code,process_name,is_builtin) VALUES('V68-B6','B6合成工艺',0)").run();
     db.prepare(`INSERT OR IGNORE INTO field_dictionary (field_code,field_name,unit,data_type,field_category,process_code)
       VALUES (?, 'B6 化验质量', '%', 'number', 'product', 'V68-B6')`).run(fieldCode);
     const taskId = Number(db.prepare(`INSERT INTO analysis_tasks(
@@ -49,6 +50,7 @@ app.whenReady().then(async () => {
     const service = require(path.join(root, 'dist/services/recommendation-effectiveness-service'))
       .recommendationEffectivenessService;
     function insertImportedSample({ sourceSystem, fileName, sampledAt, value, valueKind = 'OBSERVED' }) {
+      sampledAt=sampledAt.slice(0,19); // This fixture explicitly uses historian wall-time.
       const sha = crypto.createHash('sha256').update(`${sourceSystem}:${fileName}:${sampledAt}:${value}:${valueKind}`).digest('hex');
       const batchId = writeImportReceipt({
         fileName,
@@ -61,12 +63,12 @@ app.whenReady().then(async () => {
         sourceDeclaredBy: 'B6 测试员',
         sourceDeclaredAt: '2026-08-02T00:00:00.000Z',
       }, db);
-      const sampleId = Number(db.prepare(`INSERT INTO historian_samples(batch_id,field_code,sampled_at,value,data_origin)
-        VALUES(?,?,?,?, 'IMPORTED')`).run(batchId, fieldCode, sampledAt, value).lastInsertRowid);
+      require('./helpers/canonical-historian-fixture')(db,{batchId,processCode:'V68-B6',fieldCode,readings:[{sampledAt,value}]});
+      const readingKey=require(path.join(root,'dist/services/historian-reading-identity')).historianReadingKey(fieldCode,sampledAt);
       recordOrigin({
         dataClass: sourceSystem === 'LIMS_FILE_EXPORT' ? 'LAB_RESULT' : 'TIMESERIES',
-        entityType: sourceSystem === 'LIMS_FILE_EXPORT' ? 'historian_sample' : undefined,
-        entityId: sourceSystem === 'LIMS_FILE_EXPORT' ? String(sampleId) : undefined,
+        entityType: sourceSystem === 'LIMS_FILE_EXPORT' ? 'historian_field_reading' : undefined,
+        entityId: sourceSystem === 'LIMS_FILE_EXPORT' ? readingKey : undefined,
         fieldCode,
         valueKind,
         acquisitionSource: 'FILE',
@@ -83,11 +85,11 @@ app.whenReady().then(async () => {
         originalValue: sourceSystem === 'LIMS_FILE_EXPORT' ? { dataClass: 'LAB_RESULT', sampleNo: fileName } : undefined,
         unit: '%',
       }, db);
-      return { sampleId, batchId, sha };
+      return { readingKey, batchId, sha };
     }
 
-    insertImportedSample({ sourceSystem: 'DCS_FILE_EXPORT', fileName: 'before-decision.csv', sampledAt: '2026-07-31T23:00:00.000Z', value: 99 });
-    insertImportedSample({ sourceSystem: 'DCS_FILE_EXPORT', fileName: 'execution-early.csv', sampledAt: '2026-08-02T08:00:00.000Z', value: 10 });
+    const beforeDecision = insertImportedSample({ sourceSystem: 'DCS_FILE_EXPORT', fileName: 'before-decision.csv', sampledAt: '2026-07-31T23:00:00.000Z', value: 99 });
+    const executionEarly = insertImportedSample({ sourceSystem: 'DCS_FILE_EXPORT', fileName: 'execution-early.csv', sampledAt: '2026-08-02T08:00:00.000Z', value: 10 });
     const execution = insertImportedSample({ sourceSystem: 'DCS_FILE_EXPORT', fileName: 'execution-latest.csv', sampledAt: '2026-08-02T09:00:00.000Z', value: 12 });
     insertImportedSample({ sourceSystem: 'DCS_FILE_EXPORT', fileName: 'prediction-shaped.csv', sampledAt: '2026-08-02T10:00:00.000Z', value: 999, valueKind: 'PREDICTED' });
 
@@ -95,14 +97,29 @@ app.whenReady().then(async () => {
     assert.ok(prefill, 'accepted recommendation should receive an imported-evidence draft');
     assert.strictEqual(prefill.field_code, fieldCode);
     assert.strictEqual(prefill.decision_at, '2026-08-01T08:00:00.000Z', 'window must start at the recorded expert decision');
+    assert.ok(prefill.executed.reading_key,'B6_CURRENT_KEY_IS_EXPLICIT_AND_NOT_ROW_ID');
     assert.strictEqual(prefill.executed.value, 12, 'actual execution should use the newest post-decision DCS observation');
-    assert.strictEqual(prefill.executed.sample_id, execution.sampleId);
+    assert.strictEqual(prefill.executed.reading_key, execution.readingKey);
     assert.strictEqual(prefill.observed, null, 'no LIMS assay means observed value stays pending');
+
+    for (const [label, source] of [
+      ['B6_FORGED_READING_KEY_REJECTED', { reading_key: JSON.stringify(['historian_field_reading.v1', fieldCode, '2026-08-02T09:00:01']), receipt_id: execution.batchId }],
+      ['B6_WRONG_RECEIPT_CANNOT_BORROW_READING_PROVENANCE', { reading_key: execution.readingKey, receipt_id: executionEarly.batchId }],
+    ]) {
+      assert.throws(() => service.upsert({
+        recommendation_id: recommendationId,
+        executed_value: 12,
+        execution_source: source,
+      }, 'B6 测试员'), undefined, label);
+      console.log(`PASS ${label}`);
+    }
+    assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM recommendation_effectiveness WHERE recommendation_id=?').get(recommendationId).n,
+      0, '伪造/错回执来源拒绝时不得留下反馈记录');
 
     let saved = service.upsert({
       recommendation_id: recommendationId,
       executed_value: prefill.executed.value,
-      execution_source_sample_id: prefill.executed.sample_id,
+      execution_source: {reading_key:prefill.executed.reading_key,receipt_id:prefill.executed.batch_id},
     }, 'B6 测试员');
     assert.strictEqual(saved.executed_value, 12);
     assert.ok(JSON.parse(saved.missing_json).includes('Observed'), 'missing chemistry must remain pending after partial save');
@@ -111,19 +128,19 @@ app.whenReady().then(async () => {
     const firstAssay = insertImportedSample({ sourceSystem: 'LIMS_FILE_EXPORT', fileName: 'assay-first.csv', sampledAt: '2026-08-03T08:00:00.000Z', value: 10.5 });
     prefill = service.prefillImportedValues(taskId).find(row => row.recommendation_id === recommendationId);
     assert.strictEqual(prefill.observed.value, 10.5, 'later imported LIMS value should fill the still-empty observed draft');
-    assert.strictEqual(prefill.observed.sample_id, firstAssay.sampleId);
+    assert.strictEqual(prefill.observed.reading_key, firstAssay.readingKey);
 
     const lateAssay = insertImportedSample({ sourceSystem: 'LIMS_FILE_EXPORT', fileName: 'assay-late.csv', sampledAt: '2026-08-04T08:00:00.000Z', value: 11.25 });
     prefill = service.prefillImportedValues(taskId).find(row => row.recommendation_id === recommendationId);
     assert.strictEqual(prefill.observed.value, 11.25, 'reopening after a late import should refresh from the newest in-window LIMS evidence');
-    assert.strictEqual(prefill.observed.sample_id, lateAssay.sampleId);
+    assert.strictEqual(prefill.observed.reading_key, lateAssay.readingKey);
 
     saved = service.upsert({
       recommendation_id: recommendationId,
       executed_value: prefill.executed.value,
       observed_value: prefill.observed.value,
-      execution_source_sample_id: prefill.executed.sample_id,
-      observation_source_sample_id: prefill.observed.sample_id,
+      execution_source: {reading_key:prefill.executed.reading_key,receipt_id:prefill.executed.batch_id},
+      observation_source: {reading_key:prefill.observed.reading_key,receipt_id:prefill.observed.batch_id},
     }, 'B6 测试员');
     assert.strictEqual(saved.observed_value, 11.25);
     assert.deepStrictEqual(JSON.parse(saved.missing_json), []);
@@ -131,11 +148,11 @@ app.whenReady().then(async () => {
       WHERE action_code='RECOMMENDATION_EFFECTIVENESS_RECORDED' AND action_target_id=? ORDER BY id DESC LIMIT 1`)
       .get(recommendationId);
     const auditDetail = JSON.parse(audit.detail_json);
-    assert.strictEqual(auditDetail.imported_sources.executed.sample_id, execution.sampleId, 'saved execution prefill should retain its imported source in audit');
-    assert.strictEqual(auditDetail.imported_sources.observed.sample_id, lateAssay.sampleId, 'saved observation prefill should retain the LIMS source in audit');
+    assert.strictEqual(auditDetail.imported_sources.executed.reading_key, execution.readingKey, 'saved execution prefill should retain its imported source in audit');
+    assert.strictEqual(auditDetail.imported_sources.observed.reading_key, lateAssay.readingKey, 'saved observation prefill should retain the LIMS source in audit');
     assert.strictEqual(db.prepare('SELECT source_system FROM data_lineage_records WHERE id=?').get(auditDetail.imported_sources.observed.lineage_id).source_system,
       'LIMS_FILE_EXPORT', 'observed source must resolve to imported lab evidence');
-    assert.notStrictEqual(auditDetail.imported_sources.observed.sample_id, firstAssay.sampleId);
+    assert.notStrictEqual(auditDetail.imported_sources.observed.reading_key, firstAssay.readingKey);
 
     const page = fs.readFileSync(path.join(root, 'src/renderer/pages/page-feedback-center.js'), 'utf8');
     const preload = fs.readFileSync(path.join(root, 'src/main/preload.ts'), 'utf8');
@@ -147,6 +164,8 @@ app.whenReady().then(async () => {
     assert.ok(ipc.includes("ctx.assertEntityAccess('task',p.data.task_id,'read')"), 'prefill IPC must keep task read-scope checks');
     exitCode = 0;
     console.log('V6.8 B6 imported-feedback prefill, late assay refresh, provenance and predicted-value exclusion passed');
+  } catch(error) {
+    console.error('FAIL B6_IMPORTED_FEEDBACK',error.stack||error);
   } finally {
     try { if (database) database.closeDatabase(); } catch (_) {}
     try { fs.rmSync(userData, { recursive: true, force: true }); } catch (_) {}

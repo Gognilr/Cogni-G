@@ -1,3 +1,4 @@
+import { EntityAccessError } from '../shared/entity-access-error';
 import { getDatabase } from './database';
 import type { CurrentUser } from './ipc-context';
 import { auditRepository } from '../repositories/audit-repository';
@@ -42,17 +43,7 @@ type EntityResolution = Omit<EntityAccessResult, 'allowed' | 'reason'> & {
 };
 
 /** 可被 IPC policy 稳定映射为 IpcResult.errorCode 的实体访问错误。 */
-export class EntityAccessError extends Error {
-  readonly errorCode: 'ENTITY_NOT_FOUND' | 'ENTITY_ACCESS_DENIED';
-  readonly code: 'ENTITY_NOT_FOUND' | 'ENTITY_ACCESS_DENIED';
-
-  constructor(errorCode: 'ENTITY_NOT_FOUND' | 'ENTITY_ACCESS_DENIED', message: string) {
-    super(message);
-    this.name = 'EntityAccessError';
-    this.errorCode = errorCode;
-    this.code = errorCode;
-  }
-}
+export { EntityAccessError } from '../shared/entity-access-error';
 
 type ResolvedRow = { root_id: EntityId; owner_user_id: number | null };
 

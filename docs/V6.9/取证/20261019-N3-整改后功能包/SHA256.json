@@ -1,0 +1,67 @@
+[
+  {
+    "file": "build-installer.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "build-installer.log",
+    "bytes": 1253,
+    "sha256": "6fd193e80835484cb43a6961d608bac85318c6b7f81425f9035f841d31180ba7"
+  },
+  {
+    "file": "build-unpacked.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "build-unpacked.log",
+    "bytes": 3177,
+    "sha256": "ee73a74de068e204097246c7c20b220707c5a24478b407e809bc9c42acaded66"
+  },
+  {
+    "file": "n3-package-verification-2026-10-19T13-16-10-969Z-49700.json",
+    "bytes": 7855,
+    "sha256": "e341ed0ab5d34a71e4af3e1956bbe78964cfc600eb57c4cb34b7503a0f13f61b"
+  },
+  {
+    "file": "README.md",
+    "bytes": 1386,
+    "sha256": "0ce326bc38272b6c747b3021bbb1aa919f10dd8fc04b1aac3e7500c4cc038ad5"
+  },
+  {
+    "file": "verify-first-run-fixed.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "verify-first-run-fixed.log",
+    "bytes": 7301,
+    "sha256": "ee63f83550edb459c8afac3ba6b705d0dce3ff58f3baa74124e3db8a1f2cf97f"
+  },
+  {
+    "file": "verify-first-run-syntax-red.exit",
+    "bytes": 1,
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "verify-first-run-syntax-red.log",
+    "bytes": 695,
+    "sha256": "a801cdfbac14c6e971ec3b2a3b804f829871eb3d3923719dbb1c77d4aafa8a83"
+  },
+  {
+    "file": "verify-n3-fieldtest.js",
+    "bytes": 14483,
+    "sha256": "f38f1daee6386632378cb25ba98a4089604b65140afe60d9200240f097b5e7cd"
+  },
+  {
+    "file": "交付身份.json",
+    "bytes": 8164,
+    "sha256": "db9267e81b1024486ce05420631ad505160fc7c1fbd7b273ef6b2cf76dc8a86b"
+  },
+  {
+    "file": "首启管理员初始化.png",
+    "bytes": 300949,
+    "sha256": "3d73739bce130e4374764ec5ff1c89cd7e4e41759f7b34e06bf509dcffa0bc36"
+  }
+]

@@ -102,7 +102,8 @@ app.whenReady().then(async () => {
     });
     assert.strictEqual(imported.inserted, 1);
     assert.strictEqual(
-      db.prepare(`SELECT field_code FROM historian_samples WHERE batch_id=?`).get(imported.batchId).field_code,
+      db.prepare(`SELECT f.field_code FROM historian_observation_sources s
+        JOIN historian_field_keys f ON f.field_id=s.field_id WHERE s.batch_id=?`).get(imported.batchId).field_code,
       'p8_lims_moisture',
       '正式导入必须与预览使用同一受控规则解析结果',
     );

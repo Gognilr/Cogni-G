@@ -112,11 +112,15 @@ async function main() {
         '不应唯一领先：' + c0.field_code + '=' + c0.rank_score + ' / ' + (c1 && c1.field_code) + '=' + (c1 && c1.rank_score));
     });
 
-    test('电量位号 JI-7001 唯一领先到电耗字段，单位 kWh 可原样导入并预选', () => {
+    test('电量位号 JI-7001 唯一领先到电耗字段，规范单位代码与字段同义且显示标签来自候选契约', () => {
       const [c0, c1] = byTag('JI-7001').candidates;
       assert.strictEqual(c0.field_code, 'fcc_energy_electricity_amount');
       assert.ok(!c1 || c0.rank_score > c1.rank_score);
-      assert.strictEqual(c0.suggested_source_unit, 'kWh');
+      assert.strictEqual(c0.field_unit, 'kWh');
+      assert.strictEqual(c0.suggested_source_unit, 'kwh');
+      const option = (c0.unit_options || []).find(item => item.unit_code === 'kwh');
+      assert.ok(option, '规范来源单位代码 kwh 必须由候选 unit_options 提供');
+      assert.strictEqual(option.display_label, 'kwh', '无登记显示名时 display_label 按服务契约回退为规范单位代码');
     });
 
     const idx = (tag, field) => byTag(tag).candidates.findIndex(c => c.field_code === field);
@@ -188,7 +192,10 @@ async function main() {
       assert.ok(report.insertedSamples > 0, '映射列必须入库');
       assert.ok(!(report.unmappedTags || []).some(t => t.tag === 'TI-9901'), '忽略列不得出现在未映射位号');
       assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM historian_unmapped_rows WHERE tag_name='TI-9901'").get().n, 0);
-      assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM historian_samples WHERE field_code='fcc_cat_to_oil'").get().n, 3);
+      assert.strictEqual(db.prepare(`SELECT COUNT(DISTINCT o.field_id || ':' || o.sampled_second) n
+        FROM historian_observations o JOIN historian_field_keys f USING(field_id)
+        JOIN historian_observation_sources s USING(field_id,sampled_second)
+        WHERE f.field_code='fcc_cat_to_oil' AND s.batch_id=?`).get(report.batchId).n, 3);
 
       // V6.8 Z1 ㉑：同一文件再导入——必须带回原回执编号（界面据此接回完成页），不是一句裸文字。
       let dup = null;

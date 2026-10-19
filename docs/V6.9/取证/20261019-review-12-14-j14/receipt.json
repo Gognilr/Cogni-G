@@ -1,0 +1,146 @@
+{
+  "createdAt": "2026-10-19",
+  "scope": "test-only changes; no product source, package, migrations, or shared dist/build touched",
+  "temporaryRoot": "E:/CogniG-scratch/v119-review-12-14-j14",
+  "cases": [
+    {
+      "name": "test:v61-t1-batch-task-pipeline",
+      "red": {
+        "exitFile": "t1-original-red.exit",
+        "log": "t1-original-red.log",
+        "cause": "retired SQL regex expected direct historian_samples query"
+      },
+      "green": [
+        {
+          "exitFile": "t1-current-static-green.exit",
+          "log": "t1-current-static-green.log",
+          "count": "static gate exit 0"
+        },
+        {
+          "exitFile": "f3-runtime-green.exit",
+          "log": "f3-runtime-green.log",
+          "count": "real F3 behavior exit 0"
+        }
+      ]
+    },
+    {
+      "name": "test:v64-p3-prompt-desens",
+      "red": {
+        "exitFile": "p3-original-red.exit",
+        "log": "p3-original-red.log",
+        "cause": "task process_code was null and explicit v118 scopes excluded the fixture experiences"
+      },
+      "green": [
+        {
+          "exitFile": "p3-current-green.exit",
+          "log": "p3-current-green.log",
+          "count": "9/9"
+        }
+      ]
+    },
+    {
+      "name": "test:remediation-auth-a11y",
+      "red": {
+        "exitFile": "rb-original-red.exit",
+        "log": "rb-original-red.log",
+        "cause": "v119 retired historian_samples before old v57 reverse sequence restored observation_id"
+      },
+      "green": [
+        {
+          "exitFile": "rb-current-green.exit",
+          "log": "rb-current-green.log",
+          "count": "exit 0"
+        }
+      ]
+    },
+    {
+      "name": "test:v67-j14-import-data-origin",
+      "red": {
+        "exitFile": "j14-original-red.exit",
+        "log": "j14-original-red.log",
+        "cause": "J14-3 still searched for retired upsertSample projection"
+      },
+      "green": [
+        {
+          "exitFile": "j14-current-green.exit",
+          "log": "j14-current-green.log",
+          "count": "12/12"
+        }
+      ]
+    }
+  ],
+  "files": [
+    {
+      "name": "f3-runtime-green.exit",
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "name": "f3-runtime-green.log",
+      "sha256": "d00e364e69ed42ec7445a0ff069eac6a8bbd1ba18fe95ca5c71f156b838637af"
+    },
+    {
+      "name": "j14-current-green.exit",
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "name": "j14-current-green.log",
+      "sha256": "1f6149044426544d32253a46e3f4cf4e41dbbb5c906cebdfa3dec009f3bc3b03"
+    },
+    {
+      "name": "j14-original-red.exit",
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+      "name": "j14-original-red.log",
+      "sha256": "11a988650da39447d6c548e228e5ccf36b4903c31910db3df1324cd462e03c89"
+    },
+    {
+      "name": "p3-current-green.exit",
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "name": "p3-current-green.log",
+      "sha256": "2c994c73b4218ad455b57a7786ca5173265385b2717fe9eaf57f7d82b5d405ee"
+    },
+    {
+      "name": "p3-original-red.exit",
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+      "name": "p3-original-red.log",
+      "sha256": "c27159325e404f00f3101b4a954e60e7a784bdbab4647491d1d01534a6ca466a"
+    },
+    {
+      "name": "rb-current-green.exit",
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "name": "rb-current-green.log",
+      "sha256": "2f2b17ce69579637c6f141b8f0d1d91d329fd82defca9b2ec1793dc37aba3376"
+    },
+    {
+      "name": "rb-original-red.exit",
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+      "name": "rb-original-red.log",
+      "sha256": "3f4a0af8157cabd9eafb52c25037f84c8d9851bb9907c284b4166cb83b63f5d7"
+    },
+    {
+      "name": "t1-current-static-green.exit",
+      "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+    },
+    {
+      "name": "t1-current-static-green.log",
+      "sha256": "a0e0e013bc65b16538ed60c6eac7665d2f7b6eea860f1aaa40aeabf624f05152"
+    },
+    {
+      "name": "t1-original-red.exit",
+      "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+    },
+    {
+      "name": "t1-original-red.log",
+      "sha256": "c6e72c3f1ec48c1f87803f384b7c013dbbff2d78c6288c74416128f7a4b350bc"
+    }
+  ]
+}

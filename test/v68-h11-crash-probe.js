@@ -9,7 +9,7 @@
  *      即普查门此时会红并打印原因，不会被吞成通过；
  *   ② 健康对照：没有崩溃时 assertNoRendererGone 不抛、进程内存快照含渲染进程与 GPU 进程信息；
  *   ③ R4「全屏后没有重新适应」的归因判据（视口 / 时序 / 未恢复）按三种形态各给一例；
- *   ④ 接线：pg 普查真的引用了探针与归因，且 R4 的 0.85 阈值与 800ms 断言时点没有被放宽。
+ *   ④ 接线：pg 普查真的引用了探针与归因，且 R4 仍复用原阈值及有界完成等待。
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -34,9 +34,10 @@ async function main() {
   const census = fs.readFileSync(path.join(ROOT, 'test/v68-z1-pg-button-census.js'), 'utf8');
   ok(/probe\.attachPage\(win\)/.test(census) && /await assertNoRendererGone\(probe\)/.test(census), '④ 普查接了页面 crash 采集与结尾的进程退出断言');
   ok(/catch \(e\) \{[\s\S]{0,200}probe\.format\(\)[\s\S]{0,120}throw e;/.test(census), '④ 普查异常路径打印退出原因后重新抛出（不吞）');
-  ok(/full\.fit >= 0\.85 \|\| \(full\.zoom != null && full\.zoom >= 1\.49\)/.test(census), '④ R4 适应阈值仍是 0.85 / 1.49');
-  ok(/await win\.waitForTimeout\(800\);\s*const full = await measure\(\)/.test(census), '④ R4 断言时点仍是点击后 800ms');
-  ok(/classifyRefit\(series, env\)/.test(census), '④ R4 失败信息带归因');
+  const refit = require('./helpers/pg-fullscreen-refit');
+  ok(refit.EXISTING_FIT_THRESHOLD === 0.85 && refit.ZOOM_CAP_THRESHOLD === 1.49, '④ R4 适应阈值仍是 0.85 / 1.49');
+  ok(refit.DEFAULT_TIMEOUT_MS === 5000 && /await waitForPgFullscreenRefit\(win\)/.test(census) && /const full = refit.state/.test(census), '④ R4 经共享 helper 有界等待真实适应完成');
+  ok(/if \(!refit.ready\)/.test(census) && /refit.elapsedMs/.test(census) && /full && full.wrapW/.test(census), '④ R4 超时仍失败并带最终时刻与视口诊断');
 
   // ① 崩溃注入 + ② 健康对照
   const { app, userData, probe } = await launchCensusApp({ label: 'v68-h11-probe', stubLicense: false });

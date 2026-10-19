@@ -1,3 +1,6 @@
+import { historianReadingKey } from './historian-reading-identity';
+import { createAuthorizedHistorianReader } from './authorized-historian-reader';
+import { collectLongTableEvidence } from './file-adapters/long-table-evidence';
 /**
  * P0-B1：历史数据离线文件导入网关（核心能力提升总体开发方案 · 全方案性价比之王）
  *
@@ -26,6 +29,8 @@ import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import * as os from 'os';
 import Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
+import { createDemoHistorianReader, createProcessHistorianReader, type HistorianReader } from './authorized-historian-reader';
+import { assertDemoSeedAllowed } from './runtime-mode-service';
 import { WINDOW_FEATURE_SCHEMA_CURRENT_HASH, WINDOW_FEATURE_SCHEMA_VERSION } from '../shared/ml/window-feature-schema';
 import { splitTrainingSchemaColumns } from './training-schema-columns';
 import { SteadyWindowSampleIndex, type LabelFeatureAggregation } from './label-window-feature-service';
@@ -71,7 +76,6 @@ import {
   AutomaticMappingDecisionService,
   AutomaticMappingError,
 } from './automatic-mapping-decision-service';
-import { ingestObservations } from './observation-ingestion-service';
 import {
   bindingFromFrozenPlan,
   bindingFromLegacyMap,
@@ -122,6 +126,43 @@ import { isProductionMode } from './runtime-mode-service';
 import { TaskLayerPlacement, lookupFieldBinding, layerForBinding, type BoundInfo } from './task-layer-placement';
 
 const log = makeLogger('HistorianImport');
+
+function readHistorianProcessPages(
+  reader: HistorianReader,
+  options: { start?: string; end?: string; pageSize?: number; order?: 'asc' | 'desc'; fieldCode?: string },
+): ReturnType<HistorianReader['readProcessWindow']>['points'][number][] {
+  const points: ReturnType<HistorianReader['readProcessWindow']>['points'][number][] = [];
+  let cursor: string | undefined;
+  do {
+    const request = { ...options, pageSize: options.pageSize ?? 10_000, ...(cursor ? { cursor } : {}) };
+    const page = options.fieldCode
+      ? reader.readFieldSeries({ ...request, fieldCode: options.fieldCode })
+      : reader.readProcessWindow(request);
+    points.push(...page.points);
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return points;
+}
+
+function* iterateHistorianReceiptPages(
+  reader: HistorianReader, batchId: number,
+  options: { start?: string; end?: string; pageSize?: number; order?: 'asc' | 'desc' } = {},
+): Generator<ReturnType<HistorianReader['readProcessWindow']>['points'][number]> {
+  let cursor: string | undefined;
+  do {
+    const page = reader.readReceiptContribution({ ...options, pageSize: options.pageSize ?? 1000, batchId,
+      ...(cursor ? { cursor } : {}) });
+    yield* page.points;
+    if(page.hasMore&&!page.nextCursor)throw new Error('HISTORIAN_RECEIPT_CURSOR_MISSING');
+    cursor=page.hasMore ? page.nextCursor ?? undefined : undefined;
+  } while(cursor);
+}
+function readHistorianReceiptPages(
+  reader: HistorianReader, batchId: number,
+  options: { start?: string; end?: string; pageSize?: number; order?: 'asc' | 'desc' } = {},
+): ReturnType<HistorianReader['readProcessWindow']>['points'][number][] {
+  return [...iterateHistorianReceiptPages(reader,batchId,options)];
+}
 
 // 历史调用点/测试沿用本模块导出的两个纯工具，实现已迁至 file-adapters/shared（唯一实现）
 export { normalizeTimestamp, parseCsvLine };
@@ -553,7 +594,6 @@ type ParsedSample = MappedSample;
 type UnmappedSample = UnmappedSampleRow;
 
 const MAX_DATA_ROWS = 500_000;
-const TX_BATCH_SIZE = 10_000;
 /**
  * 导入提交阶段从暂存库分页读样本的页大小（B5 有界内存门）。
  * 与流式解析 worker 的 chunkReadings 同量级：主进程任一时刻只驻留一页。
@@ -564,8 +604,9 @@ const TEMPORAL_TOLERANCE_MS = 15 * 60 * 1000; // queryTemporal 最近邻容差 �
 
 /** 最近邻命中的历史样本身份（样本 id + 所属导入回执），任务回填据此挂血缘。 */
 export interface TemporalSampleHit {
-  sample_id: number;
+  reading_key: string;
   import_batch_id: number;
+  import_batch_ids: number[];
   sampled_at: string;
   value: number;
 }
@@ -664,7 +705,7 @@ function trainingSchemaFacts(
  */
 export class DuplicateImportError extends Error {
   constructor(readonly batchId: number, readonly importedAt: string) {
-    super(`该文件已于 ${importedAt} 导入（批次 #${batchId}）。如需补录未映射位号，请使用"仅重跑映射"功能。`);
+    super(`该文件已于 ${importedAt} 导入（批次 #${batchId}）。如需补齐未对应的列，请在回执中修改对应，系统会自动更新字段数据。`);
     this.name = 'DuplicateImportError';
   }
 }
@@ -714,6 +755,11 @@ export class HistorianImportService {
     parsed.dataStartIndex = recipe.dataStartIndex;
     parsed.tagStartColumn = recipe.tagStartColumn;
     const validation = adapter.validateSchema(parsed);
+    if (validation.layout === 'long' && parsed.kind !== 'csv' && parsed.truncated) {
+      parsed = await adapter.parseLocalFile(filePath,{maxRows:IMPORT_BUDGET.maxRows,sheet:parsed.sheetName ?? undefined});
+      recipe = sniffTimeSeriesRecipe(parsed.rows.slice(0,IMPORT_BUDGET.recipeHeadRows),parsed.headerRowIndex,{dateOrder:opts?.dateOrder ?? null});
+      parsed.dataStartIndex=recipe.dataStartIndex;
+    }
     const result: PreviewResult = {
       rows: parsed.rows.slice(0, 60),
       sheetNames: parsed.sheetNames,
@@ -731,7 +777,7 @@ export class HistorianImportService {
       encodingLossy: parsed.encodingLossy ?? false,
     };
     if (opts?.automaticMapping) {
-      result.automaticMapping = this.buildAutomaticMappingPreview(
+      result.automaticMapping = await this.buildAutomaticMappingPreview(
         adapter,
         parsed,
         validation.layout,
@@ -755,13 +801,13 @@ export class HistorianImportService {
    * ParsedFile 派生。调用方只能提供工艺/来源选择上下文，不能注入 fingerprint、
    * headers、columns、sample values 或 profile id。
    */
-  private buildAutomaticMappingPreview(
+  private async buildAutomaticMappingPreview(
     adapter: ReturnType<typeof resolveAdapter>,
     parsed: ParsedFile,
     inferredLayout: HistorianLayout,
     context: HistorianAutomaticMappingPreviewOptions,
     recipe?: TimeSeriesRecipe,
-  ): HistorianAutomaticMappingPreviewResult {
+  ): Promise<HistorianAutomaticMappingPreviewResult> {
     const layout = context.layout ?? inferredLayout;
     const block = (reason: string, errorCode = 'AUTOMAP_PREVIEW_UNSAFE'): HistorianAutomaticMappingPreviewResult => ({
       status: 'BLOCKED',
@@ -780,16 +826,15 @@ export class HistorianImportService {
     }
     if (parsed.dataRowCount < 1) return block('文件不含可用于取样的数据行');
 
+    let longEvidence: Awaited<ReturnType<typeof collectLongTableEvidence>> | null = null;
     if (layout === 'long') {
       const validation = adapter.validateSchema(parsed, { layout: 'long' });
       if (!validation.ok) return block(validation.errors.join('；'));
-      return block(
-        '长表位号来自数据行而不是表头；当前决策引擎要求待映射列属于完整表头，不能把行内位号伪装成表头。请先使用受控长表解析器形成列证据',
-        'AUTOMAP_LONG_LAYOUT_UNSUPPORTED',
-      );
+      try { longEvidence = await collectLongTableEvidence(parsed, recipe ?? sniffTimeSeriesRecipe(parsed.rows, parsed.headerRowIndex)); }
+      catch (error) { return block((error as Error).message, (error as Error & {errorCode?:string}).errorCode ?? 'AUTOMAP_LONG_LAYOUT_INVALID'); }
     }
 
-    let columnIndexes: Array<{ col: number; rawTag: string }>;
+    let columnIndexes: Array<{ col: number; rawTag: string }> = [];
     if (layout === 'wide') {
       const validation = adapter.validateSchema(parsed, { layout: 'wide' });
       if (!validation.ok) return block(validation.errors.join('；'));
@@ -800,11 +845,11 @@ export class HistorianImportService {
       if (columnIndexes.length === 0) return block('宽表未解析出任何位号列');
     } else if (layout === 'table') {
       columnIndexes = parsed.header.map((rawTag, col) => ({ col, rawTag }));
-    } else {
-      return block('布局必须是 wide、long 或 table');
+    } else if (layout !== 'long') {
+      return block('无法判定文件布局，请核对宽表或时间、位号、数值三列的长表');
     }
 
-    const columns = columnIndexes.map(column => {
+    const columns = longEvidence?.columns ?? columnIndexes.map(column => {
       const sampleValues: Array<string | number | null> = [];
       for (let rowIndex = parsed.dataStartIndex ?? parsed.headerRowIndex + 1;
         rowIndex < parsed.rows.length && sampleValues.length < 8;
@@ -841,7 +886,7 @@ export class HistorianImportService {
           : {}),
         ...(context.plantCode !== undefined ? { plant_code: context.plantCode } : {}),
         ...(context.unitCode !== undefined ? { unit_code: context.unitCode } : {}),
-        headers: [...parsed.header],
+        headers: longEvidence?.headers ?? [...parsed.header],
         columns,
       }, { operatorConfirmation: context.operatorConfirmation === true });
       return {
@@ -941,7 +986,7 @@ export class HistorianImportService {
    * V6.9 I0 / R36：此前这里按「是否测试运行时」分叉——测试里读表、正式环境恒返回空表，
    * 于是测试一直是绿的，正式环境里重跑映射、批量入库全部恒失效。现在所有运行时同一行为；
    * 正式入口不再走到这里：`historian:importFile` 必须带映射计划，重跑映射对三步导入产生的
-   * 回执改用所属来源档案的当前映射（见 profileMappingMapForBatch）。只剩旧口径回执会用它。
+   * 映射更正由持久重算作业接管；只剩显式旧口径服务调用会用它。
    */
   private loadMappingMap(): Map<string, TagMappingEntry> {
     const rows = this.databaseProvider().prepare(`SELECT
@@ -1056,8 +1101,11 @@ export class HistorianImportService {
     };
     try {
       stage.exec(`
-        PRAGMA journal_mode=DELETE;
-        PRAGMA synchronous=NORMAL;
+        -- Disposable staging is rebuilt from the source and never accepted as
+        -- receipt evidence. Keep per-chunk rollback, without durable disk syncs.
+        -- The final application transaction retains its normal WAL durability.
+        PRAGMA journal_mode=MEMORY;
+        PRAGMA synchronous=OFF;
         CREATE TABLE raw (
           col INTEGER NOT NULL, tag TEXT NOT NULL, sampled_at TEXT NOT NULL, value REAL NOT NULL
         );
@@ -1152,40 +1200,7 @@ export class HistorianImportService {
       try {
         reportProgress('committing', facts.dataRowCount, facts.dataRowCount);
         report = db.transaction((): ImportReport => {
-          const overlappingReceipt = db.prepare(`
-            SELECT b.batch_id, b.file_name, b.time_from, b.time_to, b.process_code
-              FROM historian_import_batches b
-             WHERE julianday(b.time_from) <= julianday(?)
-               AND julianday(b.time_to) >= julianday(?)
-               AND (? IS NULL OR b.process_code IS NULL OR b.process_code = ?)
-               AND b.template_id IS NULL
-               AND NOT EXISTS (
-                 SELECT 1 FROM data_lineage_records l
-                  WHERE l.import_batch_id = b.batch_id
-                    AND l.source_system IN ('LIMS_FILE_EXPORT', 'lab_report')
-               )
-             ORDER BY b.batch_id
-             LIMIT 1
-          `).get(result.timeTo, result.timeFrom, batchProcessCode, batchProcessCode) as {
-            batch_id: number;
-            file_name: string;
-            time_from: string;
-            time_to: string;
-            process_code: string | null;
-          } | undefined;
-          if (overlappingReceipt) {
-            const priorProcess = overlappingReceipt.process_code ?? '未分类工艺';
-            const currentProcess = batchProcessCode ?? '未分类工艺';
-            throw Object.assign(
-              new Error(
-                `本文件时间范围 ${result.timeFrom} 至 ${result.timeTo} 与既有回执 `
-                  + `#${overlappingReceipt.batch_id}「${overlappingReceipt.file_name}」`
-                  + `（${overlappingReceipt.time_from} 至 ${overlappingReceipt.time_to}，工艺 ${priorProcess}）重叠。`
-                  + `本次工艺为 ${currentProcess}，整文件未导入；请先切分为不重叠时间段，或核实并处理原回执。`,
-              ),
-              { errorCode: 'HISTORIAN_TIME_RANGE_OVERLAP' },
-            );
-          }
+          // R33: overlap is resolved per reading by the canonical contribution writer.
           const batchId = writeImportReceipt({
             fileName: facts.fileName,
             fileSha256: facts.sha256,
@@ -1374,32 +1389,26 @@ export class HistorianImportService {
    */
   runImportQualityAssessment(batchId: number, assessedBy: string): void {
     const db = getDatabase();
-    const fields = db.prepare(
-      `SELECT DISTINCT o.field_code AS field_code
-         FROM historian_observation_sources s
-         JOIN historian_observations o ON o.observation_id = s.observation_id
-        WHERE s.batch_id = ?`
-    ).all(batchId) as Array<{ field_code: string }>;
-    for (const { field_code } of fields) {
-      const points = db.prepare(
-        `SELECT o.sampled_at AS ts, o.value AS value
-           FROM historian_observation_sources s
-           JOIN historian_observations o ON o.observation_id = s.observation_id
-          WHERE s.batch_id = ? AND o.field_code = ?
-          ORDER BY o.sampled_at`
-      ).all(batchId, field_code) as Array<{ ts: string; value: number }>;
-      if (points.length === 0) continue;
-      const meta = loadFieldMeta(db, field_code);
-      const assessment = assessQuality(
-        { fieldCode: field_code, points: points.map(p => ({ ts: p.ts, value: p.value })) },
-        meta,
-      );
-      persistAssessment(db, assessment, {
-        entityType: 'import_receipt_field',
-        entityId: `${batchId}#${field_code}`,
-        assessedBy,
-      });
+    const receipt = db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?').get(batchId) as
+      { process_code: string | null } | undefined;
+    if (!receipt?.process_code) throw new Error('回执缺少明确工艺，无法进行质量评估');
+    const reader = createProcessHistorianReader(db, { processCode: receipt.process_code, purpose: 'receipt' });
+    // The read boundary orders by field then time. Keep one field's scalar series,
+    // never the entire receipt's source/conflict DTOs or every field at once.
+    let fieldCode: string | null = null;
+    let points: Array<{ts:string;value:number}> = [];
+    const flush = ():void => {
+      if(!fieldCode || !points.length)return;
+      const assessment=assessQuality({fieldCode,points},loadFieldMeta(db,fieldCode));
+      persistAssessment(db,assessment,{entityType:'import_receipt_field',entityId:batchId+'#'+fieldCode,assessedBy});
+      points=[];
+    };
+    for(const point of iterateHistorianReceiptPages(reader,batchId)) {
+      if(!point.receiptContributions?.some(item=>item.receiptId===batchId&&item.supportsCanonical))continue;
+      if(fieldCode!==point.fieldCode){flush();fieldCode=point.fieldCode;}
+      points.push({ts:point.sampledAt,value:point.value});
     }
+    flush();
   }
 
   /** 聚合血缘的字段清单：每个 field_code 一项（首个位号 + 首个采样时间作定位证据）。 */
@@ -1416,97 +1425,40 @@ export class HistorianImportService {
     return [...byField.values()];
   }
 
-  /** 仅重跑映射：补录映射后对某批次（或全部批次）的未映射暂存行二次匹配入库。 */
-  /**
-   * V6.9 I0：三步导入产生的回执（SCOPED）按其冻结时所属来源档案的**当前**已批准映射版本回灌。
-   * 操作员后来在同格式文件上补确认了某列，之前回执里这列的暂存原值就能补进字段数据。
-   * 档案已停用或当前版本不是已批准状态时返回空表（如实 matched 0），不退回旧全局表。
-   * 键用与确认服务相同的规范化（NFKC + 去空白 + 大写）。
-   */
-  private profileMappingMapForBatch(db: ReturnType<typeof getDatabase>, batchId: number): Map<string, TagMappingEntry> | null {
-    const receipt = db.prepare(`SELECT mapping_scope, profile_id, profile_version
-      FROM historian_import_mapping_receipts WHERE batch_id=?`).get(batchId) as
-      { mapping_scope: string; profile_id: string | null; profile_version: number | null } | undefined;
-    if (!receipt || receipt.mapping_scope !== 'SCOPED') return null;
-    const map = new Map<string, TagMappingEntry>();
-    if (!receipt.profile_id || receipt.profile_version == null) return map;
-    const rows = db.prepare(`SELECT m.raw_tag_normalized, m.field_code, m.scale_factor, m.offset_value
-      FROM source_profiles p
-      JOIN source_profile_mapping_revisions r
-        ON r.profile_id=p.profile_id AND r.profile_version=p.version AND r.mapping_revision=p.current_mapping_revision
-      JOIN source_profile_mappings m
-        ON m.profile_id=r.profile_id AND m.profile_version=r.profile_version AND m.mapping_revision=r.mapping_revision
-      WHERE p.profile_id=? AND p.version=? AND p.status='approved' AND r.status='approved'`).all(
-      receipt.profile_id, receipt.profile_version,
-    ) as Array<{ raw_tag_normalized: string; field_code: string; scale_factor: number; offset_value: number }>;
-    for (const row of rows) {
-      map.set(row.raw_tag_normalized, { field_code: row.field_code, scale: row.scale_factor, offset: row.offset_value });
-    }
-    return map;
-  }
-
-  reprocessUnmapped(batchId?: number): { matched: number; inserted: number; remaining: number; conflicts: number } {
-    const db = getDatabase();
-    const legacyMappings = this.loadMappingMap();
-    const mappingCache = new Map<number, { map: Map<string, TagMappingEntry>; normalized: boolean }>();
-    const mappingFor = (id: number): { map: Map<string, TagMappingEntry>; normalized: boolean } => {
-      let entry = mappingCache.get(id);
-      if (!entry) {
-        const scoped = this.profileMappingMapForBatch(db, id);
-        entry = scoped ? { map: scoped, normalized: true } : { map: legacyMappings, normalized: false };
-        mappingCache.set(id, entry);
-      }
-      return entry;
-    };
-    const rows = (batchId
-      ? db.prepare('SELECT id, batch_id, tag_name, sampled_at, value FROM historian_unmapped_rows WHERE batch_id = ?').all(batchId)
-      : db.prepare('SELECT id, batch_id, tag_name, sampled_at, value FROM historian_unmapped_rows').all()
-    ) as { id: number; batch_id: number; tag_name: string; sampled_at: string; value: number }[];
-
-    const deleteRow = db.prepare('DELETE FROM historian_unmapped_rows WHERE id = ?');
-    let matched = 0;
-    let inserted = 0;
-    let conflicts = 0;
-    for (let i = 0; i < rows.length; i += TX_BATCH_SIZE) {
-      const chunk = rows.slice(i, i + TX_BATCH_SIZE);
-      db.transaction(() => {
-        for (const r of chunk) {
-          const source = mappingFor(r.batch_id);
-          const m = source.map.get(source.normalized ? r.tag_name.normalize('NFKC').trim().toUpperCase() : r.tag_name.trim());
-          if (!m) continue;
-          matched++;
-          // M7：回灌也走观测解耦——同键异值进冲突队列，不再 INSERT OR IGNORE 后删证据（F-52）。
-          const ingest = ingestObservations(db, r.batch_id, [{
-            fieldCode: m.field_code,
-            sampledAt: r.sampled_at,
-            value: r.value * m.scale + m.offset,
-          }]);
-          inserted += ingest.created;
-          conflicts += ingest.conflicts;
-          // 只有真正入库（新建或复用）才删暂存行。冲突行保留暂存供裁决后重放；
-          // 非有限值被拒的行同样保留——删掉等于把「这行坏在哪」的证据一起清了。
-          if (ingest.conflicts === 0 && ingest.rejected === 0) deleteRow.run(r.id);
-        }
-      })();
-    }
-    const remaining = (db.prepare(
-      batchId ? 'SELECT COUNT(*) AS n FROM historian_unmapped_rows WHERE batch_id = ?' : 'SELECT COUNT(*) AS n FROM historian_unmapped_rows'
-    ).get(...(batchId ? [batchId] : [])) as { n: number }).n;
-    return { matched, inserted, remaining, conflicts };
-  }
-
   // ════ 批次管理 ═══════════════════════════════════════════════════════════
 
   listBatches(): unknown[] {
     const db = getDatabase();
-    return db.prepare(`
+    const rows = db.prepare(`
       SELECT b.*,
-        (SELECT COUNT(*) FROM historian_samples s WHERE s.batch_id = b.batch_id)       AS sample_count,
         (SELECT COUNT(*) FROM historian_unmapped_rows u WHERE u.batch_id = b.batch_id) AS unmapped_count
       FROM historian_import_batches b
       WHERE COALESCE(b.status,'') <> 'task_file_imported'
       ORDER BY b.batch_id DESC
-    `).all();
+    `).all() as Array<Record<string, unknown> & { batch_id: number; process_code: string | null }>;
+    return rows.map(batch => {
+      let sampleCount = 0;
+      if (batch.process_code) {
+        const reader = createProcessHistorianReader(db, { processCode: batch.process_code, purpose: 'display' });
+        for(const point of iterateHistorianReceiptPages(reader,Number(batch.batch_id)))
+          if(point.receiptContributions?.some(item=>item.receiptId===Number(batch.batch_id)&&item.supportsCanonical))sampleCount++;
+      }
+      return { ...batch, sample_count: sampleCount };
+    });
+  }
+
+  /** 服务端回执详情：仅统计该回执当前仍支持规范值的贡献。 */
+  receiptSampleSummary(batchId: number, processCode: string): { field_code: string; sample_count: number; time_from: string; time_to: string }[] {
+    const db = getDatabase();
+    const reader = createProcessHistorianReader(db, { processCode, purpose: 'display' });
+    const byField = new Map<string, {sample_count:number;time_from:string;time_to:string}>();
+    for (const point of iterateHistorianReceiptPages(reader, batchId)) {
+      if (!point.receiptContributions?.some(item => item.receiptId === batchId && item.supportsCanonical)) continue;
+      const current=byField.get(point.fieldCode);
+      if(current){current.sample_count++;current.time_to=point.sampledAt;}
+      else byField.set(point.fieldCode,{sample_count:1,time_from:point.sampledAt,time_to:point.sampledAt});
+    }
+    return [...byField].map(([field_code, summary]) => ({field_code,...summary})).sort((a, b) => b.sample_count - a.sample_count || a.field_code.localeCompare(b.field_code));
   }
 
   /** 级联删除批次（samples + unmapped + 该批次 candidate 状态稳态窗；confirmed/rejected 保留以保审计链） */
@@ -1517,10 +1469,15 @@ export class HistorianImportService {
     db.transaction(() => {
       // G1：批次血缘随批次一并回收；已被下游消费过的批次由 purgeBatchLineage 阻断删除
       deletedLineage = purgeBatchLineage(batchId, db);
-      deletedSamples = (db.prepare('SELECT COUNT(*) n FROM historian_samples WHERE batch_id=?').get(batchId) as {n:number}).n;
+      const receipt = db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?').get(batchId) as
+        { process_code: string | null } | undefined;
+      if (receipt?.process_code) {
+        const reader = createProcessHistorianReader(db, { processCode: receipt.process_code, purpose: 'receipt' });
+        for(const point of iterateHistorianReceiptPages(reader,batchId))
+          if(point.receiptContributions?.some(item=>item.receiptId===batchId&&item.supportsCanonical))deletedSamples++;
+      }
       // Rejudge from remaining valid receipt candidates before deleting the parent receipt.
       removeReceiptContribution(db,batchId);
-      db.prepare('DELETE FROM historian_samples WHERE batch_id = ?').run(batchId);
       db.prepare('DELETE FROM historian_unmapped_rows WHERE batch_id = ?').run(batchId);
       // insufficient_data 与 candidate 同属「本次探测的产物」，一并回收；
       // 漏掉它会在回执删除后留下指向死回执的孤儿窗（该表 batch_id 无外键，不会报错）。
@@ -1629,6 +1586,10 @@ export class HistorianImportService {
    */
   detectSteadyWindows(batchId: number, opts?: SteadyWindowOptions, processScope?: string | null): { windows: SteadyWindow[]; keyFields: string[]; diagnostics: SteadyDiagnostics } {
     const db = getDatabase();
+    const receiptProcess = db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?').get(batchId) as
+      { process_code: string | null } | undefined;
+    if (!receiptProcess?.process_code) throw new Error(`批次 #${batchId} 缺少明确工艺，不能跨工艺识别稳态窗`);
+    if (processScope && processScope.trim() !== receiptProcess.process_code) throw new Error('稳态识别工艺范围与回执工艺不一致');
     const alignmentService = new SteadyAlignmentService(db);
     const windowHours = opts?.windowHours ?? this.getConfiguredSteadyWindowHours();
     const stepMinutes = opts?.stepMinutes ?? parseFloat(this.getSetting('steady_step_minutes') ?? '30');
@@ -1658,9 +1619,12 @@ export class HistorianImportService {
       .map(r => r.field_code);
 
     // 2. 加载该批次全部样本（按字段分组，时间升序）
-    const allSamples = db.prepare(
-      'SELECT field_code, sampled_at, value FROM historian_samples WHERE batch_id = ? ORDER BY sampled_at'
-    ).all(batchId) as { field_code: string; sampled_at: string; value: number }[];
+    // Fresh detection consumes current receipt facts; the old confirmed window remains excluded downstream.
+    const reader = createProcessHistorianReader(db, { processCode: receiptProcess.process_code, purpose: 'receipt' });
+    const allSamples: Array<{field_code:string;sampled_at:string;value:number}> = [];
+    for(const point of iterateHistorianReceiptPages(reader,batchId))
+      if(point.receiptContributions?.some(item=>item.receiptId===batchId&&item.supportsCanonical))
+        allSamples.push({field_code:point.fieldCode,sampled_at:point.sampledAt,value:point.value});
     if (allSamples.length === 0) {
       // #17：区分"位号尚未映射"与"已映射但确无数据"，给可执行引导（已在上方自动回灌过一次）。
       const unmappedN = (db.prepare('SELECT COUNT(*) AS n FROM historian_unmapped_rows WHERE batch_id = ?')
@@ -1711,7 +1675,7 @@ export class HistorianImportService {
     const sharedKeys = allKeyFields.filter(k => procOf(k) === null);
     const procKeyMap = new Map<string, string[]>(); // process → 该工艺的关键字段
     for (const k of allKeyFields) { const p = procOf(k); if (p) { const a = procKeyMap.get(p) ?? []; a.push(k); procKeyMap.set(p, a); } }
-    const scope = (processScope && String(processScope).trim()) ? String(processScope).trim() : null;
+    const scope: string | null = receiptProcess.process_code;
     let targets: Array<string | null>;
     if (scope) targets = [scope];
     else {
@@ -1789,6 +1753,8 @@ export class HistorianImportService {
       (batch_id, win_start, win_end, stats_json, status, process_code, data_origin)
       VALUES (?, ?, ?, ?, ?, ?,
         COALESCE((SELECT data_origin FROM historian_import_batches WHERE batch_id = ?), 'LEGACY_EXISTING'))`);
+    const findRejectedWindow = db.prepare(`SELECT 1 FROM steady_state_windows
+      WHERE status='rejected' AND batch_id=? AND win_start=? AND win_end=? AND process_code IS ? LIMIT 1`);
     const out: SteadyWindow[] = [];
     const allDiagFields: SteadyFieldDiagnostic[] = [];
     const missingUnion = new Set<string>(missingKeys);
@@ -1911,6 +1877,9 @@ export class HistorianImportService {
           };
           const winStart = toLocalIso(seg.startMs);
           const winEnd = toLocalIso(seg.endMs);
+          // Rechecking must not resurrect an operator-rejected interval; identity includes
+          // receipt, exact bounds, and process bucket so unrelated windows remain eligible.
+          if (findRejectedWindow.get(batchId, winStart, winEnd, P)) continue;
           const info = insert.run(batchId, winStart, winEnd, JSON.stringify(stats), 'candidate', P, batchId);
           out.push({
             window_id: info.lastInsertRowid as number,
@@ -2543,8 +2512,15 @@ export class HistorianImportService {
     restrictLabelFields?: readonly string[];
     /** 数据引擎专用：可使用经唯一且置信确认的导入回执分组，不提供生产批次证据。 */
     allowImportReceiptGroups?: boolean;
+    /** 仅服务端演示种子可传；标签与特征来源限定到该持久化演示包。 */
+    demoPackId?: string;
   }): Promise<LabelPairingResult> {
     const db = getDatabase();
+    const demoPackId = opts?.demoPackId;
+    if (demoPackId !== undefined) {
+      if (typeof demoPackId !== 'string' || !demoPackId.trim()) throw new Error('DEMO_LABEL_PACK_REQUIRED');
+      assertDemoSeedAllowed('historian:pair-demo-labels', db);
+    }
     const actorName = (opts?.actor?.name || '').trim() || '系统';
     const actorUserId = Number.isSafeInteger(Number(opts?.actor?.userId)) && Number(opts?.actor?.userId) > 0
       ? Number(opts?.actor?.userId) : null;
@@ -2583,12 +2559,56 @@ export class HistorianImportService {
          LEFT JOIN production_batches pb ON pb.id=bpw.batch_id
          LEFT JOIN data_lineage_records dl ON dl.entity_type='import_batch' AND dl.entity_id=CAST(w.batch_id AS TEXT)
         WHERE w.status='confirmed'
+          ${demoPackId ? `AND w.batch_id IN (
+            SELECT batch_id FROM historian_import_batches
+             WHERE pack_id=? AND data_origin IN ('SYNTHETIC_DEMO','V65_SYNTHETIC_DEMO')
+               AND process_code=w.process_code
+          )` : ''}
         GROUP BY w.window_id, w.batch_id, w.win_start, w.win_end, w.stats_json, w.process_code, w.data_origin`
-    ).all() as Array<SteadyWindow & { production_batch_id: string | null; production_quality_grade: string | null; production_batch_count: number; source_lineage_ids: string | null }>)
+    ).all(...(demoPackId ? [demoPackId] : [])) as Array<SteadyWindow & { production_batch_id: string | null; production_quality_grade: string | null; production_batch_count: number; source_lineage_ids: string | null }>)
       .filter(w => !isCorrectedWindow(db, w.window_id))
       .map(w => ({ ...w, startMs: Date.parse(w.win_start), endMs: Date.parse(w.win_end) }))
       .filter(w => isFinite(w.startMs) && isFinite(w.endMs) && w.endMs >= w.startMs)
       .sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+
+    // Current label values come from the same canonical, source-checked reader as process features.
+    type CanonicalLabSample={process_code:string;batch_id:number;source_receipt_ids:number[];field_code:string;sampled_at:string;value:number;data_origin:string|null;source_lineage_ids:string|null;label_verification_status:string|null};
+    const labSamples:CanonicalLabSample[]=[];
+    const labelContexts=db.prepare(`SELECT DISTINCT f.field_code,f.process_code FROM field_dictionary f WHERE f.process_code IS NOT NULL
+      UNION SELECT DISTINCT m.field_code,n.process_code FROM cp_graph_node_metrics m JOIN cp_graph_nodes n ON n.node_id=m.node_id
+        JOIN field_dictionary f ON f.field_code=m.field_code WHERE f.process_code IS NULL AND n.process_code IS NOT NULL`).all() as Array<{field_code:string;process_code:string}>;
+    const originOf=db.prepare('SELECT data_origin FROM historian_import_batches WHERE batch_id=?');
+    const labelLineage=db.prepare(`SELECT id,verification_status,current_value_json FROM data_lineage_records
+      WHERE entity_type='historian_field_reading' AND entity_id=? AND field_code=? AND import_batch_id=? AND timestamp=? ORDER BY rowid`);
+    const labelKeys=new Set<string>();
+    for(const context of labelContexts){
+      if(!labelFields.has(context.field_code))continue;
+      // Labels are current receipt facts; their admission is tied below to a specific
+      // uncorrected confirmed window, not to another receipt's old time-range marker.
+      const reader=demoPackId
+        ? createDemoHistorianReader(db,{processCode:context.process_code,packId:demoPackId,purpose:'receipt'})
+        : createProcessHistorianReader(db,{processCode:context.process_code,purpose:'receipt'});
+      let cursor:string|undefined;
+      do {
+        const page=reader.readFieldSeries({fieldCode:context.field_code,pageSize:1000,...(cursor?{cursor}:{})});
+        for(const point of page.points){
+          const key=historianReadingKey(point.fieldCode,point.sampledAt);
+          if(labelKeys.has(key))continue;
+          labelKeys.add(key);
+          const receipts=point.sources.map(source=>source.receiptId).sort((a,b)=>a-b);
+          const roots=receipts.flatMap(id=>(labelLineage.all(key,point.fieldCode,id,point.sampledAt) as Array<{id:string;verification_status:string;current_value_json:string|null}>).filter(row=>{
+            try{return JSON.parse(row.current_value_json??'null')===point.value;}catch{return false;}
+          }));
+          labSamples.push({process_code:context.process_code,batch_id:point.winnerReceiptId,source_receipt_ids:receipts,field_code:point.fieldCode,sampled_at:point.sampledAt,value:point.value,
+            data_origin:mergeTrainingDataOrigins(receipts.map(id=>(originOf.get(id) as {data_origin:string|null}|undefined)?.data_origin)),
+            source_lineage_ids:roots.length?roots.map(row=>row.id).join(','):null,
+            label_verification_status:roots.length?roots.map(row=>row.verification_status).sort().at(-1)??null:null});
+        }
+        cursor=page.hasMore?page.nextCursor??undefined:undefined;
+      }while(cursor);
+    }
+    labSamples.sort((a,b)=>a.sampled_at.localeCompare(b.sampled_at)||a.field_code.localeCompare(b.field_code));
+    const labelOriginByKey=new Map(labSamples.map(row=>[row.field_code+'|'+row.sampled_at,row.data_origin]));
 
     // 3. 已配对集合（幂等去重）
     //
@@ -2613,12 +2633,10 @@ export class HistorianImportService {
     // J86：仅看特征契约哈希还不够。旧版本已经把导入标签配成当前契约，
     // 但行上的来源仍是 LEGACY_EXISTING；此时必须允许本次按真实窗/标签来源
     // 重做并覆盖来源，而不是把“已配对”当成不可修复的终态。
-    const pairingOriginProbe = pairingHasOriginColumn
-      ? db.prepare(`SELECT
-          (SELECT data_origin FROM steady_state_windows WHERE window_id=?) AS window_origin,
-          (SELECT data_origin FROM historian_samples
-             WHERE field_code=? AND sampled_at=? ORDER BY id DESC LIMIT 1) AS label_origin`)
-      : null;
+    const pairingOriginProbe = pairingHasOriginColumn ? {get(windowId:number,fieldCode:string,sampledAt:string){
+      const row=db.prepare('SELECT data_origin FROM steady_state_windows WHERE window_id=?').get(windowId) as {data_origin:string|null}|undefined;
+      return {window_origin:row?.data_origin??null,label_origin:labelOriginByKey.get(fieldCode+'|'+sampledAt)??null};
+    }} : null;
     for (const r of pairingRows as Array<{
       label_field_code: string; label_sampled_at: string; window_id: number;
       window_feature_schema_hash: string | null; data_origin: string | null;
@@ -2638,20 +2656,6 @@ export class HistorianImportService {
       }
     }
 
-    // 4. 标签字段的化验值样本
-    const codes = [...labelFields.keys()];
-    const ph = codes.map(() => '?').join(',');
-    const labSamples = db.prepare(
-      `SELECT s.id,s.batch_id,s.field_code,s.sampled_at,s.value,s.data_origin,
-              GROUP_CONCAT(DISTINCT dl.id) AS source_lineage_ids,
-              MAX(dl.verification_status) AS label_verification_status
-         FROM historian_samples s
-         LEFT JOIN data_lineage_records dl ON dl.entity_type='historian_sample' AND dl.entity_id=CAST(s.id AS TEXT)
-        WHERE s.field_code IN (${ph}) AND s.value IS NOT NULL
-        GROUP BY s.id,s.batch_id,s.field_code,s.sampled_at,s.value,s.data_origin
-        ORDER BY s.sampled_at`
-    ).all(...codes) as Array<{ id: number; batch_id: number; field_code: string; sampled_at: string; value: number; data_origin: string | null; source_lineage_ids: string | null; label_verification_status: string | null }>;
-
     const paired: PairedLabel[] = [];
     const unpaired: UnpairedLabel[] = [];
     // J30：按窗缓存窗内过程点索引——一次配对要处理上千条标签 × 几十个字段，
@@ -2661,7 +2665,7 @@ export class HistorianImportService {
       let index = windowIndexes.get(win.window_id);
       if (!index) {
         const { fields: winFields } = parseWindowStats(win.stats_json);
-        index = new SteadyWindowSampleIndex(db, win.window_id, win.win_start, win.win_end, Object.keys(winFields));
+        index = new SteadyWindowSampleIndex(db, win.window_id, win.win_start, win.win_end, Object.keys(winFields), demoPackId);
         windowIndexes.set(win.window_id, index);
       }
       return index;
@@ -2675,7 +2679,7 @@ export class HistorianImportService {
     for (const s of labSamples) {
       if (already.has(s.field_code + '|' + s.sampled_at)) { alreadyCount++; continue; }
       const lf = labelFields.get(s.field_code)!;
-      const labelProc = fp.get(s.field_code) ?? null;
+      const labelProc = s.process_code;
       const tMs = Date.parse(s.sampled_at);
       if (!isFinite(tMs)) continue;
       // 调用对齐服务前先做同工艺作用域收窄；服务层仍会再次校验，
@@ -2825,7 +2829,7 @@ export class HistorianImportService {
           ...(w.source_lineage_ids ? w.source_lineage_ids.split(',').filter(Boolean) : []),
           ...(s.source_lineage_ids ? s.source_lineage_ids.split(',').filter(Boolean) : []),
         ]));
-        const importReceiptIds = Array.from(new Set([w.batch_id, s.batch_id]
+        const importReceiptIds = Array.from(new Set([w.batch_id, ...s.source_receipt_ids]
           .filter((id): id is number => Number.isSafeInteger(id) && Number(id) > 0)));
         // M2：血缘与批次身份只用于训练治理/分组，不计入特征列。
         const sample: Record<string, unknown> = {
@@ -2840,6 +2844,7 @@ export class HistorianImportService {
           _data_group_kind: admittedReceiptGroup ? 'IMPORT_RECEIPT' : null,
           _import_receipt_id: w.batch_id ?? null,
           _label_import_receipt_id: s.batch_id ?? null,
+          _label_import_receipt_ids: s.source_receipt_ids,
           _source_import_receipt_ids: importReceiptIds,
           _source_lineage_ids: lineageIds,
           _steady_state_window_id: w.window_id,
@@ -2869,7 +2874,7 @@ export class HistorianImportService {
         sample._feature_covered_fields = featureRow.covered;
         sample._feature_expected_fields = featureRow.expected;
         sample[s.field_code] = s.value; // 标签列
-        const pcKey = labelProc ?? undefined; // undefined → ML 默认 needle_coke 池
+        const pcKey = labelProc; // Scope is proven by the canonical receipt reader.
         let arr = commitByProcess.get(pcKey);
         if (!arr) { arr = []; commitByProcess.set(pcKey, arr); }
         arr.push(sample);
@@ -3198,6 +3203,7 @@ export class HistorianImportService {
     options?: {
       productionBatchId?: string | null;
       upstreamImportBatchIds?: number[];
+      upstreamImportBatchIdsByField?: Record<string, number[]>;
       performedBy?: string | null;
       /** B5：完整导入回执时间段，不代表通过判稳的 steady_state_windows。 */
       sourceKind?: 'steady_window' | 'file_import_range';
@@ -3308,6 +3314,7 @@ export class HistorianImportService {
           windowId: options?.sourceKind === 'file_import_range' ? null : win.window_id ?? null,
         },
         upstreamImportBatchIds: options?.upstreamImportBatchIds ?? (win.batch_id != null ? [win.batch_id] : []),
+        upstreamImportBatchIdsByField: options?.upstreamImportBatchIdsByField,
         statistic: 'mean',
         performedBy: options?.performedBy ?? null,
       });
@@ -3333,16 +3340,16 @@ export class HistorianImportService {
    * 映射回时间戳 + 富化当期事件 + 返回曲线值（供 UI 叠加对比）。
    * 需 ML 服务在线（MASS 在 ml/server.py 用 numpy FFT 实现）。
    */
-  async findSimilarEpisodes(fieldCode: string, tFrom: string, tTo: string, topK = 3): Promise<{
+  async findSimilarEpisodes(processCode: string, fieldCode: string, tFrom: string, tTo: string, topK = 3): Promise<{
     ok: boolean;
     episodes?: Array<{ win_start: string; win_end: string; distance: number; values: number[]; events: Array<{ event_type: string; severity: string; started_at: string; description: string | null }> }>;
     query_values?: number[]; query_len?: number; series_len?: number; error?: string;
   }> {
-    if (!fieldCode) throw new Error('fieldCode 不能为空');
+    if (!processCode || !fieldCode) throw new Error('processCode/fieldCode 不能为空');
     const db = getDatabase();
-    const all = db.prepare(
-      'SELECT sampled_at, value FROM historian_samples WHERE field_code = ? AND value IS NOT NULL ORDER BY sampled_at LIMIT 100000'
-    ).all(fieldCode) as { sampled_at: string; value: number }[];
+    const reader = createProcessHistorianReader(db, { processCode, purpose: 'training' });
+    const all = readHistorianProcessPages(reader, { fieldCode, pageSize: 10_000 }).slice(0, 100_000)
+      .map(point => ({ sampled_at: point.sampledAt, value: point.value }));
     if (all.length < 8) return { ok: false, error: '该字段历史样本不足（<8 点）' };
     const series = all.map(r => r.value);
     const times = all.map(r => r.sampled_at);
@@ -3361,9 +3368,7 @@ export class HistorianImportService {
     // P5：相似工况富化按工艺过滤——MASS 检索本身已按单字段隔离（field_code 全局唯一→唯一工艺），
     // 但事件富化此前纯按时间窗拉全部 process_events，会把他工艺事件混进本字段的工况片段。
     // 推导查询字段所属工艺，仅保留「本工艺事件」+「无工艺归属的装置级事件」，剔除他工艺事件。
-    const queryProcess = (db.prepare(
-      'SELECT process_code FROM field_dictionary WHERE field_code = ?'
-    ).get(fieldCode) as { process_code: string | null } | undefined)?.process_code ?? null;
+    const queryProcess = processCode;
     const taskPcStmt = db.prepare('SELECT process_code FROM analysis_tasks WHERE id = ?');
     const nodePcStmt = db.prepare('SELECT process_code FROM cp_graph_nodes WHERE node_id = ?');
     // 计算单条事件的工艺归属集合（task 工艺 ∪ 影响节点工艺）；空集=无归属（装置级/全局）。
@@ -3414,8 +3419,8 @@ export class HistorianImportService {
    * 任务编辑器「从历史库取时序」：给定锚点 T₀ 与间隔，对每个字段最近邻（±15min 容差）
    * 取 T₀ / T₀-interval / T₀-2×interval 三个时刻的值。查不到的留 null。
    */
-  queryTemporal(fieldCodes: string[], t0Iso: string, intervalMins: number): Record<string, { t0: number | null; t_minus_1: number | null; t_minus_2: number | null }> {
-    const detailed = this.queryTemporalSamples(fieldCodes, t0Iso, intervalMins);
+  queryTemporal(processCode: string, fieldCodes: string[], t0Iso: string, intervalMins: number): Record<string, { t0: number | null; t_minus_1: number | null; t_minus_2: number | null }> {
+    const detailed = this.queryTemporalSamples(processCode, fieldCodes, t0Iso, intervalMins);
     const out: Record<string, { t0: number | null; t_minus_1: number | null; t_minus_2: number | null }> = {};
     for (const [fc, hit] of Object.entries(detailed)) {
       out[fc] = { t0: hit.t0?.value ?? null, t_minus_1: hit.t_minus_1?.value ?? null, t_minus_2: hit.t_minus_2?.value ?? null };
@@ -3427,7 +3432,7 @@ export class HistorianImportService {
    * V6.8 RV2 补：与 queryTemporal 同一套最近邻口径，但返回命中样本的身份（样本 id、所属导入回执、
    * 采样时刻），供服务端回填任务值并挂血缘。queryTemporal 由本函数派生，最近邻规则只有这一份实现。
    */
-  queryTemporalSamples(fieldCodes: string[], t0Iso: string, intervalMins: number): Record<string, {
+  queryTemporalSamples(processCode: string, fieldCodes: string[], t0Iso: string, intervalMins: number, actorUserId?: number): Record<string, {
     t0: TemporalSampleHit | null; t_minus_1: TemporalSampleHit | null; t_minus_2: TemporalSampleHit | null;
   }> {
     if (!Array.isArray(fieldCodes) || fieldCodes.length === 0) throw new Error('fieldCodes 不能为空');
@@ -3437,28 +3442,30 @@ export class HistorianImportService {
     const db = getDatabase();
     // SQL 仅做范围过滤（本地 ISO 同格式字符串比较安全）；最近邻在 JS 计算，
     // 避免 strftime('%s') 把无时区的本地 ISO 当 UTC 解释造成时区偏移 bug。
-    const stmt = db.prepare(`
-      SELECT id, batch_id, sampled_at, value FROM historian_samples
-      WHERE field_code = ? AND sampled_at BETWEEN ? AND ?
-    `);
+    const reader = actorUserId === undefined
+      ? createProcessHistorianReader(db,{processCode,purpose:'task'})
+      : createAuthorizedHistorianReader(db,{processCode,purpose:'task',actorUserId});
     const toLocal = (ms: number) => {
       const d = new Date(ms);
       const p = (n: number) => String(n).padStart(2, '0');
       return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
     };
     const lookup = (fieldCode: string, targetMs: number): TemporalSampleHit | null => {
-      const rows = stmt.all(
-        fieldCode,
-        toLocal(targetMs - TEMPORAL_TOLERANCE_MS),
-        toLocal(targetMs + TEMPORAL_TOLERANCE_MS),
-      ) as { id: number; batch_id: number; sampled_at: string; value: number }[];
+      const rows = [];
+      let cursor:string|undefined;
+      do {
+        const page=reader.readFieldSeries({fieldCode,start:toLocal(targetMs-TEMPORAL_TOLERANCE_MS),end:toLocal(targetMs+TEMPORAL_TOLERANCE_MS),pageSize:1000,...(cursor?{cursor}:{})});
+        rows.push(...page.points);
+        cursor=page.hasMore?page.nextCursor??undefined:undefined;
+      } while(cursor);
       let best: TemporalSampleHit | null = null;
       let bestDist = Infinity;
       for (const r of rows) {
-        const dist = Math.abs(new Date(r.sampled_at).getTime() - targetMs);
+        const dist = Math.abs(new Date(r.sampledAt).getTime() - targetMs);
         if (dist < bestDist) {
           bestDist = dist;
-          best = { sample_id: Number(r.id), import_batch_id: Number(r.batch_id), sampled_at: r.sampled_at, value: r.value };
+          const receiptIds=r.sources.map(source=>source.receiptId).sort((a,b)=>a-b);
+          best = { reading_key:historianReadingKey(fieldCode,r.sampledAt),import_batch_id:r.winnerReceiptId,import_batch_ids:receiptIds,sampled_at:r.sampledAt,value:r.value };
         }
       }
       return best;
@@ -3476,29 +3483,31 @@ export class HistorianImportService {
 
   // ════ 数据浏览 ═══════════════════════════════════════════════════════════
 
-  querySamples(fieldCode: string, fromIso?: string, toIso?: string, limit?: number): { sampled_at: string; value: number }[] {
-    if (!fieldCode) throw new Error('fieldCode 不能为空');
+  querySamples(fieldCode: string, fromIso: string | undefined, toIso: string | undefined, limit: number | undefined, processCode: string): { sampled_at: string; value: number }[] {
+    if (!fieldCode || !processCode) throw new Error('processCode/fieldCode 不能为空');
     const db = getDatabase();
-    const conds = ['field_code = ?'];
-    const args: unknown[] = [fieldCode];
-    if (fromIso) { conds.push('sampled_at >= ?'); args.push(fromIso); }
-    if (toIso) { conds.push('sampled_at <= ?'); args.push(toIso); }
     const lim = Math.min(Math.max(parseInt(String(limit ?? 5000), 10) || 5000, 1), 50000);
-    return db.prepare(
-      `SELECT sampled_at, value FROM historian_samples WHERE ${conds.join(' AND ')} ORDER BY sampled_at LIMIT ${lim}`
-    ).all(...args) as { sampled_at: string; value: number }[];
+    const reader = createProcessHistorianReader(db, { processCode, purpose: 'display' });
+    return readHistorianProcessPages(reader, { fieldCode, start: fromIso, end: toIso, pageSize: Math.min(lim, 10_000) })
+      .slice(0, lim).map(point => ({ sampled_at: point.sampledAt, value: point.value }));
   }
 
-  /** 数据浏览辅助：列出 historian_samples 中实际存在数据的字段及样本数。 */
-  listSampleFields(): { field_code: string; field_name: string | null; unit: string | null; sample_count: number; time_from: string; time_to: string }[] {
+  /** 数据浏览辅助：按显式工艺统计规范观测字段。 */
+  listSampleFields(processCode: string): { field_code: string; field_name: string | null; unit: string | null; sample_count: number; time_from: string; time_to: string }[] {
+    if (!processCode) throw new Error('processCode 不能为空');
     const db = getDatabase();
-    return db.prepare(`
-      SELECT s.field_code, fd.field_name, fd.unit,
-             COUNT(*) AS sample_count, MIN(s.sampled_at) AS time_from, MAX(s.sampled_at) AS time_to
-      FROM historian_samples s
-      LEFT JOIN field_dictionary fd ON fd.field_code = s.field_code
-      GROUP BY s.field_code ORDER BY s.field_code
-    `).all() as { field_code: string; field_name: string | null; unit: string | null; sample_count: number; time_from: string; time_to: string }[];
+    const reader = createProcessHistorianReader(db, { processCode, purpose: 'display' });
+    const summary = new Map<string, { sample_count: number; time_from: string; time_to: string }>();
+    for (const point of readHistorianProcessPages(reader, { pageSize: 10_000 })) {
+      const prior = summary.get(point.fieldCode);
+      if (!prior) summary.set(point.fieldCode, { sample_count: 1, time_from: point.sampledAt, time_to: point.sampledAt });
+      else { prior.sample_count++; if (point.sampledAt < prior.time_from) prior.time_from = point.sampledAt; if (point.sampledAt > prior.time_to) prior.time_to = point.sampledAt; }
+    }
+    const meta = db.prepare('SELECT field_name,unit FROM field_dictionary WHERE field_code=?');
+    return [...summary].map(([field_code, stats]) => {
+      const row = meta.get(field_code) as { field_name: string | null; unit: string | null } | undefined;
+      return { field_code, field_name: row?.field_name ?? null, unit: row?.unit ?? null, ...stats };
+    }).sort((a, b) => a.field_code.localeCompare(b.field_code));
   }
 
   /**
@@ -3511,26 +3520,16 @@ export class HistorianImportService {
    * 相邻两点间隔超过 gapMins（默认 60 min）则视为不同越限段。
    */
   replayViolations(opts: {
+    processCode: string;
     batchId?: number;
     fromIso?: string;
     toIso?: string;
     fieldCodes?: string[];
     gapMins?: number;
   }): ViolationReport[] {
+    if (!opts.processCode) throw new Error('processCode 不能为空');
     const db = getDatabase();
     const gapMs = (opts.gapMins ?? 60) * 60 * 1000;
-
-    // 构建样本过滤条件
-    const conds: string[] = [];
-    const args: unknown[] = [];
-    if (opts.batchId != null) { conds.push('s.batch_id = ?'); args.push(opts.batchId); }
-    if (opts.fromIso) { conds.push("s.sampled_at >= ?"); args.push(opts.fromIso); }
-    if (opts.toIso) { conds.push("s.sampled_at <= ?"); args.push(opts.toIso); }
-    if (opts.fieldCodes && opts.fieldCodes.length > 0) {
-      conds.push(`s.field_code IN (${opts.fieldCodes.map(() => '?').join(',')})`);
-      args.push(...opts.fieldCodes);
-    }
-    const wherePart = conds.length > 0 ? 'WHERE ' + conds.join(' AND ') : '';
 
     type SampleRow = {
       field_code: string; sampled_at: string; value: number;
@@ -3538,17 +3537,24 @@ export class HistorianImportService {
       safe_min: number | null; safe_max: number | null;
       hard_min: number | null; hard_max: number | null;
     };
-    const rows = db.prepare(`
-      SELECT s.field_code, s.sampled_at, s.value,
-             fd.field_name, fd.unit,
-             fd.safe_range_min AS safe_min, fd.safe_range_max AS safe_max,
-             il.min_value      AS hard_min, il.max_value      AS hard_max
-      FROM   historian_samples s
-      LEFT JOIN field_dictionary  fd ON fd.field_code = s.field_code
-      LEFT JOIN industrial_limits il ON il.param_code  = s.field_code AND il.enabled = 1
-      ${wherePart}
-      ORDER BY s.field_code, s.sampled_at
-    `).all(...args) as SampleRow[];
+    const reader = createProcessHistorianReader(db, { processCode: opts.processCode, purpose: 'display' });
+    const readOptions = { start: opts.fromIso, end: opts.toIso, pageSize: 10_000 };
+    const points = opts.batchId != null
+      ? readHistorianReceiptPages(reader, opts.batchId, readOptions).filter(point =>
+          point.receiptContributions?.some(item => item.receiptId === opts.batchId && item.supportsCanonical))
+      : readHistorianProcessPages(reader, readOptions);
+    const selectedFields = opts.fieldCodes?.length ? new Set(opts.fieldCodes) : null;
+    const fieldMeta = db.prepare(`SELECT field_name,unit,safe_range_min AS safe_min,safe_range_max AS safe_max
+      FROM field_dictionary WHERE field_code=?`);
+    const limitMeta = db.prepare('SELECT min_value AS hard_min,max_value AS hard_max FROM industrial_limits WHERE param_code=? AND enabled=1');
+    const rows: SampleRow[] = points.filter(point => !selectedFields || selectedFields.has(point.fieldCode)).map(point => {
+      const field = fieldMeta.get(point.fieldCode) as Omit<SampleRow, 'field_code' | 'sampled_at' | 'value' | 'hard_min' | 'hard_max'> | undefined;
+      const limits = limitMeta.get(point.fieldCode) as Pick<SampleRow, 'hard_min' | 'hard_max'> | undefined;
+      return { field_code: point.fieldCode, sampled_at: point.sampledAt, value: point.value,
+        field_name: field?.field_name ?? null, unit: field?.unit ?? null,
+        safe_min: field?.safe_min ?? null, safe_max: field?.safe_max ?? null,
+        hard_min: limits?.hard_min ?? null, hard_max: limits?.hard_max ?? null };
+    }).sort((a, b) => a.field_code.localeCompare(b.field_code) || a.sampled_at.localeCompare(b.sampled_at));
 
     // 按字段分组并识别越限段
     const byField = new Map<string, SampleRow[]>();
@@ -3646,9 +3652,18 @@ export class HistorianImportService {
     const startMs = new Date(cycle.started_at).getTime();
     const endMs = new Date(cycle.ended_at).getTime();
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return { computedFields: 0 };
+    const historianWallTime = (ms: number) => {
+      const d = new Date(ms);
+      const p = (n: number) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    };
 
     const metrics = graphRepository.listNodeMetrics(cycle.node_id);
     if (metrics.length === 0) return { computedFields: 0 };
+    const nodeProcess = db.prepare('SELECT process_code FROM cp_graph_nodes WHERE node_id=?').get(cycle.node_id) as
+      { process_code: string | null } | undefined;
+    if (!nodeProcess?.process_code) return { computedFields: 0 };
+    const reader = createProcessHistorianReader(db, { processCode: nodeProcess.process_code, purpose: 'training' });
 
     const now = new Date().toISOString();
     const upsert = db.prepare(`
@@ -3656,14 +3671,12 @@ export class HistorianImportService {
       VALUES (?, ?, ?, ?)
       ON CONFLICT(cycle_id, field_code) DO UPDATE SET features_json = excluded.features_json, computed_at = excluded.computed_at
     `);
-    const sampleStmt = db.prepare(
-      'SELECT sampled_at, value FROM historian_samples WHERE field_code = ? AND sampled_at >= ? AND sampled_at <= ? ORDER BY sampled_at'
-    );
-
     let computedFields = 0;
     const tx = db.transaction(() => {
       for (const m of metrics) {
-        const samples = sampleStmt.all(m.field_code, cycle.started_at, cycle.ended_at) as { sampled_at: string; value: number }[];
+        const samples = readHistorianProcessPages(reader, {
+          fieldCode: m.field_code, start: historianWallTime(startMs), end: historianWallTime(endMs), pageSize: 10_000,
+        }).map(point => ({ sampled_at: point.sampledAt, value: point.value }));
         if (samples.length < MIN_WINDOW_POINTS) continue;
 
         const points = samples.map(s => ({ tMs: new Date(s.sampled_at).getTime(), v: s.value }));

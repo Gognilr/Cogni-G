@@ -1,5 +1,6 @@
 /** V6.8 B5：把已经导入的文件回执原子交接给一个分析任务。 */
 import crypto from 'crypto';
+import { prepareTaskImportFieldWindow } from './task-import-field-window';
 import { getDatabase } from '../main/database';
 import { semanticHashRef, semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import { ConfidentialityLevel, TaskSource, TaskType } from '../shared/enums';
@@ -11,7 +12,7 @@ import { publishTaskFileEvidenceSnapshot } from './task-file-evidence-snapshot-s
 import { isLimsLabReceipt, selectLabValues, writeLabValuesToTask } from './lims-lab-handoff';
 import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
 import {
-  selectEvidenceWindow, loadReceiptSeries, steadyKeyFieldsFor, trendForCard, fieldsOutsideWindow,
+  trendForCard,
   type EvidenceWindowMode, type EvidenceWindowSelection,
 } from './file-evidence-window';
 
@@ -26,6 +27,7 @@ export interface TaskImportHandoffInput {
   actor: { user_id: number; name: string };
   /** V6.8 S3-6：证据时段。auto（默认）= 文件末段最近一段稳态时段，找不到退回整份；whole_file = 整份文件。 */
   window_mode?: EvidenceWindowMode;
+  expected_prepared_sha256?: string;
 }
 
 export interface TaskImportHandoffResult {
@@ -86,56 +88,6 @@ function normalizeText(value: unknown, field: string, max: number): string {
   return result;
 }
 
-function aggregateReceiptSamples(batchId: number, range?: { start: string; end: string } | null): AggregateResult {
-  const fromMs = range ? Date.parse(range.start) : Number.NEGATIVE_INFINITY;
-  const toMs = range ? Date.parse(range.end) : Number.POSITIVE_INFINITY;
-  const db = getDatabase();
-  const rows = db.prepare(`SELECT field_code,sampled_at,value FROM historian_samples
-    WHERE batch_id=? ORDER BY field_code,sampled_at`).iterate(batchId) as Iterable<{
-      field_code: string; sampled_at: string; value: number;
-    }>;
-  const working = new Map<string, {
-    n: number; mean: number; m2: number; start: string; end: string;
-  }>();
-  let start: string | null = null;
-  let end: string | null = null;
-  for (const row of rows) {
-    const fieldCode = String(row.field_code || '').trim();
-    const sampledAt = String(row.sampled_at || '').trim();
-    const value = Number(row.value);
-    if (!fieldCode || !sampledAt || !Number.isFinite(value)) continue;
-    if (range) {   // S3-6：只汇总所选证据时段内的样本（时间按 Date.parse，与选窗同口径）
-      const t = Date.parse(sampledAt);
-      if (!Number.isFinite(t) || t < fromMs || t > toMs) continue;
-    }
-    let acc = working.get(fieldCode);
-    if (!acc) {
-      acc = { n: 0, mean: 0, m2: 0, start: sampledAt, end: sampledAt };
-      working.set(fieldCode, acc);
-    }
-    acc.n += 1;
-    const delta = value - acc.mean;
-    acc.mean += delta / acc.n;
-    acc.m2 += delta * (value - acc.mean);
-    if (sampledAt < acc.start) acc.start = sampledAt;
-    if (sampledAt > acc.end) acc.end = sampledAt;
-    if (start == null || sampledAt < start) start = sampledAt;
-    if (end == null || sampledAt > end) end = sampledAt;
-  }
-  const stats: Record<string, AggregatedField> = {};
-  for (const [fieldCode, acc] of working) {
-    stats[fieldCode] = {
-      mean: acc.mean,
-      std: Math.sqrt(Math.max(0, acc.m2 / acc.n)),
-      slope: 0,
-      n: acc.n,
-      start: acc.start,
-      end: acc.end,
-    };
-  }
-  return { stats, start, end };
-}
-
 /** 字段人话名（字典 field_name；查不到时退回编码，不吞掉这一项） */
 function fieldNames(db: ReturnType<typeof getDatabase>, codes: string[]): string[] {
   if (codes.length === 0) return [];
@@ -178,6 +130,7 @@ function idempotencyKey(input: TaskImportHandoffInput, taskId: number | null): s
 export const taskImportHandoffService = {
   handoff(input: TaskImportHandoffInput): TaskImportHandoffResult {
     const db = getDatabase();
+    return db.transaction(() => {
     const batchId = Number(input.batch_id);
     const processCode = normalizeText(input.process_code, '工艺', 64);
     const purpose = normalizeText(input.analysis_purpose, '分析目的', 1000);
@@ -201,7 +154,7 @@ export const taskImportHandoffService = {
     if (!db.prepare('SELECT 1 FROM process_defs WHERE process_code=?').get(processCode)) {
       fail('B5_PROCESS_NOT_FOUND', `工艺 ${processCode} 尚未登记`);
     }
-    const sampleCount = Number((db.prepare('SELECT COUNT(*) AS n FROM historian_samples WHERE batch_id=?')
+    const sampleCount = Number((db.prepare('SELECT COUNT(*) AS n FROM historian_observation_contributions WHERE batch_id=?')
       .get(batchId) as { n: number }).n);
     // S3-5：化验文件回执（样本带 LIMS 化验血缘）单独走化验落值口径，不套时序的末段稳态选窗。
     const isLab = sampleCount > 0 && isLimsLabReceipt(db, batchId);
@@ -209,8 +162,8 @@ export const taskImportHandoffService = {
       ? (isLab ? 'LIMS_LAB_RESULTS' : 'HISTORIAN_TIMESERIES')
       : receipt.status === 'facts_imported' ? 'CONTROLLED_FACTS' : fail('B5_RECEIPT_HAS_NO_ANALYSIS_DATA',
         '这份回执没有可用于分析的时序样本或受控生产事实');
-    if (isLab) {
-      const labFields = (db.prepare('SELECT DISTINCT field_code FROM historian_samples WHERE batch_id=?')
+    if (sampleCount > 0) {
+      const labFields = (db.prepare('SELECT DISTINCT f.field_code FROM historian_observation_contributions c JOIN historian_field_keys f USING(field_id) WHERE c.batch_id=?')
         .all(batchId) as Array<{ field_code: string }>).map(row => row.field_code);
       const wrongProcess = labFields.length === 0 ? [] : db.prepare(`SELECT field_code FROM field_dictionary
         WHERE field_code IN (${labFields.map(() => '?').join(',')}) AND process_code IS NOT NULL AND process_code<>?`)
@@ -220,14 +173,16 @@ export const taskImportHandoffService = {
       }
     }
     const windowMode: EvidenceWindowMode = input.window_mode === 'whole_file' ? 'whole_file' : 'auto';
-    const series = sourceKind === 'HISTORIAN_TIMESERIES' ? loadReceiptSeries(db, batchId) : null;
-    const evidenceWindow = series
-      ? selectEvidenceWindow(series, steadyKeyFieldsFor(db, processCode), windowMode)
-      : null;
-    const omittedFields = series && evidenceWindow ? fieldsOutsideWindow(series, evidenceWindow) : [];
-    const aggregate = sourceKind === 'HISTORIAN_TIMESERIES'
-      ? aggregateReceiptSamples(batchId, evidenceWindow && evidenceWindow.kind === 'tail_steady' ? evidenceWindow : null)
-      : null;
+    const prepared = sourceKind === 'HISTORIAN_TIMESERIES'
+      ? prepareTaskImportFieldWindow(db, { receiptId: batchId, processCode, mode: windowMode, actorUserId: actorId }) : null;
+    if (sourceKind === 'HISTORIAN_TIMESERIES' && !prepared) fail('B5_RECEIPT_HAS_NO_ANALYSIS_DATA', '回执中没有可用于任务分析的有效样本');
+    if (input.expected_prepared_sha256 && prepared?.prepared_sha256 !== input.expected_prepared_sha256)
+      fail('I4_PREVIEW_STALE', '预览后数据或对应关系已变化，请刷新证据时段后再提交');
+    const series = prepared ? Object.fromEntries(Object.keys(prepared.stats).map(field => [field, []])) : null;
+    const evidenceWindow = prepared?.selection ?? null;
+    const omittedFields = prepared?.omitted_field_codes ?? [];
+    const aggregate: AggregateResult | null = prepared ? { stats: prepared.stats,
+      start: prepared.selection.start, end: prepared.selection.end } : null;
     if (aggregate && Object.keys(aggregate.stats).length === 0) {
       fail('B5_RECEIPT_HAS_NO_ANALYSIS_DATA', '回执中没有可用于任务分析的有效样本');
     }
@@ -359,7 +314,8 @@ export const taskImportHandoffService = {
         }
         const lineage = historianImportService.fillTaskFromWindowStats(taskId, aggregate.stats, fakeFileRangeWindow, {
           productionBatchId: null,
-          upstreamImportBatchIds: [batchId],
+          upstreamImportBatchIds: prepared ? prepared.source_receipts.map(source => source.receipt_id) : [batchId],
+          upstreamImportBatchIdsByField: prepared?.field_source_receipt_ids,
           performedBy: actorName,
           sourceKind: 'file_import_range',
         });
@@ -384,6 +340,7 @@ export const taskImportHandoffService = {
             window_start: rangeStart,
             window_end: rangeEnd,
             field_code: fieldCode,
+            source_batch_ids: prepared?.field_source_receipt_ids[fieldCode],
             aggregation: 'mean',
             sample_count: stats.n,
           },
@@ -397,6 +354,7 @@ export const taskImportHandoffService = {
           source_file_sha256: receipt.file_sha256.toLowerCase(),
           evidence_window: { start: rangeStart, end: rangeEnd },
           facts,
+          field_window: prepared ?? undefined,
           actor_user_id: actorId,
           actor_name: actorName,
           declared_at: new Date().toISOString(),
@@ -434,7 +392,7 @@ export const taskImportHandoffService = {
         id,idempotency_key,batch_id,task_id,mode,source_kind,process_code,analysis_purpose,
         request_sha256,actor_user_id,actor_name,created_at
       ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-        // 链接表 source_kind 受 v104 CHECK 约束（仅两个取值）；化验回执的样本存在 historian_samples，物理上记
+        // 链接表 source_kind 受 v104 CHECK 约束（仅两个取值）；化验回执由逐值血缘区分，时序事实使用规范字段键
         // HISTORIAN_TIMESERIES，真实口径写在下方审计里（source_kind=LIMS_LAB_RESULTS）与逐值血缘上，不为此另起迁移。
         crypto.randomUUID(), key, batchId, taskId, input.mode, sourceKind === 'LIMS_LAB_RESULTS' ? 'HISTORIAN_TIMESERIES' : sourceKind, processCode, purpose,
         requestSha, actorId, actorName, createdAt,
@@ -473,14 +431,16 @@ export const taskImportHandoffService = {
         lab: labOutcome,
       };
     })();
+    })();
   },
 
   /**
    * V6.8 S3-6：建任务卡的只读预览——按同一选窗口径给出默认证据时段与趋势条，不写库。
    * 受控事实回执（没有时序样本）返回 null。
    */
-  previewEvidenceWindow(batchIdRaw: unknown, processCodeRaw: unknown, modeRaw?: unknown): {
+  previewEvidenceWindow(batchIdRaw: unknown, processCodeRaw: unknown, modeRaw?: unknown, actorUserId?: number): {
     selection: EvidenceWindowSelection; trend: ReturnType<typeof trendForCard>; omitted_field_names: string[];
+    prepared_sha256: string; source_receipt_count: number; conflict_count: number; excluded_counts: Record<string, number>;
   } | null {
     const db = getDatabase();
     const batchId = Number(batchIdRaw);
@@ -489,15 +449,20 @@ export const taskImportHandoffService = {
     // S3-5：化验回执不用证据时段（化验值是离散检测结果，按时滞落值），没有可预览的时段
     if (isLimsLabReceipt(db, batchId)) return null;
     // 与 handoff 同口径：回执必须存在、所属工艺必须与当前选择一致（否则预览的时段与提交时不是同一份数据）
-    const receipt = db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?')
-      .get(batchId) as { process_code: string | null } | undefined;
+    const receipt = db.prepare('SELECT process_code,status FROM historian_import_batches WHERE batch_id=?')
+      .get(batchId) as { process_code: string | null; status: string } | undefined;
     if (!receipt) fail('B5_RECEIPT_NOT_FOUND', `导入回执 #${batchId} 不存在`);
     if (receipt.process_code && receipt.process_code !== processCode) {
       fail('B5_PROCESS_MISMATCH', `回执所属工艺 ${receipt.process_code} 与当前选择的工艺不一致`);
     }
-    const series = loadReceiptSeries(db, batchId);
-    const selection = selectEvidenceWindow(series, steadyKeyFieldsFor(db, processCode), modeRaw === 'whole_file' ? 'whole_file' : 'auto');
-    if (!selection) return null;
-    return { selection, trend: trendForCard(series, selection), omitted_field_names: fieldNames(db, fieldsOutsideWindow(series, selection)) };
+    if (receipt.status === 'facts_imported') return null;
+    const prepared = prepareTaskImportFieldWindow(db, { receiptId: batchId, processCode,
+      mode: modeRaw === 'whole_file' ? 'whole_file' : 'auto', actorUserId: actorUserId! });
+    if (!prepared) return null;
+    return { selection: prepared.selection, trend: prepared.trend,
+      omitted_field_names: fieldNames(db, prepared.omitted_field_codes), prepared_sha256: prepared.prepared_sha256,
+      source_receipt_count: prepared.source_receipts.length,
+      conflict_count: new Set(prepared.conflicts.map(row => row.field_code+'\0'+row.sampled_at)).size,
+      excluded_counts: { ...prepared.counts } };
   },
 };

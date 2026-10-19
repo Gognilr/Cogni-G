@@ -1,7 +1,20 @@
 'use strict';
 const assert = require('assert'), fs = require('fs'), path = require('path');
 const { app, ipcMain } = require('electron');
+const Module = require('module');
 const root = process.env.COGNIG_REPO_ROOT || path.resolve(__dirname, '..');
+if (process.env.G8_READING_KEY_MUTATION === 'fixed-id') {
+  const extension = Module._extensions['.js'];
+  Module._extensions['.js'] = function(loaded, filename) {
+    if (path.basename(filename) !== 'historian-reading-identity.js') return extension(loaded, filename);
+    const original = fs.readFileSync(filename, 'utf8');
+    const anchor = "return JSON.stringify(['historian_field_reading.v1', fieldCode, sampledAt]);";
+    const count = original.split(anchor).length - 1;
+    if (count !== 1) throw new Error(`G8 reading-key mutation expected one in-memory anchor, found ${count}`);
+    loaded._compile(original.replace(anchor, "return '123';"), filename);
+    console.log('IN_MEMORY_MUTATION g8-reading-key-fixed historian-reading-identity.js');
+  };
+}
 const dir = fs.mkdtempSync('E:/CogniG-scratch/v69-g10-product-');
 app.setPath('userData', path.join(dir, 'userData'));
 app.whenReady().then(async () => {
@@ -17,7 +30,10 @@ app.whenReady().then(async () => {
     packs.importPack(db, {manifest: pack.manifest, payload: pack.payload}, {strategy:'skip', packId:pack.manifest.pack_id});
     const service = require(path.join(root, 'dist/services/lab-report-service')).labReportService;
     const raw = require(path.join(root, 'dist/services/historian-raw-layer'));
+    const createReader = require(path.join(root, 'dist/services/authorized-historian-reader')).createProcessHistorianReader;
     const field = 'fcc_feed_preheat_temp', time = '2026-06-01T08:00:00';
+    const canonicalPoint = (fieldCode, sampledAt) => createReader(db, {processCode:'fcc',purpose:'display'})
+      .readFieldSeries({fieldCode,start:sampledAt,end:sampledAt,pageSize:10}).points[0] || null;
     const contract = {sourceSystem:'lab_report', sourceRecord:'G10合成化验报告', sourceTimezone:'Asia/Shanghai', qualityCode:'good', unitsConfirmed:true};
     const write = (name, value, sampledAt = time, process = 'fcc') => {
       const file = path.join(dir, name + '.csv'); fs.writeFileSync(file, name + ',' + value);
@@ -26,7 +42,7 @@ app.whenReady().then(async () => {
     let first, second, third;
     await test('G10_REPORT_VISIBLE_IN_CANONICAL_WITH_PROCESS_AND_RAW', () => {
       first = write('report-a', 200);
-      assert.strictEqual(db.prepare('SELECT value FROM historian_observations WHERE field_code=? AND sampled_at=?').get(field,time)?.value, 200);
+      assert.strictEqual(canonicalPoint(field,time)?.value, 200);
       assert.strictEqual(db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?').get(first.batchId).process_code, 'fcc');
       assert.strictEqual(raw.readRawReadings(db, first.batchId)[0].value, 200);
       assert.ok(db.prepare('SELECT 1 FROM historian_receipt_bindings WHERE batch_id=?').get(first.batchId));
@@ -36,8 +52,7 @@ app.whenReady().then(async () => {
     });
     await test('G10_SAME_VALUE_REPORTS_KEEP_BOTH_REAL_SOURCES', () => {
       second = write('report-b', 200);
-      const sources = db.prepare(`SELECT s.batch_id FROM historian_observation_sources s JOIN historian_observations o USING(observation_id)
-        WHERE o.field_code=? AND o.sampled_at=? ORDER BY s.batch_id`).all(field,time).map(row=>row.batch_id);
+      const sources = canonicalPoint(field,time).sources.map(source=>source.receiptId).sort((a,b)=>a-b);
       assert.deepStrictEqual(sources, [first.batchId,second.batchId]);
     });
     await test('G10_DIFFERENT_REPORT_VALUE_KEEPS_RAW_AND_CONFLICT', () => {
@@ -52,34 +67,34 @@ app.whenReady().then(async () => {
     await test('G10_REDERIVE_REPORT_FROM_FROZEN_RAW_IS_IDENTICAL', () => {
       const result = raw.rederiveReceiptFromRaw(db,first.batchId);
       assert.strictEqual(result.rejected,0);
-      assert.strictEqual(db.prepare('SELECT value FROM historian_observations WHERE field_code=? AND sampled_at=?').get(field,time)?.value,200);
+      assert.strictEqual(canonicalPoint(field,time)?.value,200);
       assert.strictEqual(raw.readRawReadings(db,first.batchId)[0].value,200);
     });
-    await test('G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE', () => {
+    await test('G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE', async () => {
       const isolatedTime = '2026-06-01T09:30:00';
       const receipt = write('report-single-source', 205, isolatedTime);
-      const beforeSample = db.prepare('SELECT id,batch_id,value FROM historian_samples WHERE field_code=? AND sampled_at=?')
-        .get(field, isolatedTime);
-      assert.ok(beforeSample, 'single-source report must create a projection sample');
-      const oldLineage = db.prepare(`SELECT id,entity_type,entity_id,import_batch_id,source_file_sha256,source_locator,
-        original_value_json,current_value_json FROM data_lineage_records WHERE import_batch_id=? AND entity_type='historian_sample'`)
-        .get(receipt.batchId);
-      assert.ok(oldLineage, 'single-source report must record lineage on its canonical sample');
-      assert.strictEqual(oldLineage.entity_id, String(beforeSample.id));
-      const oldBytes = JSON.stringify(oldLineage);
-
-      raw.rederiveReceiptFromRaw(db, receipt.batchId);
-
-      const afterSample = db.prepare('SELECT id,batch_id,value FROM historian_samples WHERE field_code=? AND sampled_at=?')
-        .get(field, isolatedTime);
-      assert.ok(afterSample, 'rederive must leave the canonical sample available');
-      console.log(`[G10_SINGLE_SOURCE_REDERIVE_DIAGNOSTIC] sample_id ${beforeSample.id} -> ${afterSample.id}`);
-      const lineage = require(path.join(root, 'dist/services/data-provenance-service'));
-      const visible = lineage.listLineageByEntity('historian_sample', String(afterSample.id), db);
-      assert.ok(visible.some(row => row.id === oldLineage.id),
-        'G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE: current sample cannot read its original report lineage');
-      assert.ok(visible.some(row => row.id === oldLineage.id && row.importBatchId === afterSample.batch_id),
-        'G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE: lineage batch must match the current sample batch');
+      const identity=require(path.join(root,'dist/services/historian-reading-identity'));
+      const beforeSample=identity.readCanonicalReceiptPoint(db,receipt.batchId,field,isolatedTime);
+      assert.ok(beforeSample,'single-source report must create a canonical reading');
+      const readingKey=identity.historianReadingKey(field,isolatedTime);
+      await test('G8_LAB_CURRENT_READING_KEY_KIND', () => {
+        assert.deepStrictEqual(JSON.parse(readingKey), ['historian_field_reading.v1',field,isolatedTime],
+          '当前化验血缘键必须由稳定命名空间、字段码、采样时刻组成');
+      });
+      const oldLineage=db.prepare(`SELECT id,entity_type,entity_id,import_batch_id,source_file_sha256,source_locator,
+        original_value_json,current_value_json FROM data_lineage_records WHERE import_batch_id=? AND entity_type='historian_field_reading'`).get(receipt.batchId);
+      assert.ok(oldLineage,'single-source report must record lineage on its explicit current reading key');
+      assert.strictEqual(oldLineage.entity_id,readingKey);
+      const oldBytes=JSON.stringify(oldLineage);
+      raw.rederiveReceiptFromRaw(db,receipt.batchId);
+      const afterSample=identity.readCanonicalReceiptPoint(db,receipt.batchId,field,isolatedTime);
+      assert.ok(afterSample,'rederive must leave the canonical reading available');
+      const lineage=require(path.join(root,'dist/services/data-provenance-service'));
+      const visible=lineage.listLineageByEntity('historian_field_reading',readingKey,db);
+      assert.ok(visible.some(row=>row.id===oldLineage.id),
+        'G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE: current reading cannot read its original report lineage');
+      assert.ok(visible.some(row=>row.id===oldLineage.id && afterSample.sources.some(source=>source.receiptId===row.importBatchId)),
+        'G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE: lineage receipt must back the current value');
       assert.strictEqual(JSON.stringify(db.prepare(`SELECT id,entity_type,entity_id,import_batch_id,source_file_sha256,source_locator,
         original_value_json,current_value_json FROM data_lineage_records WHERE id=?`).get(oldLineage.id)), oldBytes,
         'G10_SINGLE_SOURCE_REDERIVE_KEEPS_READABLE_LINEAGE: original lineage bytes must remain unchanged');
@@ -98,7 +113,7 @@ app.whenReady().then(async () => {
       try { assert.throws(()=>write('evidence-failure',220,'2026-06-01T09:00:00'),/g10 evidence failure/); }
       finally { db.exec('DROP TRIGGER g10_lineage_fail'); }
       assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_import_batches').get().n,before);
-      assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_observations WHERE field_code=? AND sampled_at=?').get(field,'2026-06-01T09:00:00').n,0);
+      assert.strictEqual(canonicalPoint(field,'2026-06-01T09:00:00'),null);
     });
     const context = require(path.join(root,'dist/main/ipc-context'));
     const uid = Number(db.prepare("INSERT INTO users(username,display_name,password_hash,role) VALUES('g10-scope','合成操作员','x','operator')").run().lastInsertRowid);
@@ -129,7 +144,7 @@ app.whenReady().then(async () => {
         const result = await handlers.get('labReport:writeToHistorian')({}, {file_path:path.join(dir,'report-a.csv'),
           template_id:template,process_code:'fcc',data_contract:contract,capabilityToken:token});
         assert.strictEqual(result.ok,true,JSON.stringify(result));
-        assert.strictEqual(db.prepare('SELECT value FROM historian_observations WHERE field_code=? AND sampled_at=?').get(field,'2026-06-01T12:00:00')?.value,230);
+        assert.strictEqual(canonicalPoint(field,'2026-06-01T12:00:00')?.value,230);
         assert.strictEqual(db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?').get(result.data.batchId).process_code,'fcc');
       } finally { service.parseLabFile = parse; }
     });

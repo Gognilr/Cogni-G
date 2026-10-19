@@ -1,0 +1,62 @@
+{
+  "suite": "review-15-w2-replay-fixture-rechecks",
+  "date": "2026-10-19",
+  "results": [
+    {
+      "file": "i5-golden.exit",
+      "exit": 0
+    },
+    {
+      "file": "j43-assembly-candidates.exit",
+      "exit": 0
+    },
+    {
+      "file": "j45-batch-card-lab-evidence.exit",
+      "exit": 0
+    },
+    {
+      "file": "j63-readiness-threshold-roundtrip.exit",
+      "exit": 0
+    },
+    {
+      "file": "j69-capability-freeze-coverage.exit",
+      "exit": 0
+    },
+    {
+      "file": "review-field-delete-green.exit",
+      "exit": 0
+    },
+    {
+      "file": "review-field-delete-red.exit",
+      "exit": 1
+    },
+    {
+      "file": "review-field-delete-rollback-red.exit",
+      "exit": 1
+    },
+    {
+      "file": "review-lab-alignment-green.exit",
+      "exit": 0
+    },
+    {
+      "file": "review-lab-alignment-red.exit",
+      "exit": 1
+    },
+    {
+      "file": "review-lab-alignment-rollback-red.exit",
+      "exit": 1
+    },
+    {
+      "file": "w2-wall-time-before-fix-red.exit",
+      "exit": 1
+    },
+    {
+      "file": "w2-wall-time-fixed-green.exit",
+      "exit": 0
+    },
+    {
+      "file": "w2-wall-time-rollback-red.exit",
+      "exit": 1
+    }
+  ]
+}

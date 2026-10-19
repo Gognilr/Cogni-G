@@ -1,0 +1,22 @@
+[
+  {
+    "name": "build",
+    "code": 0
+  },
+  {
+    "name": "file-replay",
+    "code": 0
+  },
+  {
+    "name": "review-chain",
+    "code": 0
+  },
+  {
+    "name": "maintainability",
+    "code": 0
+  },
+  {
+    "name": "npm-test",
+    "code": 0
+  }
+]

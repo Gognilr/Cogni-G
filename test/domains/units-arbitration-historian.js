@@ -157,7 +157,7 @@ async function run(ctx) {
     if (!histSvc62 || !graphRepo || !zdb) {
       for (let _i = 0; _i < 5; _i++) skip('工艺隔离依赖缺失');
     } else {
-      let batch62 = null;
+      let batch62 = null, batch62B = null;
 
       await t('S62-1 schema：steady_state_windows / historian_import_batches 含 process_code 列', () => {
         const w = zdb.prepare("PRAGMA table_info(steady_state_windows)").all().map(c => c.name);
@@ -166,25 +166,30 @@ async function run(ctx) {
         assert(b.includes('process_code'), 'historian_import_batches 应含 process_code');
       });
 
-      await t('S62-2 种子：两工艺各一关键字段（均恒值稳态）+ 同批次样本', () => {
+      await t('S62-2 种子：两工艺各一关键字段（均恒值稳态）+ 各自明确范围的回执', () => {
+        zdb.prepare("INSERT INTO process_defs(process_code,process_name) VALUES('S62_PA','S62工艺甲'),('S62_PB','S62工艺乙')").run();
         graphRepo.upsertField({ field_code: 'S62_A_TEMP', field_name: 'A工艺温度', field_category: 'process', is_steady_key: 1, process_code: 'S62_PA' });
         graphRepo.upsertField({ field_code: 'S62_B_PRES', field_name: 'B工艺压力', field_category: 'process', is_steady_key: 1, process_code: 'S62_PB' });
         const bRow = zdb.prepare("INSERT INTO historian_import_batches (file_name, file_sha256, row_count) VALUES ('s62.csv','s62-'||hex(randomblob(6)),0)").run();
         batch62 = bRow.lastInsertRowid;
-        const ins = zdb.prepare('INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)');
+        batch62B=zdb.prepare("INSERT INTO historian_import_batches(file_name,file_sha256,row_count) VALUES('s62b.csv',lower(hex(randomblob(32))),0)").run().lastInsertRowid;
+        const readingsA=[],readingsB=[];
         for (let i = 0; i <= 72; i++) { // 6h，每 5min，两字段均恒值 → 稳态
           const totalMin = i * 5;
           const hh = String(Math.floor(totalMin / 60)).padStart(2, '0');
           const mm = String(totalMin % 60).padStart(2, '0');
           const tIso = `2026-04-01T${hh}:${mm}:00`;
-          ins.run(batch62, 'S62_A_TEMP', tIso, 480 + 0.05 * Math.sin(i));
-          ins.run(batch62, 'S62_B_PRES', tIso, 0.2 + 0.0001 * Math.sin(i));
+          readingsA.push({sampledAt:tIso,value:480+0.05*Math.sin(i)});
+          readingsB.push({sampledAt:tIso,value:0.2+0.0001*Math.sin(i)});
         }
+        require('../helpers/canonical-historian-fixture')(zdb,{batchId:Number(batch62),processCode:'S62_PA',fieldCode:'S62_A_TEMP',readings:readingsA});
+        require('../helpers/canonical-historian-fixture')(zdb,{batchId:Number(batch62B),processCode:'S62_PB',fieldCode:'S62_B_PRES',readings:readingsB});
         assertNotNull(batch62, '批次已建');
       });
 
       await t('S62-3 全部工艺识别：窗按工艺切分、各带 process_code、stats 不跨工艺串味', () => {
-        const res = histSvc62.detectSteadyWindows(batch62, { windowHours: 2, stepMinutes: 30, slopeTol: 0.5, stdTol: 1.0 }, null);
+        const opts={windowHours:2,stepMinutes:30,slopeTol:0.5,stdTol:1.0};
+        const res={windows:[...histSvc62.detectSteadyWindows(batch62,opts,'S62_PA').windows,...histSvc62.detectSteadyWindows(batch62B,opts,'S62_PB').windows]};
         assert(res.windows.length >= 2, `应至少各工艺一窗，实际 ${res.windows.length}`);
         for (const w of res.windows) assert(w.process_code === 'S62_PA' || w.process_code === 'S62_PB', '每窗须带工艺码');
         const wa = res.windows.find(w => w.process_code === 'S62_PA');

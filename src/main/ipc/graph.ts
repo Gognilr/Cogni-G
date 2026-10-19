@@ -1,6 +1,6 @@
 import { ipcMain, dialog } from 'electron';
 import { IpcContext } from '../ipc-context';
-import { graphRepository } from '../../repositories/graph-repository';
+import { graphRepository, FieldHasHistoricalReadingsError } from '../../repositories/graph-repository';
 import type { AddNodeParams, UpdateNodeParams, AddEdgeParams, UpdateEdgeParams } from '../../repositories/graph-repository';
 import { auditRepository } from '../../repositories/audit-repository';
 import { ipcOk, ipcErr, type IpcResult } from '../ipc-result';
@@ -941,6 +941,9 @@ export function registerGraphHandlers(ctx: IpcContext): void {
       industrialQuantityService.clearCache(); // 同 dict:upsertField：字典写路径统一失效量纲缓存
       return ipcOk(undefined);
     } catch (e) {
+      if (e instanceof FieldHasHistoricalReadingsError) {
+        return ipcErr(e.errorCode, `该字段已有 ${e.readingCount} 条历史读数，不能删除`);
+      }
       return ipcErr('DICT_DELETE_FAILED', (e as Error).message);
     }
   });

@@ -42,6 +42,18 @@ async function expectCode(run, code, label) {
   assert.strictEqual(caught.errorCode, code, `${label || code}：错误码不符（实际 ${caught && caught.errorCode}：${caught && caught.message}）`);
 }
 
+/** Reconstruct a genuine v110 fixture by reversing every later migration package. */
+function reverseToV110(db, migrations) {
+  require('./helpers/reverse-v117-fixture')(db, migrations);
+  db.exec([
+    migrations.V116_REVERSE_SQL,
+    migrations.V115_REVERSE_SQL,
+    migrations.V114_REVERSE_SQL,
+    migrations.V113_REVERSE_SQL,
+    migrations.V112_REVERSE_SQL,
+    migrations.V111_REVERSE_SQL,
+  ].join('\n'));
+}
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v68-s4-ded-'));
   const handlers = new Map();
@@ -92,7 +104,7 @@ async function main() {
         VALUES ('OLD-1','老任务','current_optimization','x','老库任务','oldproc')`).run();
       database.closeDatabase();
       const raw = new BetterSqlite(p);
-      raw.exec(mig.V111_REVERSE_SQL);
+      reverseToV110(raw, mig);
       raw.pragma('user_version = 110');
       assert.ok(!raw.prepare(tableSql).get(), '反向脚本后表必须消失（回到 v110 形态）');
       raw.close();
@@ -113,7 +125,7 @@ async function main() {
       database.initDatabase(p);
       database.closeDatabase();
       const raw = new BetterSqlite(p);
-      raw.exec(mig.V111_REVERSE_SQL);
+      reverseToV110(raw, mig);
       raw.exec('CREATE TABLE scaleup_deduction_tasks (task_id INTEGER PRIMARY KEY)');
       raw.pragma('user_version = 110');
       raw.close();

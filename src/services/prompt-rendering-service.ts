@@ -603,6 +603,7 @@ export class PromptRenderingService {
         trigger_condition: string | null; experience_body: string;
         owner_expert_name: string;
       }> = ruleRepository.listExpertExperiences({ enabled: true, process_code: task.process_code ?? null });
+      const excludedUnscopedExperienceCount = ruleRepository.countUnscopedManualExperiences({ enabled: true });
 
       if (allExps.length > 0) {
         const taskType = task.task_type;
@@ -657,6 +658,7 @@ export class PromptRenderingService {
           expText = `无与本任务相关的专家经验（库中经验的任务类型或适用装置区/工段/单元均不匹配「${taskType}」任务）`;
         }
       }
+      expText += `\n因未指定适用范围排除了 ${excludedUnscopedExperienceCount} 条手工经验。`;
     } catch (_err) {
       // 查询失败时退化为任务字段文本，不阻断调用
       rulesText = task.constraint_summary || '无特定规则约束';

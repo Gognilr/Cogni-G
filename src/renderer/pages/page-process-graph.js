@@ -240,7 +240,6 @@ function _pgApplyViewMode() {
   var def = (model.definitions || {})[_pgViewMode] || {};
   var label = document.getElementById('pgViewModeLabel');
   var hint = document.getElementById('pgViewModeHint');
-  var role = document.getElementById('pgViewRoleLabel');
   if (label) label.textContent = _pgViewText(def.labelKey, _pgViewMode);
   // U1：说明改两行钳制后仍可能放不下，title 挂全文兜底（钳制只是视觉截断，不丢信息）。
   if (hint) {
@@ -248,7 +247,6 @@ function _pgApplyViewMode() {
     hint.textContent = hintText;
     if (hintText) hint.setAttribute('title', hintText); else hint.removeAttribute('title');
   }
-  if (role) role.textContent = _pgRole() ? (_pgViewText('角色', '角色') + '：' + _pgRole()) : '';
   var selector = document.getElementById('pgViewMode');
   if (selector) selector.value = _pgViewMode;
 }
@@ -319,7 +317,6 @@ async function renderProcessGraph() {
           'style="width:auto;font-size:calc(11px * var(--font-scale));background-color:var(--color-bg-surface);color:var(--color-text-primary);border:1px solid var(--color-border-base);border-radius:4px;padding:2px 26px 2px 6px;cursor:pointer"></select>' +
         '</span>' +
         '<span id="pgViewModeLabel" style="font-size:calc(11px * var(--font-scale));font-weight:600;color:var(--color-text-regular,#94A1B5)"></span>' +
-        '<span id="pgViewRoleLabel" style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)"></span>' +
         // U1：原来是 white-space:nowrap + 单行省略，在"大"字号档（--font-scale:1.42）下
         // 视图说明只剩前几个字，等于把唯一解释"这个视图能干什么"的文案裁掉。改两行钳制 +
         // title 全文兜底：宽度不够时换行而不是截断，鼠标悬停仍可读到完整句子。
@@ -337,7 +334,7 @@ async function renderProcessGraph() {
         //         当前选「全部工艺」时点此=清除默认。
         '<button class="btn btn-outline btn-sm" id="pgSetDefaultProcBtn" ' + gwAction('pg.setDefaultProcess') + ' ' +
           'title="' + t('将当前选中工艺设为进入本页时的默认显示（避免全部工艺节点重叠）；选「全部工艺」时点此清除默认') + '" ' +
-          'style="font-size:calc(11px * var(--font-scale));padding:2px 8px;margin-left:4px">' + t('★ 设为默认') + '</button>' +
+          'style="font-size:calc(11px * var(--font-scale));padding:2px 8px;margin-left:4px">' + t('设为默认') + '</button>' +
         '<div style="flex:1"></div>' +
         // 只读模式工具
         '<div id="pgReadTools" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;row-gap:6px">' +
@@ -865,6 +862,14 @@ function _pgEnumText(domain, value, fallback) {
   var labels = window.HumanLabels;
   return labels && typeof labels.enumLabel === 'function' ? labels.enumLabel(domain, value) : String(value);
 }
+function _pgInstrumentRoleLabel(value) {
+  var labels = { PV: '过程变量（测量值）', SP: '设定值', OP: '控制输出', MODE: '运行模式', NONE: '无仪表角色' };
+  return labels[value] ? t(labels[value]) : t('待确认');
+}
+function _pgMeasurementStatusLabel(value) {
+  var labels = { ACTIVE: '在用', MAINTENANCE: '检修中', OUT_OF_SERVICE: '已停用', UNKNOWN: '待确认' };
+  return labels[value] ? t(labels[value]) : t('待确认');
+}
 function _pgGoldenDeltaText(data, slot) {
   if (slot.golden_delta != null && isFinite(Number(slot.golden_delta))) return _pgFormatOverlayQuantity(slot, slot.golden_delta);
   if (data && data.evidence_kind === 'FILE_SOURCE') return t('不适用');
@@ -898,10 +903,10 @@ function _pgRenderOverlayDetails(data) {
       : slot.relative_sample_time_minutes != null
         ? t('相对取样时间 {minutes} 分钟', { minutes: slot.relative_sample_time_minutes })
         : t('未知');
-    return '<tr><td>' + escapeHtml(String(slot.field_name || slot.field_code || t('未知'))) + '</td><td>' + escapeHtml(_pgFormatOverlayQuantity(slot, slot.value)) + '</td><td>' + escapeHtml(_pgEnumText('graphRole', slot.role || slot.slot)) + '</td><td>' + escapeHtml(_pgEnumText('overlayValueStatus', quality.value_status)) + '</td><td>' + escapeHtml(observed) + '</td><td>' + escapeHtml(delta) + '</td><td>' + escapeHtml(z) + '</td></tr>';
+    return '<tr><td>' + escapeHtml(String(slot.field_name || t('未命名测点'))) + '</td><td>' + escapeHtml(_pgFormatOverlayQuantity(slot, slot.value)) + '</td><td>' + escapeHtml(_pgEnumText('graphRole', slot.role || slot.slot)) + '</td><td>' + escapeHtml(_pgEnumText('overlayValueStatus', quality.value_status)) + '</td><td>' + escapeHtml(observed) + '</td><td>' + escapeHtml(delta) + '</td><td>' + escapeHtml(z) + '</td></tr>';
   }).join('');
   var edgeRows = (Array.isArray(data.edges) ? data.edges : []).filter(function(edge) { return edge.reconciliation_adjustment != null || edge.reconciliation_residual != null; }).slice(0, 12).map(function(edge) {
-    return '<tr><td>' + escapeHtml(String(edge.flow_field_code || t('未绑定流量字段'))) + '</td><td>' + escapeHtml(edge.reconciliation_adjustment == null ? t('不可用') : String(edge.reconciliation_adjustment)) + '</td><td>' + escapeHtml(edge.reconciliation_residual == null ? t('不可用') : String(edge.reconciliation_residual)) + '</td><td>' + escapeHtml(edge.reconciliation_residual_zscore == null ? t('不可用') : String(edge.reconciliation_residual_zscore)) + '</td></tr>';
+    return '<tr><td>' + escapeHtml(String(edge.flow_field_name || (edge.flow_field_code ? t('流量字段名称未登记') : t('未绑定流量字段')))) + '</td><td>' + escapeHtml(edge.reconciliation_adjustment == null ? t('不可用') : String(edge.reconciliation_adjustment)) + '</td><td>' + escapeHtml(edge.reconciliation_residual == null ? t('不可用') : String(edge.reconciliation_residual)) + '</td><td>' + escapeHtml(edge.reconciliation_residual_zscore == null ? t('不可用') : String(edge.reconciliation_residual_zscore)) + '</td></tr>';
   }).join('');
   host.innerHTML = '<div style="font-weight:600;margin-bottom:6px">' + escapeHtml(t('证据快照 {snapshot}', { snapshot: authority.snapshot_id || t('未知') })) + '</div>' +
     '<div class="table-wrapper"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('主指标字段')) + '</th><th>' + escapeHtml(t('值与单位')) + '</th><th>' + escapeHtml(t('角色')) + '</th><th>' + escapeHtml(t('质量')) + '</th><th>' + escapeHtml(t('观测时间')) + '</th><th>' + escapeHtml(t('黄金差值')) + '</th><th>' + escapeHtml(t('标准化偏差')) + '</th></tr></thead><tbody>' + (slotRows || '<tr><td colspan="7">' + escapeHtml(t('没有可显示的主指标')) + '</td></tr>') + '</tbody></table></div>' + _pgUncertaintyPanelHtml(data) + _pgSankeyDeclarationHtml(_pgSankeyEdgeScales(data.edges)) +
@@ -963,7 +968,7 @@ function _pgRenderReplayDetails(timeline, cursor) {
   }
   var metricRows = metrics.slice(0, 30).map(function (series) {
     var bucket = _pgReplayBucketForCursor(series, safeCursor);
-    return '<tr><td>' + escapeHtml(String(series.field_name || series.field_code)) + '</td><td>' + escapeHtml(_pgEnumText('graphRole', series.role, t('未声明'))) + '</td><td>' + escapeHtml(String(series.unit || t('无单位'))) + '</td><td>' + _pgReplayCell(bucket && bucket.min) + ' ~ ' + _pgReplayCell(bucket && bucket.max) + '</td><td>' + _pgReplayCell(bucket && bucket.last) + '</td><td>' + _pgReplayCell(bucket && bucket.rate_per_minute) + '</td><td>' + _pgReplayCell(bucket && bucket.n) + '</td></tr>';
+    return '<tr><td>' + escapeHtml(String(series.field_name || t('未命名测点'))) + '</td><td>' + escapeHtml(_pgEnumText('graphRole', series.role, t('未声明'))) + '</td><td>' + escapeHtml(String(series.unit || t('无单位'))) + '</td><td>' + _pgReplayCell(bucket && bucket.min) + ' ~ ' + _pgReplayCell(bucket && bucket.max) + '</td><td>' + _pgReplayCell(bucket && bucket.last) + '</td><td>' + _pgReplayCell(bucket && bucket.rate_per_minute) + '</td><td>' + _pgReplayCell(bucket && bucket.n) + '</td></tr>';
   });
   var events = Array.isArray(timeline.lanes && timeline.lanes.events) ? timeline.lanes.events : [];
   var eventRows = events.slice(0, 20).map(function (event) {
@@ -971,19 +976,19 @@ function _pgRenderReplayDetails(timeline, cursor) {
   });
   var quality = Array.isArray(timeline.lanes && timeline.lanes.quality) ? timeline.lanes.quality : [];
   var qualityRows = quality.slice(0, 20).map(function (flag) {
-    return '<tr><td>' + escapeHtml(String(flag.field_code || '')) + '</td><td>' + escapeHtml(String(flag.quality_type || '')) + '</td><td>' + _pgReplayCell(flag.affected_duration_minutes) + '</td><td>' + _pgReplayCell(flag.quality_note) + '</td></tr>';
+    return '<tr><td>' + escapeHtml(String(flag.field_name || (flag.field_code ? t('未命名测点') : ''))) + '</td><td>' + escapeHtml(_pgEnumText('qualityType', flag.quality_type, t('其他质量问题'))) + '</td><td>' + _pgReplayCell(flag.affected_duration_minutes) + '</td><td>' + _pgReplayCell(flag.quality_note) + '</td></tr>';
   });
   var lab = Array.isArray(timeline.lanes && timeline.lanes.lab) ? timeline.lanes.lab : [];
   var labRows = lab.slice(0, 20).map(function (point) {
-    return '<tr><td>' + escapeHtml(String(point.field_name || point.field_code || '')) + '</td><td>' + _pgReplayCell(point.value != null ? point.value : point.text_value) + '</td><td>' + _pgReplayCell(point.unit) + '</td><td>' + _pgReplayCell(point.at || point.relative_sample_time_minutes) + '</td><td>' + escapeHtml(String(point.source || '')) + '</td></tr>';
+    return '<tr><td>' + escapeHtml(String(point.field_name || (point.field_code ? t('未命名测点') : ''))) + '</td><td>' + _pgReplayCell(point.value != null ? point.value : point.text_value) + '</td><td>' + _pgReplayCell(point.unit) + '</td><td>' + _pgReplayCell(point.at || point.relative_sample_time_minutes) + '</td><td>' + escapeHtml(String(point.source || '')) + '</td></tr>';
   });
   var reconciliation = Array.isArray(timeline.lanes && timeline.lanes.reconciliation) ? timeline.lanes.reconciliation : [];
   var reconciliationRows = reconciliation.slice(0, 20).map(function (point) {
-    return '<tr><td>' + escapeHtml(String(point.field_code || '')) + '</td><td>' + _pgReplayCell(point.adjustment) + '</td><td>' + _pgReplayCell(point.residual) + '</td><td>' + _pgReplayCell(point.residual_zscore) + '</td><td>' + escapeHtml(String(point.status || '')) + '</td></tr>';
+    return '<tr><td>' + escapeHtml(String(point.field_name || (point.field_code ? t('未命名测点') : ''))) + '</td><td>' + _pgReplayCell(point.adjustment) + '</td><td>' + _pgReplayCell(point.residual) + '</td><td>' + _pgReplayCell(point.residual_zscore) + '</td><td>' + escapeHtml(String(point.status || '')) + '</td></tr>';
   });
   var golden = timeline.lanes && timeline.lanes.golden || {};
   var goldenRows = (Array.isArray(golden.points) ? golden.points : []).slice(0, 20).map(function (point) {
-    return '<tr><td>' + escapeHtml(String(point.field_code || '')) + '</td><td>' + _pgReplayCell(point.value) + '</td><td>' + _pgReplayCell(point.unit) + '</td><td>' + _pgReplayCell(point.delta) + '</td><td>' + _pgReplayCell(point.standardized_deviation) + '</td></tr>';
+    return '<tr><td>' + escapeHtml(String(point.field_name || (point.field_code ? t('未命名测点') : ''))) + '</td><td>' + _pgReplayCell(point.value) + '</td><td>' + _pgReplayCell(point.unit) + '</td><td>' + _pgReplayCell(point.delta) + '</td><td>' + _pgReplayCell(point.standardized_deviation) + '</td></tr>';
   });
   host.innerHTML =
     '<div style="font-weight:600;margin:8px 0 5px">' + escapeHtml(t('关键字段（本机分桶）')) + '</div>' + _pgReplayTable([t('字段'), t('角色'), t('单位'), t('桶内范围'), t('末值'), t('变化率/分'), t('点数')], metricRows, t('证据窗内没有可聚合的关键字段')) +
@@ -1168,7 +1173,7 @@ window.pgLoadDataOverlay = async function (snapshotIdArg) {
     var maxFlow = Math.max.apply(null, data.edges.map(function(e){ return Number(e.flow_value) || 0; }).filter(function(v){ return v > 0; }).concat([1]));
     var rendered = 0;
     var uqRuntime = _pgUncertaintyRuntime(data);
-    data.nodes.forEach(function(n) { var cell = _pgGraph && _pgGraph.getCellById(n.node_id); var slot = _pgPrimaryMetricSlot(n); if (!cell || !slot) return; var d = cell.getData() || {}; var label = _pgNodeLabelText(d) + '\n' + String(slot.field_name || slot.field_code || t('主指标')) + ' ' + _pgFormatOverlayQuantity(slot, slot.value) + '\n[' + _pgEnumText('graphRole', slot.role || slot.slot) + ' · ' + _pgEnumText('overlayValueStatus', slot.quality && slot.quality.value_status) + ']' + _pgUncertaintyLabelLine(slot.uncertainty, slot, uqRuntime); cell.attr('body/fill', _pgOverlayColor(slot, data.batch && data.batch.quality_grade)); cell.attr('body/strokeWidth', 3); _pgSetNodeLabel(cell, label); rendered += 1; });
+    data.nodes.forEach(function(n) { var cell = _pgGraph && _pgGraph.getCellById(n.node_id); var slot = _pgPrimaryMetricSlot(n); if (!cell || !slot) return; var d = cell.getData() || {}; var label = _pgNodeLabelText(d) + '\n' + String(slot.field_name || t('未命名测点')) + ' ' + _pgFormatOverlayQuantity(slot, slot.value) + '\n[' + _pgEnumText('graphRole', slot.role || slot.slot) + ' · ' + _pgEnumText('overlayValueStatus', slot.quality && slot.quality.value_status) + ']' + _pgUncertaintyLabelLine(slot.uncertainty, slot, uqRuntime); cell.attr('body/fill', _pgOverlayColor(slot, data.batch && data.batch.quality_grade)); cell.attr('body/strokeWidth', 3); _pgSetNodeLabel(cell, label); rendered += 1; });
     _pgApplyUncertaintyBadges(data);
     _pgOverlayData = data;
     var sankey = _pgApplySankeyEdges(data);
@@ -2610,7 +2615,7 @@ window.pgAddNodeDialog = async function (canvasX, canvasY) {
     var br = await window.api.graph.listAllBoundMetrics();
     var bound = new Set(((br && br.data) ? br.data : (Array.isArray(br) ? br : [])).map(function (b) { return b && b.field_code; }));
     fieldOptions += fields.filter(function (f) { return f && f.field_code && !bound.has(f.field_code); }).map(function (f) {
-      return '<option value="' + escapeHtml(f.field_code) + '">' + escapeHtml(f.field_name || f.field_code) + '</option>';
+      return '<option value="' + escapeHtml(f.field_code) + '">' + escapeHtml(f.field_name || t('未命名测点')) + '</option>';
     }).join('');
   } catch (e) { /* 读不到就只留「不关联字段」，仍可先建节点后在属性栏绑定 */ }
 
@@ -3778,7 +3783,7 @@ function _pgMetricBadgeHtml(m, nodeId, isEditing) {
   }
   var measurementSummary = (m.instrument_role || m.measurement_status || m.installation_position)
     ? '<span style="font-size:calc(9px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)" title="' + t('I3 测点语义摘要') + '">' +
-      escapeHtml([m.instrument_role || '—', m.measurement_status || 'UNKNOWN', m.sampling_period_s != null ? (m.sampling_period_s + 's') : '—'].join(' · ')) + '</span>'
+      escapeHtml([_pgInstrumentRoleLabel(m.instrument_role || 'NONE'), _pgMeasurementStatusLabel(m.measurement_status || 'UNKNOWN'), m.sampling_period_s != null ? (m.sampling_period_s + 's') : '—'].join(' · ')) + '</span>'
     : '';
   var measurementEditBtn = isEditing
     ? '<button ' + gwAction('pg.metricEditMeasurement', nodeId, m.field_code) + ' style="background:none;border:none;cursor:pointer;color:var(--color-text-muted,#5C6A7F);font-size:calc(10px * var(--font-scale));padding:2px 3px;flex-shrink:0" title="' + t('维护测点语义与计量状态') + '">' + icon('settings', { size: 11 }) + '</button>'
@@ -3789,12 +3794,11 @@ function _pgMetricBadgeHtml(m, nodeId, isEditing) {
   return '<div class="pg-metric-badge">' +
     '<div style="flex:1;overflow:hidden">' +
       '<div style="display:flex;align-items:center;gap:4px">' +
-        '<span class="pg-metric-name">' + escapeHtml(m.field_name || m.field_code) + '</span>' +
+        '<span class="pg-metric-name" style="min-width:0;white-space:normal;overflow-wrap:anywhere">' + escapeHtml(m.field_name || t('未命名测点')) + '</span>' +
          '<span class="pg-metric-sensitivity ' + sensClass + '">' + escapeHtml(_pgSensLabel(m.sensitivity_level)) + '</span>' +
          measurementGateHtml +
       '</div>' +
       '<div style="display:flex;align-items:center;gap:6px;margin-top:1px">' +
-        '<span class="pg-metric-code">' + escapeHtml(m.field_code) + '</span>' +
         (m.unit ? '<span class="pg-metric-unit">' + escapeHtml(m.unit) + '</span>' : '') +
          rangeHtml + calHtml + measurementSummary +
       '</div>' +
@@ -3814,19 +3818,23 @@ window.pgMetricInspectState = async function(nodeId, fieldCode, processCode) {
   var pc = processCode || _pgCurrentProcessCode || '';
   if (!pc) { showToast(t('缺少工艺作用域，无法读取计量证据'), 'error'); return; }
   try {
+    var fieldResult = await window.api.measurement.get({ field_code: fieldCode, process_code: pc });
     var gateResult = await window.api.measurement.evaluateBinding({ field_code: fieldCode, process_code: pc });
     var selectionResult = await window.api.measurement.select({ field_code: fieldCode, process_code: pc });
     var exceptionResult = await window.api.measurement.listExceptions({ process_code: pc });
     var gate = gateResult && gateResult.data ? gateResult.data : {};
     var selection = selectionResult && selectionResult.data ? selectionResult.data : {};
     var exceptions = exceptionResult && exceptionResult.data ? exceptionResult.data : [];
+    var field = fieldResult && fieldResult.data ? fieldResult.data : {};
+    var fieldName = field.field_name || t('未命名测点');
     var gateReasons = Array.isArray(gate.reasons) && gate.reasons.length ? gate.reasons.join('、') : t('无');
     var selectionReasons = Array.isArray(selection.reasons) && selection.reasons.length ? selection.reasons.join('、') : t('无');
     var selectedValue = selection.value == null ? t('无可消费值') : String(selection.value);
     var selectedSource = selection.source_profile_id || t('无');
     var body =
       '<div style="font-size:calc(12px * var(--font-scale));line-height:1.7">' +
-        '<div><strong>' + escapeHtml(fieldCode) + '</strong> · ' + escapeHtml(pc) + '</div>' +
+        '<div><strong>' + escapeHtml(fieldName) + '</strong> <span style="color:var(--color-text-muted,#5C6A7F)">' +
+          escapeHtml(t('字段编码')) + '：' + escapeHtml(fieldCode) + '</span> · ' + escapeHtml(pc) + '</div>' +
         '<div style="margin-top:8px;padding:8px;border-radius:6px;background:' + (gate.allowed ? 'var(--color-success-soft,var(--color-bg-subtle,#E8F7EF))' : 'var(--color-danger-soft,var(--color-bg-subtle,#FDECEF))') + '">' +
           '<div>' + t('绑定门') + '：<strong>' + (gate.allowed ? t('通过') : t('阻断')) + '</strong></div>' +
           '<div style="color:var(--color-text-muted,#5C6A7F)">' + t('原因') + '：' + escapeHtml(gateReasons) + '</div>' +
@@ -3840,7 +3848,7 @@ window.pgMetricInspectState = async function(nodeId, fieldCode, processCode) {
           t('当前工艺例外') + '：' + exceptions.length + ' ' + t('条；低质量、冲突、过期或缺失值不会静默补零。') +
         '</div>' +
       '</div>';
-    showModal(t('计量消费证据') + ' · ' + fieldCode, body,
+    showModal(t('计量消费证据') + ' · ' + fieldName, body,
       '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>');
   } catch (e) {
     showToast(t('读取计量证据失败：') + gwApiErr(e, t('未知错误')), 'error');
@@ -3884,8 +3892,8 @@ window.pgMetricEditMeasurement = async function(nodeId, fieldCode) {
     if (!m) { showToast(t('读取测点语义失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     var roles = ['PV', 'SP', 'OP', 'MODE', 'NONE'];
     var statuses = ['ACTIVE', 'MAINTENANCE', 'OUT_OF_SERVICE', 'UNKNOWN'];
-    var roleOpts = roles.map(function(role) { return '<option value="' + role + '"' + (m.instrument_role === role ? ' selected' : '') + '>' + role + '</option>'; }).join('');
-    var statusOpts = statuses.map(function(status) { return '<option value="' + status + '"' + ((m.measurement_status || 'UNKNOWN') === status ? ' selected' : '') + '>' + status + '</option>'; }).join('');
+    var roleOpts = roles.map(function(role) { return '<option value="' + role + '"' + (m.instrument_role === role ? ' selected' : '') + '>' + escapeHtml(_pgInstrumentRoleLabel(role)) + '</option>'; }).join('');
+    var statusOpts = statuses.map(function(status) { return '<option value="' + status + '"' + ((m.measurement_status || 'UNKNOWN') === status ? ' selected' : '') + '>' + escapeHtml(_pgMeasurementStatusLabel(status)) + '</option>'; }).join('');
     var body =
       '<div class="form-group"><label class="form-label">' + t('安装位置 / 端口') + '</label>' +
         '<input class="form-input" id="pgMeasureInstallation" value="' + escapeHtml(m.installation_position || '') + '" placeholder="' + t('例如 R-101/出口') + '"></div>' +
@@ -3903,7 +3911,7 @@ window.pgMetricEditMeasurement = async function(nodeId, fieldCode) {
       '</div>' +
       '<div class="form-group"><label class="form-label">' + t('标定有效起始') + '</label><input type="datetime-local" class="form-input" id="pgMeasureCalFrom" value="' + escapeHtml((m.calibration_valid_from || '').slice(0, 16)) + '"></div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-top:6px">' + t('缺失任一契约项会在绑定与消费时阻断；系统不会自动补零或猜测。') + '</div>';
-    showModal(t('维护测点语义与计量状态') + ' · ' + fieldCode, body,
+    showModal(t('维护测点语义与计量状态') + ' · ' + escapeHtml(m.field_name || t('未命名测点')), body,
       '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('取消') + '</button>' +
       '<button class="btn btn-primary" ' + gwAction('pg.metricSaveMeasurement', fieldCode, nodeId) + '>' + t('保存修订') + '</button>');
   } catch (e) { showToast(t('读取测点语义失败：') + gwApiErr(e, t('未知错误')), 'error'); }
@@ -4393,14 +4401,14 @@ function _pgFieldPickerListHtml(fields, boundCodes, nodeId, catLabel, otherBound
     var clickable = !isBound && !isOtherBound;
     var sensClass = 'pg-sens-' + (f.sensitivity_level || 'medium');
     var categoryTag = f.field_category
-      ? '<span style="font-size:calc(10px * var(--font-scale));background:rgba(255,255,255,0.06);padding:1px 4px;border-radius:2px;color:var(--text-muted)">' + escapeHtml(f.field_category) + '</span>'
+      ? '<span style="font-size:calc(10px * var(--font-scale));background:rgba(255,255,255,0.06);padding:1px 4px;border-radius:2px;color:var(--text-muted)">' + escapeHtml(_pgCategoryLabel(f.field_category)) + '</span>'
       : '';
     var rightLabel;
     if (isBound) {
       // 已绑定行可点击切换解绑（与属性栏 × 按钮等效）
       rightLabel = '<span style="font-size:calc(10px * var(--font-scale));color:var(--success,#10B981);flex-shrink:0">' + t('✓ 已绑定（点击解绑）') + '</span>';
     } else if (isOtherBound) {
-      rightLabel = '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);flex-shrink:0" title="' + t('该字段已被其他节点绑定，field_code 全局唯一，需先在原节点解绑') + '">' + t('已被其他节点占用') + '</span>';
+      rightLabel = '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);flex-shrink:0" title="' + t('该测点已绑定到其他节点，请先在原节点解绑') + '">' + t('已被其他节点占用') + '</span>';
     } else {
       rightLabel = '<span style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);flex-shrink:0">' + t('点击绑定 →') + '</span>';
     }
@@ -4408,15 +4416,14 @@ function _pgFieldPickerListHtml(fields, boundCodes, nodeId, catLabel, otherBound
       (isOtherBound ? ' style="opacity:0.5;cursor:not-allowed"' : '') +
       (isBound ? ' ' + gwAction('pg.pickerUnbindField', nodeId, f.field_code)
                : (clickable ? ' ' + gwAction('pg.inspectorBindField', nodeId, f.field_code) : '')) + '>' +
-      '<div style="flex:1;overflow:hidden">' +
+      '<div style="flex:1;min-width:0;overflow:hidden">' +
         '<div style="display:flex;align-items:center;gap:6px">' +
-          '<span style="font-size:calc(12px * var(--font-scale));color:var(--color-text-primary,#DDE3EC)">' + escapeHtml(f.field_name) + '</span>' +
+          '<span style="font-size:calc(12px * var(--font-scale));color:var(--color-text-primary,#DDE3EC);min-width:0;white-space:normal;overflow-wrap:anywhere">' + escapeHtml(f.field_name || t('未命名测点')) + '</span>' +
           '<span class="pg-metric-sensitivity ' + sensClass + '">' + escapeHtml(_pgSensLabel(f.sensitivity_level)) + '</span>' +
           categoryTag +
         '</div>' +
-        '<div style="font-size:calc(10px * var(--font-scale));font-family:var(--font-family-mono,monospace);color:var(--text-muted);margin-top:1px">' +
-          escapeHtml(f.field_code) +
-          (f.unit ? ' · ' + escapeHtml(f.unit) : '') +
+        '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:1px">' +
+          (f.unit ? escapeHtml(f.unit) + ' · ' : '') +
           (f.safe_range_min != null || f.safe_range_max != null
             ? ' · ' + (f.safe_range_min ?? '—') + '~' + (f.safe_range_max ?? '—')
             : '') +
@@ -4910,11 +4917,11 @@ function _pgFlowFieldSelectHtml(selectId, currentCode, flowFields) {
   var list = (flowFields || []).slice();
   // 当前已绑定但不在 flow 列表里（如历史/手动）→ 追加保留，不丢
   if (currentCode && !list.find(function(f) { return f.field_code === currentCode; })) {
-    list.unshift({ field_code: currentCode, field_name: currentCode, unit: '' });
+    list.unshift({ field_code: currentCode, field_name: t('历史流量字段名称未登记'), unit: '' });
   }
   var opts = '<option value="">' + t('— 不绑定（该边不参与衡算）—') + '</option>';
   list.forEach(function(f) {
-    var lbl = (f.field_name || f.field_code) + (f.unit ? ' (' + f.unit + ')' : '') + ' · ' + f.field_code;
+    var lbl = (f.field_name || t('未命名测点')) + (f.unit ? ' (' + f.unit + ')' : '');
     opts += '<option value="' + escapeHtml(f.field_code) + '"' + (f.field_code === currentCode ? ' selected' : '') + '>' + escapeHtml(lbl) + '</option>';
   });
   return '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('实际流量字段（物料衡算用·可选）') + '</label>' +
@@ -5141,25 +5148,27 @@ function _pgBuildCodeRuleEditorHtml() {
   }).join('');
 
   return '<div id="pgCodeRuleEditorRoot" style="font-size:calc(12px * var(--font-scale));margin-bottom:10px">' +
+    '<div style="position:sticky;top:0;z-index:2;display:flex;justify-content:flex-end;gap:8px;padding:8px 0;background:var(--bg-primary,#171923);border-bottom:1px solid var(--border);margin-bottom:10px">' +
+      '<button class="btn btn-outline btn-sm" ' + gwAction('pg.resetCodeRule') + '>' + t('恢复默认') + '</button>' +
+      '<button class="btn btn-primary btn-sm" ' + gwAction('pg.saveCodeRule') + '>' + t('保存规则') + '</button>' +
+    '</div>' +
     '<div style="display:flex;gap:16px;margin-bottom:12px">' +
       '<div style="flex:1">' +
         '<label style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('格式模板') + '</label>' +
-        '<input class="form-input" id="pgCodePattern" value="' + escapeHtml(rule.pattern || '{prefix}-{segment}{seq:02}') + '" ' +
-          'placeholder="{prefix}-{segment}{seq:02}" style="margin-top:2px;font-family:var(--font-mono);font-size:calc(11px * var(--font-scale))" ' +
-          'title="' + t('{prefix}=类型前缀，{segment}=区域百位段，{seq}=序号，:02=最少2位补0') + '">' +
+        '<input class="form-input" id="pgCodePattern" value="' + escapeHtml(_pgCodePatternForDisplay(rule.pattern || '{prefix}-{segment}{seq:02}')) + '" ' +
+          'placeholder="' + escapeHtml(_pgCodePatternForDisplay('{prefix}-{segment}{seq:02}')) + '" style="margin-top:2px;font-family:var(--font-mono);font-size:calc(11px * var(--font-scale))" ' +
+          'title="' + t('按下方按钮插入编号组成部分，也可以输入连接符') + '">' +
         '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center">' +
           '<span style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('点击插入：') + '</span>' +
-          '<button type="button" class="btn btn-outline btn-sm" ' + gwAction('pg.insertCodeToken', '{prefix}') + '>{prefix}</button>' +
-          '<button type="button" class="btn btn-outline btn-sm" ' + gwAction('pg.insertCodeToken', '{segment}') + '>{segment}</button>' +
-          '<button type="button" class="btn btn-outline btn-sm" ' + gwAction('pg.insertCodeToken', '{seq:02}') + '>{seq:02}</button>' +
+          '<button type="button" class="btn btn-outline btn-sm" ' + gwAction('pg.insertCodeToken', 'prefix') + '>' + t('类型前缀') + '</button>' +
+          '<button type="button" class="btn btn-outline btn-sm" ' + gwAction('pg.insertCodeToken', 'segment') + '>' + t('区域段') + '</button>' +
+          '<button type="button" class="btn btn-outline btn-sm" ' + gwAction('pg.insertCodeToken', 'seq') + '>' + t('流水号') + '</button>' +
+          '<button type="button" class="btn btn-outline btn-sm" ' + gwAction('pg.insertCodeToken', 'seq:02') + '>' + t('补足{n}位序号', { n: 2 }) + '</button>' +
           '<button type="button" class="btn btn-outline btn-sm" ' + gwAction('pg.insertCodeToken', '-') + '>-</button>' +
         '</div>' +
         '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-top:4px;line-height:1.7">' +
-          '<span style="margin-right:10px"><code style="background:var(--bg-secondary);padding:1px 4px;border-radius:3px">{prefix}</code> = ' + t('类型前缀') + '</span>' +
-          '<span style="margin-right:10px"><code style="background:var(--bg-secondary);padding:1px 4px;border-radius:3px">{segment}</code> = ' + t('区域段') + '</span>' +
-          '<span style="margin-right:10px"><code style="background:var(--bg-secondary);padding:1px 4px;border-radius:3px">{seq}</code> = ' + t('流水号') + '</span>' +
-          '<span><code style="background:var(--bg-secondary);padding:1px 4px;border-radius:3px">{seq:02}</code> = ' + t('补零流水号') + ' (01, 02…)</span>' +
-          '<div style="margin-top:2px">' + t('示例：') + '<code style="background:var(--bg-secondary);padding:1px 4px;border-radius:3px">TIC-{segment}-{seq:02}</code> → <span style="color:var(--success)">TIC-A-01</span></div>' +
+          '<span>' + t('依次插入类型前缀、区域段和流水号；补足位数可选。') + '</span>' +
+          '<div style="margin-top:2px">' + t('示例：') + '<code style="background:var(--bg-secondary);padding:1px 4px;border-radius:3px">TIC-A-01</code></div>' +
         '</div>' +
       '</div>' +
       '<div style="width:80px">' +
@@ -5179,11 +5188,42 @@ function _pgBuildCodeRuleEditorHtml() {
       '</tr></thead>' +
       '<tbody>' + rows + '</tbody>' +
     '</table>' +
-    '<div style="display:flex;justify-content:flex-end;margin-top:12px">' +
-      '<button class="btn btn-outline btn-sm" ' + gwAction('pg.resetCodeRule') + ' style="margin-right:8px">' + t('恢复默认') + '</button>' +
-      '<button class="btn btn-primary btn-sm" ' + gwAction('pg.saveCodeRule') + '>' + t('保存规则') + '</button>' +
-    '</div>' +
   '</div>';
+}
+
+function _pgCodeTokenLabels() {
+  return {
+    prefix: t('类型前缀'),
+    segment: t('区域段'),
+    seq: t('流水号'),
+    seq2: t('补足{n}位序号', { n: 2 }),
+  };
+}
+
+function _pgCodePatternForDisplay(pattern) {
+  var labels = _pgCodeTokenLabels();
+  return String(pattern || '')
+    .replace(/\{prefix\}/g, labels.prefix)
+    .replace(/\{segment\}/g, labels.segment)
+    .replace(/\{seq:(\d+)\}/g, function (_, width) {
+      return Number(width) === 2 ? labels.seq2 : t('补足{n}位序号', { n: Number(width) });
+    })
+    .replace(/\{seq\}/g, labels.seq);
+}
+
+function _pgCodePatternForStorage(pattern) {
+  var labels = _pgCodeTokenLabels();
+  var value = String(pattern || '');
+  value = value.split(labels.prefix).join('{prefix}')
+    .split(labels.segment).join('{segment}')
+    .split(labels.seq2).join('{seq:02}')
+    .split(labels.seq).join('{seq}');
+  for (var width = 1; width <= 20; width++) {
+    var label = t('补足{n}位序号', { n: width });
+    if (width === 2) continue;
+    value = value.split(label).join('{seq:' + width + '}');
+  }
+  return value;
 }
 
 function _pgFormatCodePreview(prefix, type, rule) {
@@ -5203,7 +5243,7 @@ window._pgPreviewCode = function(type) {
   var preEl = document.getElementById('pgPfxPreview_' + type);
   if (!pfxEl || !preEl) return;
   var rule = window._pgCurrentCodeRule || _PG_DEFAULT_CODE_RULE;
-  rule.pattern = ((document.getElementById('pgCodePattern') || {}).value || rule.pattern);
+  rule.pattern = _pgCodePatternForStorage(((document.getElementById('pgCodePattern') || {}).value || _pgCodePatternForDisplay(rule.pattern)));
   preEl.textContent = _pgFormatCodePreview(pfxEl.value, type, rule);
 };
 
@@ -5211,17 +5251,22 @@ window._pgPreviewCode = function(type) {
 window._pgInsertCodeToken = function(token) {
   var input = document.getElementById('pgCodePattern');
   if (!input) return;
+  var labels = _pgCodeTokenLabels();
+  var visible = token === 'prefix' ? labels.prefix
+    : token === 'segment' ? labels.segment
+      : token === 'seq' ? labels.seq
+        : token === 'seq:02' ? labels.seq2 : String(token || '');
   var start = input.selectionStart == null ? input.value.length : input.selectionStart;
   var end = input.selectionEnd == null ? start : input.selectionEnd;
-  input.value = input.value.slice(0, start) + token + input.value.slice(end);
-  var cursor = start + token.length;
+  input.value = input.value.slice(0, start) + visible + input.value.slice(end);
+  var cursor = start + visible.length;
   input.focus();
   input.setSelectionRange(cursor, cursor);
   Object.keys(_PG_DEFAULT_CODE_RULE.prefixes).forEach(function(type) { window._pgPreviewCode(type); });
 };
 
 window._pgSaveCodeRule = async function() {
-  var pattern  = ((document.getElementById('pgCodePattern')  || {}).value || '{prefix}-{segment}{seq:02}').trim();
+  var pattern  = _pgCodePatternForStorage(((document.getElementById('pgCodePattern')  || {}).value || _pgCodePatternForDisplay('{prefix}-{segment}{seq:02}')).trim());
   var seqStart = parseInt((document.getElementById('pgCodeSeqStart') || {}).value, 10) || 1;
   var seqStep  = parseInt((document.getElementById('pgCodeSeqStep')  || {}).value, 10) || 1;
   var prefixes = {};
@@ -6669,7 +6714,7 @@ function _pgMonoTargetOptions(selected) {
     if (f.field_category !== 'product' && f.field_category !== 'intermediate') return;
     if (_pgMonoEditState && f.field_code === _pgMonoEditState.code) return;  // 不能约束自身
     var sel = (f.field_code === selected) ? ' selected' : '';
-    opts += '<option value="' + escapeHtml(f.field_code) + '"' + sel + '>' + escapeHtml(f.field_name) + '（' + escapeHtml(f.field_code) + '）</option>';
+    opts += '<option value="' + escapeHtml(f.field_code) + '"' + sel + '>' + escapeHtml(f.field_name || t('未命名测点')) + '</option>';
   });
   return opts;
 }

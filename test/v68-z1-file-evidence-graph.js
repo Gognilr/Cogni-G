@@ -14,6 +14,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { app } = require('electron');
+const seedCanonicalHistorianFixture = require('./helpers/canonical-historian-fixture');
 
 const root = path.resolve(__dirname, '..');
 let passed = 0;
@@ -75,11 +76,9 @@ async function main() {
       declaredBy: 'Z1 文件证据回归员', declaredAt: new Date().toISOString(), qualityCode: 'GOOD', qualityGrade: 'A',
       fields: [tempCode, flowCode].map((fieldCode, i) => ({ fieldCode, tag: `TI-Z1-${i}`, firstTimestamp: '2026-09-01T04:00:00' })),
     }, db);
-    const sample = db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)');
-    for (const [at, v] of [['2026-09-01T04:00:00', 500], ['2026-09-01T05:00:00', 502], ['2026-09-01T06:00:00', 505], ['2026-09-01T07:00:00', 507], ['2026-09-01T08:00:00', 510]]) {
-      sample.run(batchId, tempCode, at, v);
-      sample.run(batchId, flowCode, at, v / 10);
-    }
+    const readings = [['2026-09-01T04:00:00', 500], ['2026-09-01T05:00:00', 502], ['2026-09-01T06:00:00', 505], ['2026-09-01T07:00:00', 507], ['2026-09-01T08:00:00', 510]];
+    seedCanonicalHistorianFixture(db, { batchId, processCode, fieldCode: tempCode, readings: readings.map(([sampledAt, value]) => ({ sampledAt, value })) });
+    seedCanonicalHistorianFixture(db, { batchId, processCode, fieldCode: flowCode, readings: readings.map(([sampledAt, value]) => ({ sampledAt, value: value / 10 })) });
 
     // ① 回填冻结
     const backfill = backfillTaskFromHistorian({ taskId, t0Iso: '2026-09-01T08:00:00', intervalMins: 120, actor: { userId, name: 'Z1 文件证据回归员' } }, db);
@@ -114,6 +113,18 @@ async function main() {
 
     // ③ 回放
     test('③ 回放按证据窗从历史库聚合，状态 PARTIAL 并声明非权威；事件 / 校正 / 黄金不适用', () => {
+      const savedTimezone = process.env.TZ;
+      let utcMetrics, tokyoMetrics;
+      try {
+        process.env.TZ = 'UTC';
+        utcMetrics = graphReplayService.replay({ snapshotId: ref, bucketCount: 8 }, db).lanes.metrics;
+        process.env.TZ = 'Asia/Tokyo';
+        tokyoMetrics = graphReplayService.replay({ snapshotId: ref, bucketCount: 8 }, db).lanes.metrics;
+      } finally {
+        if (savedTimezone === undefined) delete process.env.TZ;
+        else process.env.TZ = savedTimezone;
+      }
+      assert.deepStrictEqual(tokyoMetrics, utcMetrics, 'FILE_REPLAY_CANONICAL_WALL_TIME_INDEPENDENT_OF_HOST_TZ');
       const tl = graphReplayService.replay({ snapshotId: ref, windowStart: null, windowEnd: null, bucketCount: 8, anchorNodeId: null }, db);
       assert.strictEqual(tl.evidence_kind, 'FILE_SOURCE');
       assert.strictEqual(tl.status, 'PARTIAL');

@@ -48,6 +48,8 @@ app.whenReady().then(() => {
     const database = require(path.join(root, 'dist', 'main', 'database'));
     database.initDatabase(path.join(dir, 'j69.db'));
     const db = database.getDatabase();
+    db.prepare('INSERT INTO process_defs (process_code,process_name,industry) VALUES (?,?,?)')
+      .run(PROCESS, 'J69 Capability Fixture', 'test');
     const governance = require(path.join(root, 'dist', 'services', 'governance-service')).governanceService;
     const registry = require(path.join(root, 'dist', 'services', 'model-registry-service')).modelRegistryService;
     const readinessConfig = require(path.join(root, 'dist', 'services', 'ml-readiness-config-service')).mlReadinessConfigService;

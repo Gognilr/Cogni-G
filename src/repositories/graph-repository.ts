@@ -14,6 +14,8 @@
 import { setFieldRepeatability } from '../services/lab-repeatability-service';
 import { getDatabase } from '../main/database';
 import { v4 as uuidv4 } from 'uuid';
+import { assertNoCanonicalFieldHistory, deleteEmptyFieldHistoryKey } from './field-history-repository';
+export { FieldHasHistoricalReadingsError } from './field-history-repository';
 
 // ─── 类型定义 ────────────────────────────────────────────────────────────────
 
@@ -65,6 +67,8 @@ export interface GraphNode {
   /** 阶段 A：所属工艺标识 → process_defs.process_code，NULL=未分类 */
   process_code?: string | null;
 }
+
+
 
 export interface GraphEdge {
   edge_id: string;
@@ -1125,7 +1129,9 @@ export class GraphRepository {
   deleteField(fieldCode: string): boolean {
     const db = getDatabase();
     db.transaction(() => {
+      assertNoCanonicalFieldHistory(db, fieldCode);
       db.prepare('DELETE FROM cp_graph_node_metrics WHERE field_code = ?').run(fieldCode);
+      deleteEmptyFieldHistoryKey(db, fieldCode);
       db.prepare('DELETE FROM field_dictionary WHERE field_code = ?').run(fieldCode);
     })();
     return true;

@@ -202,6 +202,7 @@ function definition(overrides = {}) {
 function createHarness(options = {}) {
   const db = new Database(':memory:');
   db.exec(SOURCE_SCHEMA_DDL);
+  require('./helpers/rebind-queue-fixture')(db);
   db.prepare('INSERT INTO process_defs(process_code) VALUES (?)').run('PROC-A');
   db.prepare('INSERT INTO process_defs(process_code) VALUES (?)').run('PROC-B');
   db.prepare('INSERT INTO field_dictionary(field_code,process_code) VALUES (?,?)').run('temp_a', 'PROC-A');

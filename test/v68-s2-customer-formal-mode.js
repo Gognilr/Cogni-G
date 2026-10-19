@@ -29,6 +29,10 @@ const path = require('path');
 const { app } = require('electron');
 
 const root = path.resolve(__dirname, '..');
+function countDemoHistorianContributions(db, packId) {
+  return Number(db.prepare(`SELECT COUNT(DISTINCT c.field_id || ':' || c.sampled_second || ':' || c.batch_id) AS n
+    FROM historian_observation_contributions c JOIN historian_import_batches b USING(batch_id) WHERE b.pack_id=?`).get(packId).n);
+}
 const failed = [];
 const passed = [];
 function check(name, fn) {
@@ -144,7 +148,7 @@ app.whenReady().then(async () => {
     const prodDb = freshDb(database, tmpDir, 'prod.db');
     initializeSeedData();
     const prodMode = runtimeMode.getActiveMode(prodDb);
-    const prodDemoSamples = prodDb.prepare('SELECT COUNT(*) AS n FROM historian_samples WHERE pack_id = ?').get(provenance.BUILTIN_DEMO_PACK_ID).n;
+    const prodDemoSamples = countDemoHistorianContributions(prodDb, provenance.BUILTIN_DEMO_PACK_ID);
     const prodTasks = prodDb.prepare('SELECT COUNT(*) AS n FROM analysis_tasks').get().n;
     const prodAuditDetail = JSON.parse((prodDb.prepare("SELECT detail_json FROM audit_logs WHERE action_code IN ('RUNTIME_PRODUCTION_INITIALIZED','RUNTIME_MODE_INITIALIZED') ORDER BY id LIMIT 1").get() || {}).detail_json || '{}');
     check('④ 干净客户包首启 → 库是 PRODUCTION，演示样本与任务一条都没有', () => {
@@ -157,7 +161,7 @@ app.whenReady().then(async () => {
       assert.throws(() => demoDataService.installNeedleCokeDemoData(), /生产模式.*演示/);
       const blocked = prodDb.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_code = 'PRODUCTION_DEMO_SEED_BLOCKED'").get().n;
       assert.ok(blocked >= 1, '被拒的演示安装没有留下审计');
-      assert.strictEqual(prodDb.prepare('SELECT COUNT(*) AS n FROM historian_samples WHERE pack_id = ?').get(provenance.BUILTIN_DEMO_PACK_ID).n, 0);
+      assert.strictEqual(countDemoHistorianContributions(prodDb, provenance.BUILTIN_DEMO_PACK_ID), 0);
     });
 
     // ⑤ 第一次分析不被卡：先在 PRODUCTION 库里逐条核对
@@ -251,7 +255,7 @@ app.whenReady().then(async () => {
       assert.strictEqual(demoDataService.getStatus().installed, true);
       const prodCheck = new (require('better-sqlite3'))(path.join(tmpDir, 'prod.db'), { readonly: true });
       try {
-        assert.strictEqual(prodCheck.prepare('SELECT COUNT(*) AS n FROM historian_samples WHERE pack_id = ?').get(provenance.BUILTIN_DEMO_PACK_ID).n, 0, '生产库被串进了演示样本');
+        assert.strictEqual(countDemoHistorianContributions(prodCheck, provenance.BUILTIN_DEMO_PACK_ID), 0, '生产库被串进了演示样本');
       } finally { prodCheck.close(); }
     });
 

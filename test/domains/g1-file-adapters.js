@@ -185,17 +185,22 @@ async function run({
 
       // —— 端到端导入（回执 / 血缘 / 判重）——
       const g1db = dbMod.getDatabase();
+      for (const [code, name] of [['PC-SG1', 'SG1测试工艺'], ['PC-SG1-OTHER', 'SG1其他测试工艺']]) {
+        g1db.prepare('INSERT OR IGNORE INTO process_defs (process_code,process_name) VALUES (?,?)').run(code, name);
+      }
       for (const fc of ['sg1_tag_a', 'sg1_tag_b']) {
         if (!g1db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=?').get(fc)) {
-          graphRepo.upsertField({ field_code: fc, field_name: `SG1 测试字段 ${fc}`, unit: '', field_category: 'process' });
+          graphRepo.upsertField({ field_code: fc, field_name: `SG1 测试字段 ${fc}`, unit: '', field_category: 'process', process_code: 'PC-SG1' });
         }
       }
+      g1db.prepare('UPDATE field_dictionary SET process_code=? WHERE field_code IN (?,?)')
+        .run('PC-SG1', 'sg1_tag_a', 'sg1_tag_b');
       histSvcG1.upsertMapping({ tag_name: 'SG1-TAG-A', field_code: 'sg1_tag_a' });
       histSvcG1.upsertMapping({ tag_name: 'SG1-TAG-B', field_code: 'sg1_tag_b' });
       const impPath = path.join(g1Dir, 'sg1-import.csv');
       fs.writeFileSync(impPath, '﻿' + [HEADER.join(','), ...ROWS.map(r => r.join(','))].join('\r\n') + '\r\n', 'utf8');
       let g1Report = null, g1ImportErr = null;
-      try { g1Report = await histSvcG1.importFile({ filePath: impPath, layout: 'wide', operatorName: 'SG1 导入员' }); }
+      try { g1Report = await histSvcG1.importFile({ filePath: impPath, layout: 'wide', operatorName: 'SG1 导入员', processCode: 'PC-SG1' }); }
       catch (e) { g1ImportErr = e; }
 
       await t('SG1-9 导入回执：SHA-256 / 行数 / 时间范围 / 导入人 / 来源声明两列（v48）全部落库', () => {
@@ -216,7 +221,10 @@ async function run({
       await t('SG1-10 聚合级血缘（全局裁定 4）：import_batch × field_code 每字段一行，绝不逐点建行', () => {
         if (g1ImportErr) throw g1ImportErr;
         const n = g1db.prepare('SELECT COUNT(*) AS n FROM data_lineage_records WHERE import_batch_id = ?').get(g1Report.batchId).n;
-        const pts = g1db.prepare('SELECT COUNT(*) AS n FROM historian_samples WHERE batch_id = ?').get(g1Report.batchId).n;
+        const processCode = g1db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?').get(g1Report.batchId).process_code;
+        const pts = require(path.join(R, 'dist/services/authorized-historian-reader'))
+          .createProcessHistorianReader(g1db, { processCode, purpose: 'display' })
+          .readReceiptContribution({ batchId: g1Report.batchId, pageSize: 100 }).points.length;
         assertEq(pts, 6, '本批应入库 6 个数据点（3 行 × 2 位号）');
         assertEq(n, 2, `血缘应恰为 2 行（每 field_code 一行），实为 ${n}`);
         assertEq(g1Report.lineageRecords, 2, '报告的血缘行数应为 2');
@@ -245,17 +253,19 @@ async function run({
       let baseErr = null;
       try { g1db.exec(`VACUUM INTO '${g1Base.replace(/'/g, "''")}'`); } catch (e) { baseErr = e; }
 
-      await t('SG1-12 同工艺的完整/部分时间重叠整文件阻断，跨工艺与不重叠文件可继续', async () => {
-        g1db.prepare('UPDATE field_dictionary SET process_code=? WHERE field_code IN (?,?)')
-          .run('PC-SG1', 'sg1_tag_a', 'sg1_tag_b');
-        g1db.prepare('UPDATE historian_import_batches SET process_code=? WHERE batch_id=?')
-          .run('PC-SG1', g1Report.batchId);
-        const counts = () => ({
-          receipts: g1db.prepare('SELECT COUNT(*) AS n FROM historian_import_batches').get().n,
-          samples: g1db.prepare('SELECT COUNT(*) AS n FROM historian_samples').get().n,
-          observations: g1db.prepare('SELECT COUNT(*) AS n FROM historian_observations').get().n,
-          sources: g1db.prepare('SELECT COUNT(*) AS n FROM historian_observation_sources').get().n,
-        });
+      await t('SG1-12 完整/部分时间重叠按读数去重保留来源，跨工艺与非重叠文件可继续（R33）', async () => {
+        const counts = () => {
+          const points = require(path.join(R, 'dist/services/authorized-historian-reader'))
+            .createProcessHistorianReader(g1db, { processCode: 'PC-SG1', purpose: 'display' })
+            .readProcessWindow({
+            start: '2026-03-01T08:00:00', end: '2026-03-01T08:03:00', pageSize: 100,
+          }).points;
+          return {
+            receipts: g1db.prepare('SELECT COUNT(*) AS n FROM historian_import_batches').get().n,
+            canonicalPoints: points.length,
+            sources: points.reduce((sum, point) => sum + point.sources.length, 0),
+          };
+        };
         const overlapFiles = [
           ['sg1-exact-overlap.csv', [
             ['2026-03-01 08:00:00', 10, 20],
@@ -271,17 +281,16 @@ async function run({
           fs.writeFileSync(filePath,
             '﻿' + [HEADER.join(','), ...rows.map(row => row.join(','))].join('\r\n') + '\r\n', 'utf8');
           const before = counts();
-          let overlapErr = null;
-          try {
-            await histSvcG1.importFile({ filePath, layout: 'wide', operatorName: 'SG1 导入员' });
-          } catch (error) { overlapErr = error; }
-          assertNotNull(overlapErr, `${name} 必须整文件阻断`);
-          assertEq(overlapErr.errorCode, 'HISTORIAN_TIME_RANGE_OVERLAP', '应返回可识别的重叠错误码');
-          assert(/PC-SG1|未分类工艺/.test(overlapErr.message), '错误应说明工艺范围');
-          assert(overlapErr.message.includes(String(g1Report.batchId)), '错误应点名冲突回执');
-          assert(overlapErr.message.includes(path.basename(impPath)), '错误应点名原文件');
-          assertEq(receiptSvc.findReceiptBySha(sha256Of(filePath)), null, '冲突文件不得留下回执');
-          assertEq(JSON.stringify(counts()), JSON.stringify(before), '冲突导入不得留下样本、观测、血缘来源或回执');
+          const report=await histSvcG1.importFile({filePath,layout:'wide',operatorName:'SG1 导入员'});
+          assertNotNull(receiptSvc.findReceiptBySha(sha256Of(filePath)),name+' 应保留独立回执');
+          const exact=name.includes('exact');
+          const after=counts();
+          assertEq(after.receipts,before.receipts+1,'合法重叠文件必须导入');
+          assertEq(after.canonicalPoints,before.canonicalPoints+(exact?0:2),'规范读数按键去重，仅保留真实新增点');
+          assertEq(after.sources,before.sources+4,'该文件四个读数均须保留来源');
+          assertEq(report.duplicateSamples,exact?4:2,'复用点数与真实重叠一致');
+          assertEq(g1db.prepare('SELECT COUNT(*) n FROM historian_observation_contributions WHERE batch_id=?').get(report.batchId).n,4,'所有候选贡献均落库');
+          assertEq(g1db.prepare('SELECT COUNT(*) n FROM data_lineage_records WHERE import_batch_id=?').get(report.batchId).n,2,'保持每回执每字段聚合血缘，不逐点膨胀');
         }
 
         const nonOverlapPath = path.join(g1Dir, 'sg1-non-overlap.csv');
@@ -301,7 +310,7 @@ async function run({
           '2026-03-01 08:00:00,10,20',
           '2026-03-01 08:01:00,11,21',
         ].join('\r\n') + '\r\n', 'utf8');
-        const otherProcess = await histSvcG1.importFile({ filePath: otherProcessPath, layout: 'wide', operatorName: 'SG1 导入员' });
+        const otherProcess = await histSvcG1.importFile({ filePath: otherProcessPath, layout: 'wide', operatorName: 'SG1 导入员', processCode: 'PC-SG1-OTHER' });
         const otherReceipt = g1db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?').get(otherProcess.batchId);
         assertEq(otherReceipt.process_code, 'PC-SG1-OTHER', '时间重合但工艺不同的 DCS 文件应按工艺隔离');
       });

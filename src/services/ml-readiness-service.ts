@@ -11,6 +11,7 @@ import {
 } from './capability-gate-contract';
 import { deriveDagEvidenceSummary } from './derived-metric-service';
 import { resolveProductionEligibleModel } from './ml-model-eligibility';
+import { createProcessHistorianReader } from './authorized-historian-reader';
 
 export interface MlReadinessRequest {
   process_code: string;
@@ -286,9 +287,12 @@ function gatherEvidence(db: Database.Database, request: MlReadinessRequest): Gat
   const evidenceRows: EvidenceRow[] = [];
   const windowRows: Array<{ batch_id: string; steady_state_window_id: number | null; window_start: string; window_end: string; window_type: string }> = [];
   const windowCols = columns(db, 'batch_process_windows');
-  if (['batch_id', 'process_code', 'steady_state_window_id', 'window_start', 'window_end', 'window_type'].every(col => windowCols.has(col))) {
-    windowRows.push(...db.prepare(`SELECT batch_id,steady_state_window_id,window_start,window_end,window_type
-      FROM batch_process_windows WHERE process_code=? ORDER BY batch_id,window_start,steady_state_window_id`)
+  if (['batch_id', 'process_code', 'steady_state_window_id', 'window_start', 'window_end', 'window_type'].every(col => windowCols.has(col))
+    && tableExists(db, 'steady_state_windows')) {
+    windowRows.push(...db.prepare(`SELECT w.batch_id,w.steady_state_window_id,w.window_start,w.window_end,w.window_type
+      FROM batch_process_windows w
+      JOIN steady_state_windows s ON s.window_id=w.steady_state_window_id AND s.process_code=w.process_code
+      WHERE w.process_code=? ORDER BY w.batch_id,w.window_start,w.steady_state_window_id`)
       .all(request.process_code) as typeof windowRows);
   } else {
     addBlocker(blockers, 'STEADY_WINDOW_EVIDENCE_UNAVAILABLE');
@@ -431,15 +435,55 @@ function gatherEvidence(db: Database.Database, request: MlReadinessRequest): Gat
   } else if (capabilityDefinition.metric === 'immutable_readiness_snapshots' && request.model_registry_id && tableExists(db, 'model_qualifications')) {
     metricCount = Number((db.prepare(`SELECT COUNT(*) AS n FROM model_qualifications
       WHERE model_registry_id=?`).get(request.model_registry_id) as { n: number }).n || 0);
-  } else if (capabilityDefinition.metric === 'ordered_sequence_points' && tableExists(db, 'historian_samples') && tableExists(db, 'steady_state_windows')) {
-    metricCount = Number((db.prepare(`SELECT COUNT(DISTINCT h.id) AS n
-      FROM batch_process_windows w
-      JOIN production_batches b ON b.id=w.batch_id
-      JOIN steady_state_windows s ON s.window_id=w.steady_state_window_id
-      JOIN historian_samples h ON h.batch_id=s.batch_id
-        AND h.sampled_at BETWEEN w.window_start AND w.window_end
-      WHERE b.process_code=? AND b.status='confirmed' AND b.data_quality_grade IN ('A','B')`)
-      .get(request.process_code) as { n: number }).n || 0);
+  } else if (capabilityDefinition.metric === 'ordered_sequence_points') {
+    type ParsedSequenceWindow = { start: string; end: string; startMs: number; endMs: number };
+    const eligibleWindows: Array<ParsedSequenceWindow | null> = windowRows
+      .filter(row => admittedBatchIds.has(row.batch_id) && row.steady_state_window_id != null)
+      .map(row => {
+        const startMs = Date.parse(row.window_start);
+        const endMs = Date.parse(row.window_end);
+        return Number.isFinite(startMs) && Number.isFinite(endMs) && startMs <= endMs
+          ? { start: row.window_start, end: row.window_end, startMs, endMs }
+          : null;
+      });
+    if (eligibleWindows.some(window => window === null)) addBlocker(blockers, 'SEQUENCE_WINDOW_INVALID');
+    const orderedWindows = eligibleWindows.filter((window): window is ParsedSequenceWindow => window !== null)
+      .sort((left, right) => left.startMs - right.startMs || left.endMs - right.endMs);
+    // Merge overlapping confirmed production windows first, so a canonical key in two
+    // windows is read once without retaining millions of point identities in memory.
+    const ranges: Array<{ start: string; end: string; endMs: number }> = [];
+    for (const window of orderedWindows) {
+      const last = ranges[ranges.length - 1];
+      if (last && window.startMs <= last.endMs) {
+        if (window.endMs > last.endMs) { last.end = window.end; last.endMs = window.endMs; }
+      } else {
+        ranges.push({ start: window.start, end: window.end, endMs: window.endMs });
+      }
+    }
+    const reader = createProcessHistorianReader(db, { processCode: request.process_code, purpose: 'training' });
+    metricCount = 0;
+    let lastCanonicalIdentity: string | null = null;
+    for (const range of ranges) {
+      let cursor: string | undefined;
+      do {
+        const page = reader.readProcessWindow({ start: range.start, end: range.end, pageSize: 2000, ...(cursor ? { cursor } : {}) });
+        // Stable field/time ordering allows bounded adjacent de-duplication by the
+        // canonical source set; projection sample IDs are not point identity.
+        for (const point of page.points) {
+          const identity = JSON.stringify([
+            point.fieldCode,
+            point.sampledAt,
+            point.sources.map(source => source.receiptId).sort((left, right) => left - right),
+          ]);
+          if (identity !== lastCanonicalIdentity) metricCount += 1;
+          lastCanonicalIdentity = identity;
+        }
+        if (page.hasMore && (!page.nextCursor || page.nextCursor === cursor)) {
+          throw new Error('训练序列读取分页游标无效');
+        }
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor);
+    }
   } else if (capabilityDefinition.metric === 'deduplicated_window_rows') {
     metricCount = new Set(windowRows
       .filter(row => admittedBatchIds.has(row.batch_id) && row.steady_state_window_id != null)

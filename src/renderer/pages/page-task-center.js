@@ -1,4 +1,18 @@
-﻿// ============================================================
+﻿
+function renderTaskFileConflicts(summary) {
+  if (!summary || !summary.count) return '';
+  var rows = (summary.details || []).map(function (row) {
+    return '<tr><td>' + escapeHtml(row.field_name || window.t('未命名参数')) + '</td><td>' + escapeHtml(row.sampled_at) + '</td>' +
+      '<td>' + escapeHtml(formatQuantity(row.field_code, row.existing_value, { appendUnit: true })) + '<br>' + escapeHtml(row.existing_file_name) + '</td>' +
+      '<td>' + escapeHtml(formatQuantity(row.field_code, row.incoming_value, { appendUnit: true })) + '<br>' + escapeHtml(row.incoming_file_name) + '</td></tr>';
+  }).join('');
+  return '<div class="gw-card" role="status" style="border-color:var(--warning);margin-bottom:12px">' +
+    '<strong>' + escapeHtml(window.t('本任务用到 {n} 个有冲突的读数。', { n: summary.count })) + '</strong>' +
+    '<p>' + escapeHtml(window.t('冲突读数采用已确定的规范值，双方原值与来源保存在证据中。')) + '</p>' +
+    '<details><summary>' + escapeHtml(window.t('查看冲突读数和来源')) + '</summary><div class="table-wrap"><table class="data-table"><thead><tr>' +
+    '<th>' + escapeHtml(window.t('参数')) + '</th><th>' + escapeHtml(window.t('采样时间')) + '</th><th>' + escapeHtml(window.t('采用值及来源')) + '</th><th>' + escapeHtml(window.t('另一值及来源')) + '</th></tr></thead><tbody>' + rows + '</tbody></table></div></details></div>';
+}
+// ============================================================
 // 分析任务中心 — 依赖: app.js 核心工具函数
 // ============================================================
 
@@ -763,6 +777,7 @@ window.viewTaskDetail = async function(taskId) {
       '<div class="detail-item"><div class="label">' + window.t('创建时间') + '</div><div class="value">' + formatDate(t.created_at) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + window.t('更新时间') + '</div><div class="value">' + formatDate(t.updated_at) + '</div></div>' +
       '</div>';
+    body = renderTaskFileConflicts(detail.file_conflicts) + body;
     if (window.GwBindingCorrection) body = window.GwBindingCorrection.taskBanner(detail.binding_corrections || []) + body;
     if (window.ThreeTierDisclosure && typeof window.ThreeTierDisclosure.renderMlNotUsedDisclosure === 'function') {
       var _mlNotUsedDisclosure = window.ThreeTierDisclosure.renderMlNotUsedDisclosure(_decisionAuditLogs, { taskId: taskId });
@@ -3056,6 +3071,7 @@ window.outboundPreviewCountdown = function(expiresAtMs, nowMs, maxExpiresAtMs) {
         '<div style="font-family:var(--font-mono);overflow-wrap:anywhere">' + t('策略版本指纹：{hash}', { hash: escapeHtml(String(request.policy_version || '—')) }) + '</div>' +
         '<p style="margin:6px 0 0">' + t('本地原文和映射只在本机窗口展示；确认后，主进程仅发送上述请求并在发送前复核指纹。') + '</p>' +
       '</div>' +
+      '<div role="status" data-experience-scope-exclusions style="margin-bottom:10px">' + escapeHtml(t('因未指定适用范围排除了 {n} 条手工经验。', { n: Number.isSafeInteger(request.excluded_unscoped_experience_count) && request.excluded_unscoped_experience_count >= 0 ? request.excluded_unscoped_experience_count : 0 })) + '</div>' +
       bindingNotice + coverageHtml +
       '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('完整出境请求体') + '</summary>' +
         '<pre style="max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:var(--bg-tertiary);border-radius:6px;color:var(--text-primary)">' + escapeHtml(request.outbound_body) + '</pre></details>' +

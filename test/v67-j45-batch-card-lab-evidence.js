@@ -48,6 +48,10 @@ async function main() {
 
   const PC = 'J45-PC';
   const OTHER_PC = 'J45-OTHER';
+  const registerProcess = (code) => db.prepare('INSERT INTO process_defs (process_code,process_name,industry) VALUES (?,?,?)')
+    .run(code, `J45 fixture ${code}`, 'test');
+  registerProcess(PC);
+  registerProcess(OTHER_PC);
   const BATCH = 'j45-batch';
   let seq = 0;
   const now = () => new Date(Date.UTC(2026, 5, 1) + (seq++) * 1000).toISOString();

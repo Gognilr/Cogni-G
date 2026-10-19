@@ -1,0 +1,82 @@
+{
+  "gate": "G8 seed retirement focused evidence",
+  "date": "2026-10-19",
+  "green": {
+    "log": "green.log",
+    "exit": 0,
+    "checks": [
+      "G8_SEED_RETIREMENT_UNKNOWN_EXTERNAL_FK_FAILS_CLOSED",
+      "G8_SEED_FACTORY_RETIRES_OWN_RECEIPT_CHILDREN"
+    ]
+  },
+  "mutation": {
+    "log": "mutation-red.log",
+    "exit": 1,
+    "namedFailure": "G8_SEED_FACTORY_RETIRES_OWN_RECEIPT_CHILDREN",
+    "mutation": "Module._compile changes receiptChildren.has(table) to false"
+  },
+  "qG8_06OriginalRed": {
+    "log": "Q-G8-06-original-red.log",
+    "exit": 1,
+    "failure": "builtin demo receipt blocked by 4 historian_receipt_bindings.batch_id self-owned rows; original error requested manual clearing"
+  },
+  "seedEntryAfterG8Fix": {
+    "log": "seed-entry-after-g8-fix.log",
+    "exit": 1,
+    "classification": "S9 quality-label pairing empty; separately tracked as Q-G8-08"
+  },
+  "oldFixtureMigrations": [
+    {
+      "test": "v63-s4-scope-grant",
+      "originalExit": 1,
+      "latestExit": 0,
+      "classification": "old retired projection fixture; moved to raw binding and canonical derivation"
+    },
+    {
+      "test": "v64-u234-ui",
+      "originalExit": 1,
+      "latestExit": 0,
+      "classification": "old retired projection fixture; moved to raw binding and canonical derivation"
+    },
+    {
+      "test": "v65-s2-seed-entry",
+      "originalExit": 1,
+      "latestExit": 1,
+      "classification": "after Q-G8-06 fix reaches Q-G8-08 S9 pairing failure"
+    },
+    {
+      "test": "v67-j3-j2-first-run-provenance",
+      "originalExit": 1,
+      "latestExit": 0,
+      "classification": "old projection queries moved to canonical contribution/source facts"
+    },
+    {
+      "test": "v68-b3-tag-header-ranking",
+      "originalExit": 1,
+      "latestExit": 1,
+      "classification": "fixture query migrated; remaining unit-case assertion kwh != kWh"
+    },
+    {
+      "test": "v68-s2-customer-formal-mode",
+      "originalExit": 1,
+      "latestExit": 0,
+      "classification": "old projection count moved to canonical contribution facts"
+    },
+    {
+      "test": "v68-z1-file-evidence-graph",
+      "originalExit": 1,
+      "latestExit": 0,
+      "classification": "old sample inserts replaced with raw binding and canonical derivation"
+    }
+  ],
+  "b3UnitCanonical": {
+    "log": "B3-unit-canonical-green.log",
+    "exit": 0,
+    "result": "14/14; asserts suggested_source_unit=kwh, field_unit=kWh, advertised unit_options display_label=kwh fallback"
+  },
+  "seedEntryQ08Build": {
+    "log": "seed-entry-q08-green.log",
+    "exit": 0,
+    "result": "TC65-SEED-ENTRY GREEN; historian canonical count 600, batches 6, tasks 456, feedbacks 300, predictions 820"
+  }
+}

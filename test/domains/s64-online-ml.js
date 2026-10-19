@@ -36,12 +36,13 @@ async function run(ctx) {
       const S64_NL_PC = 'S64_NL_' + STAMP64;
       const S64_NOMODEL_PC = 'S64_NOMODEL_' + STAMP64;
       const persistFieldSeriesQuality64 = (batchId, fieldCode) => {
-        const points = zdb.prepare(`
-          SELECT o.sampled_at AS ts, o.value AS value
-            FROM historian_observation_sources s
-            JOIN historian_observations o ON o.observation_id=s.observation_id
-           WHERE s.batch_id=? AND o.field_code=? ORDER BY o.sampled_at
-        `).all(batchId, fieldCode);
+        const receipt = zdb.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?').get(batchId);
+        assert(receipt && receipt.process_code, `回执 ${batchId} 必须有工艺范围才能读取质量评估序列`);
+        const reader = require(path.join(R, 'dist/services/authorized-historian-reader'))
+          .createProcessHistorianReader(zdb, { processCode: receipt.process_code, purpose: 'receipt' });
+        const points = reader.readReceiptContribution({ batchId, pageSize: 1000, order: 'asc' }).points
+          .filter(point => point.fieldCode === fieldCode)
+          .map(point => ({ ts: point.sampledAt, value: point.value }));
         assert(points.length > 0, `${fieldCode} 应有 canonical 观测供质量评估`);
         const assessment = dqg64.assessQuality(
           { fieldCode, unit: '1', points },

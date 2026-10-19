@@ -129,6 +129,7 @@ export async function streamHistorianFile(options: HistorianStreamOptions): Prom
           };
           options.onChunk(chunk);
           options.onProgress?.(chunk.processedRows, 0);
+          worker.postMessage({ type: 'chunk-consumed' });
         } else if (message.type === 'complete' && message.result) {
           finish(() => resolve(message.result!));
         } else if (message.type === 'error') {

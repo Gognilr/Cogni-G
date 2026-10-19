@@ -448,10 +448,10 @@ async function saveRecommendationEffectiveness(recommendationId) {
       recommendation_id: recommendationId,
       executed_value: effectivenessNumber(executedEl ? executedEl.value : ''),
       observed_value: effectivenessNumber(observedEl ? observedEl.value : ''),
-      execution_source_sample_id: _effectivenessByRecommendation[String(recommendationId)]?.executed_value == null
-        ? (_effectivenessPrefillByRecommendation[String(recommendationId)]?.executed?.sample_id ?? null) : null,
-      observation_source_sample_id: _effectivenessByRecommendation[String(recommendationId)]?.observed_value == null
-        ? (_effectivenessPrefillByRecommendation[String(recommendationId)]?.observed?.sample_id ?? null) : null,
+      execution_source: _effectivenessByRecommendation[String(recommendationId)]?.executed_value == null
+        ? (_effectivenessPrefillByRecommendation[String(recommendationId)]?.executed ? {reading_key:_effectivenessPrefillByRecommendation[String(recommendationId)].executed.reading_key,receipt_id:_effectivenessPrefillByRecommendation[String(recommendationId)].executed.batch_id} : null) : null,
+      observation_source: _effectivenessByRecommendation[String(recommendationId)]?.observed_value == null
+        ? (_effectivenessPrefillByRecommendation[String(recommendationId)]?.observed ? {reading_key:_effectivenessPrefillByRecommendation[String(recommendationId)].observed.reading_key,receipt_id:_effectivenessPrefillByRecommendation[String(recommendationId)].observed.batch_id} : null) : null,
       side_effects: String(sideEffectsEl ? sideEffectsEl.value : '').split(';').map(function(value) { return value.trim(); }).filter(Boolean),
       capabilityToken: token
     });

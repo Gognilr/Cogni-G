@@ -16,17 +16,25 @@ async function run(ctx) {
     if (!pipeline || !processRepo || !sdb) {
       for (let _i = 0; _i < 5; _i++) skip('desensitization-pipeline / processRepo 缺失');
     } else {
-      // 工具：批量插 historian_samples（FK 要求先建 batch 行；batch_id NOT NULL）
+      // 工具：通过原值层与唯一推导入口建立真实规范字段时间事实。
       const seedHist = (fc, vals, baseIso) => {
-        const b = sdb.prepare("INSERT INTO historian_import_batches (file_name, file_sha256, row_count) VALUES (?,?,?)")
-          .run('s36_' + fc + '.csv', 's36sha_' + fc + '_' + Date.now(), vals.length);
-        const batchId = b.lastInsertRowid;
-        const ins = sdb.prepare('INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?,?,?,?)');
+        sdb.prepare("INSERT OR IGNORE INTO process_defs(process_code,process_name) VALUES('s36_fixture','S36统计夹具')").run();
+        graphRepo.upsertField({ field_code: fc, field_name: fc, unit: '℃', field_category: 'process' });
+        sdb.prepare('UPDATE field_dictionary SET process_code=\'s36_fixture\' WHERE field_code=?').run(fc);
+        const crypto = require('node:crypto');
+        const name = `s36_${fc}_${Date.now()}_${Math.random()}`;
+        const receipt = require(path.join(R, 'dist/services/import-receipt-service'));
+        const batchId = receipt.writeImportReceipt({ fileName: `${name}.csv`, fileSha256: crypto.createHash('sha256').update(name).digest('hex'),
+          rowCount: vals.length, timeFrom: baseIso, timeTo: baseIso, status: 'processed', importedBy: 'S36门', processCode: 's36_fixture',
+          sourceDeclaredBy: 'S36门', sourceDeclaredAt: new Date().toISOString() }, sdb);
+        sdb.prepare("INSERT INTO historian_receipt_bindings(batch_id,mapping_revision,reason,created_at) VALUES (?,NULL,'IMPORT',?)")
+          .run(batchId, new Date().toISOString());
+        const raw = require(path.join(R, 'dist/services/historian-raw-layer'));
         const base = new Date(baseIso).getTime();
-        const tx = sdb.transaction(() => {
-          vals.forEach((v, i) => ins.run(batchId, fc, new Date(base + i * 60000).toISOString(), v));
-        });
-        tx();
+        const tag = `S36-${fc}`;
+        raw.writeRawColumn(sdb, batchId, { tag, columnIndex: 1 }, vals.map((value, i) => ({ sampledAt: new Date(base + i * 60000).toISOString().slice(0,19), value })));
+        const binding = { byTag: new Map([[tag.toUpperCase(), { field_code: fc, scale: 1, offset: 0 }]]), ignored: new Set() };
+        sdb.transaction(() => raw.deriveReceiptFields(sdb, batchId, binding, new Set([fc])))();
       };
 
       await t('S36-1 样本不足（<10 条）→ getFieldHistoricalPercentiles 返回 null（验收①宁缺毋滥）', () => {

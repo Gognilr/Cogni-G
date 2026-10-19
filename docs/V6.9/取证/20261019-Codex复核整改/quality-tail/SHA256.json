@@ -1,0 +1,110 @@
+[
+  {
+    "file": "planned.json",
+    "sha256": "90220b8e8c640fd9907ce096fdccc556660f10e994169def7f1012b585f798e5"
+  },
+  {
+    "file": "results.json",
+    "sha256": "7b399aa76904c716986035562016e56bda6ba94bd47c19d4f0d9a9d33dcd7b24"
+  },
+  {
+    "file": "tail.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "001-test-v67-k9-mapping-field-errors.log",
+    "sha256": "6b79e0a234c952205e764beeea4071cd4b9d18091c2ee66ab4b742bdcf997e58"
+  },
+  {
+    "file": "001-test-v67-k9-mapping-field-errors.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "007-test-v67-j15-text-encoding.log",
+    "sha256": "60c92ec66c6f1379c456baf8fe3729c7980085557cf738b945b5efc5704a0354"
+  },
+  {
+    "file": "007-test-v67-j15-text-encoding.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "054-test-v63-m1-maintainability.log",
+    "sha256": "17a79872910ef4c16c8814a895a25fe474ac3202f233f72a4cf3425b6dedfe5d"
+  },
+  {
+    "file": "054-test-v63-m1-maintainability.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "091-test-v68-z1-file-evidence-graph.log",
+    "sha256": "ac0c9f6b43a8ae68321a4e3ff22a16219844fd09535a598a738502c9ba33c1ef"
+  },
+  {
+    "file": "091-test-v68-z1-file-evidence-graph.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "131-test-v68-s3-3-auto-pairing.log",
+    "sha256": "88c9d65fe528b0db2284bec7eb50c737d54d13c53fceefc0aebda92914f047fb"
+  },
+  {
+    "file": "131-test-v68-s3-3-auto-pairing.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "138-test-v68-s4-deduction-task.log",
+    "sha256": "9be7e416090191f2e5756a24d9d708f32c6fa4f92b02aa7aa93977203e10df7a"
+  },
+  {
+    "file": "138-test-v68-s4-deduction-task.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "150-test-v68-s5-3-entry-consolidation.log",
+    "sha256": "7bb65bbfd817a8b5a343a1016f8e79f46c8be991853f136ee7f0a59368d62a67"
+  },
+  {
+    "file": "150-test-v68-s5-3-entry-consolidation.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "160-test-v68-h14-experience-draft-todo.log",
+    "sha256": "4838938404c7405f56a790a99758288e43bd9d660d51e099f5508547e2bda2d0"
+  },
+  {
+    "file": "160-test-v68-h14-experience-draft-todo.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "161-test-v69-claude-review.log",
+    "sha256": "c190c3c5a5c137fed58d9f8745dbefe46124e1b6c739e27efba997b2892d1ef0"
+  },
+  {
+    "file": "161-test-v69-claude-review.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "188-test-v69-g8-reader-consumers.log",
+    "sha256": "9cad2e75368acc82b1bc274edd76fe36d4cb3608ef3c104aa370a34f652e8873"
+  },
+  {
+    "file": "188-test-v69-g8-reader-consumers.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "193-test-v69-g8-product-scale.log",
+    "sha256": "c7b9eebbbad0af233c86c8b11e0b4794dfa52fd5f2ace4fed66916b4b8f0d49f"
+  },
+  {
+    "file": "193-test-v69-g8-product-scale.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "194-test-v69-g8-source-scale.log",
+    "sha256": "e2ef7738ec0859c9e03dd3c57bced44f3417b6d31f1048ccce365ca360747d57"
+  },
+  {
+    "file": "194-test-v69-g8-source-scale.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  }
+]

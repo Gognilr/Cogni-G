@@ -63,7 +63,7 @@ export function classifyFeatureLineage(code: string): { transformation: string; 
   if (code.endsWith('__rate')) return { transformation: 'derivative_rate', source_table: 'task_process_metric_values' };
   if (code.endsWith('__accel')) return { transformation: 'derivative_accel', source_table: 'task_process_metric_values' };
   if (code.endsWith('__dev')) return { transformation: 'setpoint_deviation', source_table: 'task_process_metric_values' };
-  if (code.endsWith('__std')) return { transformation: 'steady_std', source_table: 'historian_samples' };
+  if (code.endsWith('__std')) return { transformation: 'steady_std', source_table: 'historian_field_readings' };
   if (code.endsWith('__cyc_max') || code.endsWith('__cyc_min') || code.endsWith('__cyc_mean')
       || code.endsWith('__cyc_rise_rate') || code.endsWith('__cyc_integral')) {
     return { transformation: 'cycle_trajectory', source_table: 'cycle_features' };

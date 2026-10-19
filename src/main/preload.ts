@@ -349,16 +349,16 @@ contextBridge.exposeInMainWorld('api', {
     listWindows:       (batchId?: number, status?: string, processCode?: string | null) => ipcRenderer.invoke('historian:listWindows', batchId, status, processCode),
     confirmWindows:    (windowIds: number[], mode: string, extra?: unknown, token?: string) => ipcRenderer.invoke('historian:confirmWindows', windowIds, mode, extra, token),
     rejectWindow:      (windowId: number, token?: string)                       => ipcRenderer.invoke('historian:rejectWindow', windowId, token),
-    querySamples:      (fieldCode: string, fromIso?: string, toIso?: string, limit?: number) => ipcRenderer.invoke('historian:querySamples', fieldCode, fromIso, toIso, limit),
-    listSampleFields:  ()                                                       => ipcRenderer.invoke('historian:listSampleFields'),
-    replayViolations:  (opts?: unknown)                                          => ipcRenderer.invoke('historian:replayViolations', opts),
+    querySamples:      (input: { processCode: string; fieldCode: string; fromIso?: string; toIso?: string; limit?: number }) => ipcRenderer.invoke('historian:querySamples', input),
+    listSampleFields:  (processCode: string)                                    => ipcRenderer.invoke('historian:listSampleFields', { processCode }),
+    replayViolations:  (opts: { processCode: string; batchId?: number; fromIso?: string; toIso?: string; fieldCodes?: string[]; gapMins?: number }) => ipcRenderer.invoke('historian:replayViolations', opts),
     createViolationTask: (params: unknown)                                       => ipcRenderer.invoke('historian:createViolationTask', params),
     // P0-D3 多速率时滞对齐
     previewLabelPairing: ()                                                      => ipcRenderer.invoke('historian:previewLabelPairing'),
     commitLabelPairing:  (token?: string, selected?: Array<{ field_code: string; sampled_at: string }>) => ipcRenderer.invoke('historian:commitLabelPairing', token, selected),
     estimateResidence:   (fieldCode: string, processCode?: string | null)         => ipcRenderer.invoke('historian:estimateResidence', fieldCode, processCode),
     // G8 历史相似工况检索（MASS）
-    findSimilarEpisodes: (fieldCode: string, tFrom: string, tTo: string, topK?: number) => ipcRenderer.invoke('historian:findSimilarEpisodes', fieldCode, tFrom, tTo, topK),
+    findSimilarEpisodes: (input: { processCode: string; fieldCode: string; tFrom: string; tTo: string; topK?: number }) => ipcRenderer.invoke('historian:findSimilarEpisodes', input),
   },
   desensitization: {
     previewFull: (taskId: number) => ipcRenderer.invoke('desensitization:previewFull', taskId),

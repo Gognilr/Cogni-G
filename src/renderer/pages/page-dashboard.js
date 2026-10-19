@@ -698,6 +698,7 @@ window.dashEngineCardModel = function (st) {
 
   [ ['paired_label_record_count', '已配对标签记录 {n} 条'],
     ['paired_sample_count', '生产合格训练样本 {n} 条'],
+    ['paired_batch_count', '合格样本覆盖生产批次 {n} 个'],
     ['confirmed_production_batch_count', '已确认生产批次 {n} 个'],
     ['import_data_group_count', '导入数据分组 {n} 个'] ].forEach(function (item) {
     lines.push(st[item[0]] == null ? t(item[1], { n: t('暂无法读取') }) : t(item[1], { n: st[item[0]] }));

@@ -1,0 +1,158 @@
+{
+  "title": "I4 生产批次任务冲突快照收据",
+  "date": "2026-10-19",
+  "scope": "真实生产批次任务创建、冻结冲突、任务摘要与受影响任务查询；不代表完整 verify 或正式 Opus 门。",
+  "green": {
+    "file": "final-green.log",
+    "exit_file": "final-green.exit",
+    "exit_code": 0,
+    "count": "6/6",
+    "assertions": [
+      "I4_PRODUCTION_TASK_CONFLICT_SNAPSHOT_FREEZES_BOTH_RECEIPTS",
+      "I4_PRODUCTION_TASK_SUMMARY_READS_PUBLISHED_CONFLICT",
+      "I4_PRODUCTION_TASK_MAPPING_AFFECTS_CANONICAL_AND_CONFLICT_ONLY_RECEIPTS",
+      "I4_PRODUCTION_TASK_DETAIL_BANNER_RECEIVES_FROZEN_SUMMARY",
+      "I4_PRODUCTION_TASK_CONFLICT_EVIDENCE_DOES_NOT_CHANGE_CANONICAL_SOURCES",
+      "I4_PRODUCTION_TASK_CONFLICT_SUMMARY_SURVIVES_STALE_AND_REVOKED_METADATA"
+    ]
+  },
+  "valid_mutations": [
+    {
+      "kind": "capture",
+      "file": "mutation-capture.log",
+      "exit": 1,
+      "red_assertion": "I4_PRODUCTION_TASK_CONFLICT_SNAPSHOT_FREEZES_BOTH_RECEIPTS"
+    },
+    {
+      "kind": "serialization",
+      "file": "mutation-serialization.log",
+      "exit": 1,
+      "red_assertion": "I4_PRODUCTION_TASK_CONFLICT_SNAPSHOT_FREEZES_BOTH_RECEIPTS"
+    },
+    {
+      "kind": "summary",
+      "file": "mutation-summary.log",
+      "exit": 1,
+      "red_assertion": "I4_PRODUCTION_TASK_SUMMARY_READS_PUBLISHED_CONFLICT"
+    },
+    {
+      "kind": "affected",
+      "file": "mutation-affected.log",
+      "exit": 1,
+      "red_assertion": "I4_PRODUCTION_TASK_MAPPING_AFFECTS_CANONICAL_AND_CONFLICT_ONLY_RECEIPTS"
+    }
+  ],
+  "old_dist": {
+    "file": "old-dist-real-create-red.log",
+    "exit_file": "old-dist-real-create-red.exit",
+    "runner_exit": 1,
+    "log_count": "1/5",
+    "named_reds": [
+      "I4_PRODUCTION_TASK_CONFLICT_SNAPSHOT_FREEZES_BOTH_RECEIPTS",
+      "I4_PRODUCTION_TASK_SUMMARY_READS_PUBLISHED_CONFLICT",
+      "I4_PRODUCTION_TASK_MAPPING_AFFECTS_CANONICAL_AND_CONFLICT_ONLY_RECEIPTS",
+      "I4_PRODUCTION_TASK_CONFLICT_SUMMARY_SURVIVES_STALE_AND_REVOKED_METADATA"
+    ],
+    "note": "真实create旧dist业务红。"
+  },
+  "excluded_invalid": [
+    {
+      "path": "E:\\CogniG-scratch\\v69-i4-production-conflicts\\old-dist-real-create.red.log/.exit",
+      "reason": "早期夹具setup错误，未到真实create业务断言，不计业务红。"
+    },
+    {
+      "path": "E:\\CogniG-scratch\\v69-i4-production-conflicts\\old-dist-real-create-business.red.log/.exit",
+      "reason": "grantAccess actor参数错误，setup错误，不计业务红。"
+    },
+    {
+      "path": "E:\\CogniG-scratch\\v69-i4-production-conflicts\\mutation-summary.log/.exit",
+      "reason": "mutation harness SyntaxError，已由 mutation-summary-recheck 替代，不计业务红。"
+    }
+  ],
+  "files": [
+    {
+      "file": "final-green.log",
+      "source": "E:\\CogniG-scratch\\v69-i4-production-conflicts\\final-green.log",
+      "exit_code": null,
+      "sha256": "51418BF77945A377FB9ED892B47583919730EDE7368F251340B577C79B454E8C",
+      "description": "最终专项日志 6/6"
+    },
+    {
+      "file": "final-green.exit",
+      "source": "E:\\CogniG-scratch\\v69-i4-production-conflicts\\final-green.exit",
+      "exit_code": 0,
+      "sha256": "5FECEB66FFC86F38D952786C6D696C79C2DBC239DD4E91B46729D73A27FB57E9",
+      "description": "最终专项退出码"
+    },
+    {
+      "file": "mutation-capture.log",
+      "source": "E:\\CogniG-scratch\\v69-i4-production-conflicts\\mutation-capture.log",
+      "exit_code": null,
+      "sha256": "D09A5A9E8143103168C313CE7E19AF38ED97AA1B1FAF6A75293447E5993ED5E9",
+      "description": "捕获 mutation 命名红"
+    },
+    {
+      "file": "mutation-capture.exit",
+      "source": "E:\\CogniG-scratch\\v69-i4-production-conflicts\\mutation-capture.exit",
+      "exit_code": 1,
+      "sha256": "6B86B273FF34FCE19D6B804EFF5A3F5747ADA4EAA22F1D49C01E52DDB7875B4B",
+      "description": "捕获 mutation 退出码"
+    },
+    {
+      "file": "mutation-serialization.log",
+      "source": "E:\\CogniG-scratch\\v69-i4-production-conflicts\\mutation-serialization.log",
+      "exit_code": null,
+      "sha256": "B3C5311D2EE1D96F2A3A6AE3FCD9B3D7D73B343E41A58E243B2CF27ED28D50D4",
+      "description": "序列化 mutation 命名红"
+    },
+    {
+      "file": "mutation-serialization.exit",
+      "source": "E:\\CogniG-scratch\\v69-i4-production-conflicts\\mutation-serialization.exit",
+      "exit_code": 1,
+      "sha256": "6B86B273FF34FCE19D6B804EFF5A3F5747ADA4EAA22F1D49C01E52DDB7875B4B",
+      "description": "序列化 mutation 退出码"
+    },
+    {
+      "file": "mutation-summary.log",
+      "source": "E:\\CogniG-scratch\\v69-i4-production-conflicts\\mutation-summary-recheck.log",
+      "exit_code": null,
+      "sha256": "9FBDC0B8E780AAB6B77032E0B23487A5BF88D0661AE55241A541357AFBEC0D44",
+      "description": "摘要 mutation 命名红"
+    },
+    {
+      "file": "mutation-summary.exit",
+      "source": "E:\\CogniG-scratch\\v69-i4-production-conflicts\\mutation-summary-recheck.exit",
+      "exit_code": 1,
+      "sha256": "6B86B273FF34FCE19D6B804EFF5A3F5747ADA4EAA22F1D49C01E52DDB7875B4B",
+      "description": "摘要 mutation 退出码"
+    },
+    {
+      "file": "mutation-affected.log",
+      "source": "E:\\CogniG-scratch\\v69-i4-production-conflicts\\mutation-affected.log",
+      "exit_code": null,
+      "sha256": "F49A9EA2B2086FE4EADE24611578AC92BAC6729E292F2DBEEAA63C006B6C5435",
+      "description": "affected mutation 命名红"
+    },
+    {
+      "file": "mutation-affected.exit",
+      "source": "E:\\CogniG-scratch\\v69-i4-production-conflicts\\mutation-affected.exit",
+      "exit_code": 1,
+      "sha256": "6B86B273FF34FCE19D6B804EFF5A3F5747ADA4EAA22F1D49C01E52DDB7875B4B",
+      "description": "affected mutation 退出码"
+    },
+    {
+      "file": "old-dist-real-create-red.log",
+      "source": "E:\\CogniG-scratch\\v69-i4-production-conflicts\\production-conflicts-2026-10-18T23-57-37-758Z.log",
+      "exit_code": null,
+      "sha256": "75992E02502AA5368529F650BBB07E11F1E6F75538E2DDB44D6ED6BE4E2C798D",
+      "description": "旧 dist 真实 create 业务红"
+    },
+    {
+      "file": "old-dist-real-create-red.exit",
+      "source": "E:\\CogniG-scratch\\v69-i4-production-conflicts\\production-conflicts-2026-10-18T23-57-37-758Z.exit",
+      "exit_code": 1,
+      "sha256": "4355A46B19D348DC2F57C046F8EF63D4538EBB936000F3C9EE954A27460DD865",
+      "description": "旧 dist 真实 create runner 退出码"
+    }
+  ]
+}

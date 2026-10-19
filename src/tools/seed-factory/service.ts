@@ -15,6 +15,8 @@ import { getDatabase } from '../../main/database';
 import { assertDemoSeedAllowed } from '../../services/runtime-mode-service';
 import { historianImportService } from '../../services/historian-import-service';
 import type { FieldWindowStats, SteadyWindow } from '../../services/historian-import-service';
+import { createProcessHistorianReader } from '../../services/authorized-historian-reader';
+import { removeReceiptContribution } from '../../services/historian-raw-layer';
 import { initializeSeedData } from '../../services/seed-data';
 import { taskRepository } from '../../repositories/task-repository';
 import { recommendationRepository } from '../../repositories/recommendation-repository';
@@ -63,6 +65,27 @@ import {
 import type { SeedFactoryOptions, SeedFactoryPlan, SeedFactoryReport } from './types';
 
 const PROCESS_CODE = 'needle_coke';
+
+/** Seed generation is a server-side synthetic-data workflow. It uses an explicit
+ * process-bound display reader so its own demo receipts remain visible without
+ * inventing an interactive actor or treating demo data as training evidence. */
+function readSeedHistorianPoints(
+  db: ReturnType<typeof getDatabase>,
+  options: { start?: string; end?: string; fieldCode?: string } = {},
+) {
+  const reader = createProcessHistorianReader(db, { processCode: PROCESS_CODE, purpose: 'display' });
+  const points: ReturnType<typeof reader.readProcessWindow>['points'][number][] = [];
+  let cursor: string | undefined;
+  do {
+    const request = { ...options, pageSize: 10_000, ...(cursor ? { cursor } : {}) };
+    const page = options.fieldCode
+      ? reader.readFieldSeries({ ...request, fieldCode: options.fieldCode })
+      : reader.readProcessWindow(request);
+    points.push(...page.points);
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return points;
+}
 /**
  * 机器键：批号/血缘 id 前缀、LIKE 模式、JSON 标记、快照编号用它。**不上屏**。
  * 它的形态（全大写下划线）本来就是给机器看的，改成中文反而会污染 id。
@@ -387,19 +410,19 @@ function resolveOrBackfillTaskCurrentValue(
 ): CurrentValue | null {
   const direct = resolveAuthoritativeCurrentValue(db, taskId, fieldCode);
   if (direct) return direct;
-  const stat = db.prepare(`SELECT COUNT(*) AS n, AVG(value) AS mean, AVG(value*value) AS mean_sq
-      FROM historian_samples
-     WHERE field_code=? AND sampled_at>=? AND sampled_at<=? AND value IS NOT NULL`)
-    .get(fieldCode, windowStart, windowEnd) as { n: number; mean: number | null; mean_sq: number | null };
+  const points = readSeedHistorianPoints(db, { fieldCode, start: windowStart, end: windowEnd });
+  const stat = points.reduce((sum, point) => ({
+    n: sum.n + 1, mean: sum.mean + point.value, mean_sq: sum.mean_sq + point.value * point.value,
+  }), { n: 0, mean: 0, mean_sq: 0 });
   if (!stat || Number(stat.n) === 0 || stat.mean == null) return null;
-  const mean = Number(stat.mean);
-  const variance = Math.max(0, Number(stat.mean_sq ?? mean * mean) - mean * mean);
+  const mean = stat.mean / stat.n;
+  const variance = Math.max(0, stat.mean_sq / stat.n - mean * mean);
   const win: SteadyWindow = {
     window_id: -1, batch_id: null, win_start: windowStart, win_end: windowEnd,
     stats_json: '{}', status: 'confirmed', task_id: taskId, created_at: windowStart, process_code: PROCESS_CODE,
   };
   historianImportService.fillTaskFromWindowStats(
-    taskId, { [fieldCode]: { mean, std: Math.sqrt(variance), slope: 0, n: Number(stat.n) } }, win,
+    taskId, { [fieldCode]: { mean, std: Math.sqrt(variance), slope: 0, n: stat.n } }, win,
     { productionBatchId: batch.id, upstreamImportBatchIds: [batch.importBatchId], performedBy: DEMO_ACTOR },
   );
   return resolveAuthoritativeCurrentValue(db, taskId, fieldCode);
@@ -500,15 +523,15 @@ function resolveSuggestionEnvelope(code: string): SuggestionEnvelope {
   let rangeMin = field.normal_range_min;
   let rangeMax = field.normal_range_max;
   if (rangeMin == null || rangeMax == null || !(rangeMax > rangeMin)) {
-    const stats = db.prepare(
-      `SELECT COUNT(*) AS n, AVG(value) AS mean, AVG(value*value) AS mean_sq
-         FROM historian_samples WHERE field_code=? AND value IS NOT NULL`,
-    ).get(code) as { n: number; mean: number | null; mean_sq: number | null };
+    const points = readSeedHistorianPoints(db, { fieldCode: code });
+    const stats = points.reduce((sum, point) => ({
+      n: sum.n + 1, mean: sum.mean + point.value, mean_sq: sum.mean_sq + point.value * point.value,
+    }), { n: 0, mean: 0, mean_sq: 0 });
     if (!stats || Number(stats.n) < 2 || stats.mean == null || stats.mean_sq == null) {
       throw new Error(`R27 建议目标 ${code} 既无字典量程也无 historian 实测分布，拒绝编造建议范围`);
     }
-    const mean = Number(stats.mean);
-    const sigma = Math.sqrt(Math.max(0, Number(stats.mean_sq) - mean * mean));
+    const mean = stats.mean / stats.n;
+    const sigma = Math.sqrt(Math.max(0, stats.mean_sq / stats.n - mean * mean));
     // σ 为 0（恒定量）时退到均值的 1%，仍是由实测导出而非凭空取值。
     const halfWidth = sigma > 0 ? sigma * 0.5 : Math.abs(mean) * 0.01;
     rangeMin = mean - halfWidth;
@@ -1667,25 +1690,26 @@ export class SeedFactoryService {
 
     let nonBlocked = 0;
     for (const candidate of candidates) {
-      const statsRows = db.prepare(`SELECT s.field_code,COUNT(*) AS count,AVG(s.value) AS mean,
-          AVG(s.value*s.value) AS mean_sq
-        FROM historian_samples s
-        JOIN field_dictionary f ON f.field_code=s.field_code
-        WHERE s.sampled_at>=? AND s.sampled_at<=? AND s.value IS NOT NULL AND f.process_code=?
-        GROUP BY s.field_code ORDER BY s.field_code`).all(
-        candidate.window_start, candidate.window_end, PROCESS_CODE,
-      ) as Array<{ field_code: string; count: number; mean: number; mean_sq: number }>;
+      const points = readSeedHistorianPoints(db, { start: candidate.window_start, end: candidate.window_end });
+      const statsByField = new Map<string, { count: number; mean: number; meanSq: number }>();
+      for (const point of points) {
+        const row = statsByField.get(point.fieldCode) ?? { count: 0, mean: 0, meanSq: 0 };
+        row.count++;
+        row.mean += point.value;
+        row.meanSq += point.value * point.value;
+        statsByField.set(point.fieldCode, row);
+      }
+      const statsRows = [...statsByField.entries()].map(([field_code, row]) => ({
+        field_code, count: row.count, mean: row.mean / row.count, mean_sq: row.meanSq / row.count,
+      }));
       if (statsRows.length === 0) throw new Error(`R23 任务 ${candidate.task_id} 的证据窗没有 historian 统计事实`);
       const stats: Record<string, FieldWindowStats> = {};
       for (const row of statsRows) {
         const variance = Math.max(0, row.mean_sq - row.mean * row.mean);
         stats[row.field_code] = { mean: row.mean, std: Math.sqrt(variance), slope: 0, n: row.count };
       }
-      const importBatchIds = (db.prepare(`SELECT DISTINCT s.batch_id FROM historian_samples s
-        JOIN field_dictionary f ON f.field_code=s.field_code
-        WHERE s.sampled_at>=? AND s.sampled_at<=? AND s.value IS NOT NULL AND f.process_code=?
-        ORDER BY s.batch_id`).all(candidate.window_start, candidate.window_end, PROCESS_CODE) as Array<{ batch_id: number }>)
-        .map(row => Number(row.batch_id)).filter(id => Number.isSafeInteger(id) && id > 0);
+      const importBatchIds = [...new Set(points.flatMap(point => point.sources.map(source => source.receiptId)))]
+        .filter(id => Number.isSafeInteger(id) && id > 0).sort((a, b) => a - b);
       persistTaskEvidenceWindow(db, candidate.task_id, candidate.window_start, candidate.window_end, 'batch_process_window');
       // R41：这里原来的守卫是「`task_process_metric_values` 一行都没有才整窗落表」，
       // 它默认任务值表要么是空的、要么已经被整窗填满过。R34 在 `createFeedbackForTask`
@@ -1957,16 +1981,18 @@ export class SeedFactoryService {
       // 让 pairLabelsWithFeatures() 自己完成真实对齐、质量准入和 ML 写入。
       // J21：标签列也参与质量准入（样本键含标签），而 excludedFeatureFields 只管特征列。
       // 因此这里同时排掉"在任一回执上被评为 C/D"的标签字段，口径与准入一致。
-      const eligibleLabelKeys = (db.prepare(`
-        SELECT DISTINCT s.field_code, s.sampled_at
-          FROM historian_samples s
-          JOIN steady_state_windows w ON w.batch_id=s.batch_id AND w.status='confirmed'
+      const eligibleReceipts = new Set((db.prepare(`
+        SELECT DISTINCT w.batch_id AS receipt_id
+          FROM steady_state_windows w
           JOIN batch_process_windows bpw ON bpw.steady_state_window_id=w.window_id
           JOIN production_batches b ON b.id=bpw.batch_id
-         WHERE b.source_system=? AND b.data_quality_grade IN ('A','B')
-           AND s.batch_id NOT IN (SELECT value FROM json_each(?))
-      `).all(MARKER, JSON.stringify(nonAdmissibleReceiptIds)) as Array<{ field_code: string; sampled_at: string }>)
-        .filter(row => !excludedFeatureFields.includes(row.field_code));
+         WHERE w.status='confirmed' AND b.source_system=? AND b.data_quality_grade IN ('A','B')
+      `).all(MARKER) as Array<{ receipt_id: number }>).map(row => Number(row.receipt_id))
+        .filter(id => !nonAdmissibleReceiptIds.includes(id)));
+      const eligibleLabelKeys = readSeedHistorianPoints(db)
+        .filter(point => point.sources.some(source => eligibleReceipts.has(source.receiptId)))
+        .filter(point => !excludedFeatureFields.includes(point.fieldCode))
+        .map(point => ({ field_code: point.fieldCode, sampled_at: point.sampledAt }));
       // 化验时刻落在半天切片起点时，减去滞后会对齐到**上一份回执**的稳态窗；准入按
       // 「窗口所在回执×字段」查等级，所以要按产品自己的两步走：先预览对齐，再剔掉对齐窗
       // 落在不合格回执上的那几条，最后只提交剩下的（与数据导入中心先看后选同一口径）。
@@ -1977,12 +2003,20 @@ export class SeedFactoryService {
         commit: false,
         selected: eligibleLabelKeys,
         excludedFeatureFields,
+        demoPackId: PACK_ID,
       });
       // 相邻切片在交界时刻各有一条同键（字段+时刻）化验样本，而入选按键匹配、会把两份回执
       // 都带进候选——所以键只要有一条落在不合格回执上就整体不选。
-      const badLabelKeys = new Set((db.prepare(`SELECT DISTINCT field_code, sampled_at FROM historian_samples
-        WHERE batch_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(nonAdmissibleReceiptIds)) as Array<{ field_code: string; sampled_at: string }>)
-        .map(row => row.field_code + '|' + row.sampled_at));
+      const badLabelKeys = new Set<string>();
+      const displayReader = createProcessHistorianReader(db, { processCode: PROCESS_CODE, purpose: 'display' });
+      for (const receiptId of nonAdmissibleReceiptIds) {
+        let cursor: string | undefined;
+        do {
+          const page = displayReader.readReceiptContribution({ batchId: receiptId, pageSize: 10_000, ...(cursor ? { cursor } : {}) });
+          for (const point of page.points) badLabelKeys.add(`${point.fieldCode}|${point.sampledAt}`);
+          cursor = page.nextCursor ?? undefined;
+        } while (cursor);
+      }
       const admissibleLabelKeys = pairingPreview.paired
         .filter(row => !badReceipts.has(Number(windowReceipt.get(row.window_id))))
         .filter(row => !badLabelKeys.has(row.field_code + '|' + row.label_sampled_at))
@@ -1990,6 +2024,7 @@ export class SeedFactoryService {
       await historianImportService.pairLabelsWithFeatures({
         commit: true,
         selected: admissibleLabelKeys,
+        demoPackId: PACK_ID,
         trainingApproval: {
           approvedBy: 'v65_model_validator',
           note: `${DEMO_NOTE}：B 级过程字段仅用于演示训练链路的专家批准留痕，不代表现场或发布批准`,
@@ -2069,7 +2104,7 @@ export class SeedFactoryService {
    *   · V6.8 起导入服务整文件拒收时间重叠的回执（HISTORIAN_TIME_RANGE_OVERLAP）⇒ 完整语料第一片就中断；
    *   · 化验示例样本落在工厂稳态窗时段内，被配对取成特征，又因单点无法评估让整份训练候选判「未评估」拒批。
    * verify:econ 的 S11 与种子 CLI 都撞上。工厂语料是这些示例的超集，导入前把它们退役：只删示例自己写的
-   * 回执/样本/稳态窗三类行（化验模板本身保留）；若已被任何别的表引用，宁可停下报错也不猜级联。
+   * 回执贡献/稳态窗两类数据（化验模板本身保留）；若回执或稳态窗已被任何别的表引用，宁可停下报错也不猜级联。
    */
   private retireBuiltinDemoTimeline(db: ReturnType<typeof getDatabase>): number {
     const receiptIds = (db.prepare(`SELECT batch_id FROM historian_import_batches WHERE pack_id=? AND data_origin=?`)
@@ -2079,13 +2114,18 @@ export class SeedFactoryService {
     const owned: Record<string, number[]> = {
       historian_import_batches: receiptIds,
       steady_state_windows: (db.prepare(`SELECT window_id FROM steady_state_windows WHERE batch_id IN ${inList}`).all(...receiptIds) as Array<{ window_id: number }>).map(r => r.window_id),
-      historian_samples: (db.prepare(`SELECT id FROM historian_samples WHERE batch_id IN ${inList}`).all(...receiptIds) as Array<{ id: number }>).map(r => r.id),
     };
+    // These are owned receipt facts, retired by the unified writer or explicitly
+    // removed below. Unknown consumers still fail closed before any deletion.
+    const receiptChildren = new Set(['historian_receipt_bindings', 'historian_raw_blocks',
+      'historian_observation_sources', 'historian_observation_contributions',
+      'historian_unmapped_rows', 'historian_import_mapping_receipts']);
     const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>).map(r => r.name);
     for (const table of tables) {
       if (table in owned) continue;
       const fks = db.prepare(`PRAGMA foreign_key_list("${table}")`).all() as Array<{ table: string; from: string }>;
       for (const fk of fks) {
+        if (fk.table === 'historian_import_batches' && fk.from === 'batch_id' && receiptChildren.has(table)) continue;
         const ids = owned[fk.table];
         if (!ids || ids.length === 0) continue;
         const hit = db.prepare(`SELECT COUNT(*) AS n FROM "${table}" WHERE "${fk.from}" IN (SELECT value FROM json_each(?))`).get(JSON.stringify(ids)) as { n: number };
@@ -2095,8 +2135,12 @@ export class SeedFactoryService {
       }
     }
     db.transaction(() => {
+      for (const receiptId of receiptIds) removeReceiptContribution(db, Number(receiptId));
       db.prepare(`DELETE FROM steady_state_windows WHERE batch_id IN ${inList}`).run(...receiptIds);
-      db.prepare(`DELETE FROM historian_samples WHERE batch_id IN ${inList}`).run(...receiptIds);
+      for (const table of ['historian_unmapped_rows', 'historian_import_mapping_receipts',
+        'historian_receipt_bindings', 'historian_raw_blocks']) {
+        db.prepare(`DELETE FROM ${table} WHERE batch_id IN ${inList}`).run(...receiptIds);
+      }
       db.prepare(`DELETE FROM historian_import_batches WHERE batch_id IN ${inList}`).run(...receiptIds);
     })();
     return receiptIds.length;
@@ -2175,7 +2219,6 @@ export class SeedFactoryService {
         if (batchCount % 100 === 0 && typeof global.gc === 'function') global.gc();
       }
       markRows(db, 'historian_import_batches', 'imported_by=?', DEMO_ACTOR);
-      markRows(db, 'historian_samples', 'batch_id IN (SELECT batch_id FROM historian_import_batches WHERE imported_by=?)', DEMO_ACTOR);
       markRows(db, 'steady_state_windows', 'batch_id IN (SELECT batch_id FROM historian_import_batches WHERE imported_by=?)', DEMO_ACTOR);
       return { batchCount, sampleCount, windows };
     } finally {
@@ -2363,7 +2406,6 @@ export class SeedFactoryService {
     markRows(db, 'material_lots', 'source_system=?', MARKER);
     markRows(db, 'batch_material_links', 'batch_id IN (SELECT id FROM production_batches WHERE source_system=?)', MARKER);
     markRows(db, 'batch_process_windows', 'batch_id IN (SELECT id FROM production_batches WHERE source_system=?)', MARKER);
-    markRows(db, 'historian_samples', 'batch_id IN (SELECT batch_id FROM historian_import_batches WHERE imported_by=?)', DEMO_ACTOR);
     markRows(db, 'data_lineage_records', `batch_id IN (SELECT id FROM production_batches WHERE source_system=?)
       OR import_batch_id IN (SELECT batch_id FROM historian_import_batches WHERE imported_by=?)`, MARKER, DEMO_ACTOR);
     markRows(db, 'analysis_tasks', 'target_summary LIKE ?', `${DEMO_NOTE}%`);
@@ -2378,26 +2420,16 @@ export class SeedFactoryService {
    */
   private ensureTrainingQualityAssessments(batches: BatchRef[]): { excludedFeatureFields: string[]; nonAdmissibleReceiptIds: number[] } {
     const db = getDatabase();
-    const fields = db.prepare(`
-      SELECT DISTINCT o.field_code AS field_code
-        FROM historian_observations o
-        JOIN historian_observation_sources s ON s.observation_id=o.observation_id
-        JOIN historian_import_batches b ON b.batch_id=s.batch_id
-       WHERE b.imported_by=?
-    `).all(DEMO_ACTOR) as Array<{ field_code: string }>;
+    const demoReceiptIds = new Set((db.prepare(`SELECT batch_id FROM historian_import_batches
+      WHERE process_code=? AND imported_by=?`).all(PROCESS_CODE, DEMO_ACTOR) as Array<{ batch_id: number }>).map(row => Number(row.batch_id)));
+    const demoPoints = readSeedHistorianPoints(db).filter(point => point.sources.some(source => demoReceiptIds.has(source.receiptId)));
+    const fields = [...new Set(demoPoints.map(point => point.fieldCode))].sort().map(field_code => ({ field_code }));
     // 不足两点的序列评估不了（下方 continue），准入会判「未评估」并整候选拒批——这类字段
     // 既不能当特征也不能当标签，一并排除（三年语料里有 3 个只出现一次的化验字段）。
     const unassessable: string[] = [];
     for (const { field_code: fieldCode } of fields) {
-      const points = db.prepare(`
-        SELECT o.sampled_at AS ts, o.value AS value
-          FROM historian_observations o
-          JOIN historian_observation_sources s ON s.observation_id=o.observation_id
-          JOIN historian_import_batches b ON b.batch_id=s.batch_id
-         WHERE b.imported_by=? AND o.field_code=?
-         GROUP BY o.field_code, o.sampled_at, o.value
-         ORDER BY o.sampled_at
-      `).all(DEMO_ACTOR, fieldCode) as Array<{ ts: string; value: number }>;
+      const points = demoPoints.filter(point => point.fieldCode === fieldCode)
+        .map(point => ({ ts: point.sampledAt, value: point.value }));
       if (points.length < 2) { unassessable.push(fieldCode); continue; }
       const assessment = assessQuality(
         { fieldCode, points: points.map(point => ({ ts: point.ts, value: point.value })) },
@@ -2420,15 +2452,6 @@ export class SeedFactoryService {
         { defect: 'export_gap', fieldCode: 'c101_top_temp', fromDay: 400.25, toDay: 400.5 },
         { defect: 'drift', fieldCode: 'calcination_temp', fromDay: 700.25, toDay: 700.375 },
       ];
-      const observationRows = db.prepare(`
-        SELECT o.sampled_at AS ts, o.value AS value
-          FROM historian_observation_sources s
-          JOIN historian_observations o ON o.observation_id=s.observation_id
-          JOIN historian_import_batches ib ON ib.batch_id=s.batch_id
-         WHERE ib.imported_by=? AND o.field_code=? AND o.sampled_at>=? AND o.sampled_at<=?
-         GROUP BY o.sampled_at,o.value
-         ORDER BY o.sampled_at
-      `);
       for (const fixture of fixtures) {
         const fromMs = TIMELINE_START_MS + fixture.fromDay * DAY_MS;
         const toMs = TIMELINE_START_MS + fixture.toDay * DAY_MS;
@@ -2438,12 +2461,12 @@ export class SeedFactoryService {
           .filter(row => Number.isFinite(row.startMs))
           .sort((a, b) => Math.abs(a.startMs - midpoint) - Math.abs(b.startMs - midpoint))[0]?.ref;
         if (!batch) throw new Error(`R24 缺少 ${fixture.defect} 对应的生产批次`);
-        const points = observationRows.all(
-          DEMO_ACTOR,
-          fixture.fieldCode,
-          fixture.defect === 'clock_skew' ? iso(fromMs) : iso(fromMs - HALF_DAY_MS),
-          fixture.defect === 'clock_skew' ? iso(toMs + 10 * 60 * 1000) : iso(toMs + HALF_DAY_MS),
-        ) as Array<{ ts: string; value: number }>;
+        const points = readSeedHistorianPoints(db, {
+          fieldCode: fixture.fieldCode,
+          start: fixture.defect === 'clock_skew' ? iso(fromMs) : iso(fromMs - HALF_DAY_MS),
+          end: fixture.defect === 'clock_skew' ? iso(toMs + 10 * 60 * 1000) : iso(toMs + HALF_DAY_MS),
+        }).filter(point => point.sources.some(source => demoReceiptIds.has(source.receiptId)))
+          .map(point => ({ ts: point.sampledAt, value: point.value }));
         if (points.length < 2) throw new Error(`R24 ${fixture.defect} 序列点不足：${fixture.fieldCode}`);
         const assessment = assessQuality(
           { fieldCode: fixture.fieldCode, points: points.map(point => ({ ts: point.ts, value: point.value })) },
@@ -2494,14 +2517,9 @@ export class SeedFactoryService {
       if (Number.isSafeInteger(id)) receiptIds.add(id);
     }
     // 回执里出现过、却没有任何 field_series 评估的字段（不在 canonical 观测里、或点数不足）同样不可评估
-    const neverAssessed = (db.prepare(`
-      SELECT DISTINCT s.field_code AS field_code
-        FROM historian_samples s
-        JOIN historian_import_batches b ON b.batch_id=s.batch_id
-       WHERE b.imported_by=?
-         AND NOT EXISTS (SELECT 1 FROM data_quality_assessments a
-                          WHERE a.entity_type='field_series' AND a.entity_id=s.field_code)
-    `).all(DEMO_ACTOR) as Array<{ field_code: string }>).map(row => row.field_code);
+    const neverAssessed = [...new Set(demoPoints.map(point => point.fieldCode))]
+      .filter(fieldCode => !db.prepare(`SELECT 1 FROM data_quality_assessments
+        WHERE entity_type='field_series' AND entity_id=? LIMIT 1`).get(fieldCode));
     return {
       excludedFeatureFields: [...new Set([...seriesExcluded, ...unassessable, ...neverAssessed])].sort(),
       nonAdmissibleReceiptIds: [...receiptIds].sort((a, b) => a - b),
@@ -2721,12 +2739,15 @@ export class SeedFactoryService {
     // 状态说证据完整，载荷是空的。现在改成「有什么写什么、状态跟着载荷走」：
     // 质量与操作快照由该批次窗口内的真实 historian 观测聚合，燃料/进料取任务原料计量值；
     // 任一必需载荷缺失即落 PARTIAL，绝不以 COMPLETE 掩盖空载荷。
-    const windowFacts = db.prepare(
-      `SELECT field_code, AVG(value) AS mean, COUNT(*) AS n
-         FROM historian_samples
-        WHERE sampled_at>=? AND sampled_at<=? AND value IS NOT NULL
-        GROUP BY field_code`,
-    ).all(observationStart, feedbackTime) as Array<{ field_code: string; mean: number; n: number }>;
+    const windowPoints = readSeedHistorianPoints(db, { start: observationStart, end: feedbackTime });
+    const windowFactMap = new Map<string, { sum: number; n: number }>();
+    for (const point of windowPoints) {
+      const row = windowFactMap.get(point.fieldCode) ?? { sum: 0, n: 0 };
+      row.sum += point.value;
+      row.n++;
+      windowFactMap.set(point.fieldCode, row);
+    }
+    const windowFacts = [...windowFactMap.entries()].map(([field_code, row]) => ({ field_code, mean: row.sum / row.n, n: row.n }));
     const round4 = (value: number): number => Number(Number(value).toFixed(4));
     const qualityActuals: Record<string, number> = {};
     const operatingActuals: Record<string, number> = {};

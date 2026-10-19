@@ -1,0 +1,9 @@
+{
+  "status": null,
+  "signal": "SIGTERM",
+  "error": {
+    "code": "ETIMEDOUT",
+    "message": "spawnSync E:\\GitHub\\Cogni-G\\node_modules\\electron\\dist\\electron.exe ETIMEDOUT"
+  },
+  "errorCode": "ETIMEDOUT"
+}

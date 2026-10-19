@@ -121,7 +121,8 @@ async function main() {
     onMetadata(value) { metadata = value; },
     onChunk(chunk) {
       chunkCount++;
-      const readings = chunk.samples.length + chunk.unmapped.length;
+      // I3 worker returns original-value readings; field derivation happens in the main process.
+      const readings = chunk.raw.length;
       maxChunkReadings = Math.max(maxChunkReadings, readings);
       receivedReadings += readings;
       // 主进程只累计计数，立即丢弃读数本体；峰值堆增量即为"是否常驻"的探针。

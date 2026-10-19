@@ -7,6 +7,7 @@
  * 夹具直插一行 production_evidence_snapshots 不算数，故本门全程只调用真实服务。
  */
 const assert = require('assert');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -24,8 +25,8 @@ const PROCESS = 'needle_coke';
 const BATCH_ID = 'tc64-batch-001';
 const WIN_ID = 'tc64-win-001';
 const LOT_ID = 'tc64-lot-001';
-const WIN_START = '2026-07-01T00:00:00.000Z';
-const WIN_END = '2026-07-01T06:00:00.000Z';
+const WIN_START = '2026-07-01T00:00:00';
+const WIN_END = '2026-07-01T06:00:00';
 const FIELD = 'tc64_reactor_temp';
 const UNIT = '℃';
 const VALUE = 512.5;
@@ -47,13 +48,17 @@ async function main() {
   });
 
   // ── ① historian 回执 + 样本 ─────────────────────────────────────────────
-  const importBatchId = db.prepare(
-    `INSERT INTO historian_import_batches (file_name, file_sha256, row_count, status)
-     VALUES ('tc64.xlsx', 'tc64sha', 1, 'imported')`).run().lastInsertRowid;
-  db.prepare(`INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?,?,?,?)`)
-    .run(importBatchId, FIELD, WIN_START, VALUE);
   db.prepare(`INSERT OR REPLACE INTO field_dictionary (field_code, field_name, process_code, unit, field_category)
               VALUES (?,?,?,?,?)`).run(FIELD, 'TC64 反应温度', PROCESS, UNIT, 'process');
+  const tc64FileSha = crypto.createHash('sha256').update('tc64.xlsx').digest('hex');
+  const importBatchId = Number(db.prepare(
+    `INSERT INTO historian_import_batches (file_name, file_sha256, row_count, status, process_code)
+     VALUES ('tc64.xlsx', ?, 1, 'imported', ?)`)
+    .run(tc64FileSha, PROCESS).lastInsertRowid);
+  require('./helpers/canonical-historian-fixture')(db, {
+    batchId: importBatchId, processCode: PROCESS, fieldCode: FIELD,
+    readings: [{ sampledAt: WIN_START.slice(0, 19), value: VALUE }],
+  });
 
   // ── ② 生产批次 + 过程窗 + 原料批 + 质量评估 ─────────────────────────────
   db.prepare(`INSERT INTO production_batches (id, process_code, batch_type, batch_no, start_time, end_time, status, created_at, updated_at)
@@ -80,7 +85,7 @@ async function main() {
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .run('tc64-lin-001', 'import_batch', String(importBatchId), FIELD, 'OBSERVED', 'FILE', 'VERIFIED',
       'A', 'GOOD', JSON.stringify(VALUE), JSON.stringify(VALUE), UNIT, WIN_START,
-      BATCH_ID, importBatchId, 'historian', 'tc64sha', 'tc64.xlsx!A1',
+      BATCH_ID, importBatchId, 'historian', tc64FileSha, 'tc64.xlsx!A1',
       'TC64 管理员', WIN_START, WIN_START);
 
   // ── ④ 确认生产批次 ──────────────────────────────────────────────────────

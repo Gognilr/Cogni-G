@@ -13,7 +13,6 @@
  * 与「Quantity → 出口单位」两个边界，以及三查合一的进程内缓存。
  */
 import type Database from 'better-sqlite3';
-import { getDatabase } from '../main/database';
 import {
   DimensionError,
   DIM_CURRENCY,
@@ -78,7 +77,7 @@ export class IndustrialQuantityService {
   }
 
   private db(db?: DB): DB {
-    return db ?? getDatabase();
+    return db ?? (require('../main/database') as typeof import('../main/database')).getDatabase();
   }
 
   private databaseForCache(db?: DB): DB {

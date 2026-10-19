@@ -34,6 +34,7 @@ import { safeXlsxIngestionService, xlsxRowsToRecords } from '../../services/safe
 import { parameterBoundaryCardService } from '../../services/parameter-boundary-card-service';
 import { boundaryConflictService } from '../../services/boundary-conflict-service';
 import { productionBatchAccessService } from '../../services/production-batch-access-service';
+import { ExperienceType } from '../../shared/enums';
 
 const RecommendationActionPackageSchema = z.object({
   recommendation_id: z.number().int().positive(),
@@ -393,14 +394,101 @@ export function registerRuleHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('rule:listExpertExperiences', (_event, params: any) => {
-    return ruleRepository.listExpertExperiences(params);
+    const parsed = parseIpcInput(z.object({
+      experience_type: z.nativeEnum(ExperienceType).optional(), enabled: z.boolean().optional(),
+      process_code: z.string().trim().min(1).max(128).nullable().optional(),
+    }).strict().optional(), params);
+    if (!parsed.ok) return parsed.result;
+    try { ctx.requireAuth(); }
+    catch (error) { return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, (error as Error).message || '需要先登录'); }
+    try {
+      const actor = ctx.currentUser();
+      const explicitProcessCode = typeof parsed.data?.process_code === 'string' ? parsed.data.process_code.trim() : '';
+      const hasExplicitProcessScope = Boolean(explicitProcessCode);
+      if (hasExplicitProcessScope) productionBatchAccessService.assertProcessScope(actor, explicitProcessCode);
+      const experiences = ruleRepository.listExpertExperiences(parsed.data);
+      if (hasExplicitProcessScope) return experiences;
+
+      // 管理列表可以显示显式 ALL 与历史空范围记录，但 PROCESS 和来源任务记录
+      // 只暴露当前账号有权访问工艺的数据。来源任务的工艺以任务本身为准。
+      const sourceTaskIds = [...new Set(experiences
+        .map(experience => experience.source_task_id)
+        .filter((taskId): taskId is number => taskId != null))];
+      const taskProcessById = new Map<number, string | null>();
+      if (sourceTaskIds.length > 0) {
+        const placeholders = sourceTaskIds.map(() => '?').join(',');
+        const taskProcesses = getDatabase().prepare(
+          `SELECT id,process_code FROM analysis_tasks WHERE id IN (${placeholders})`,
+        ).all(...sourceTaskIds) as Array<{ id: number; process_code: string | null }>;
+        for (const task of taskProcesses) taskProcessById.set(task.id, task.process_code);
+      }
+
+      const processAccess = new Map<string, boolean>();
+      const canReadProcess = (processCode: string | null | undefined): boolean => {
+        const normalized = typeof processCode === 'string' ? processCode.trim() : '';
+        if (!normalized) return false;
+        const cached = processAccess.get(normalized);
+        if (cached !== undefined) return cached;
+        try {
+          productionBatchAccessService.assertProcessScope(actor, normalized);
+          processAccess.set(normalized, true);
+          return true;
+        } catch (error) {
+          if ((error as any)?.code !== 'ENTITY_ACCESS_DENIED') throw error;
+          processAccess.set(normalized, false);
+          return false;
+        }
+      };
+
+      return experiences.filter(experience => {
+        if (experience.source_task_id != null) {
+          return canReadProcess(taskProcessById.get(experience.source_task_id));
+        }
+        if (experience.applicability_scope === 'PROCESS') {
+          return canReadProcess(experience.applicable_process_code);
+        }
+        return experience.applicability_scope === 'ALL' || experience.applicability_scope == null;
+      });
+    } catch (error) { return ipcErr((error as any)?.code || 'EXPERIENCE_READ_FAILED', (error as Error).message || '专家经验读取失败'); }
   });
 
   ipcMain.handle('rule:createExpertExperience', (_event, data: any, capabilityToken?: string) => {
-    ctx.requireAdmin();
-    const capErr = consumeCapabilityOrErr(capabilityToken, KNOWLEDGE_EDIT_CAPABILITY, { targetType: 'expert_experience' });
-    if (capErr) return capErr;
-    return ruleRepository.createExpertExperience(data);
+    try { ctx.requireAdmin(); }
+    catch (error) { return ipcErr((error as any)?.code || 'UNAUTHORIZED', (error as Error).message || '仅管理员可维护专家经验'); }
+    const schema = z.object({
+      experience_code: z.string().trim().min(1).max(128), experience_title: z.string().trim().min(1).max(512),
+      experience_type: z.nativeEnum(ExperienceType), applicable_goal_type: z.string().max(128).nullable().optional(),
+      applicable_area_code: z.string().max(128).nullable().optional(), applicable_stage_code: z.string().max(128).nullable().optional(),
+      applicable_unit_code: z.string().max(128).nullable().optional(), applicability_scope: z.enum(['PROCESS','ALL']),
+      applicable_process_code: z.string().trim().min(1).max(128).nullable().optional(), trigger_condition: z.string().max(4000).nullable().optional(),
+      recommended_action: z.string().trim().min(1).max(8000), forbidden_action: z.string().max(8000).nullable().optional(),
+      success_signal: z.string().max(4000).nullable().optional(), risk_signal: z.string().max(4000).nullable().optional(),
+      experience_body: z.string().trim().min(1).max(20000), owner_expert_name: z.string().trim().min(1).max(256), enabled: z.boolean(),
+    }).strict().superRefine((value, ctx) => {
+      if (value.applicability_scope === 'PROCESS' && !value.applicable_process_code) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'PROCESS 必须指定工艺', path: ['applicable_process_code'] });
+      if (value.applicability_scope === 'ALL' && value.applicable_process_code != null) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'ALL 不得带工艺代码', path: ['applicable_process_code'] });
+    });
+    const parsed = parseIpcInput(schema, data);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAdmin();
+      if (parsed.data.applicability_scope === 'PROCESS') productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.applicable_process_code!);
+      const capErr = consumeCapabilityOrErr(capabilityToken, KNOWLEDGE_EDIT_CAPABILITY, { targetType: 'expert_experience' });
+      if (capErr) return capErr;
+      return ipcOk(ruleRepository.createExpertExperience({
+        ...parsed.data,
+        applicable_goal_type: parsed.data.applicable_goal_type ?? null,
+        applicable_area_code: parsed.data.applicable_area_code ?? null,
+        applicable_stage_code: parsed.data.applicable_stage_code ?? null,
+        applicable_unit_code: parsed.data.applicable_unit_code ?? null,
+        trigger_condition: parsed.data.trigger_condition ?? null,
+        forbidden_action: parsed.data.forbidden_action ?? null,
+        success_signal: parsed.data.success_signal ?? null,
+        risk_signal: parsed.data.risk_signal ?? null,
+        applicable_process_code: parsed.data.applicability_scope === 'ALL' ? null : parsed.data.applicable_process_code ?? null,
+        source_task_id: null,
+      }));
+    } catch (error) { return ipcErr((error as any)?.code || 'EXPERIENCE_WRITE_FAILED', (error as Error).message || '专家经验创建失败'); }
   });
 
   ipcMain.handle('rule:getExpertExperienceDetail', (_event, expId: number) => {
@@ -408,11 +496,31 @@ export function registerRuleHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('rule:updateExpertExperience', (_event, expId: number, data: any, capabilityToken?: string) => {
-    ctx.requireAdmin();
-    ctx.assertPositiveInt(expId, 'expId');
-    const capErr = consumeCapabilityOrErr(capabilityToken, KNOWLEDGE_EDIT_CAPABILITY, { targetType: 'expert_experience', targetId: expId });
-    if (capErr) return capErr;
-    return ruleRepository.updateExpertExperience(expId, data);
+    try { ctx.requireAdmin(); }
+    catch (error) { return ipcErr((error as any)?.code || 'UNAUTHORIZED', (error as Error).message || '仅管理员可维护专家经验'); }
+    const dataSchema = z.object({
+      enabled: z.union([z.boolean(), z.literal(0), z.literal(1)]).optional(), experience_title: z.string().trim().min(1).max(512).optional(),
+      experience_body: z.string().trim().min(1).max(20000).optional(), recommended_action: z.string().trim().min(1).max(8000).optional(),
+      forbidden_action: z.string().max(8000).nullable().optional(), success_signal: z.string().max(4000).nullable().optional(),
+      risk_signal: z.string().max(4000).nullable().optional(), trigger_condition: z.string().max(4000).nullable().optional(),
+      applicability_scope: z.enum(['PROCESS','ALL']).optional(), applicable_process_code: z.string().trim().min(1).max(128).nullable().optional(),
+    }).strict().refine(value => Object.keys(value).length > 0, '更新内容不能为空');
+    const parsed = parseIpcInput(z.object({ expId: z.number().int().positive(), data: dataSchema }).strict(), { expId, data });
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAdmin();
+      const scope = parsed.data.data.applicability_scope;
+      if (scope === 'PROCESS') {
+        if (!parsed.data.data.applicable_process_code) return ipcErr('INVALID_PARAM', 'PROCESS 必须指定工艺');
+        productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.data.applicable_process_code);
+      }
+      if (scope === 'ALL' && parsed.data.data.applicable_process_code != null) return ipcErr('INVALID_PARAM', 'ALL 不得带工艺代码');
+      const capErr = consumeCapabilityOrErr(capabilityToken, KNOWLEDGE_EDIT_CAPABILITY, { targetType: 'expert_experience', targetId: parsed.data.expId });
+      if (capErr) return capErr;
+      const { enabled, ...rest } = parsed.data.data;
+      const updateData = { ...rest, ...(enabled === undefined ? {} : { enabled: Boolean(enabled) }) };
+      return ipcOk(ruleRepository.updateExpertExperience(parsed.data.expId, updateData));
+    } catch (error) { return ipcErr((error as any)?.code || 'EXPERIENCE_WRITE_FAILED', (error as Error).message || '专家经验修改失败'); }
   });
 
   // 问题#12：删除专家经验（需 Capability Token 二次确认，与约束规则/脱敏规则删除一致）

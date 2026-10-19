@@ -39,6 +39,60 @@ export const TAIL_WINDOW_MIN_POINTS = 10;
  */
 export const STEADY_CHECK_MAX_POINTS = 600;
 
+export interface EvidenceWindowSummaryField {
+  fieldCode: string;
+  lastAt: string;
+  lastT: number;
+}
+export interface EvidenceWindowSummaryCandidate {
+  hours: number;
+  rawCounts: Record<string, number>;
+  bucketSums: Record<string, number[]>;
+  bucketCounts: Record<string, number[]>;
+  rawValues: Record<string, number[]>;
+  minPoint: SeriesPoint | null;
+  maxPoint: SeriesPoint | null;
+}
+/** Evaluate a paged two-pass summary using the same thresholds and detector as selectEvidenceWindow. */
+export function selectEvidenceWindowFromSummaries(args: {
+  mode: EvidenceWindowMode; fileStart: SeriesPoint | null; fileEnd: SeriesPoint | null;
+  fields: EvidenceWindowSummaryField[]; steadyKeyFields: readonly string[];
+  candidates: EvidenceWindowSummaryCandidate[];
+}): EvidenceWindowSelection | null {
+  const { fileStart, fileEnd } = args;
+  if (!fileStart || !fileEnd) return null;
+  const keys = args.steadyKeyFields.filter(code => args.fields.some(field => field.fieldCode === code)).sort();
+  if (args.mode === 'whole_file') return { kind: 'whole_file', reason: 'USER_WHOLE_FILE', start: fileStart.at, end: fileEnd.at,
+    hours: (fileEnd.t - fileStart.t) / HOUR, key_fields: keys, hint: HINTS.USER_WHOLE_FILE };
+  if (keys.length === 0) return { kind: 'whole_file', reason: 'NO_STEADY_KEYS', start: fileStart.at, end: fileEnd.at,
+    hours: (fileEnd.t - fileStart.t) / HOUR, key_fields: keys, hint: HINTS.NO_STEADY_KEYS };
+  const tailEnd = keys.reduce((latest, code) => Math.max(latest, args.fields.find(field => field.fieldCode === code)!.lastT), -Infinity);
+  if (fileEnd.t - fileStart.t < TAIL_WINDOW_MIN_HOURS * HOUR) return { kind: 'whole_file', reason: 'FILE_TOO_SHORT', start: fileStart.at, end: fileEnd.at,
+    hours: (fileEnd.t - fileStart.t) / HOUR, key_fields: keys, hint: HINTS.FILE_TOO_SHORT };
+  let sparseAtShortest = false;
+  for (const candidate of args.candidates) {
+    const hours = candidate.hours;
+    if (tailEnd - hours * HOUR < fileStart.t) continue;
+    const steady = keys.every(code => {
+      const rawCount = candidate.rawCounts[code] ?? 0;
+      if (rawCount < TAIL_WINDOW_MIN_POINTS) { if (hours === TAIL_WINDOW_MIN_HOURS) sparseAtShortest = true; return false; }
+      const sums = candidate.bucketSums[code] ?? [];
+      const counts = candidate.bucketCounts[code] ?? [];
+      const values: number[] = [];
+      if (rawCount <= STEADY_CHECK_MAX_POINTS) {
+        values.push(...(candidate.rawValues[code] ?? []));
+      } else {
+        for (let i = 0; i < sums.length; i++) if (counts[i] > 0) values.push(sums[i] / counts[i]);
+      }
+      return isSteadySeries(values).steady && peltChangePoints(values).length === 0;
+    });
+    if (steady && candidate.minPoint && candidate.maxPoint) return { kind: 'tail_steady', reason: 'TAIL_STEADY', start: candidate.minPoint.at,
+      end: candidate.maxPoint.at, hours, key_fields: keys, hint: HINTS.TAIL_STEADY };
+  }
+  const reason = sparseAtShortest ? 'KEY_FIELDS_SPARSE' : 'NO_TAIL_STEADY';
+  return { kind: 'whole_file', reason, start: fileStart.at, end: fileEnd.at, hours: (fileEnd.t - fileStart.t) / HOUR, key_fields: keys, hint: HINTS[reason] };
+}
+
 const HOUR = 3_600_000;
 
 const HINTS: Record<EvidenceWindowReason, string> = {
@@ -130,23 +184,6 @@ export function fieldsOutsideWindow(series: Record<string, SeriesPoint[]>, selec
   const from = Date.parse(selection.start);
   const to = Date.parse(selection.end);
   return Object.keys(series).filter(code => !series[code].some(p => p.t >= from && p.t <= to)).sort();
-}
-
-/** 读一份导入回执的全部样本（按字段分组、时间升序；非有限值丢弃）。 */
-export function loadReceiptSeries(db: Database.Database, batchId: number): Record<string, SeriesPoint[]> {
-  const rows = db.prepare('SELECT field_code, sampled_at, value FROM historian_samples WHERE batch_id=? ORDER BY field_code, sampled_at')
-    .all(batchId) as Array<{ field_code: string; sampled_at: string; value: number }>;
-  const out: Record<string, SeriesPoint[]> = {};
-  for (const row of rows) {
-    const code = String(row.field_code || '').trim();
-    const at = String(row.sampled_at || '').trim();
-    const t = Date.parse(at);
-    const v = Number(row.value);
-    if (!code || !Number.isFinite(t) || !Number.isFinite(v)) continue;
-    (out[code] = out[code] || []).push({ t, at, v });
-  }
-  for (const code of Object.keys(out)) out[code].sort((a, b) => a.t - b.t);
-  return out;
 }
 
 /** 该工艺（含无归属的共享字段）里勾了 is_steady_key 的字段。 */

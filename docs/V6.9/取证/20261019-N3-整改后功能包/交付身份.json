@@ -1,0 +1,188 @@
+{
+  "kind": "unsigned-functional-test-only",
+  "gitHead": "4e15f7eea64d1e0afebca9b2f8f3df82438260c0",
+  "uncommittedWorktree": true,
+  "installer": "E:/GitHub/Cogni-G/release/V6.9-20261019-review-eacad000/工智策 Setup 1.1.5.exe",
+  "bytes": 351471250,
+  "sha256": "eacad0000716ad5b8f23865d5d149f32651915ac9c213075d62532a2ddb5896e",
+  "signature": "NotSigned",
+  "commands": {
+    "unpacked": 0,
+    "installer": 0,
+    "packageAndFirstRun": 0,
+    "fullVerify": 0,
+    "finalUI": 0
+  },
+  "checks": {
+    "dist": {
+      "files": 1216,
+      "result": "MATCH"
+    },
+    "renderer": {
+      "files": 86,
+      "result": "MATCH"
+    },
+    "requiredRuntime": [
+      {
+        "file": "dist/main/index.js",
+        "sha256": "9EEA49C0673C144656555D689541B0EBC4D15964E8A3E05F685486DED32C9350"
+      },
+      {
+        "file": "dist/main/ipc/historian.js",
+        "sha256": "4CED136696E22566D8879AD2E3F8B69A725784D1D3A8A6D57276DC0B9E9AD451"
+      },
+      {
+        "file": "dist/main/preload.js",
+        "sha256": "702DF4716EF6BA31BABE9613582E0583654CE229632E3A1BEE2F94C2ACDAF9C9"
+      },
+      {
+        "file": "dist/services/historian-import-service.js",
+        "sha256": "B97EC0B9DE3A0EB71FFD3D32B53124D7D8576F2B601784E0D6D961AE16836567"
+      },
+      {
+        "file": "dist/services/historian-field-read-service.js",
+        "sha256": "C60037B772362B55BEC727C309F8E12019A711A4F29B1389C6261BFC65BA7FCA"
+      },
+      {
+        "file": "dist/services/authorized-historian-reader.js",
+        "sha256": "335233E9F9272CC9180CD0A23D4BC0AD632873F9A723D517437FD25D671306FE"
+      },
+      {
+        "file": "dist/services/historian-compact-observation-writer.js",
+        "sha256": "82227B7D1DB835003ABF61E7BAAE2877C1A68AB36B48D932455AD0023CF99ACE"
+      },
+      {
+        "file": "dist/services/file-adapters/csv-rows.js",
+        "sha256": "B89DDD61A8FC030EEBEF9333D932BDACEA309756174286521C11DA8C9F4A3345"
+      },
+      {
+        "file": "dist/services/file-adapters/long-table-evidence.js",
+        "sha256": "D39467B5432D387C3FB4810A69CB236FC5A0832188024F69D3621931E1D45C4F"
+      },
+      {
+        "file": "dist/main/migrations/v119.js",
+        "sha256": "A2D4ECF043FB332AA9EBB4DD191DD56F4F0B184D332C7AEB02A70114D7B98A71"
+      }
+    ],
+    "sourceAnchors": [
+      {
+        "file": "src/main/ipc/historian.ts",
+        "sha256": "9FB95B4F0C93BE7123F63D53D1FAAB5EFF012B05C832562CF8E676002F6EA924"
+      },
+      {
+        "file": "src/main/preload.ts",
+        "sha256": "B4A39A57353F90A2A5D7E7295A421D18E5B3A17EC376EE5E8DFE85C1AD4828D7"
+      },
+      {
+        "file": "src/services/historian-import-service.ts",
+        "sha256": "9A17CCE5B456168F0CA5FB9942CC00C0317F011C4E49E7D91BE0EF4D5F04BC97"
+      },
+      {
+        "file": "src/services/historian-field-read-service.ts",
+        "sha256": "419BDA227C367B0771A3AE1849A8985BC01DAD99D93115B17AAAA0B8BFCA142B"
+      },
+      {
+        "file": "src/services/authorized-historian-reader.ts",
+        "sha256": "7C4350744A55CC01492E2E5862270F19B0E488E7ADB7F2BD458C4B269FB0D362"
+      },
+      {
+        "file": "src/services/historian-compact-observation-writer.ts",
+        "sha256": "4107DA05EFAF9F2CAEA5FCC0D777E971A1611F8F930625664EAC348D2943337B"
+      },
+      {
+        "file": "src/services/file-adapters/csv-rows.ts",
+        "sha256": "1C63523CD6FB7B1DD2449E01A2A3162A47A3C7B13C708EAEB40F893723696B8A"
+      },
+      {
+        "file": "src/services/file-adapters/long-table-evidence.ts",
+        "sha256": "60A683F94BF7D223E0585ADEF3C111C7225B206A3AF423B6B9428FDDB53282D9"
+      },
+      {
+        "file": "src/main/migrations/v119.ts",
+        "sha256": "CF5910FACE8754D237ED2F63AA9852B47319AA900FA799560A4BB8101BBA5A60"
+      },
+      {
+        "file": "src/renderer/pages/data-gateway/operator-import-panel.js",
+        "sha256": "812D194EF145A340CA180F485511A88556958DC1274A4F51CFE134E0D00A049F"
+      },
+      {
+        "file": "src/renderer/pages/page-data-gateway.js",
+        "sha256": "F02E40525B071AEF54517BA460544BC7DC0471E7E3339A643850C0B3BC0FF4F7"
+      },
+      {
+        "file": "src/renderer/pages/page-settings.js",
+        "sha256": "3371D9CFCF35CAE728C0F09852B175609FED476D66A377A93F02343D0672764E"
+      }
+    ],
+    "sidecar": {
+      "staged": {
+        "files": 6396,
+        "sha256Tree": "E0AF835C73E667F628ACF055A8EA6DE572B23143E62E92B2E9A31E0A320BE6CE"
+      },
+      "packaged": {
+        "files": 6396,
+        "sha256Tree": "E0AF835C73E667F628ACF055A8EA6DE572B23143E62E92B2E9A31E0A320BE6CE"
+      }
+    },
+    "stagingModels": {
+      "directoryPresent": true,
+      "files": 0
+    },
+    "mlModels": {
+      "directoryPresent": false,
+      "files": 0,
+      "emptyState": "omitted-empty-directory"
+    },
+    "seedDb": {
+      "seedDirPresent": false,
+      "databaseFiles": 0
+    },
+    "autoConfig": {
+      "present": true,
+      "containsDataLocation": false,
+      "sha256": "167BB19F736131694DAB8A1D76E877ACD88079777A062EA95E6DF6603E6A56A6"
+    },
+    "firstRun": {
+      "result": "UI_LOADED",
+      "pid": 19288,
+      "actualUserData": "E:\\CogniG-scratch\\v69-fieldtest-after-review-20261019-package\\first-run-2026-10-19T13-16-10-969Z-49700\\userData",
+      "expectedUserData": "E:\\CogniG-scratch\\v69-fieldtest-after-review-20261019-package\\first-run-2026-10-19T13-16-10-969Z-49700\\userData",
+      "databasePath": "E:\\CogniG-scratch\\v69-fieldtest-after-review-20261019-package\\first-run-2026-10-19T13-16-10-969Z-49700\\userData\\chemical-decision.db",
+      "databaseCreated": true,
+      "title": "工智策 - 离线质量预测与工艺智能决策系统",
+      "bodyText": "工智策\n驾驶舱\n生产主线\n数据接入\n分析任务\n决策分析\n反馈与验证\n工艺资产\n工艺组态\n规则与约束\n专家经验\n案例复盘\n推演工具\n经济推演\n放大推演\n治理与监控\n保密与审计\n沙盘培训\n分析任务中心\n本地保密模式\n草稿 · 待审查 · 调用中 · 已生成 · 分析失败\n0\n全局总览\n刷新视图\n开工清单\n完成下面几项，就可以开始分析了；全部完成后这张卡会自动隐藏。\n○\n导入许可证\n去导入\n○\n载入工艺包\n去载入\n○\n配置大模型\n去配置\n○\n导入第一份数据\n去导入\n○\n建第一个分析任务\n去新建\n待办\n在办任务 0 · 本周新建 0\n待专家人工决策\n无\n待填报执行反馈\n无\n待处理导入例外（影响训练准入）\n暂不可用\n待确认草稿规则（驳回沉淀）\n无\n待确认经验草稿（执行反馈沉淀）\n暂不可用\n分析发现\n暂不可用\n本厂数据引擎\n引擎在后台用本厂真实数据自动训练、验证并上岗模型，这里只显示进展，不需要操作\n能力进度\n—\n模式: 加载中…\n数据库: SQLite WAL\nML服务: 检测中…\n外部模型: 待配置\n本地模型: 检测中…\n提示词模板: 0 套\n未激活\nV1.1.5.6（5.6）\n初始化系统\n\n",
+      "note": "未在UI提交管理员初始化；未注入许可证/模型/API密钥；退出只关闭Playwright持有的实例。",
+      "databaseReadOnly": {
+        "activeRuntimeModes": [
+          "PRODUCTION"
+        ],
+        "counts": {
+          "users": 1,
+          "historian_import_batches": 0,
+          "historian_observations": 0,
+          "steady_state_windows": 0,
+          "analysis_tasks": 0
+        },
+        "humanUserCount": 0,
+        "systemUserCount": 1,
+        "userAccountKinds": [
+          {
+            "account_kind": "system",
+            "n": 1
+          }
+        ],
+        "tablesPresent": 198
+      }
+    }
+  },
+  "boundaries": [
+    "未执行NSIS安装或卸载",
+    "未提交管理员初始化",
+    "未注入许可证、模型或API密钥",
+    "真实许可业务、新机器及现场/I5待证",
+    "正式独立复核与发布准入待证"
+  ],
+  "gateEvidence": "docs/V6.9/取证/20261019-最终统一门",
+  "unpackedForReview": "E:/CogniG-scratch/v69-fieldtest-after-review-20261019-package/win-unpacked",
+  "cleanup": "移动解包目录并删除首启临时库的清理命令被自动审批审查拒绝，未执行；保留供独立复核，无需用户手工处理"
+}

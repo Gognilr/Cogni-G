@@ -1,0 +1,8 @@
+{
+  "scenario": "retired-sql-mutation",
+  "processExit": 1,
+  "childExitReceipt": 1,
+  "namedAssertion": "DEV_SEED_REVIEW_RETIRED_SAMPLE_SQL_ROLLBACK_CONTROL",
+  "cause": "no such table: historian_samples",
+  "validRed": true
+}

@@ -19,6 +19,7 @@ const ROOT = path.resolve(__dirname, '..');
 const USER_DATA = path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'chemical-process-decision-client');
 const DB_PATH = path.join(USER_DATA, 'chemical-decision.db');
 const PROCESS_CODE = 'needle_coke';
+const DEMO_HISTORIAN_PACK_ID = 'development-current-demo-v1';
 const DEMO_SOURCE = 'system_demo_seed';
 const DEMO_USER_NAME = 'admin';
 const DEMO_USER_DISPLAY = '系统管理员';
@@ -366,7 +367,32 @@ function assertWhatIfOverrideWiring(taskId, fieldCode) {
   return matches;
 }
 
-function seedHistorianReceipt(db, writeImportReceipt, findReceiptBySha, recordAggregateFileLineage) {
+function canonicalFirstTimestampsForDemoReceipt(db, batchId) {
+  const { createDemoHistorianReader } = require(dist('services', 'authorized-historian-reader'));
+  const reader = createDemoHistorianReader(db, {
+    processCode: PROCESS_CODE, packId: DEMO_HISTORIAN_PACK_ID, purpose: 'receipt',
+  });
+  if (!reader.allowedBatchIds.includes(Number(batchId))) {
+    throw new Error('演示历史回执不属于当前工艺与演示包，拒绝读取其规范字段事实');
+  }
+  const firstByField = new Map();
+  let cursor;
+  do {
+    const page = reader.readReceiptContribution({ batchId: Number(batchId), pageSize: 1000, ...(cursor ? { cursor } : {}) });
+    for (const point of page.points) {
+      if (!point.sources.some(source => source.receiptId === Number(batchId))) continue;
+      const prior = firstByField.get(point.fieldCode);
+      if (!prior || point.sampledAt < prior) firstByField.set(point.fieldCode, point.sampledAt);
+    }
+    if (page.hasMore && (!page.nextCursor || page.nextCursor === cursor)) {
+      throw new Error('演示历史回执读取分页游标缺失或未前进');
+    }
+    cursor = page.nextCursor || undefined;
+  } while (cursor);
+  return firstByField;
+}
+
+function seedHistorianReceipt(db, _writeImportReceipt, findReceiptBySha, recordAggregateFileLineage) {
   const points = [];
   const fields = [
     ['h101_outlet_temp', i => 484 + (i % 5) * 0.5],
@@ -380,48 +406,101 @@ function seedHistorianReceipt(db, writeImportReceipt, findReceiptBySha, recordAg
   }
   const payload = JSON.stringify({ fixture: 'needle-coke-development-demo', points });
   const fileSha256 = sha256(payload);
-  let receipt = findReceiptBySha(fileSha256, db);
+  const receipt = findReceiptBySha(fileSha256, db);
   let batchId;
-  if (receipt) {
-    batchId = Number(receipt.batch_id);
-    db.prepare(`
-      UPDATE historian_import_batches
-         SET file_name=?, row_count=?, time_from=?, time_to=?, status='processed',
-             imported_by=?, process_code=?, source_declared_by=?, source_declared_at=?
-       WHERE batch_id=?
-    `).run(
-      'DEMO-NC-HISTORIAN-20260620.csv', points.length,
-      '2026-06-20T08:00:00.000Z', '2026-06-20T12:00:00.000Z',
-      'system_demo_seed', PROCESS_CODE, 'system_demo_seed', DEMO_TIME, batchId,
-    );
-  } else {
-    batchId = writeImportReceipt({
-      fileName: 'DEMO-NC-HISTORIAN-20260620.csv', fileSha256, rowCount: points.length,
-      timeFrom: '2026-06-20T08:00:00.000Z', timeTo: '2026-06-20T12:00:00.000Z', status: 'processed',
-      importedBy: 'system_demo_seed', processCode: PROCESS_CODE,
-      sourceDeclaredBy: 'system_demo_seed', sourceDeclaredAt: DEMO_TIME,
-    }, db);
-  }
-  // The legacy seed already owns part of this time range and the table has
-  // a UNIQUE(field_code, sampled_at) key. Reuse existing observations and
-  // add only missing demo points; do not reassign or overwrite another
-  // source receipt's samples.
-  const sampleInsert = db.prepare('INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)');
   db.transaction(() => {
-    for (const point of points) sampleInsert.run(batchId, point.field_code, point.sampled_at.slice(0, 19), point.value);
+    if (receipt) {
+      batchId = Number(receipt.batch_id);
+      const current = db.prepare(`SELECT file_name,process_code,data_origin,pack_id
+        FROM historian_import_batches WHERE batch_id=?`).get(batchId);
+      if (!current || current.file_name !== 'DEMO-NC-HISTORIAN-20260620.csv' || current.process_code !== PROCESS_CODE) {
+        throw new Error('同文件 SHA 已属于其他回执，拒绝覆盖其来源或工艺');
+      }
+      if (current.data_origin === 'IMPORTED') throw new Error('同文件 SHA 已属于正式导入回执，拒绝改标为演示数据');
+      const isOwnDemo = current.data_origin === 'SYNTHETIC_DEMO' && current.pack_id === DEMO_HISTORIAN_PACK_ID;
+      const isKnownLegacySeed = current.data_origin === 'LEGACY_EXISTING' && current.pack_id == null;
+      if (!isOwnDemo && !isKnownLegacySeed) throw new Error('同文件 SHA 来源或演示包不匹配，拒绝复用该回执');
+      db.prepare(`
+        UPDATE historian_import_batches
+           SET file_name=?, row_count=?, time_from=?, time_to=?, status='processed',
+               imported_by=?, process_code=?, source_declared_by=?, source_declared_at=?,
+               data_origin='SYNTHETIC_DEMO',pack_id=?
+         WHERE batch_id=?
+      `).run(
+        'DEMO-NC-HISTORIAN-20260620.csv', points.length,
+        '2026-06-20T08:00:00.000Z', '2026-06-20T12:00:00.000Z',
+        'system_demo_seed', PROCESS_CODE, 'system_demo_seed', DEMO_TIME, DEMO_HISTORIAN_PACK_ID, batchId,
+      );
+    } else {
+      const inserted = db.prepare(`INSERT INTO historian_import_batches
+        (file_name,file_sha256,row_count,time_from,time_to,status,imported_by,process_code,
+         source_declared_by,source_declared_at,data_origin,pack_id)
+        VALUES (?,?,?, ?,?,'processed',?,?,?,?,'SYNTHETIC_DEMO',?)`).run(
+        'DEMO-NC-HISTORIAN-20260620.csv', fileSha256, points.length,
+        '2026-06-20T08:00:00.000Z', '2026-06-20T12:00:00.000Z',
+        'system_demo_seed', PROCESS_CODE, 'system_demo_seed', DEMO_TIME, DEMO_HISTORIAN_PACK_ID,
+      );
+      batchId = Number(inserted.lastInsertRowid);
+    }
+    const raw = require(dist('services', 'historian-raw-layer'));
+    const byTag = new Map(fields.map(([fieldCode]) => [raw.normalizeRawTag(`DEMO:${fieldCode}`), {
+      field_code: fieldCode, scale: 1, offset: 0,
+    }]));
+    const binding = { byTag, ignored: new Set() };
+    const existingBinding = db.prepare(`SELECT mapping_revision,profile_id,profile_version,reason
+      FROM historian_receipt_bindings WHERE batch_id=? ORDER BY id DESC LIMIT 1`).get(batchId);
+    if (existingBinding) {
+      if (existingBinding.reason !== 'IMPORT' || existingBinding.mapping_revision != null || existingBinding.profile_id != null || existingBinding.profile_version != null) {
+        throw new Error('演示回执已有非初始绑定，拒绝覆盖当前绑定事实');
+      }
+    } else {
+      db.prepare(`INSERT INTO historian_receipt_bindings
+        (batch_id,mapping_revision,reason,actor_name,created_at)
+        VALUES (?,NULL,'IMPORT','system_demo_seed',?)`).run(batchId, DEMO_TIME);
+    }
+    for (let columnIndex = 0; columnIndex < fields.length; columnIndex += 1) {
+      const [fieldCode, valueAt] = fields[columnIndex];
+      const tag = `DEMO:${fieldCode}`;
+      const normalized = raw.normalizeRawTag(tag);
+      const expected = [];
+      for (let i = 0; i < 25; i += 1) {
+        expected.push({
+          sampledAt: new Date(Date.parse('2026-06-20T08:00:00Z') + i * 10 * 60 * 1000).toISOString().slice(0, 19),
+          value: valueAt(i),
+        });
+      }
+      const existingColumn = db.prepare(`SELECT column_index FROM historian_raw_blocks
+        WHERE batch_id=? AND raw_tag_normalized=? ORDER BY column_index LIMIT 1`).get(batchId, normalized);
+      if (existingColumn) {
+        const actual = [...raw.iterateRawReadings(db, batchId, new Set([normalized]))]
+          .filter(reading => reading.columnIndex === Number(existingColumn.column_index))
+          .map(({ sampledAt, value }) => ({ sampledAt, value }));
+        if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+          throw new Error(`演示原值列 ${fieldCode} 与固定演示样本不一致，拒绝重写`);
+        }
+      } else {
+        const nextColumn = Number(db.prepare('SELECT COALESCE(MAX(column_index),-1)+1 AS n FROM historian_raw_blocks WHERE batch_id=?').get(batchId).n);
+        raw.writeRawColumn(db, batchId, { tag, columnIndex: nextColumn }, expected);
+      }
+    }
+    const derived = raw.deriveReceiptFields(db, batchId, binding, new Set(fields.map(([fieldCode]) => fieldCode)));
+    if (derived.rejected !== 0 || derived.fields.length !== fields.length) {
+      throw new Error(`演示历史规范字段推导不完整：${JSON.stringify(derived)}`);
+    }
   })();
+  const firstByField = canonicalFirstTimestampsForDemoReceipt(db, batchId);
   const existingLineage = new Set(
     db.prepare('SELECT field_code FROM data_lineage_records WHERE import_batch_id=?').all(batchId)
       .map(row => String(row.field_code)),
   );
   const missingFields = fields
     .map(([fieldCode]) => fieldCode)
-    .filter(fieldCode => !existingLineage.has(fieldCode));
+    .filter(fieldCode => !existingLineage.has(fieldCode) && firstByField.has(fieldCode));
   if (missingFields.length > 0) {
     const lineage = recordAggregateFileLineage({
       batchId, fileName: 'DEMO-NC-HISTORIAN-20260620.csv', fileSha256,
       sourceSystem: 'DCS_FILE_EXPORT', declaredBy: 'system_demo_seed', declaredAt: DEMO_TIME,
-      fields: missingFields.map(fieldCode => ({ fieldCode, tag: `DEMO:${fieldCode}`, firstTimestamp: '2026-06-20T08:00:00.000Z' })),
+      fields: missingFields.map(fieldCode => ({ fieldCode, tag: `DEMO:${fieldCode}`, firstTimestamp: firstByField.get(fieldCode) })),
       verificationStatus: 'VERIFIED', qualityGrade: 'A', qualityCode: 'DEMO_VERIFIED',
     }, db);
     if (lineage.records !== missingFields.length || lineage.skipped.length > 0) {
@@ -435,22 +514,16 @@ function ensureDemoReceiptLineage(db, recordAggregateFileLineage) {
   const receipts = db.prepare(`
     SELECT batch_id, file_name, file_sha256, source_declared_by, source_declared_at
       FROM historian_import_batches
+     WHERE process_code=? AND data_origin='SYNTHETIC_DEMO' AND pack_id=?
      ORDER BY batch_id
-  `).all();
+  `).all(PROCESS_CODE, DEMO_HISTORIAN_PACK_ID);
   const existing = db.prepare(
     'SELECT field_code FROM data_lineage_records WHERE entity_type=\'import_batch\' AND import_batch_id=?',
   );
-  const fieldsForReceipt = db.prepare(`
-    SELECT s.field_code, MIN(s.sampled_at) AS first_timestamp
-      FROM historian_samples s
-      JOIN field_dictionary f ON f.field_code=s.field_code
-     WHERE s.batch_id=? AND f.process_code=?
-     GROUP BY s.field_code
-     ORDER BY s.field_code
-  `);
   for (const receipt of receipts) {
     const already = new Set(existing.all(receipt.batch_id).map(row => String(row.field_code)));
-    const missing = fieldsForReceipt.all(receipt.batch_id, PROCESS_CODE)
+    const firstByField = canonicalFirstTimestampsForDemoReceipt(db, Number(receipt.batch_id));
+    const missing = [...firstByField].map(([field_code, first_timestamp]) => ({ field_code, first_timestamp }))
       .filter(row => !already.has(String(row.field_code)));
     if (missing.length === 0) continue;
     const lineage = recordAggregateFileLineage({
@@ -864,7 +937,7 @@ async function main() {
     repairSmallDemo(db, Number(taskCodeRow.id));
 
     const importReceipt = require(dist('services', 'import-receipt-service'));
-    const historian = seedHistorianReceipt(db, importReceipt.writeImportReceipt, importReceipt.findReceiptBySha, importReceipt.recordAggregateFileLineage);
+    const historian = seedHistorianReceipt(db, null, importReceipt.findReceiptBySha, importReceipt.recordAggregateFileLineage);
     ensureDemoReceiptLineage(db, importReceipt.recordAggregateFileLineage);
     seedPlantCalendar(db);
     const economic = seedEconomicPack(db, admin);
@@ -956,7 +1029,11 @@ async function main() {
   }
 }
 
-app.whenReady().then(() => main()).then(() => app.quit()).catch(error => {
-  console.error(error && error.stack ? error.stack : error);
-  app.exit(1);
-});
+module.exports = { seedHistorianReceipt, ensureDemoReceiptLineage, canonicalFirstTimestampsForDemoReceipt, DEMO_HISTORIAN_PACK_ID, PROCESS_CODE };
+
+if (require.main === module) {
+  app.whenReady().then(() => main()).then(() => app.quit()).catch(error => {
+    console.error(error && error.stack ? error.stack : error);
+    app.exit(1);
+  });
+}

@@ -345,10 +345,16 @@ async function main() {
       fields: [{ fieldCode, tag: 'B2-TI-1', firstTimestamp: timeStart }],
     }, db);
     assert.strictEqual(receiptLineage.records, 1, `时序来源回执血缘登记失败：${JSON.stringify(receiptLineage.skipped)}`);
-    for (const [at, value] of [
-      ['2026-09-01T00:20:00.000Z',20], ['2026-09-01T01:00:00.000Z',22], ['2026-09-01T01:40:00.000Z',24],
-    ]) db.prepare(`INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)`)
-      .run(importBatchId,fieldCode,at,value);
+    require('./helpers/canonical-historian-fixture')(db, {
+      batchId: importBatchId,
+      processCode,
+      fieldCode,
+      readings: [
+        { sampledAt: '2026-09-01T00:20:00', value: 20 },
+        { sampledAt: '2026-09-01T01:00:00', value: 22 },
+        { sampledAt: '2026-09-01T01:40:00', value: 24 },
+      ],
+    });
     const windowStats = JSON.stringify({ [fieldCode]: { mean: 22, std: 2, slope: 0, n: 3 } });
     const windowId = Number(db.prepare(`INSERT INTO steady_state_windows
       (batch_id,win_start,win_end,stats_json,status,process_code,data_origin)

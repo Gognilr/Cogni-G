@@ -30,7 +30,7 @@ function makeTask() {
     task: {
       id: 900004, task_code: 'AT-TC64-P3', task_name: '脱敏出口探针', task_type: 'target_achievement',
       target_summary: '把成品纯度提到 99%', constraint_summary: '不得超过塔顶温度上限',
-      confidentiality_level: 'normal', outbound_permission: 1, process_code: null, expert_note: '',
+      confidentiality_level: 'normal', outbound_permission: 1, process_code: 'fcc', expert_note: '',
     },
     raw_materials: [], raw_material_metrics: [],
     process_metric_values: [{
@@ -46,11 +46,11 @@ function makeTask() {
 /** 三条经验只在"位置维度"上有区别，任务类型一律命中——把变量压到一个。 */
 const EXP_FIXTURES = [
   // 命中任务单元 → 必须保留
-  ['TC64P3-HIT', '命中单元的经验', 'target_achievement', null, null, 'C-101', 'TC64P3_HIT_ACTION'],
+  ['TC64P3-HIT', '命中单元的经验', 'target_achievement', null, null, 'C-101', 'ALL', null, 'TC64P3_HIT_ACTION'],
   // 声明了位置维度但一个都不命中 → 必须整条剔除
-  ['TC64P3-MISS', '挂在别的装置的经验', 'target_achievement', 'CALC-KILN', null, 'K-201', 'TC64P3_MISS_ACTION'],
+  ['TC64P3-MISS', '挂在别的装置的经验', 'target_achievement', 'CALC-KILN', null, 'K-201', 'ALL', null, 'TC64P3_MISS_ACTION'],
   // 三个位置维度全 NULL 的通用经验 → 安全网，不得误伤
-  ['TC64P3-GENERIC', '不限装置的通用经验', 'target_achievement', null, null, null, 'TC64P3_GENERIC_ACTION'],
+  ['TC64P3-GENERIC', '不限装置的通用经验', 'target_achievement', null, null, null, 'ALL', null, 'TC64P3_GENERIC_ACTION'],
 ];
 
 async function main() {
@@ -64,10 +64,10 @@ async function main() {
   const insExp = db.prepare(`INSERT OR REPLACE INTO expert_experiences
     (experience_code, experience_title, experience_type, applicable_goal_type,
      applicable_area_code, applicable_stage_code, applicable_unit_code,
-     recommended_action, experience_body, owner_expert_name, enabled)
-    VALUES (?,?,'operation',?,?,?,?,?,'夹具经验正文','夹具专家',1)`);
-  for (const [code, title, goal, area, stage, unit, action] of EXP_FIXTURES) {
-    insExp.run(code, title, goal, area, stage, unit, action);
+     recommended_action, experience_body, owner_expert_name, enabled, applicability_scope, applicable_process_code)
+    VALUES (?,?,'operation',?,?,?,?,?,'夹具经验正文','夹具专家',1,?,?)`);
+  for (const [code, title, goal, area, stage, unit, scope, processCode, action] of EXP_FIXTURES) {
+    insExp.run(code, title, goal, area, stage, unit, action, scope, processCode);
   }
 
   const nodes = db.prepare(

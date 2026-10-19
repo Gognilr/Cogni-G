@@ -1,0 +1,1054 @@
+{
+  "date": "2026-10-18",
+  "scope": "G8/G11 evidence and compact gate wiring",
+  "packageScript": {
+    "name": "test:v69-g8-compact",
+    "length": 476,
+    "includesRawStreaming": true,
+    "includesBackpressure": true,
+    "includesRemovalScope": true,
+    "includesSourceScale": true,
+    "sourceScaleCommand": "electron --no-sandbox test/v69-g8-source-scale.js",
+    "qualityChainEndsWithSourceScale": true
+  },
+  "runtimeScratchRoot": "E:\\CogniG-scratch\\",
+  "rawStreamingRuntimePathsChecked": [
+    "process.env.TEMP",
+    "process.env.TMP",
+    "Electron app temp",
+    "Electron userData"
+  ],
+  "inventory": [
+    {
+      "directory": "E:\\CogniG-scratch\\v69-g8-integration-20261018",
+      "exitFiles": 98,
+      "logFiles": 101,
+      "exitValues": [
+        {
+          "file": "authorized-v119.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "b6-before-build-named-red.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "b6-before-build-red.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "b6-first-green-attempt.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "b6-second-green-attempt.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "backpressure-red.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "build-compact-core.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "build-field-scope.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "build-first.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "build-redetection.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "build-second.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "build-v119-block-pages.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "build-v119-first.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "build-v119-memory.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "build-v119-range.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "build-v119-streaming-scope.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "compact-chain-block-pages.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "compact-core-before-build-red.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "compact-core-typecheck.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "compact-core.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "compact-default-first.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "compact-stream-final.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "cursor-plan-fixed.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "cursor-plan-named-red.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "design-lint-v119.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "effectiveness-typecheck.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "f5-f8-v119.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "g1-budget-v119.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "g10-block-pages.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "g10-stream-final.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "g2-g5-v119.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "g3-request-v119.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "g3-scope-v119.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "g6-alias-v119.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "g9-units-v119.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "gate-0-first.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "gate-1-first.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "gate-2-first.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "gate-3-first.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "graph-readers-final.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "human-label-final.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "human-label-fixed.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "i0-confirm-v119-final.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "i0-disabled-v119-final.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "i18n-check-v119-fixed.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "i18n-check-v119.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "i18n-current-final.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "i3b-block-pages.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "i3c-block-pages.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "ipc-contract-final.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "measurement-second.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "measurement-typecheck.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "measurement.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "migration-targeted.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "migration-v119-targeted.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "migration119-first.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "npm-test-block-pages.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "npm-test-first.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "npm-test-second.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "npm-test-stream-final.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "npm-test-third.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "npm-test-v119-first.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "npm-test-v119-fourth.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "npm-test-v119-second.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "npm-test-v119-third.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "pairing-typecheck.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "product-scale-maxrows-block-pages.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "product-scale-maxrows.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "product-scale-memory-named-red.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "product-scale-million-first.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "product-scale-million-fixed.exit",
+          "value": "127",
+          "numeric": true
+        },
+        {
+          "file": "product-scale-million-range.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "product-scale-million-second.exit",
+          "value": "127",
+          "numeric": true
+        },
+        {
+          "file": "read-0-first.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "read-1-node.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "read-2-first.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "read-3-first.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "read-port-range.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "read-port-v119.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "redetection-before-fix.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "redetection-green.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "redetection-named-red.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "s44-new-pairing.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "s44-targeted-fourth.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "s44-targeted-second.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "s44-targeted-third.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "s44-targeted.exit",
+          "value": "127",
+          "numeric": true
+        },
+        {
+          "file": "scope-block-pages.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "scope-stream-final.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "test-doc-links-v119.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "test-docs-truth-v119.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "typecheck-first.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "u2-u6-v119-final.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "u3-width-before-fix.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "u3-width-fixed.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "u3-width-valid-red.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "u7-v119-final.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "writer-budget-final.exit",
+          "value": "0",
+          "numeric": true
+        }
+      ]
+    },
+    {
+      "directory": "E:\\CogniG-scratch\\v69-g8-raw-streaming-20261018",
+      "exitFiles": 4,
+      "logFiles": 12,
+      "exitValues": [
+        {
+          "file": "integrated-materialize-red.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "integrated-normal.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "raw-streaming-mutated.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "raw-streaming-normal.exit",
+          "value": "0",
+          "numeric": true
+        }
+      ]
+    },
+    {
+      "directory": "E:\\CogniG-scratch\\v69-g8-writer-statement-budget-20261018",
+      "exitFiles": 4,
+      "logFiles": 4,
+      "exitValues": [
+        {
+          "file": "baseline-red.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "source-under-test-final.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "source-under-test.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "syntax.exit",
+          "value": "0",
+          "numeric": true
+        }
+      ]
+    },
+    {
+      "directory": "E:\\CogniG-scratch\\v69-g8-reading-key-mutation-runner-20261018",
+      "exitFiles": 7,
+      "logFiles": 6,
+      "exitValues": [
+        {
+          "file": "g10-lab-final-green.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "g11-delete-no-rejudge-red.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "g11-final-green.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "g11-minbatch-reverse-red.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "g11-rejected-source-unfiltered-red.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "g8-reading-key-fixed-id-red.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "mutation-runner.exit",
+          "value": "0",
+          "numeric": true
+        }
+      ]
+    },
+    {
+      "directory": "E:\\CogniG-scratch\\v69-g8-retired-tests-20261018",
+      "exitFiles": 25,
+      "logFiles": 25,
+      "exitValues": [
+        {
+          "file": "v61-m7-dqobs.final.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v61-m7-dqobs.nodecheck.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v61-m7-dqobs.rerun.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v61-m7-dqobs.run.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "v61-m7-dqobs.syntax.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v69-g10-lab-canonical.final.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v69-g10-lab-canonical.nodecheck.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v69-g10-lab-canonical.rerun.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v69-g10-lab-canonical.run.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v69-g10-lab-canonical.syntax.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v69-g11-deterministic-observations.diag.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "v69-g11-deterministic-observations.final.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "v69-g11-deterministic-observations.final2.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "v69-g11-deterministic-observations.final3.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v69-g11-deterministic-observations.manual.exit",
+          "value": "",
+          "numeric": false
+        },
+        {
+          "file": "v69-g11-deterministic-observations.nodecheck.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v69-g11-deterministic-observations.rerun.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "v69-g11-deterministic-observations.run.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "v69-g11-deterministic-observations.syntax.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v69-g11-import-performance.syntax.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v69-g11-migration.final.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v69-g11-migration.nodecheck.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v69-g11-migration.rerun.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "v69-g11-migration.run.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "v69-g11-migration.syntax.exit",
+          "value": "0",
+          "numeric": true
+        }
+      ]
+    },
+    {
+      "directory": "E:\\CogniG-scratch\\v69-g8-compact-integrated-20261018",
+      "exitFiles": 2,
+      "logFiles": 2,
+      "exitValues": [
+        {
+          "file": "compact-rerun.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "compact.exit",
+          "value": "0",
+          "numeric": true
+        }
+      ]
+    },
+    {
+      "directory": "E:\\CogniG-scratch\\v69-g8-removal-scope-20261018",
+      "exitFiles": 5,
+      "logFiles": 5,
+      "exitValues": [
+        {
+          "file": "g8-removal-scope-existing-mutation.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "g8-removal-scope-field-filter-mutation.exit",
+          "value": "1",
+          "numeric": true
+        },
+        {
+          "file": "g8-removal-scope-fresh-green.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "g8-removal-scope-green.exit",
+          "value": "0",
+          "numeric": true
+        },
+        {
+          "file": "g8-removal-scope-mutation.exit",
+          "value": "1",
+          "numeric": true
+        }
+      ]
+    }
+  ],
+  "curatedRuns": [
+    {
+      "name": "compactBeforeBackpressureWiring",
+      "artifacts": [
+        {
+          "file": "compactBeforeBackpressureWiring-compact-rerun.exit",
+          "exitCode": "0"
+        },
+        {
+          "file": "compactBeforeBackpressureWiring-compact-rerun.log",
+          "exitCode": null
+        }
+      ]
+    },
+    {
+      "name": "rawStreaming",
+      "artifacts": [
+        {
+          "file": "rawStreaming-integrated-materialize-red.exit",
+          "exitCode": "1"
+        },
+        {
+          "file": "rawStreaming-integrated-materialize-red.log",
+          "exitCode": null
+        },
+        {
+          "file": "rawStreaming-integrated-normal.exit",
+          "exitCode": "0"
+        },
+        {
+          "file": "rawStreaming-integrated-normal.log",
+          "exitCode": null
+        }
+      ],
+      "passSummary": "V69_G8_RAW_STREAMING passed=4 failed=0 total=4; TEMP/TMP/app temp/userData path assertion included"
+    },
+    {
+      "name": "writerStatementBudget",
+      "artifacts": [
+        {
+          "file": "writerStatementBudget-baseline-red.exit",
+          "exitCode": "1"
+        },
+        {
+          "file": "writerStatementBudget-baseline-red.log",
+          "exitCode": null
+        },
+        {
+          "file": "writerStatementBudget-source-under-test-final.exit",
+          "exitCode": "0"
+        },
+        {
+          "file": "writerStatementBudget-source-under-test-final.log",
+          "exitCode": null
+        }
+      ]
+    },
+    {
+      "name": "identityMutation",
+      "artifacts": [
+        {
+          "file": "identityMutation-g10-lab-final-green.exit",
+          "exitCode": "0"
+        },
+        {
+          "file": "identityMutation-g10-lab-final-green.log",
+          "exitCode": null
+        },
+        {
+          "file": "identityMutation-g11-final-green.exit",
+          "exitCode": "0"
+        },
+        {
+          "file": "identityMutation-g11-final-green.log",
+          "exitCode": null
+        },
+        {
+          "file": "identityMutation-g8-reading-key-fixed-id-red.exit",
+          "exitCode": "1"
+        },
+        {
+          "file": "identityMutation-g8-reading-key-fixed-id-red.log",
+          "exitCode": null
+        },
+        {
+          "file": "identityMutation-mutation-runner.exit",
+          "exitCode": "0"
+        }
+      ]
+    },
+    {
+      "name": "g11Mutation",
+      "artifacts": [
+        {
+          "file": "g11Mutation-g11-delete-no-rejudge-red.exit",
+          "exitCode": "1"
+        },
+        {
+          "file": "g11Mutation-g11-delete-no-rejudge-red.log",
+          "exitCode": null
+        },
+        {
+          "file": "g11Mutation-g11-minbatch-reverse-red.exit",
+          "exitCode": "1"
+        },
+        {
+          "file": "g11Mutation-g11-minbatch-reverse-red.log",
+          "exitCode": null
+        },
+        {
+          "file": "g11Mutation-g11-rejected-source-unfiltered-red.exit",
+          "exitCode": "1"
+        },
+        {
+          "file": "g11Mutation-g11-rejected-source-unfiltered-red.log",
+          "exitCode": null
+        }
+      ]
+    },
+    {
+      "name": "retiredFocusedGates",
+      "artifacts": [
+        {
+          "file": "retiredFocusedGates-v61-m7-dqobs.final.exit",
+          "exitCode": "0"
+        },
+        {
+          "file": "retiredFocusedGates-v61-m7-dqobs.final.log",
+          "exitCode": null
+        },
+        {
+          "file": "retiredFocusedGates-v69-g10-lab-canonical.final.exit",
+          "exitCode": "0"
+        },
+        {
+          "file": "retiredFocusedGates-v69-g10-lab-canonical.final.log",
+          "exitCode": null
+        },
+        {
+          "file": "retiredFocusedGates-v69-g11-deterministic-observations.final3.exit",
+          "exitCode": "0"
+        },
+        {
+          "file": "retiredFocusedGates-v69-g11-deterministic-observations.final3.log",
+          "exitCode": null
+        },
+        {
+          "file": "retiredFocusedGates-v69-g11-migration.final.exit",
+          "exitCode": "0"
+        },
+        {
+          "file": "retiredFocusedGates-v69-g11-migration.final.log",
+          "exitCode": null
+        }
+      ]
+    },
+    {
+      "name": "backpressurePreFix",
+      "artifacts": [
+        {
+          "file": "backpressurePreFix-backpressure-red.exit",
+          "exitCode": "1"
+        },
+        {
+          "file": "backpressurePreFix-backpressure-red.log",
+          "exitCode": null
+        }
+      ]
+    },
+    {
+      "name": "maxRowsPreAck",
+      "artifacts": [
+        {
+          "file": "maxRowsPreAck-product-scale-maxrows-block-pages.exit",
+          "exitCode": "1"
+        },
+        {
+          "file": "maxRowsPreAck-product-scale-maxrows-block-pages.log",
+          "exitCode": null
+        }
+      ]
+    },
+    {
+      "name": "removalScope",
+      "status": "green 4/4 plus two named mutation reds",
+      "artifacts": [
+        {
+          "file": "removalScope-green-4pass.exit",
+          "exitCode": "0"
+        },
+        {
+          "file": "removalScope-green-4pass.log",
+          "exitCode": null
+        },
+        {
+          "file": "removalScope-existing-removal-mutation-red.exit",
+          "exitCode": "1"
+        },
+        {
+          "file": "removalScope-existing-removal-mutation-red.log",
+          "exitCode": null
+        },
+        {
+          "file": "removalScope-field-filter-mutation-red.exit",
+          "exitCode": "1"
+        },
+        {
+          "file": "removalScope-field-filter-mutation-red.log",
+          "exitCode": null
+        }
+      ]
+    },
+    {
+      "name": "backpressureAfterWorkerAckBuild",
+      "status": "green 2/2",
+      "artifacts": [
+        {
+          "file": "backpressure-fixed-2pass.exit",
+          "exitCode": "0"
+        },
+        {
+          "file": "backpressure-fixed-2pass.log",
+          "exitCode": null
+        }
+      ]
+    },
+    {
+      "name": "integrationBuildAndRootTestBeforeLaterWrapperRepair",
+      "status": "prior integration result; not final main regression",
+      "note": "Build workerack exit0; npm test field-scope exit0, 1175 passed, 0 failed, 37 skipped, 1212 total. Parent reports workerack and delete-wrapper follow-up changes after this run.",
+      "artifacts": [
+        {
+          "file": "build-workerack.exit",
+          "exitCode": "0"
+        },
+        {
+          "file": "build-workerack.log",
+          "exitCode": null
+        },
+        {
+          "file": "npm-test-field-scope-before-wrapper-repair.exit",
+          "exitCode": "0"
+        },
+        {
+          "file": "npm-test-field-scope-before-wrapper-repair.log",
+          "exitCode": null
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "Backpressure receipt is a pre-fix named red; parent reported protocol source fix, awaiting stable build and rerun.",
+    "The latest recorded 14.5M-row scale result in this receipt is pre-ack and red; newer ack-version run is pending.",
+    "Compact rerun passed before the backpressure test was appended.",
+    "The workerack build and npm test field-scope result are from before later workerack/delete-wrapper follow-up changes; not final regression evidence.",
+    "The million-row source-scale gate is wired but intentionally not run while maxrows workload is active."
+  ]
+}

@@ -197,7 +197,7 @@ function mappingContext(layout, extra = {}) {
 }
 
 async function main() {
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v61-b7-runtime-'));
+  const tempDir = process.env.B7_GATE_RUN_DIR || fs.mkdtempSync('E:/CogniG-scratch/cogni-v61-b7-runtime-');
   const databases = [];
   try {
     // 旧 preview 调用不要求 process/source 上下文，也不改变既有返回字段。
@@ -284,7 +284,7 @@ async function main() {
       'AUTO_APPLY',
     );
 
-    // 长表位号来自行值；当前 B7 输入契约不能同时保持真实完整 header，必须人语阻断。
+    // R37/F5: logical tag columns are derived from actual rows on the server; renderer headers remain forbidden.
     const longFile = path.join(tempDir, 'DCS_LONG.csv');
     fs.writeFileSync(
       longFile,
@@ -298,12 +298,27 @@ async function main() {
     const longPreview = await wideService.previewFile(longFile, {
       automaticMapping: mappingContext('long'),
     });
-    assert.strictEqual(longPreview.automaticMapping.status, 'BLOCKED');
-    assert.strictEqual(
-      longPreview.automaticMapping.errorCode,
-      'AUTOMAP_LONG_LAYOUT_UNSUPPORTED',
-    );
-    assert.match(longPreview.automaticMapping.blockReason, /位号来自数据行|不能把行内位号伪装成表头/);
+    assert.strictEqual(longPreview.automaticMapping.status, 'READY', 'F5_LONG_COLUMNS_FROM_SERVER_ROWS');
+    assert.deepStrictEqual(longPreview.header,['timestamp','tag','value'],'physical file header remains available for review');
+    assert.deepStrictEqual(longPreview.automaticMapping.plan.decisions.map(item=>item.raw_tag),['TIC-100']);
+    assert.strictEqual(longPreview.automaticMapping.plan.header_fingerprint_sha256,
+      computeAutomaticMappingHeaderFingerprint(['TIC-100']),'logical column identity must use the complete server-derived tag set');
+    assert.ok(longPreview.automaticMapping.plan.decisions[0].candidates.some(candidate=>
+      JSON.stringify(candidate.sample_values)===JSON.stringify([350,351])),'row values must come from this file');
+    const lateTagFile=path.join(tempDir,'DCS_LONG_LATE.csv');
+    fs.writeFileSync(lateTagFile,['timestamp,tag,value',
+      ...Array.from({length:220},()=> '2026-07-29 00:00:00,TIC-100,350'),
+      '2026-07-29 00:01:00,UNMAPPED-LATE,42'].join('\n'));
+    const late=await wideService.previewFile(lateTagFile,{automaticMapping:mappingContext('long')});
+    assert.strictEqual(late.automaticMapping.status,'READY','F5_FULL_FILE_TAG_SET');
+    assert.deepStrictEqual(late.automaticMapping.plan.decisions.map(row=>row.raw_tag),['TIC-100','UNMAPPED-LATE'],
+      'a new tag after the preview row window must still appear for mapping or explicit deferral');
+    const malformedLong=path.join(tempDir,'DCS_LONG_UNCLEAR.csv');
+    fs.writeFileSync(malformedLong,'timestamp,tag,value,other\n2026-07-29 00:00:00,TIC-100,350,unexplained\n');
+    const unclear=await wideService.previewFile(malformedLong,{automaticMapping:mappingContext('long')});
+    assert.strictEqual(unclear.automaticMapping.status,'BLOCKED','F5_AMBIGUOUS_LAYOUT_IS_NOT_GUESSED');
+    assert.strictEqual(unclear.automaticMapping.errorCode,'IMPORT_LAYOUT_AMBIGUOUS');
+    assert.match(unclear.automaticMapping.blockReason,/三列|布局/);
 
     // table 显式按所有真实表头列生成计划，列顺序、样例值与强指纹仍来自同一次 parse。
     const tableFile = path.join(tempDir, 'TABLE_20260729.csv');
@@ -352,7 +367,7 @@ async function main() {
     for (const db of databases) {
       try { db.close(); } catch { /* test cleanup */ }
     }
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    if (!process.env.B7_GATE_RUN_DIR) fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 

@@ -206,18 +206,13 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
       const db = getDatabase();
       const batch = db.prepare('SELECT * FROM historian_import_batches WHERE batch_id = ?').get(id) as Record<string, unknown> | undefined;
       if (!batch) return ipcErr('NOT_FOUND', '批次不存在');
-      const fields = db.prepare(
-        `SELECT hs.field_code,
-                COALESCE(fd.field_name, '') AS field_name,
-                COUNT(*) AS sample_count,
-                MIN(hs.sampled_at) AS time_from,
-                MAX(hs.sampled_at) AS time_to
-         FROM historian_samples hs
-         LEFT JOIN field_dictionary fd ON fd.field_code = hs.field_code
-         WHERE hs.batch_id = ?
-         GROUP BY hs.field_code
-         ORDER BY sample_count DESC`
-      ).all(id) as { field_code: string; field_name: string; sample_count: number; time_from: string; time_to: string }[];
+      const processCode = typeof batch.process_code === 'string' ? batch.process_code : '';
+      if (!processCode) return ipcErr('PROCESS_SCOPE_REQUIRED', '回执缺少明确工艺范围');
+      productionBatchAccessService.assertProcessScope(_ctx.currentUser(), processCode);
+      const fields = historianImportService.receiptSampleSummary(id, processCode).map(row => {
+        const meta = db.prepare('SELECT field_name FROM field_dictionary WHERE field_code=?').get(row.field_code) as { field_name: string | null } | undefined;
+        return { ...row, field_name: meta?.field_name ?? '' };
+      });
       const unmapped = (db.prepare('SELECT COUNT(*) AS n FROM historian_unmapped_rows WHERE batch_id = ?').get(id) as { n: number } | undefined)?.n ?? 0;
       return ipcOk({ batch, fields, unmapped_count: unmapped });
     } catch (e) {
@@ -441,18 +436,32 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
   // V6.8 RV2 补：原 `historian:queryTemporal` 已退役——任务回填改由
   // `process:backfillFromHistorian` 在服务端取样本、写值并挂血缘，渲染层不再需要读值出口。
 
-  ipcMain.handle('historian:querySamples', (_event, fieldCode: string, fromIso?: string, toIso?: string, limit?: number) => {
-    if (!fieldCode || typeof fieldCode !== 'string') return ipcErr('INVALID_PARAM', 'fieldCode 不能为空');
+  const HistorianFieldReadInput = z.object({
+    processCode: z.string().trim().min(1).max(64),
+    fieldCode: z.string().trim().min(1).max(128),
+    fromIso: z.string().trim().min(1).max(64).optional(),
+    toIso: z.string().trim().min(1).max(64).optional(),
+    limit: z.number().int().min(1).max(50_000).optional(),
+  });
+  ipcMain.handle('historian:querySamples', (_event, input: unknown) => {
+    const parsed = parseIpcInput(HistorianFieldReadInput, input);
+    if (!parsed.ok) return parsed.result;
     try {
-      return ipcOk(historianImportService.querySamples(fieldCode, fromIso, toIso, limit));
+      productionBatchAccessService.assertProcessScope(_ctx.currentUser(), parsed.data.processCode);
+      const { fieldCode, fromIso, toIso, limit, processCode } = parsed.data;
+      return ipcOk(historianImportService.querySamples(fieldCode, fromIso, toIso, limit, processCode));
     } catch (e) {
       return ipcErr('QUERY_FAILED', (e as Error).message);
     }
   });
 
-  ipcMain.handle('historian:listSampleFields', () => {
+  const HistorianProcessReadInput = z.object({ processCode: z.string().trim().min(1).max(64) });
+  ipcMain.handle('historian:listSampleFields', (_event, input: unknown) => {
+    const parsed = parseIpcInput(HistorianProcessReadInput, input);
+    if (!parsed.ok) return parsed.result;
     try {
-      return ipcOk(historianImportService.listSampleFields());
+      productionBatchAccessService.assertProcessScope(_ctx.currentUser(), parsed.data.processCode);
+      return ipcOk(historianImportService.listSampleFields(parsed.data.processCode));
     } catch (e) {
       return ipcErr('LIST_FAILED', (e as Error).message);
     }
@@ -460,13 +469,26 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
 
   // ── H3 越限回放 ────────────────────────────────────────────────────────────
 
-  ipcMain.handle('historian:replayViolations', (_event, opts: unknown) => {
+  const HistorianViolationReadInput = z.object({
+    processCode: z.string().trim().min(1).max(64),
+    batchId: z.number().int().positive().optional(),
+    fromIso: z.string().trim().min(1).max(64).optional(),
+    toIso: z.string().trim().min(1).max(64).optional(),
+    fieldCodes: z.array(z.string().trim().min(1).max(128)).max(500).optional(),
+    gapMins: z.number().finite().positive().max(1440).optional(),
+  });
+  ipcMain.handle('historian:replayViolations', (_event, input: unknown) => {
+    const parsed = parseIpcInput(HistorianViolationReadInput, input);
+    if (!parsed.ok) return parsed.result;
     try {
-      const o = (opts && typeof opts === 'object' ? opts : {}) as {
-        batchId?: number; fromIso?: string; toIso?: string;
-        fieldCodes?: string[]; gapMins?: number;
-      };
-      return ipcOk(historianImportService.replayViolations(o));
+      productionBatchAccessService.assertProcessScope(_ctx.currentUser(), parsed.data.processCode);
+      if (parsed.data.batchId != null) {
+        productionBatchAccessService.assertImportBatch(_ctx.currentUser(), parsed.data.batchId);
+        const batch = getDatabase().prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?').get(parsed.data.batchId) as
+          { process_code: string | null } | undefined;
+        if (!batch || batch.process_code !== parsed.data.processCode) return ipcErr('PROCESS_SCOPE_MISMATCH', '回执不属于所选工艺');
+      }
+      return ipcOk(historianImportService.replayViolations(parsed.data));
     } catch (e) {
       return ipcErr('REPLAY_FAILED', (e as Error).message);
     }
@@ -548,11 +570,15 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
   });
 
   // G8 历史相似工况检索（只读，需 ML 在线做 MASS）
-  ipcMain.handle('historian:findSimilarEpisodes', async (_event, fieldCode: string, tFrom: string, tTo: string, topK?: number) => {
-    if (!fieldCode || !tFrom || !tTo) return ipcErr('INVALID_PARAM', 'fieldCode/tFrom/tTo 不能为空');
+  const SimilarEpisodesInput = z.object({ processCode: z.string().trim().min(1).max(64), fieldCode: z.string().trim().min(1).max(128),
+    tFrom: z.string().trim().min(1).max(64), tTo: z.string().trim().min(1).max(64), topK: z.number().int().min(1).max(10).optional() });
+  ipcMain.handle('historian:findSimilarEpisodes', async (_event, input: unknown) => {
+    const parsed = parseIpcInput(SimilarEpisodesInput, input);
+    if (!parsed.ok) return parsed.result;
     try {
-      const k = Math.min(Math.max(parseInt(String(topK ?? 3), 10) || 3, 1), 10);
-      return ipcOk(await historianImportService.findSimilarEpisodes(fieldCode, tFrom, tTo, k));
+      productionBatchAccessService.assertProcessScope(_ctx.currentUser(), parsed.data.processCode);
+      const k = parsed.data.topK ?? 3;
+      return ipcOk(await historianImportService.findSimilarEpisodes(parsed.data.processCode, parsed.data.fieldCode, parsed.data.tFrom, parsed.data.tTo, k));
     } catch (e) {
       return ipcErr('SIMILAR_FAILED', (e as Error).message);
     }

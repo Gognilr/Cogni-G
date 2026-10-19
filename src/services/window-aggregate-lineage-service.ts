@@ -77,6 +77,8 @@ export interface WindowAggregateLineageInput {
   window: { start: string; end: string; windowId: number | null };
   /** 上游导入回执 id；为空数组时按字段在全库找回执聚合行。 */
   upstreamImportBatchIds: number[];
+  /** Canonical backing receipts per field; conflict-only receipts cannot back an adopted value. */
+  upstreamImportBatchIdsByField?: Record<string, number[]>;
   /** 统计量名（当前唯一口径 mean，显式写进变换参数，避免日后换口径无人可查）。 */
   statistic: 'mean';
   performedBy: string | null;
@@ -149,7 +151,9 @@ function findUpstream(
   fieldCode: string,
   importBatchIds: number[],
   window: { start: string; end: string },
+  strictReceipts = false,
 ): UpstreamRow[] {
+  if (strictReceipts && !importBatchIds.length) return [];
   const rows: UpstreamRow[] = [];
   const seen = new Set<string>();
   const push = (list: UpstreamRow[]) => {
@@ -172,8 +176,9 @@ function findUpstream(
     `SELECT id,verification_status,quality_grade,quality_code FROM data_lineage_records
       WHERE field_code=? AND entity_type NOT IN ('import_batch', ?)
         AND timestamp IS NOT NULL AND timestamp >= ? AND timestamp <= ?
+        ${strictReceipts ? `AND import_batch_id IN (${importBatchIds.map(() => '?').join(',')})` : ''}
       ORDER BY created_at,id`,
-  ).all(fieldCode, WINDOW_AGGREGATE_ENTITY_TYPE, window.start, window.end) as UpstreamRow[]);
+  ).all(fieldCode, WINDOW_AGGREGATE_ENTITY_TYPE, window.start, window.end, ...(strictReceipts ? importBatchIds : [])) as UpstreamRow[]);
   return rows;
 }
 
@@ -229,7 +234,8 @@ export function recordWindowAggregateLineage(
       result.skipped.push({ field_code: fieldCode, reason: '该任务该字段的派生血缘已存在，未重复登记' });
       continue;
     }
-    const upstream = findUpstream(db, fieldCode, input.upstreamImportBatchIds, input.window);
+    const receiptIds = input.upstreamImportBatchIdsByField?.[fieldCode] ?? input.upstreamImportBatchIds;
+    const upstream = findUpstream(db, fieldCode, receiptIds, input.window, input.upstreamImportBatchIdsByField !== undefined);
     // 上游一条都没有 ⇒ 这份数据从未走过导入回执，没有可追溯来源，不许自称已核验。
     // 注意：上游行本身是否 VERIFIED **不参与**这里的判定——全仓库没有任何路径会把导入回执行
     // 从 UNVERIFIED 提升上来（逐条原始样本确实没人核验过），若要求上游已核验，等于把这条
@@ -269,9 +275,10 @@ export function recordWindowAggregateLineage(
             window_start: input.window.start,
             window_end: input.window.end,
             steady_window_id: input.window.windowId,
-            source_table: 'historian_samples',
+            source_table: 'historian_field_readings',
+            source_receipt_ids: receiptIds,
             // 逐样本不建血缘行是全局裁定 4 的要求；样本数与窗口边界在此留痕，
-            // 需要逐点复核时按 (field_code, window) 回 historian_samples 即可复算。
+            // 需要逐点复核时按 (field_code, window) 经统一字段读口即可复算。
             granularity_note: 'upstream=import_batch×field_code aggregate rows (global ruling 4)',
           },
           performedBy: input.performedBy,

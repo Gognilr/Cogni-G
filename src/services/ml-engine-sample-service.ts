@@ -18,6 +18,7 @@ import { isEngineAdmittedOrigin } from './ml-engine-contract';
 import { resolveImportDataGroup } from './import-data-group-service';
 import { auditRepository } from '../repositories/audit-repository';
 import { SteadyAlignmentService } from './steady-alignment-service';
+import { createProcessHistorianReader } from './authorized-historian-reader';
 
 export type WindowVerdictCode =
   | 'ELIGIBLE' | 'ORIGIN_NOT_ADMITTED' | 'NO_FIELDS' | 'NOT_STEADY'
@@ -123,19 +124,37 @@ export async function confirmEligibleWindows(
 export function detectPendingEngineWindows(processCode: string): string[] {
   const db = getDatabase();
   const notes: string[] = [];
-  const receipts = db.prepare(`SELECT DISTINCT b.batch_id FROM historian_import_batches b
-    JOIN historian_samples s ON s.batch_id=b.batch_id JOIN field_dictionary f ON f.field_code=s.field_code
-    WHERE f.process_code=? AND f.field_category='process' AND b.status IN ('imported','processed')
+  const receipts = db.prepare(`SELECT b.batch_id FROM historian_import_batches b
+    WHERE b.process_code=? AND b.status IN ('imported','processed')
       AND NOT EXISTS (SELECT 1 FROM steady_state_windows w WHERE w.batch_id=b.batch_id AND w.process_code=? AND w.status='confirmed' AND NOT EXISTS (SELECT 1 FROM historian_corrected_windows c WHERE c.window_id=w.window_id))`)
     .all(processCode, processCode) as Array<{ batch_id: number }>;
+  const reader = createProcessHistorianReader(db, { processCode, purpose: 'receipt' });
+  const processFields = new Set((db.prepare(`SELECT field_code FROM field_dictionary
+    WHERE process_code=? AND field_category='process'`).all(processCode) as Array<{ field_code: string }>).map(row => row.field_code));
+  const keyFields = new Set((db.prepare(`SELECT field_code FROM field_dictionary
+    WHERE (process_code=? OR process_code IS NULL) AND (is_steady_key=1 OR is_steady_required=1)`)
+    .all(processCode) as Array<{ field_code: string }>).map(row => row.field_code));
   const profileKeys = new SteadyAlignmentService(db).resolveRequirement(processCode, null, 'DEFAULT').required_fields;
+  for (const fieldCode of profileKeys) keyFields.add(fieldCode);
   const configuredHours = historianImportService.getConfiguredSteadyWindowHours();
   for (const receipt of receipts) {
     try {
-      const points = db.prepare(`SELECT s.field_code,s.sampled_at FROM historian_samples s JOIN field_dictionary f ON f.field_code=s.field_code
-        WHERE s.batch_id=? AND (f.process_code=? OR f.process_code IS NULL) AND (f.is_steady_key=1 OR f.is_steady_required=1
-          ${profileKeys.length ? `OR f.field_code IN (${profileKeys.map(() => '?').join(',')})` : ''}) ORDER BY s.field_code,s.sampled_at`)
-        .all(receipt.batch_id, processCode, ...profileKeys) as Array<{ field_code: string; sampled_at: string }>;
+      const points: Array<{ field_code: string; sampled_at: string }> = [];
+      let cursor: string | undefined;
+      let hasProcessField = false;
+      do {
+        const page = reader.readReceiptContribution({ batchId: Number(receipt.batch_id), pageSize: 500, cursor });
+        for (const point of page.points) {
+          if (point.receiptContributions?.some(row => row.receiptId === Number(receipt.batch_id))) {
+            if (processFields.has(point.fieldCode)) hasProcessField = true;
+            if (keyFields.has(point.fieldCode)) points.push({ field_code: point.fieldCode, sampled_at: point.sampledAt });
+          }
+        }
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor);
+      // Preserve the former requirement that a candidate receipt contains at least
+      // one process-category point; this is now proved from canonical contributions.
+      if (!hasProcessField) continue;
       const gaps = new Map<string, number[]>();
       const previous = new Map<string, number>();
       for (const point of points) {

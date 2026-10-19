@@ -18,6 +18,11 @@ function read(...parts) {
 function createV57UsersDb(file, role = 'admin') {
   databaseModule.initDatabase(file);
   const db = databaseModule.getDatabase();
+  // v119/v118/v117 是新迁移 API：先按受控 reverse 校验空库可逆，再反演更早版本。
+  // 真实永恒事实不允许 reverseV119 丢弃；本门此时尚未写规范读数。
+  migration.reverseV119ForTest(db);
+  migration.reverseV118ForTest(db);
+  migration.reverseV117ForTest(db);
   // initDatabase 会迁到当前 head，所以要退回 v57 必须**从新到旧**逐包反演。
   // ⚠ 每新增一个迁移版本包，都要在这里加一条 VNN_REVERSE_SQL：只改 user_version
   // 不摘产物，会让 finalizeMigrationBaseline 重迁时撞上"table already exists"。

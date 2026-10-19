@@ -1,0 +1,70 @@
+{
+  "seeded": {
+    "projectId": 26,
+    "baseTaskId": 5,
+    "license": {
+      "valid": true,
+      "tier": "flagship",
+      "features": [
+        "ml.train",
+        "offline.cdp",
+        "multi.model.dispatch",
+        "causal.dag",
+        "cognigraph.edit",
+        "graphrag.inference",
+        "dxf.import",
+        "active.sampling",
+        "econ.advanced",
+        "scaleup",
+        "doe",
+        "graph.retire"
+      ]
+    },
+    "mode": "PRODUCTION"
+  },
+  "layout": {
+    "leftBefore": {
+      "style": {
+        "cardDisplay": "flex",
+        "cardFlexDirection": "column",
+        "cardMinHeight": "0px",
+        "scrollOverflowY": "auto",
+        "clientHeight": 433,
+        "scrollHeight": 2025,
+        "clientWidth": 292,
+        "scrollWidth": 292
+      },
+      "scrollTop": 0
+    },
+    "leftAfter": 1592,
+    "detailBefore": {
+      "style": {
+        "cardDisplay": "flex",
+        "cardFlexDirection": "column",
+        "cardMinHeight": "0px",
+        "scrollOverflowY": "auto",
+        "clientHeight": 381,
+        "scrollHeight": 857,
+        "clientWidth": 432,
+        "scrollWidth": 432
+      },
+      "scrollTop": 0
+    },
+    "detailAfter": 476,
+    "screenshot": "E:\\CogniG-scratch\\v69-u3-scaleup-e2e-20261017\\u3-scaleup-deduction.png"
+  },
+  "deduction": {
+    "task_id": 6,
+    "project_id": 26,
+    "base_task_id": 5,
+    "from_process_code": "u3_e2e_lab",
+    "to_process_code": "u3_e2e_pilot",
+    "scale_ratio": 5,
+    "task_type": "scale_up_deduction",
+    "task_status": "awaiting_expert_decision",
+    "process_code": "u3_e2e_pilot",
+    "basis_values": 1,
+    "recommendation_count": 1,
+    "successful_model_calls": 1
+  }
+}

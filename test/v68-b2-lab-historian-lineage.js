@@ -112,8 +112,8 @@ async function main() {
 
     // ── 历史库回填 ─────────────────────────────────────────────────────────
     const receipt = code => Number(db.prepare(`INSERT INTO historian_import_batches
-      (file_name,file_sha256,row_count,time_from,time_to,status,imported_by,imported_at)
-      VALUES (?,?,3,NULL,NULL,'imported','V6.8 RV2 回归员',?)`)
+      (file_name,file_sha256,row_count,time_from,time_to,status,imported_by,imported_at,process_code,data_origin)
+      VALUES (?,?,3,NULL,NULL,'imported','V6.8 RV2 回归员',?,'needle_coke','IMPORTED')`)
       .run(`${code}.csv`, crypto.createHash('sha256').update(code).digest('hex'), new Date().toISOString()).lastInsertRowid);
     const histBatch = receipt(`hist-${stamp}`);
     const orphanBatch = receipt(`orphan-${stamp}`);
@@ -124,7 +124,9 @@ async function main() {
       fields: [histCode, prodCode, prodKeepCode, stageCode].map((fieldCode, i) => ({ fieldCode, tag: `TI-RV2-${i}`, firstTimestamp: '2026-09-01T04:00:00' })),
     }, db);
     assert.strictEqual(lin.records, 4, '夹具：回执聚合血缘必须登记成功');
-    const sample = db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)');
+    const ingestion=require(path.join(root,'dist/services/observation-ingestion-service'));
+    for(const batchId of [histBatch,orphanBatch]) db.prepare("INSERT INTO historian_receipt_bindings(batch_id,reason,created_at) VALUES(?,'IMPORT',?)").run(batchId,new Date().toISOString());
+    const sample={run(batchId,fieldCode,sampledAt,value){ingestion.ingestObservations(db,batchId,[{fieldCode,sampledAt,value}]);}};
     for (const [at, value] of [['2026-09-01T08:00:00', 510], ['2026-09-01T06:00:00', 505], ['2026-09-01T04:00:00', 500]]) {
       sample.run(histBatch, histCode, at, value);
       sample.run(orphanBatch, orphanCode, at, value + 1);
@@ -180,7 +182,7 @@ async function main() {
       assert.deepStrictEqual([row.s, row.e], ['2026-09-01T04:00:00', '2026-09-01T08:00:00']);
       assert.strictEqual(row.fact_count, snap.published[0].fact_count);
       const facts = JSON.parse(row.payload_json).facts;
-      assert.ok(facts.every(f => f.locator.range_kind === 'historian_backfill' && f.locator.anchor_t0 === '2026-09-01T08:00:00' && Number(f.locator.historian_sample_id) > 0), '每条事实须带回填锚点与历史样本号');
+      assert.ok(facts.every(f => f.locator.range_kind === 'historian_backfill' && f.locator.anchor_t0 === '2026-09-01T08:00:00' && typeof f.locator.historian_reading_key === 'string' && JSON.parse(f.locator.historian_reading_key)[0] === 'historian_field_reading.v1'), '每条事实须带回填锚点与显式字段时间定位键');
       assert.ok(snap.excluded_cells >= 4, `孤立回执的 4 个格子必须被排除在快照外，实际 ${snap.excluded_cells}`);
       const task = db.prepare('SELECT evidence_window_start s, evidence_window_end e, evidence_window_source src FROM analysis_tasks WHERE id=?').get(taskId);
       assert.deepStrictEqual([task.s, task.e, task.src], ['2026-09-01T04:00:00', '2026-09-01T08:00:00', 'historian_backfill'], '任务证据窗须按回填窗写入');

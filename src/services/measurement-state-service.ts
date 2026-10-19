@@ -1,3 +1,5 @@
+import { createProcessHistorianReader } from './authorized-historian-reader';
+import { historianReadingKey } from './historian-reading-identity';
 /**
  * V6.2 I3 · 测点语义、来源优先级和观测消费门。
  *
@@ -205,43 +207,29 @@ export class MeasurementStateService {
   }
 
   private candidateRows(fieldCode: string, processCode: string): DatabaseRow[] {
-    const db = getDatabase();
-    if (!tableExists('historian_observations') || !tableExists('historian_observation_sources')
-      || !tableExists('historian_import_mapping_receipts') || !tableExists('source_profiles')
-      || !tableExists('source_profile_mappings')) return [];
-    const qualityCodeExpr = tableExists('data_lineage_records')
-      ? `(SELECT dl.quality_code FROM data_lineage_records dl
-           WHERE dl.import_batch_id=os.batch_id AND dl.field_code=o.field_code
-           ORDER BY dl.created_at DESC, dl.id DESC LIMIT 1)`
-      : 'NULL';
-    return db.prepare(`SELECT
-        o.observation_id, o.field_code, o.sampled_at, o.value, os.batch_id,
-        r.profile_id, r.profile_version, r.mapping_revision,
-        m.authority_rank, m.substitution_order,
-        p.quality_code_json,
-        ${qualityCodeExpr} AS quality_code
-      FROM historian_observations o
-      JOIN historian_observation_sources os ON os.observation_id=o.observation_id
-      JOIN historian_import_mapping_receipts r
-        ON r.batch_id=os.batch_id AND r.mapping_scope='SCOPED'
-      JOIN source_profiles p
-        ON p.profile_id=r.profile_id AND p.version=r.profile_version
-       AND p.status='approved' AND p.current_mapping_revision=r.mapping_revision
-      JOIN source_profile_mappings m
-        ON m.profile_id=r.profile_id AND m.profile_version=r.profile_version
-       AND m.mapping_revision=r.mapping_revision AND m.process_code=?
-       AND m.field_code=o.field_code
-       AND m.mapping_id=(
-         SELECT m2.mapping_id FROM source_profile_mappings m2
-          WHERE m2.profile_id=m.profile_id AND m2.profile_version=m.profile_version
-            AND m2.mapping_revision=m.mapping_revision AND m2.process_code=m.process_code
-            AND m2.field_code=m.field_code
-          ORDER BY m2.substitution_order, m2.authority_rank, m2.mapping_id LIMIT 1
-       )
-      WHERE o.field_code=?
-      ORDER BY m.substitution_order, m.authority_rank, o.sampled_at DESC`).all(
-      processCode, fieldCode,
-    ) as DatabaseRow[];
+    const db=getDatabase();
+    if(!tableExists('historian_receipt_bindings')||!tableExists('source_profiles')||!tableExists('source_profile_mappings'))return [];
+    const metadata=db.prepare(`SELECT r.profile_id,r.profile_version,r.mapping_revision,m.authority_rank,m.substitution_order,p.quality_code_json,
+        (SELECT dl.quality_code FROM data_lineage_records dl WHERE dl.import_batch_id=r.batch_id AND dl.field_code=? ORDER BY dl.created_at DESC,dl.id DESC LIMIT 1) AS quality_code
+      FROM historian_receipt_bindings r JOIN source_profiles p ON p.profile_id=r.profile_id AND p.version=r.profile_version
+        AND p.status='approved' AND p.current_mapping_revision=r.mapping_revision
+      JOIN source_profile_mappings m ON m.profile_id=r.profile_id AND m.profile_version=r.profile_version AND m.mapping_revision=r.mapping_revision
+        AND m.process_code=? AND m.field_code=?
+      WHERE r.batch_id=? AND r.id=(SELECT MAX(latest.id) FROM historian_receipt_bindings latest WHERE latest.batch_id=r.batch_id)
+      ORDER BY m.substitution_order,m.authority_rank,m.mapping_id LIMIT 1`);
+    const reader=createProcessHistorianReader(db,{processCode,purpose:'preview'});
+    const rows:DatabaseRow[]=[];
+    let cursor:string|undefined;
+    do {
+      const page=reader.readFieldSeries({fieldCode,order:'desc',pageSize:1000,...(cursor?{cursor}:{})});
+      for(const point of page.points)for(const source of point.sources){
+        const policy=metadata.get(fieldCode,processCode,fieldCode,source.receiptId) as DatabaseRow|undefined;
+        if(policy)rows.push({...policy,observation_id:historianReadingKey(fieldCode,point.sampledAt),field_code:fieldCode,
+          sampled_at:point.sampledAt,value:point.value,batch_id:source.receiptId});
+      }
+      cursor=page.hasMore?page.nextCursor??undefined:undefined;
+    }while(cursor);
+    return rows.sort((a,b)=>Number(a.substitution_order)-Number(b.substitution_order)||Number(a.authority_rank)-Number(b.authority_rank)||String(b.sampled_at).localeCompare(String(a.sampled_at)));
   }
 
   private hasOpenConflict(fieldCode: string, sampledAt: string): boolean {

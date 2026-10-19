@@ -39,6 +39,18 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      119: {drop:d=>{
+        const n=d.prepare('SELECT COUNT(*) n FROM historian_observations').get().n;
+        if(n)require('assert').throws(()=>mig.reverseV119ForTest(d),/拒绝/);
+        d.exec('DELETE FROM historian_observation_sources;DELETE FROM historian_observation_contributions;DELETE FROM historian_observations');
+        mig.reverseV119ForTest(d);
+      },check:"SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name='historian_samples') AND EXISTS(SELECT 1 FROM pragma_table_info('historian_observations') WHERE name='sampled_second')"},
+      118: { drop: d => {
+        const n=d.prepare('SELECT COUNT(*) n FROM expert_experiences WHERE applicability_scope IS NOT NULL OR applicable_process_code IS NOT NULL').get().n;
+        if(n) require('assert').throws(() => mig.reverseV118ForTest(d), /refusing data loss/);
+        d.exec('UPDATE expert_experiences SET applicability_scope=NULL, applicable_process_code=NULL');
+        mig.reverseV118ForTest(d);
+      }, check: "SELECT 1 WHERE EXISTS(SELECT 1 FROM pragma_table_info('expert_experiences') WHERE name='applicability_scope') AND EXISTS(SELECT 1 FROM pragma_table_info('expert_experiences') WHERE name='applicable_process_code')" },
       117: { drop: d => {
         // 仅隔离迁移结构夹具：先验证有事实时反向脚本确实拒绝，再明确清空合成贡献。
         const n=d.prepare('SELECT COUNT(*) n FROM historian_observation_contributions').get().n;

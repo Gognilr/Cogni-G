@@ -265,7 +265,7 @@ app.whenReady().then(async () => {
     const crypto = require('crypto');
     const sha2 = crypto.createHash('sha256').update(fs.readFileSync(csvPath2)).digest('hex');
     const receiptsBefore = db.prepare('SELECT COUNT(*) n FROM historian_import_batches').get().n;
-    const samplesBefore = db.prepare('SELECT COUNT(*) n FROM historian_samples').get().n;
+    const samplesBefore = db.prepare('SELECT COUNT(*) n FROM historian_observation_sources').get().n;
     const obsBefore = db.prepare('SELECT COUNT(*) n FROM historian_observations').get().n;
 
     let midFailErr = null;
@@ -279,8 +279,8 @@ app.whenReady().then(async () => {
 
     assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_import_batches').get().n, receiptsBefore,
       '006: 导入中途失败后不得残留回执行');
-    assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_samples').get().n, samplesBefore,
-      '006: 导入中途失败后不得残留样本');
+    assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_observation_sources').get().n, samplesBefore,
+      '006: 导入中途失败后不得残留规范观测来源');
     assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_observations').get().n, obsBefore,
       '006: 导入中途失败后不得残留 canonical 观测');
     assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_import_batches WHERE file_sha256=?').get(sha2).n, 0,

@@ -119,11 +119,11 @@ async function run(ctx) {
       let winId = null;
 
       await t('S44-0 种子：标签字段 lag=180 + 已确认稳态窗 + 化验值（命中/未命中各一）', () => {
-        graphRepo.upsertField({ field_code: 'S44_CTE', field_name: 'CTE热膨胀', field_category: 'product', lag_minutes: 180 });
-        graphRepo.upsertField({ field_code: 'S44_TEMP', field_name: '加热炉温度', field_category: 'process', is_steady_key: 1 });
-        const batch = xdb.prepare("INSERT INTO historian_import_batches (file_name, file_sha256, row_count) VALUES ('s44.csv','s44-sha-'||hex(randomblob(6)),0)").run();
+        graphRepo.upsertField({ field_code: 'S44_CTE', field_name: 'CTE热膨胀', field_category: 'product', lag_minutes: 180, process_code: 'needle_coke' });
+        graphRepo.upsertField({ field_code: 'S44_TEMP', field_name: '加热炉温度', field_category: 'process', is_steady_key: 1, process_code: 'needle_coke' });
+        const batch = xdb.prepare("INSERT INTO historian_import_batches (file_name, file_sha256, row_count,process_code,data_origin) VALUES ('s44.csv',lower(hex(randomblob(32))),0,'needle_coke','IMPORTED')").run();
         const stats = JSON.stringify({ S44_TEMP: { mean: 495.2, std: 1.1, slope: 0.1, n: 24 } });
-        winId = xdb.prepare("INSERT INTO steady_state_windows (batch_id, win_start, win_end, stats_json, status) VALUES (?,?,?,?,'confirmed')").run(batch.lastInsertRowid, WIN_START, WIN_END, stats).lastInsertRowid;
+        winId = xdb.prepare("INSERT INTO steady_state_windows (batch_id, win_start, win_end, stats_json, status,process_code,data_origin) VALUES (?,?,?,?,'confirmed','needle_coke','IMPORTED')").run(batch.lastInsertRowid, WIN_START, WIN_END, stats).lastInsertRowid;
         const productionBatchId = 'S44-PROD-' + String(Date.now());
         xdb.prepare(`INSERT INTO production_batches
           (id,process_code,batch_type,batch_no,status,start_time,end_time,data_quality_grade,created_at,updated_at)
@@ -137,14 +137,17 @@ async function run(ctx) {
         // 时滞时段"里的**真实过程点**。窗只有统计、底下没有点，是产品永远产不出来的状态
         // （窗本来就是从过程点检测出来的），拿它当夹具会让本段测不到真实装配路径。
         // 因此补上窗内真实过程点：t_feat = 14:00 − 180min = 11:00，点落在 [10:00,12:00] 内。
-        const insWin = xdb.prepare("INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, 'S44_TEMP', ?, ?)");
-        for (const [ts, v] of [['2026-03-01T10:00:00', 494.6], ['2026-03-01T10:30:00', 494.9],
-                               ['2026-03-01T11:00:00', 495.2], ['2026-03-01T11:30:00', 495.6],
-                               ['2026-03-01T12:00:00', 495.9]]) {
-          insWin.run(batch.lastInsertRowid, ts, v);
-        }
-        const lb = xdb.prepare("INSERT INTO historian_import_batches (file_name, file_sha256, row_count) VALUES ('s44lab.csv','s44lab-'||hex(randomblob(6)),0)").run();
-        const insS = xdb.prepare("INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, 'S44_CTE', ?, ?)");
+        const raw = require(path.join(R, 'dist/services/historian-raw-layer'));
+        raw.writeRawColumn(xdb, Number(batch.lastInsertRowid), {tag:'S44_TEMP', columnIndex:0},
+          [['2026-03-01T10:00:00',494.6],['2026-03-01T10:30:00',494.9],['2026-03-01T11:00:00',495.2],
+           ['2026-03-01T11:30:00',495.6],['2026-03-01T12:00:00',495.9]].map(([sampledAt,value])=>({sampledAt,value})));
+        xdb.prepare("INSERT INTO historian_receipt_bindings(batch_id,mapping_revision,reason,created_at) VALUES(?,NULL,'IMPORT',?)")
+          .run(batch.lastInsertRowid,new Date().toISOString());
+        raw.deriveReceiptFields(xdb, Number(batch.lastInsertRowid), {byTag:new Map([['S44_TEMP',{field_code:'S44_TEMP',scale:1,offset:0}]]),ignored:new Set()},new Set(['S44_TEMP']));
+        assertEq(xdb.prepare("SELECT COUNT(*) n FROM historian_observation_contributions c JOIN historian_field_keys o USING(field_id) WHERE c.batch_id=? AND o.field_code='S44_TEMP'").get(batch.lastInsertRowid).n,5,'真实过程点必须进入规范贡献层');
+        const lb = xdb.prepare("INSERT INTO historian_import_batches (file_name, file_sha256, row_count,process_code,data_origin) VALUES ('s44lab.csv',lower(hex(randomblob(32))),0,'needle_coke','IMPORTED')").run();
+        xdb.prepare("INSERT INTO historian_receipt_bindings(batch_id,reason,created_at) VALUES(?,'IMPORT',?)").run(lb.lastInsertRowid,new Date().toISOString());
+        const insS = {run(batchId,sampledAt,value){require(path.join(R,'dist/services/observation-ingestion-service')).ingestObservations(xdb,Number(batchId),[{fieldCode:'S44_CTE',sampledAt,value}]);}};
         insS.run(lb.lastInsertRowid, LAB_T_HIT, 5.5);
         insS.run(lb.lastInsertRowid, LAB_T_MISS, 5.8);
         assertNotNull(winId, '稳态窗已建');
@@ -195,8 +198,8 @@ async function run(ctx) {
         // 真机上不会出现，拿它当"已配对"来测幂等等于测一个产品永不产出的状态。
         const wf = require(path.join(R, 'dist/shared/ml/window-feature-schema'));
         const insPairing = xdb.prepare(
-          "INSERT OR REPLACE INTO label_pairings (label_field_code, label_sampled_at, window_id, window_feature_schema_hash)"
-          + " VALUES ('S44_CTE', ?, ?, ?)");
+          "INSERT OR REPLACE INTO label_pairings (label_field_code, label_sampled_at, window_id, window_feature_schema_hash,data_origin)"
+          + " VALUES ('S44_CTE', ?, ?, ?,'IMPORTED')");
 
         insPairing.run(LAB_T_HIT, winId, wf.WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
         const res = await histSvc2.pairLabelsWithFeatures({ commit: false });
@@ -217,7 +220,7 @@ async function run(ctx) {
 
       await t('S44-5 标签识别：process/raw_material 字段不作标签（其样本不参与配对）', async () => {
         const b = xdb.prepare("INSERT INTO historian_import_batches (file_name, file_sha256, row_count) VALUES ('s44p.csv','s44p-'||hex(randomblob(6)),0)").run();
-        xdb.prepare("INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, 'S44_TEMP', ?, ?)").run(b.lastInsertRowid, LAB_T_HIT, 495);
+        require('../helpers/canonical-historian-fixture')(xdb,{batchId:Number(b.lastInsertRowid),processCode:'needle_coke',fieldCode:'S44_TEMP',readings:[{sampledAt:LAB_T_HIT,value:495}]});
         const res = await histSvc2.pairLabelsWithFeatures({ commit: false });
         assert(!res.paired.find(x => x.field_code === 'S44_TEMP'), '工艺字段不应被当作标签配对');
         assert(!res.unpaired.find(x => x.field_code === 'S44_TEMP'), '工艺字段不应进未配对队列');
@@ -367,14 +370,14 @@ async function run(ctx) {
       // S46-3: hist_stats 脱敏不变量 —— 云端经 P2_AFFINE 变换；本地返回原值（⭐ 伪名不变量核心验收）
       await t('S46-3 hist_stats 云端脱敏(a·x+b) vs 本地原值（脱敏坐标系不变量）', () => {
         const FC = 's46_hist_field';
+        graphRepo.upsertField({field_code:FC,field_name:'S46统计字段',field_category:'process'});
         const a = 2.0, b = 5.0;
         // 造任务 + AFFINE 映射 + 120 条 historian_samples（值 = 100..219，p50≈159/160）
         const tk = taskRepo.createTask({ task_type:'current_optimization', task_source:'manual_create', task_name:'S46工具', creator_name:'tester', confidentiality_level:'normal', target_summary:'S46' });
         const taskId = tk.id;
         const bid = db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, status) VALUES ('s46.csv','s46sha','confirmed')`).run().lastInsertRowid;
-        const ins = db.prepare('INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?,?,?,?)');
-        const vals = [];
-        for (let i = 0; i < 120; i++) { const v = 100 + i; vals.push(v); ins.run(bid, FC, '2026-01-01T' + String(i % 24).padStart(2,'0') + ':' + String(i % 60).padStart(2,'0') + ':00', v); }
+        const readings=Array.from({length:120},(_,i)=>({sampledAt:'2026-01-01T'+String(i%24).padStart(2,'0')+':'+String(i%60).padStart(2,'0')+':00',value:100+i}));
+        require('../helpers/canonical-historian-fixture')(db,{batchId:Number(bid),processCode:'needle_coke',fieldCode:FC,readings});
         db.prepare(`INSERT INTO task_field_mappings (task_id, target_field_category, original_field_code, original_field_name, desensitized_value, strategy_type, strategy_params_json) VALUES (?,?,?,?,?,?,?)`)
           .run(taskId, 'process', FC, 'S46字段', 'F_s46', 'P2_AFFINE', JSON.stringify({ a, b, epsilon: 0 }));
 
@@ -396,8 +399,9 @@ async function run(ctx) {
       await t('S46-4 hist_stats 无脱敏映射的字段云端拒绝外发（不泄漏真实统计）', () => {
         const FC = 's46_nomap_field';
         const bid = db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, status) VALUES ('s46b.csv','s46bsha','confirmed')`).run().lastInsertRowid;
-        const ins = db.prepare('INSERT OR IGNORE INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?,?,?,?)');
-        for (let i = 0; i < 120; i++) ins.run(bid, FC, '2026-02-01T' + String(i % 24).padStart(2,'0') + ':' + String(i % 60).padStart(2,'0') + ':00', 50 + i);
+        graphRepo.upsertField({field_code:FC,field_name:'S46未映射字段',field_category:'process'});
+        const readings=Array.from({length:120},(_,i)=>({sampledAt:'2026-02-01T'+String(i%24).padStart(2,'0')+':'+String(i%60).padStart(2,'0')+':00',value:50+i}));
+        require('../helpers/canonical-historian-fixture')(db,{batchId:Number(bid),processCode:'needle_coke',fieldCode:FC,readings});
         // 无 task_field_mappings 行 → desensitizeFieldValue 返回 null
         const cloud = toolReg.executeTool('hist_stats', { field: FC }, { taskId: 123456, isLocalProvider: false });
         assert(!cloud.ok, `无脱敏映射字段云端应拒绝（保守不泄漏），实为 ${JSON.stringify(cloud)}`);

@@ -6,11 +6,40 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
+const Module = require('module');
 
 const root = process.env.COGNIG_REPO_ROOT || path.resolve(__dirname, '..');
 const scratch = 'E:/CogniG-scratch/v69-luna-g11-20261017';
 const sampleTime = '2026-06-01T00:00:00';
 let passed = 0, failed = 0;
+
+// Mutation probes compile a private in-memory variant of the current dist module.
+// They never edit source or build output, so they are safe while another task uses dist.
+const mutation = process.env.G11_REPOSITORY_MUTATION;
+if (mutation) {
+  const targets = {
+    'g11-minbatch-reverse': ['historian-compact-observation-writer.js',
+      'candidates.find(c => !excluded.has(`${c.batch_id}\\u0000${c.candidate_value}`))',
+      '[...candidates].reverse().find(c => !excluded.has(`${c.batch_id}\\u0000${c.candidate_value}`))'],
+    'g11-delete-no-rejudge': ['historian-compact-observation-writer.js',
+      'if (count.get(key.fieldId, key.sampledSecond).n)\n            rebuildObservation(db, key);',
+      "if (count.get(key.fieldId, key.sampledSecond).n) {\n            db.prepare('DELETE FROM historian_observation_sources WHERE field_id=? AND sampled_second=? AND batch_id=?').run(key.fieldId, key.sampledSecond, batchId);\n        }"],
+    'g11-rejected-source-unfiltered': ['historian-compact-observation-writer.js',
+      'if (candidate.candidate_value === winner.candidate_value && !excluded.has(`${candidate.batch_id}\\u0000${candidate.candidate_value}`))',
+      'if (candidate.candidate_value === winner.candidate_value)']
+  };
+  const spec = targets[mutation];
+  if (!spec) throw new Error(`unknown G11_REPOSITORY_MUTATION: ${mutation}`);
+  const extension = Module._extensions['.js'];
+  Module._extensions['.js'] = function(loaded, filename) {
+    if (path.basename(filename) !== spec[0]) return extension(loaded, filename);
+    const original = fs.readFileSync(filename, 'utf8');
+    const count = original.split(spec[1]).length - 1;
+    if (count !== 1) throw new Error(`${mutation}: expected exactly one in-memory anchor, found ${count}`);
+    loaded._compile(original.replace(spec[1], spec[2]), filename);
+    console.log(`IN_MEMORY_MUTATION ${mutation} ${spec[0]}`);
+  };
+}
 function check(name, fn) {
   try { fn(); passed++; console.log(`PASS ${name}`); }
   catch (error) { failed++; console.error(`FAIL ${name}\n${error && error.stack || error}`); }
@@ -33,12 +62,16 @@ app.whenReady().then(() => {
   const receiptSvc = require(path.join(root, 'dist/services/import-receipt-service'));
   const raw = require(path.join(root, 'dist/services/historian-raw-layer'));
   const observation = require(path.join(root, 'dist/services/observation-ingestion-service'));
+  const createReader = require(path.join(root, 'dist/services/authorized-historian-reader')).createProcessHistorianReader;
   const historian = require(path.join(root, 'dist/services/historian-import-service')).historianImportService;
 
   function batch(name, letter) {
-    return receiptSvc.writeImportReceipt({ fileName: `${name}.csv`, fileSha256: crypto.createHash('sha256').update(`${name}:${letter}`).digest('hex'), rowCount: 2,
+    const batchId = receiptSvc.writeImportReceipt({ fileName: `${name}.csv`, fileSha256: crypto.createHash('sha256').update(`${name}:${letter}`).digest('hex'), rowCount: 2,
       timeFrom: sampleTime, timeTo: sampleTime, status: 'imported', importedBy: 'G11 fixture', processCode: 'fcc',
       sourceDeclaredBy: 'G11 fixture', sourceDeclaredAt: new Date().toISOString(), dataOrigin: 'IMPORTED' }, db);
+    db.prepare("INSERT INTO historian_receipt_bindings(batch_id,reason,created_at) VALUES(?,'IMPORT',?)")
+      .run(batchId,new Date().toISOString());
+    return batchId;
   }
   function write(batchId, tag, column, value, at = sampleTime) {
     raw.writeRawColumn(db, batchId, { tag, columnIndex: column }, [{ sampledAt: at, value }]);
@@ -48,15 +81,18 @@ app.whenReady().then(() => {
     const binding = { byTag, ignored: new Set() };
     return db.transaction(() => raw.deriveReceiptFields(db, batchId, binding, new Set(fields)))();
   }
-  function snapshot(field) {
-    const row = db.prepare('SELECT observation_id,value FROM historian_observations WHERE field_code=? AND sampled_at=?').get(field, sampleTime);
+  function point(field, at = sampleTime) {
+    return createReader(db, { processCode: 'fcc', purpose: 'display' })
+      .readFieldSeries({ fieldCode: field, start: at, end: at, pageSize: 10 }).points[0] || null;
+  }
+  function snapshot(field, at = sampleTime) {
+    const row = point(field, at);
     return {
       value: row?.value ?? null,
-      sources: row ? db.prepare('SELECT batch_id FROM historian_observation_sources WHERE observation_id=? ORDER BY batch_id')
-        .all(row.observation_id).map(x => x.batch_id) : [],
+      sources: row ? row.sources.map(source => source.receiptId).sort((a,b)=>a-b) : [],
       conflicts: db.prepare(`SELECT existing_value,incoming_value,existing_batch,incoming_batch,status
         FROM historian_observation_conflicts WHERE field_code=? AND sampled_at=? ORDER BY status,existing_batch,incoming_batch,incoming_value`)
-        .all(field, sampleTime),
+        .all(field, at),
     };
   }
 
@@ -69,8 +105,7 @@ app.whenReady().then(() => {
     write(low, 'LOW-PRESS', 2, 10); write(high, 'HIGH-PRESS', 2, 20);
     derive(low, [{ tag: 'LOW-TEMP', field: 'fcc_feed_preheat_temp' }], ['fcc_feed_preheat_temp']);
     derive(high, [{ tag: 'HIGH-TEMP', field: 'fcc_feed_preheat_temp' }], ['fcc_feed_preheat_temp']);
-    const fixedIdBefore = db.prepare('SELECT observation_id FROM historian_observations WHERE field_code=? AND sampled_at=?')
-      .get('fcc_feed_preheat_temp', sampleTime).observation_id;
+    const fixedReadingBefore = snapshot('fcc_feed_preheat_temp');
     derive(high, [{ tag: 'HIGH-PRESS', field: 'fcc_stab_pressure' }], ['fcc_stab_pressure']);
     derive(low, [{ tag: 'LOW-PRESS', field: 'fcc_stab_pressure' }], ['fcc_stab_pressure']);
     derive(low, [{ tag: 'LOW-TEMP', field: 'fcc_feed_preheat_temp' }], ['fcc_feed_preheat_temp']);
@@ -78,9 +113,8 @@ app.whenReady().then(() => {
       assert.strictEqual(snapshot('fcc_feed_preheat_temp').value, 10, '最小 batch_id 必须胜出');
       assert.deepStrictEqual(snapshot('fcc_stab_pressure'), snapshot('fcc_feed_preheat_temp'),
         '固定 receipt IDs 下反向重放的规范值、真实来源和冲突必须相同');
-      assert.strictEqual(db.prepare('SELECT observation_id FROM historian_observations WHERE field_code=? AND sampled_at=?')
-        .get('fcc_feed_preheat_temp', sampleTime).observation_id, fixedIdBefore,
-        '同键新增另一回执贡献不得更换观测身份');
+      assert.strictEqual(snapshot('fcc_feed_preheat_temp').value, fixedReadingBefore.value,
+        '同键新增另一回执贡献不得改变当前规范读数');
     });
 
     // Numeric ordering is only a stable tie-break inside a receipt; the other value remains an OPEN conflict.
@@ -121,9 +155,9 @@ app.whenReady().then(() => {
     derive(sameHigh, [{ tag: 'SAME-HIGH', field: 'fcc_cat_to_oil' }], ['fcc_cat_to_oil']);
     historian.deleteBatch(sameLow);
     check('G11_DELETE_EQUAL_VALUE_WINNER_REPOINTS_SOURCE', () => {
-      assert.strictEqual(db.prepare('SELECT value FROM historian_samples WHERE field_code=? AND sampled_at=?').get('fcc_cat_to_oil', sampleTime).value, 55);
-      assert.strictEqual(db.prepare('SELECT batch_id FROM historian_samples WHERE field_code=? AND sampled_at=?').get('fcc_cat_to_oil', sampleTime).batch_id, sameHigh,
-        '投影来源身份须切换到仍有效的同值回执');
+      assert.strictEqual(point('fcc_cat_to_oil')?.value, 55);
+      assert.deepStrictEqual(snapshot('fcc_cat_to_oil').sources, [sameHigh],
+        '规范同值来源须切换到仍有效的同值回执');
       assert.deepStrictEqual(snapshot('fcc_cat_to_oil').sources, [sameHigh]);
     });
 
@@ -161,13 +195,10 @@ app.whenReady().then(() => {
     const chooseC=db.prepare(`SELECT conflict_id FROM historian_observation_conflicts WHERE field_code='fcc_feed_preheat_temp' AND sampled_at=?
       AND status='OPEN' AND incoming_batch=?`).get(rejectTime,rejectC);
     observation.resolveObservationConflict(db,chooseC.conflict_id,'RESOLVED_REPLACE','G11 operator','选择C');
-    const rejectObservation=db.prepare(`SELECT observation_id,value FROM historian_observations WHERE field_code='fcc_feed_preheat_temp' AND sampled_at=?`).get(rejectTime);
+    const rejectedPoint=point('fcc_feed_preheat_temp',rejectTime);
     check('G11_REJECTED_SOURCE_NOT_CANONICAL_BACKING',()=>{
-      assert.strictEqual(rejectObservation.value,20);
-      assert.deepStrictEqual(db.prepare('SELECT batch_id FROM historian_observation_sources WHERE observation_id=? ORDER BY batch_id')
-        .all(rejectObservation.observation_id).map(row=>row.batch_id),[rejectC], 'REJECTED B不得因与C同值成为来源');
-      assert.strictEqual(db.prepare('SELECT batch_id FROM historian_samples WHERE field_code=? AND sampled_at=?')
-        .get('fcc_feed_preheat_temp',rejectTime).batch_id,rejectC,'代表投影来源必须使用未被驳回的C');
+      assert.strictEqual(rejectedPoint.value,20);
+      assert.deepStrictEqual(rejectedPoint.sources.map(source=>source.receiptId),[rejectC], 'REJECTED B不得因与C同值成为来源');
       assert.strictEqual(db.prepare('SELECT status FROM historian_observation_conflicts WHERE conflict_id=?').get(rejectedB.conflict_id).status,'REJECTED');
     });
 
@@ -190,33 +221,25 @@ app.whenReady().then(() => {
     derive(sequenceA,[{tag:'SEQUENCE-A',field:'fcc_stab_pressure'}],['fcc_stab_pressure']);
     check('G11_LATEST_MANUAL_DECISION_WINS_WITH_SAME_MILLISECOND',()=>{
       assert.ok(replaceDecision.conflict_id>keepDecision.conflict_id);
-      assert.strictEqual(db.prepare('SELECT value FROM historian_observations WHERE field_code=? AND sampled_at=?')
-        .get('fcc_stab_pressure',sequenceTime).value,50,'后续 REPLACE 必须压过较早 KEEP，即使resolved_at相同');
-      assert.deepStrictEqual(db.prepare('SELECT batch_id FROM historian_observation_sources WHERE observation_id=(SELECT observation_id FROM historian_observations WHERE field_code=? AND sampled_at=?)')
-        .all('fcc_stab_pressure',sequenceTime).map(row=>row.batch_id),[sequenceC]);
+      assert.strictEqual(snapshot('fcc_stab_pressure',sequenceTime).value,50,'后续 REPLACE 必须压过较早 KEEP，即使resolved_at相同');
+      assert.deepStrictEqual(snapshot('fcc_stab_pressure',sequenceTime).sources,[sequenceC]);
     });
 
     // Re-derive one key as explicitly ignored. Only this touched empty key may be collected.
     const ignored = batch('ignored-rederive', '3');
     const other = batch('unrelated-retained', '4');
-    write(ignored, 'IGNORED-TAG', 8, 77);
+    const ignoredTime = '2026-06-01T05:00:00';
+    write(ignored, 'IGNORED-TAG', 8, 77, ignoredTime);
     write(other, 'UNRELATED-TAG', 9, 88);
-    derive(ignored, [{ tag: 'IGNORED-TAG', field: 'fcc_cat_cracked_gas_qty' }], ['fcc_cat_cracked_gas_qty']);
+    derive(ignored, [{ tag: 'IGNORED-TAG', field: 'fcc_main_frac_top_temp' }], ['fcc_main_frac_top_temp']);
     derive(other, [{ tag: 'UNRELATED-TAG', field: 'fcc_feed_preheat_temp' }], ['fcc_feed_preheat_temp']);
-    const oldIgnoredId = db.prepare('SELECT observation_id FROM historian_observations WHERE field_code=? AND sampled_at=?')
-      .get('fcc_cat_cracked_gas_qty', sampleTime).observation_id;
-    const preservedUnrelated = db.prepare('SELECT id,value,batch_id FROM historian_samples WHERE field_code=? AND sampled_at=?')
-      .get('fcc_feed_preheat_temp', sampleTime);
-    db.transaction(() => raw.deriveReceiptFields(db, ignored, { byTag: new Map(), ignored: new Set(['IGNORED-TAG']) }, new Set(['fcc_cat_cracked_gas_qty'])))();
+    const preservedUnrelated = snapshot('fcc_feed_preheat_temp');
+    db.transaction(() => raw.deriveReceiptFields(db, ignored, { byTag: new Map(), ignored: new Set(['IGNORED-TAG']) }, new Set(['fcc_main_frac_top_temp'])))();
     check('G11_REDERIVE_PRUNES_ONLY_TOUCHED_EMPTY_KEY', () => {
-      assert.strictEqual(db.prepare('SELECT 1 FROM historian_observations WHERE observation_id=?').get(oldIgnoredId), undefined,
-        '明确忽略后原贡献key应回收');
-      assert.strictEqual(db.prepare('SELECT 1 FROM historian_samples WHERE field_code=? AND sampled_at=?')
-        .get('fcc_cat_cracked_gas_qty', sampleTime), undefined, '明确忽略后旧投影必须同时回收');
-      assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM historian_observation_conflicts WHERE field_code='fcc_cat_cracked_gas_qty' AND sampled_at=? AND status='OPEN'")
-        .get(sampleTime).n, 0, '空key不能遗留OPEN冲突');
-      assert.deepStrictEqual(db.prepare('SELECT id,value,batch_id FROM historian_samples WHERE field_code=? AND sampled_at=?')
-        .get('fcc_feed_preheat_temp', sampleTime), preservedUnrelated, '无关有效字段投影必须不变');
+      assert.strictEqual(point('fcc_main_frac_top_temp',ignoredTime), null, '明确忽略后原贡献key应回收');
+      assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM historian_observation_conflicts WHERE field_code='fcc_main_frac_top_temp' AND sampled_at=? AND status='OPEN'")
+        .get(ignoredTime).n, 0, '空key不能遗留OPEN冲突');
+      assert.deepStrictEqual(snapshot('fcc_feed_preheat_temp'), preservedUnrelated, '无关有效字段规范读数必须不变');
     });
 
     // The real demo-clean path must remove a pack receipt's winner and promote a real FCC receipt.
@@ -226,17 +249,12 @@ app.whenReady().then(() => {
     write(demoWinner, 'DEMO-WINNER', 10, 31, demoTime); write(realRemain, 'REAL-REMAIN', 11, 32, demoTime);
     derive(demoWinner, [{ tag: 'DEMO-WINNER', field: 'fcc_prod_gasoline_ron' }], ['fcc_prod_gasoline_ron']);
     derive(realRemain, [{ tag: 'REAL-REMAIN', field: 'fcc_prod_gasoline_ron' }], ['fcc_prod_gasoline_ron']);
-    check('G11_DEMO_WINNER_BEFORE_CLEAR', () => assert.strictEqual(db.prepare('SELECT value FROM historian_observations WHERE field_code=? AND sampled_at=?')
-      .get('fcc_prod_gasoline_ron',demoTime).value, 31));
+    check('G11_DEMO_WINNER_BEFORE_CLEAR', () => assert.strictEqual(snapshot('fcc_prod_gasoline_ron',demoTime).value, 31));
     const cleared = require(path.join(root, 'dist/services/demo-data-service')).demoDataService.clearNeedleCokeDemoData();
     check('G11_CLEAR_DEMO_PROMOTES_REAL_RECEIPT', () => {
       assert.ok(cleared && cleared.pack_id === 'builtin-needle-coke-demo', '必须经正式 demoDataService 清理接口');
-      assert.strictEqual(db.prepare('SELECT value FROM historian_observations WHERE field_code=? AND sampled_at=?')
-        .get('fcc_prod_gasoline_ron',demoTime).value, 32, '清演示winner后真实回执的候选值必须扶正');
-      const promotedId=db.prepare('SELECT observation_id FROM historian_observations WHERE field_code=? AND sampled_at=?')
-        .get('fcc_prod_gasoline_ron',demoTime).observation_id;
-      assert.deepStrictEqual(db.prepare('SELECT batch_id FROM historian_observation_sources WHERE observation_id=? ORDER BY batch_id')
-        .all(promotedId).map(x=>x.batch_id), [realRemain]);
+      assert.strictEqual(snapshot('fcc_prod_gasoline_ron',demoTime).value, 32, '清演示winner后真实回执的候选值必须扶正');
+      assert.deepStrictEqual(snapshot('fcc_prod_gasoline_ron',demoTime).sources, [realRemain]);
       assert.ok(db.prepare('SELECT 1 FROM historian_import_batches WHERE batch_id=?').get(realRemain), '真实来源回执必须保留');
     });
 
@@ -252,21 +270,20 @@ app.whenReady().then(() => {
     observation.resolveObservationConflict(db,rejected.conflict_id,'REJECTED','G11 operator','仅驳回该incoming候选');
     const frozenDecision = db.prepare(`SELECT conflict_id,status,existing_batch,incoming_batch FROM historian_observation_conflicts WHERE conflict_id=?`)
       .get(rejected.conflict_id);
-    const syntheticSampleBefore = db.prepare('SELECT id,pack_id,batch_id,value FROM historian_samples WHERE field_code=? AND sampled_at=?')
-      .get('fcc_prod_gasoline_ron',syntheticTime);
+    const syntheticPointBefore = snapshot('fcc_prod_gasoline_ron',syntheticTime);
+    const syntheticReceiptBefore = db.prepare('SELECT batch_id,pack_id,data_origin FROM historian_import_batches WHERE batch_id=?').get(syntheticWinner);
     check('G11_SYNTHETIC_DEMO_WINNER_MARKED_BEFORE_CLEAR', () => {
-      assert.deepStrictEqual(syntheticSampleBefore, { ...syntheticSampleBefore, batch_id: syntheticWinner, value: 41, pack_id: 'v65-needle-coke-3y' });
+      assert.strictEqual(syntheticPointBefore.value,41);
+      assert.ok(syntheticPointBefore.sources.includes(syntheticWinner), '当前展示读口应列出演示winner作为来源');
+      assert.strictEqual(syntheticReceiptBefore.pack_id, 'v65-needle-coke-3y');
       assert.strictEqual(frozenDecision.status,'REJECTED');
     });
     const syntheticClear = require(path.join(root, 'dist/services/demo-data-service')).demoDataService.clearSyntheticSeedData('v65-needle-coke-3y');
     check('G11_SYNTHETIC_CLEAR_PROMOTES_REAL_AND_PRESERVES_RESOLVED_AUDIT', () => {
       assert.ok(syntheticClear && syntheticClear.pack_id === 'v65-needle-coke-3y');
-      const promoted = db.prepare('SELECT id,pack_id,batch_id,value FROM historian_samples WHERE field_code=? AND sampled_at=?')
-        .get('fcc_prod_gasoline_ron',syntheticTime);
-      assert.strictEqual(promoted.id,syntheticSampleBefore.id, 'promotion keeps sample identity');
-      assert.strictEqual(promoted.pack_id, null, 'projection ownership must follow the real winner, clearing the synthetic pack marker');
-      assert.strictEqual(promoted.batch_id,syntheticReal);
+      const promoted = snapshot('fcc_prod_gasoline_ron',syntheticTime);
       assert.strictEqual(promoted.value,42);
+      assert.deepStrictEqual(promoted.sources,[syntheticReal], 'canonical source must follow the remaining real candidate');
       assert.deepStrictEqual(db.prepare('SELECT conflict_id,status,existing_batch,incoming_batch FROM historian_observation_conflicts WHERE conflict_id=?')
         .get(rejected.conflict_id),frozenDecision,'resolved audit and original deleted receipt number must remain unchanged');
       assert.ok(db.prepare('SELECT 1 FROM historian_import_batches WHERE batch_id=?').get(syntheticReal));

@@ -1,0 +1,57 @@
+[
+  {
+    "file": "after-package-diff-check.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "after-package-diff-check.log",
+    "bytes": 5747,
+    "sha256": "ccfd677627809fa9da366d339a9985c60b01968c5feb3d5e26a5f27b828d0a5d"
+  },
+  {
+    "file": "after-package-test-doc-links.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "after-package-test-doc-links.log",
+    "bytes": 312,
+    "sha256": "dff16e09328d698705e10a2e9d715071fe0cb66b120fd4924def5d9c4d134962"
+  },
+  {
+    "file": "after-package-test-docs-truth.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "after-package-test-docs-truth.log",
+    "bytes": 523,
+    "sha256": "8faf5cfc16e3a8248de6d37bab9316e3e28770d37b0d6c7a76e007803ca75e4c"
+  },
+  {
+    "file": "runner.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "test-ui.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "test-ui.log",
+    "bytes": 3619,
+    "sha256": "8df7cdeeb193bfc5063058c0f0c1c74c2078afda00d4378f3319aa4b3ac13467"
+  },
+  {
+    "file": "verify.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "verify.log",
+    "bytes": 6521067,
+    "sha256": "9be2d32c33993e87e4fec5ab62d43091c33bff73e112b114d2b5f5619ef32833"
+  }
+]

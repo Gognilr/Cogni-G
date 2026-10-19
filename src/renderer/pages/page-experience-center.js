@@ -4,6 +4,7 @@
 
 var _expPage = 1;
 var _expPageSize = 20;
+var _expProcesses = [];
 
 async function _experienceRequestAdminWriteToken(reason) {
   if (!currentUserInfo || currentUserInfo.role !== 'admin') {
@@ -28,6 +29,11 @@ async function renderExperienceCenter() {
   if (!_expFilter) _expFilter = { keyword: '', experience_type: '', enabled: '' };
   var allExp = [];
   try { allExp = await window.api.rule.listExpertExperiences(); } catch (e) { /* ignore */ }
+  try {
+    var _processResult = await window.api.graph.listProcesses();
+    _expProcesses = (_processResult && _processResult.ok && Array.isArray(_processResult.data)) ? _processResult.data : (Array.isArray(_processResult) ? _processResult : []);
+  } catch (e) { _expProcesses = []; }
+  var _unscopedCount = allExp.filter(function(e) { return !e.source_task_id && !e.applicability_scope; }).length;
 
   var experiences = allExp.filter(function(e) {
     if (_expFilter.keyword) {
@@ -72,6 +78,8 @@ async function renderExperienceCenter() {
     filterBar +
     '<button class="gw-btn primary" ' + gwAction('exp.showCreateModal') + '>+ ' + t('创建经验') + '</button>' +
   '</div>';
+  if (_unscopedCount) html += '<div class="p-3" style="border-bottom:1px solid var(--border);color:var(--warning);font-size:calc(12px * var(--font-scale))">' +
+    escapeHtml(t('未指定适用工艺，暂不参与分析：{n} 条', { n: _unscopedCount })) + '</div>';
   if (totalExp === 0) {
     html += '<div class="table-wrapper flex-1 overflow-auto">' + gwEmpty({ icon: 'bulb', title: allExp.length > 0 ? t('无匹配经验，请调整过滤条件') : t('暂无专家经验') }) + '</div>';
   } else {
@@ -80,13 +88,15 @@ async function renderExperienceCenter() {
       var expDisabled = (e.enabled === 0 || e.enabled === false);
       html += '<tr' + (expDisabled ? ' style="opacity:0.5"' : '') + '>' +
         '<td class="mono text-xs">' + escapeHtml(e.experience_code) + '</td>' +
-        '<td>' + escapeHtml(e.experience_title) + (expDisabled ? ' <span class="gw-tag" style="background:rgba(148,163,184,0.15);color:var(--text-muted)">' + t('已停用') + '</span>' : '') + '</td>' +
+        '<td>' + escapeHtml(e.experience_title) + (expDisabled ? ' <span class="gw-tag" style="background:rgba(148,163,184,0.15);color:var(--text-muted)">' + t('已停用') + '</span>' : '') +
+          ((!e.source_task_id && !e.applicability_scope) ? ' <span class="gw-tag" style="color:var(--warning)">' + t('未指定适用工艺，暂不参与分析') + '</span>' : '') + '</td>' +
         '<td><span class="gw-tag tag-calling">' + escapeHtml(t(experienceTypeLabels[e.experience_type] || e.experience_type)) + '</span></td>' +
         '<td>' + escapeHtml(e.owner_expert_name) + '</td>' +
         '<td><span class="tag ' + (expDisabled ? 'tag-draft' : 'tag-success') + '">' + (expDisabled ? t('禁用') : t('启用')) + '</span></td>' +
         '<td style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));white-space:nowrap">' + (e.created_at ? formatDate(e.created_at) : '—') + '</td>' +
         '<td style="white-space:nowrap">' +
           '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('exp.viewDetail', e.id) + '>' + t('详情') + '</button> ' +
+          '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('exp.editScope', e.id, e.source_task_id ? 'SOURCE' : (e.applicability_scope || ''), e.applicable_process_code || '') + '>' + ((!e.source_task_id && !e.applicability_scope) ? t('指定适用范围') : t('编辑适用范围')) + '</button> ' +
           '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('exp.toggleEnabled', e.id, expDisabled ? 0 : 1) + '>' + (expDisabled ? t('启用') : t('禁用')) + '</button> ' +
           '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale));color:var(--danger);border-color:rgba(239,68,68,0.4)" ' + gwAction('exp.delete', e.id) + '>' + t('删除') + '</button>' +
         '</td>' +
@@ -158,6 +168,11 @@ function _expRenderStep() {
         '</select></div>' +
         '<div class="form-group"><label class="form-label">' + t('专家姓名') + ' <span style="color:var(--danger)">*</span></label><input class="form-input" id="ceOwner" placeholder="' + escapeHtml(t('输入专家姓名')) + '" value="' + escapeHtml(d.owner_expert_name || '') + '"></div>' +
       '</div>';
+    body += '<div class="form-group"><label class="form-label">' + t('适用范围') + ' <span style="color:var(--danger)">*</span></label>' +
+      '<select class="form-select" id="ceApplicability"><option value=""' + (!d.applicability_scope ? ' selected' : '') + '>' + t('请选择适用范围') + '</option>' +
+      '<option value="ALL"' + (d.applicability_scope === 'ALL' ? ' selected' : '') + '>' + t('所有工艺（通用）') + '</option>' +
+      _expProcesses.map(function(p) { return '<option value="PROCESS:' + escapeHtml(p.process_code) + '"' + (d.applicability_scope === 'PROCESS' && d.applicable_process_code === p.process_code ? ' selected' : '') + '>' + escapeHtml((p.process_name || p.process_code) + ' · ' + p.process_code) + '</option>'; }).join('') +
+      '</select></div>';
     footer = '<button class="btn btn-outline" ' + gwAction('exp.closeDrawer') + '>' + t('取消') + '</button>' +
       '<button class="btn btn-primary" ' + gwAction('exp.stepNext') + '>' + t('下一步 →') + '</button>';
   } else if (s === 2) {
@@ -191,6 +206,9 @@ function _expSaveStep() {
     d.experience_title = g('ceTitle');
     d.experience_type = (document.getElementById('ceType') || {}).value || Object.keys(experienceTypeLabels)[0];
     d.owner_expert_name = g('ceOwner');
+    var applicability = (document.getElementById('ceApplicability') || {}).value || '';
+    d.applicability_scope = applicability === 'ALL' ? 'ALL' : (applicability.indexOf('PROCESS:') === 0 ? 'PROCESS' : '');
+    d.applicable_process_code = applicability.indexOf('PROCESS:') === 0 ? applicability.slice(8) : null;
   } else if (s === 2) {
     d.trigger_condition = g('ceTrigger');
     d.recommended_action = g('ceAction');
@@ -214,6 +232,7 @@ window.expStepNext = function() {
   if (window._expStep === 1) {
     if (!d.experience_title) { showToast(t('请填写经验标题'), 'error'); return; }
     if (!d.owner_expert_name) { showToast(t('请填写专家姓名'), 'error'); return; }
+    if (!d.applicability_scope || (d.applicability_scope === 'PROCESS' && !d.applicable_process_code)) { showToast(t('请选择适用范围'), 'error'); return; }
   } else if (window._expStep === 2) {
     if (!d.recommended_action) { showToast(t('请填写推荐动作'), 'error'); return; }
   }
@@ -244,6 +263,8 @@ window.submitExpForm = async function() {
     experience_code: _code,
     experience_title: d.experience_title,
     experience_type: d.experience_type,
+    applicability_scope: d.applicability_scope,
+    applicable_process_code: d.applicable_process_code,
     owner_expert_name: d.owner_expert_name,
     trigger_condition: d.trigger_condition || null,
     recommended_action: d.recommended_action,
@@ -332,6 +353,31 @@ window.toggleExperienceEnabled = async function(expId, currentEnabled) {
   } catch (e) { showToast(t('操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
+window.editExperienceScope = async function(expId, currentScope, currentProcessCode) {
+  if (currentScope === 'SOURCE') { showToast(t('来源任务派生经验的适用工艺由来源任务确定'), 'error'); return; }
+  var processes = _expProcesses || [];
+  var body = '<div class="form-group"><label class="form-label">' + t('适用范围') + '</label><select class="form-select" id="editExpScope">' +
+    '<option value=""' + (!currentScope ? ' selected' : '') + '>' + t('请选择适用范围') + '</option>' +
+    '<option value="ALL"' + (currentScope === 'ALL' ? ' selected' : '') + '>' + t('所有工艺（通用）') + '</option>' +
+    processes.map(function(p) { return '<option value="PROCESS:' + escapeHtml(p.process_code) + '"' + (currentScope === 'PROCESS' && currentProcessCode === p.process_code ? ' selected' : '') + '>' + escapeHtml((p.process_name || p.process_code) + ' · ' + p.process_code) + '</option>'; }).join('') +
+    '</select></div>';
+  showModal(t('指定适用范围'), body, '<button class="btn btn-outline" ' + gwAction('exp.closeModal') + '>' + t('取消') + '</button> <button class="btn btn-primary" ' + gwAction('exp.saveScope', expId) + '>' + t('保存') + '</button>');
+};
+
+window.saveExperienceScope = async function(expId) {
+  var selected = (document.getElementById('editExpScope') || {}).value || '';
+  var data = selected === 'ALL' ? { applicability_scope: 'ALL', applicable_process_code: null } :
+    (selected.indexOf('PROCESS:') === 0 ? { applicability_scope: 'PROCESS', applicable_process_code: selected.slice(8) } : null);
+  if (!data) { showToast(t('请选择适用范围'), 'error'); return; }
+  var token = await _experienceRequestAdminWriteToken(t('修改专家经验库会影响后续建议生成，请二次验证'));
+  if (!token) return;
+  try {
+    var res = await window.api.rule.updateExpertExperience(expId, data, token);
+    if (_experienceWriteFailed(res, t('保存失败: '))) return;
+    closeModal(); showToast(t('适用范围已保存'), 'success'); renderExperienceCenter();
+  } catch (e) { showToast(t('保存失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
+};
+
 // #12: 删除专家经验（Capability Token 二次确认）
 window.deleteExpertExperience = function(expId) {
   showConfirmModal(t('确定删除该专家经验？此操作不可撤销。'), async function() {
@@ -379,6 +425,8 @@ gwRegisterActions({
   'exp.showCreateModal': function () { showCreateExperienceModal(); },
   'exp.viewDetail': function (expId) { viewExperienceDetail(expId); },
   'exp.toggleEnabled': function (expId, currentEnabled) { toggleExperienceEnabled(expId, currentEnabled); },
+  'exp.editScope': function (expId, currentScope, currentProcessCode) { editExperienceScope(expId, currentScope, currentProcessCode); },
+  'exp.saveScope': function (expId) { saveExperienceScope(expId); },
   'exp.delete': function (expId) { deleteExpertExperience(expId); },
   // 原多语句内联：_expPage--/++ 紧跟整页重渲染
   'exp.pagePrev': function () { _expPage--; renderExperienceCenter(); },

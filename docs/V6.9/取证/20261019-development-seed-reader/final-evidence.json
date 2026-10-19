@@ -1,0 +1,21 @@
+{
+  "scenario": "development seed retired projection control",
+  "timestamp": "2026-10-19",
+  "nodeCheck": 0,
+  "baselineProcessExit": 0,
+  "baselineChildExitReceipt": 0,
+  "baselinePassingScenarios": 4,
+  "mutationProcessExit": 1,
+  "mutationChildExitReceipt": 1,
+  "mutationNamedAssertion": "DEV_SEED_REVIEW_RETIRED_SAMPLE_SQL_ROLLBACK_CONTROL",
+  "mutationCause": "no such table: historian_samples",
+  "gateProcessExit": 0,
+  "oldExpectedRedLogsInvalid": [
+    "gate-run.log",
+    "gate-11732.log",
+    "gate-12392.log",
+    "gate-19436.log"
+  ],
+  "finalBaselineLog": "gate-baseline-45592.log",
+  "finalMutationLog": "gate-retired-sql-mutation-45592.log"
+}

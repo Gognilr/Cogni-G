@@ -7,7 +7,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { IpcContext } from '../ipc-context';
 import { externalModelCallService } from '../../services/external-model-call-service';
-import { modelConfigService } from '../../services/model-config-service';
+import { isProviderOnlineUsable, modelConfigService } from '../../services/model-config-service';
 import { cdpExportService } from '../../services/cdp-export-service';
 import { taskRepository } from '../../repositories/task-repository';
 import { settingsRepository } from '../../repositories/settings-repository';
@@ -168,7 +168,7 @@ export function registerModelHandlers(ctx: IpcContext): void {
       if (_localOnlyLock && provider && provider.provider_type !== 'local') {
         return ipcErr('ROUTING_LOCAL_ONLY', _localOnlyLock.message);
       }
-      if (!provider || !provider.enabled || (provider.provider_type !== 'local' && (!provider.api_key || provider.api_key.trim().length <= 4))) {
+      if (!provider || !provider.enabled || !isProviderOnlineUsable(provider)) {
         return ipcErr('PROVIDER_ONLINE_UNAVAILABLE', '所选模型在线不可用，请检查启用状态和凭据');
       }
     }

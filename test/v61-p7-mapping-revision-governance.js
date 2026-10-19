@@ -64,6 +64,7 @@ function loadGovernanceFixtureDdl() {
 function createHarness() {
   const db = new Database(':memory:');
   db.exec(loadGovernanceFixtureDdl());
+  require('./helpers/rebind-queue-fixture')(db);
   db.prepare("INSERT INTO process_defs(process_code) VALUES ('PROC-P7')").run();
   db.prepare(`INSERT INTO field_dictionary(field_code,field_name,unit,process_code)
     VALUES ('temp_p7','温度','c','PROC-P7'),('pressure_p7','压力','kpa','PROC-P7')`).run();

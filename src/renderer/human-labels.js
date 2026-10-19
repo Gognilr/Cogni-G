@@ -328,6 +328,9 @@
   //   **未登记的码照常显示代号**（reason() 保底返回原值），绝不隐藏、绝不显示空白；
   //   覆盖率由 human-label-check 的普查上限看守，只降不升。
   var REASONS = {
+    STAGE1_FAILED: '首段诊断未完成',
+    STAGE1_COMPLETION_BUDGET_EXHAUSTED: '首段诊断的推理预算已耗尽',
+    STAGE1_DIAGNOSIS_PARSE_FAILED: '首段诊断结果无法解析',
     // ── 流水线整体 ──
     CANCELLED_BY_USER: '用户主动取消',
     DECISION_PIPELINE_CANCELLED: '决策流水线已取消',

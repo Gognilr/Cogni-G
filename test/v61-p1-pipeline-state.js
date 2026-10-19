@@ -22,6 +22,9 @@ async function main() {
   const database = require(path.join(root, 'dist', 'main', 'database'));
   database.initDatabase(path.join(dir, 'p1.db'));
   const db = database.getDatabase();
+  const packSvc = require(path.join(root, 'dist', 'services', 'industry-pack-service'));
+  const pack = packSvc.parsePackFile(fs.readFileSync(path.join(root, 'resources', 'industry-packs', 'fcc.cgpack'), 'utf8'));
+  packSvc.importPack(db, { manifest: pack.manifest, payload: pack.payload }, { strategy: 'skip', packId: pack.manifest.pack_id });
   const { pipelineStateService, PipelineStateError } = require(path.join(root, 'dist', 'services', 'pipeline-state-service'));
 
   let seq = 0;
@@ -44,12 +47,20 @@ async function main() {
     ).lastInsertRowid;
   }
   function seedSample(importBatchId, fieldCode, sampledAt) {
-    db.prepare(`INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)`)
-      .run(importBatchId, fieldCode, sampledAt, 1.0);
+    db.prepare("UPDATE historian_import_batches SET data_origin='IMPORTED' WHERE batch_id=?").run(importBatchId);
+    db.prepare(`INSERT INTO historian_receipt_bindings(batch_id,mapping_revision,reason,created_at)
+      VALUES (?,NULL,'IMPORT',?)`).run(importBatchId, now());
+    const raw = require(path.join(root, 'dist', 'services', 'historian-raw-layer'));
+    const tag = `GATE-${fieldCode}`;
+    const columnIndex = db.prepare('SELECT COALESCE(MAX(column_index),-1)+1 AS n FROM historian_raw_blocks WHERE batch_id=?').get(importBatchId).n;
+    raw.writeRawColumn(db, importBatchId, { tag, columnIndex }, [{ sampledAt: sampledAt.replace(/\.000Z$/, ''), value: 1.0 }]);
+    const binding = { byTag: new Map([[tag.toUpperCase(), { field_code: fieldCode, scale: 1, offset: 0 }]]), ignored: new Set() };
+    db.transaction(() => raw.deriveReceiptFields(db, importBatchId, binding, new Set([fieldCode])))();
   }
   function seedUnmapped(importBatchId, tagName, sampledAt) {
-    db.prepare(`INSERT INTO historian_unmapped_rows (batch_id,tag_name,sampled_at,value) VALUES (?,?,?,?)`)
-      .run(importBatchId, tagName, sampledAt, 2.0);
+    const raw = require(path.join(root, 'dist', 'services', 'historian-raw-layer'));
+    const columnIndex = db.prepare('SELECT COALESCE(MAX(column_index),-1)+1 AS n FROM historian_raw_blocks WHERE batch_id=?').get(importBatchId).n;
+    raw.writeRawColumn(db, importBatchId, { tag: tagName, columnIndex }, [{ sampledAt: sampledAt.replace(/\.000Z$/, ''), value: 2.0 }]);
   }
   function seedSteadyWindow(id, importBatchId, start, end, status) {
     db.prepare(`INSERT INTO steady_state_windows (window_id,batch_id,win_start,win_end,stats_json,status)
@@ -104,10 +115,10 @@ async function main() {
 
   // ── TC61-STATE-002：有未映射行 → mapping=NEEDS_ACTION 且计数正确 ────────────
   {
-    const batchId = seedImportBatch('sha-state-002');
+    const batchId = seedImportBatch('sha-state-002', { process_code: 'fcc' });
     seedUnmapped(batchId, 'TAG.A', '2026-07-10T00:00:00.000Z');
     seedUnmapped(batchId, 'TAG.B', '2026-07-10T00:01:00.000Z');
-    seedSample(batchId, 'TEMP.001', '2026-07-10T00:02:00.000Z');
+    seedSample(batchId, 'fcc_cat_to_oil', '2026-07-10T00:02:00.000Z');
     const state = pipelineStateService.getState(batchId);
     const mapping = stepOf(state, 'mapping');
     assert.strictEqual(mapping.status, 'NEEDS_ACTION');

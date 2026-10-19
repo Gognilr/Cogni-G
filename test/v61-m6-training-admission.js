@@ -38,7 +38,7 @@ app.whenReady().then(async () => {
     const histSvc = require(path.join(root, 'dist', 'services', 'historian-import-service')).historianImportService;
     const graphRepo = require(path.join(root, 'dist', 'repositories', 'graph-repository')).graphRepository;
     const mlBridge = require(path.join(root, 'dist', 'services', 'ml-bridge-service')).mlBridgeService;
-    const { ingestObservations } = require(path.join(root, 'dist', 'services', 'observation-ingestion-service'));
+    const seedCanonicalHistorian = require('./helpers/canonical-historian-fixture');
 
     // V6.7 J39：真实入口要带一个**具名发起人**，收据必须记住他。
     const j39OperatorId = Number(db.prepare(
@@ -332,8 +332,8 @@ app.whenReady().then(async () => {
         (id,batch_id,process_code,window_start,window_end,window_type,steady_state_window_id,confidence,alignment_method,created_at)
         VALUES ('M6-W-1','M6-PB1','M6-PC',?,?,'steady',?,0.9,'manual',?)`)
         .run(win.win_start, win.win_start.slice(0, 11) + '23:59:59', win.window_id, nowIso);
-      const impId = db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, imported_at, status, row_count, imported_by, data_origin)
-        VALUES ('m6-lab.csv',?,?, 'processed',1,'M6测试','IMPORTED')`).run('c'.repeat(64), nowIso).lastInsertRowid;
+      const impId = db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, imported_at, status, row_count, imported_by, data_origin, process_code)
+        VALUES ('m6-lab.csv',?,?, 'processed',1,'M6测试','IMPORTED','M6-PC')`).run('c'.repeat(64), nowIso).lastInsertRowid;
       // 化验时刻 = 窗起点 + 30 分钟，且**与 win_start 用同一分隔符**——窗匹配是字符串比较，
       // 'T'(0x54) > ' '(0x20)，混用分隔符会让窗内样本被判到窗外（M10 已实测过这一类错筛）。
       // ⚠ 必须真的做时间加法：早先写成"把分钟位硬置为 30"，当挂钟分钟 > 30 时
@@ -351,7 +351,7 @@ app.whenReady().then(async () => {
       // 窗只有统计、底下没有过程点，是产品永远产不出来的状态（窗本来就是从过程点检测出来的），
       // 那样样本里只剩标签列，角色判不出特征 ⇒ 收据的特征声明为空（J34 的断言会红）。
       // 因此补上窗内真实过程点，覆盖 t_feat 前后。
-      const insWinPt = db.prepare("INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, 'M6_TEMP', ?, ?)");
+      const winFeatureReadings = [];
       {
         const [d0, t0] = win.win_start.split('T');
         const [Y0, M0, D0] = d0.split('-').map(Number);
@@ -361,10 +361,12 @@ app.whenReady().then(async () => {
           const dt = new Date(Y0, M0 - 1, D0, h0, mi0, s0);
           dt.setMinutes(dt.getMinutes() + offMin);
           const ts = `${dt.getFullYear()}-${p2(dt.getMonth() + 1)}-${p2(dt.getDate())}T${p2(dt.getHours())}:${p2(dt.getMinutes())}:${p2(dt.getSeconds())}`;
-          insWinPt.run(impId, ts, v);
+          winFeatureReadings.push({ sampledAt: ts, value: v });
         }
       }
-      db.transaction(() => ingestObservations(db, impId, [{ fieldCode: 'M6_SOFT', sampledAt: labelAt, value: 78.5 }]))();
+      seedCanonicalHistorian(db, { batchId: Number(impId), processCode: 'M6-PC', fieldCode: 'M6_TEMP', readings: winFeatureReadings });
+      seedCanonicalHistorian(db, { batchId: Number(impId), processCode: 'M6-PC', fieldCode: 'M6_SOFT',
+        readings: [{ sampledAt: labelAt, value: 78.5 }] });
       // 模拟 J86 的存量错误：同一条配对已有当前特征契约，但来源列仍是旧默认值。
       // 修复后的入口必须按底层窗/标签来源把它识别为 stale 并覆盖为 IMPORTED，
       // 不能因为“已配对”而永久跳过。

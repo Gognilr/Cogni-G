@@ -274,6 +274,7 @@ async function main() {
     const oldDb = new Database(migrationPath);
     oldDb.pragma('foreign_keys = ON');
     oldDb.exec('DELETE FROM historian_mapping_exceptions');
+    require('./helpers/reverse-v117-fixture')(oldDb, migrations);
     oldDb.exec(migrations.V62_REVERSE_SQL);
     assert.deepStrictEqual(columns(oldDb), V61_COLUMNS);
     const before = insertLegacyBackfill(oldDb, 'preserve');
@@ -295,6 +296,7 @@ async function main() {
       1,
     );
     assert.deepStrictEqual(oldDb.pragma('foreign_key_check'), []);
+    require('./helpers/reverse-v117-fixture')(oldDb, migrations);
     oldDb.exec(migrations.V62_REVERSE_SQL);
     assert.deepStrictEqual(columns(oldDb), V61_COLUMNS);
     const reversed = oldDb.prepare(`SELECT evidence_json,evidence_sha256

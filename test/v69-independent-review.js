@@ -28,6 +28,7 @@ app.whenReady().then(async () => {
     const raw = req(root + '/dist/services/historian-raw-layer');
     const rebind = req(root + '/dist/services/historian-rebind-service');
     const { ingestObservations } = req(root + '/dist/services/observation-ingestion-service');
+    const { wallTimeToEpochSeconds, epochSecondsToWallTime } = req(root + '/dist/services/historian-field-read-service');
     const packSvc = req(root + '/dist/services/industry-pack-service');
     const pack = packSvc.parsePackFile(fs.readFileSync(root + '/resources/industry-packs/fcc.cgpack', 'utf8'));
     packSvc.importPack(db, { manifest: pack.manifest, payload: pack.payload }, { strategy: 'skip', packId: pack.manifest.pack_id });
@@ -44,9 +45,19 @@ app.whenReady().then(async () => {
     const confirmation = new OperatorMappingConfirmationService(db, profiles, revisions);
     const uid = Number(db.prepare("INSERT INTO users(username,display_name,password_hash,role) VALUES('independent','独立复核','x','admin')").run().lastInsertRowid);
     const actor = { userId: uid, operatorName: '独立复核' };
-    const batch = (name, origin = 'TEST_SEED') => Number(db.prepare('INSERT INTO historian_import_batches(file_name,file_sha256,data_origin) VALUES(?,?,?)')
+    const batch = (name, origin = 'TEST_SEED') => Number(db.prepare(`INSERT INTO historian_import_batches(file_name,file_sha256,data_origin,process_code,status)
+      VALUES(?,?,?,'fcc','imported')`)
       .run(name, crypto.createHash('sha256').update(name).digest('hex'), origin).lastInsertRowid);
     const t = '2026-06-01T00:00:00', field = 'fcc_feed_preheat_temp';
+    const factKey = (fieldCode, sampledAt) => ({ field_id: db.prepare('SELECT field_id FROM historian_field_keys WHERE field_code=?').get(fieldCode).field_id,
+      sampled_second: wallTimeToEpochSeconds(sampledAt) });
+    const compactRows = () => db.prepare(`SELECT o.field_id,o.sampled_second,f.field_code,o.value,s.batch_id,b.data_origin
+      FROM historian_observations o JOIN historian_field_keys f USING(field_id)
+      JOIN historian_observation_sources s USING(field_id,sampled_second)
+      JOIN historian_import_batches b ON b.batch_id=s.batch_id
+      ORDER BY f.field_code,o.sampled_second,s.batch_id`).all().map(row => ({ ...row, sampled_at: epochSecondsToWallTime(row.sampled_second) }));
+    const receiptFieldCount = (batchId, fieldCode) => db.prepare(`SELECT COUNT(*) AS n FROM historian_observation_contributions c
+      JOIN historian_field_keys f USING(field_id) WHERE c.batch_id=? AND f.field_code=?`).get(batchId, fieldCode).n;
     const a = batch('overlap-a'), b = batch('overlap-b', 'SYNTHETIC_DEMO'), c = batch('overlap-conflict');
     raw.writeRawColumn(db, a, { tag: 'TI-1', columnIndex: 1 }, [{ sampledAt: t, value: 200 }]);
     db.transaction(() => {
@@ -56,10 +67,12 @@ app.whenReady().then(async () => {
       raw.deriveReceiptFields(db, a, { byTag: new Map([['TI-1', { field_code: 'fcc_rxn_temp', scale: 1, offset: 0 }]]), ignored: new Set() }, new Set([field, 'fcc_rxn_temp']));
     })();
     await test('OVERLAP_REMAINING_SOURCE', () => {
-      assert.deepStrictEqual(db.prepare('SELECT batch_id,value FROM historian_samples WHERE field_code=?').get(field), { batch_id: b, value: 200 });
-      assert.deepStrictEqual(db.prepare(`SELECT s.batch_id FROM historian_observations o JOIN historian_observation_sources s ON s.observation_id=o.observation_id WHERE o.field_code=?`).all(field), [{ batch_id: b }]);
+      const key = factKey(field, t);
+      const fact = db.prepare('SELECT value FROM historian_observations WHERE field_id=? AND sampled_second=?').get(key.field_id,key.sampled_second);
+      assert.deepStrictEqual(fact, { value: 200 });
+      assert.deepStrictEqual(db.prepare('SELECT batch_id FROM historian_observation_sources WHERE field_id=? AND sampled_second=?').all(key.field_id,key.sampled_second), [{ batch_id: b }]);
     });
-    await test('OVERLAP_PROVENANCE', () => assert.strictEqual(db.prepare('SELECT data_origin FROM historian_samples WHERE field_code=?').get(field).data_origin,
+    await test('OVERLAP_PROVENANCE', () => assert.strictEqual(db.prepare('SELECT data_origin FROM historian_import_batches WHERE batch_id=?').get(b).data_origin,
       'SYNTHETIC_DEMO', '投影换到剩余回执后来源属性必须随之更新'));
     await test('OVERLAP_CONFLICT_REJUDGED_TO_REMAINING_SOURCE', () => assert.deepStrictEqual(db.prepare('SELECT existing_batch,incoming_batch,incoming_value FROM historian_observation_conflicts WHERE field_code=?').get(field),
       { existing_batch: b, incoming_batch: c, incoming_value: 201 }, 'G11重判应记录当前仍有效的规范来源，不得把回执编号摘成NULL'));
@@ -135,7 +148,7 @@ app.whenReady().then(async () => {
       assert.strictEqual(job.status, 'DONE', JSON.stringify(job));
       for (const id of ids) {
         assert.strictEqual(rebind.receiptBindingNow(db, id).binding.byTag.has('TT-TEMPLATE'), false, '新版本明确不导入必须覆盖冻结模板');
-        assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_samples WHERE batch_id=? AND field_code=?').get(id, field).n, 0);
+        assert.strictEqual(receiptFieldCount(id, field), 0);
       }
       assert.strictEqual(decisions.buildPlan(previewInput, { operatorConfirmation: true }).decisions[0].disposition, 'IGNORED', '下一份文件不得重新套模板');
     });
@@ -152,7 +165,7 @@ app.whenReady().then(async () => {
       const mapped = change({ raw_tag: 'TT-TEMPLATE', candidate_index: index, source_unit: unit, unit_action: 'DIRECT' });
       assert.strictEqual(rebind.runRebindJob(db, mapped.rebind_job_id).status, 'DONE');
       assert.strictEqual(decisions.buildPlan(previewInput, { operatorConfirmation: true }).decisions[0].applied_mapping.field_code, 'fcc_riser_outlet_temp');
-      assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_samples WHERE field_code=? AND batch_id IN (?,?)').get('fcc_riser_outlet_temp', ...ids).n, 2);
+      assert.strictEqual(ids.reduce((sum, id) => sum + receiptFieldCount(id, 'fcc_riser_outlet_temp'), 0), 2);
     });
     await test('JOB_FAILURE_ATOMIC_AND_REOPEN', () => {
       const result = change({ raw_tag: 'TT-TEMPLATE', skip: true });
@@ -161,7 +174,7 @@ app.whenReady().then(async () => {
       assert.strictEqual(failedJob.status, 'FAILED');
       assert.match(failedJob.error, /review-injected-failure/);
       assert.deepStrictEqual(failedJob.progress.done, [ids[0]], '已完成回执的进度必须提交');
-      assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_samples WHERE batch_id=? AND field_code=?').get(ids[1], 'fcc_riser_outlet_temp').n, 1, '失败回执的值必须完整回滚');
+      assert.strictEqual(receiptFieldCount(ids[1], 'fcc_riser_outlet_temp'), 1, '失败回执的值必须完整回滚');
       db.exec('DROP TRIGGER review_fail');
       assert.strictEqual(rebind.runRebindJob(db, result.rebind_job_id).status, 'FAILED', '重复执行失败作业不能伪报完成');
       const retry = rebind.enqueueRebindJob(db, { profileId: profile.profile_id, profileVersion: profile.version, fromRevision: rev1, toRevision: result.mapping_revision, reason: 'CHANGE', actorName: actor.operatorName });
@@ -174,9 +187,9 @@ app.whenReady().then(async () => {
       const reopened = new Sqlite(dbPath);
       try {
         assert.strictEqual(rebind.runRebindJob(reopened, retry).status, 'DONE');
-        const before = db.prepare('SELECT batch_id,field_code,sampled_at,value FROM historian_samples ORDER BY batch_id,field_code,sampled_at').all();
+        const before = compactRows().map(({batch_id,field_code,sampled_at,value})=>({batch_id,field_code,sampled_at,value}));
         rebind.runRebindJob(reopened, retry);
-        assert.deepStrictEqual(db.prepare('SELECT batch_id,field_code,sampled_at,value FROM historian_samples ORDER BY batch_id,field_code,sampled_at').all(), before);
+        assert.deepStrictEqual(compactRows().map(({batch_id,field_code,sampled_at,value})=>({batch_id,field_code,sampled_at,value})), before);
       } finally { reopened.close(); }
     });
     await test('REVISION_AFTER_REVOKE', () => {

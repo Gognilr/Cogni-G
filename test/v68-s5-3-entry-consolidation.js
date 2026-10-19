@@ -337,7 +337,7 @@ const FINDINGS = {
     });
 
     async function directJump(packaged) {
-      const start = appSrc.indexOf('function switchPage(pageId) {');
+      const start = appSrc.indexOf('function switchPage(pageId, opts) {');
       const end = appSrc.indexOf('\n}', start);
       const fnText = appSrc.slice(start, end + 2);
       const toasts = [];

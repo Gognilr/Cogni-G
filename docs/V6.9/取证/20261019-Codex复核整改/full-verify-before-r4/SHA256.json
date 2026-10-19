@@ -1,0 +1,14 @@
+[
+  {
+    "file": "verify.log",
+    "sha256": "8739518c50f66f81f1985e69494e33bca8986373265c2a481cd28f04c3082745"
+  },
+  {
+    "file": "verify.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "runner.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  }
+]

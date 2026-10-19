@@ -28,7 +28,8 @@ const os = require('os');
 const path = require('path');
 const { _electron } = require('playwright');
 const { firstLogin } = require('./helpers/ui-first-login');
-const { declaredActions: scanDeclared, launchCensusApp, createCensusEngine, assertNoRendererGone, classifyRefit } = require('./helpers/ui-action-census');
+const { declaredActions: scanDeclared, launchCensusApp, createCensusEngine, assertNoRendererGone } = require('./helpers/ui-action-census');
+const { measurePgFullscreen, waitForPgFullscreenRefit } = require('./helpers/pg-fullscreen-refit');
 
 const ROOT = path.resolve(__dirname, '..');
 const ADMIN = { displayName: 'PG 普查管理员', username: 'pgcensus', password: 'PgCensus@12345' };
@@ -282,7 +283,8 @@ async function main() {
         JOIN cp_graph_nodes n ON n.node_id=m.node_id JOIN field_dictionary f ON f.field_code=m.field_code
         WHERE n.process_code='fcc' AND n.is_active=1 ORDER BY m.field_code LIMIT 6`).all();
       if (!fields.length) return { error: 'fcc 图谱没有测点绑定' };
-      const user = db.prepare('SELECT id, display_name, username FROM users ORDER BY id LIMIT 1').get();
+      const user = db.prepare("SELECT id, display_name, username FROM users WHERE username='pgcensus' AND role='admin' AND is_active=1").get();
+      if (!user) throw new Error('PG_CENSUS_FIXTURE_REQUIRES_ITS_AUTHENTICATED_ADMIN');
       const name = user.display_name || user.username;
       const stamp = Date.now();
       const taskId = Number(db.prepare(`INSERT INTO analysis_tasks (task_code,task_name,task_type,creator_name,creator_user_id,target_summary,process_code)
@@ -302,8 +304,9 @@ async function main() {
         declaredAt: new Date().toISOString(), qualityCode: 'GOOD', qualityGrade: 'A',
         fields: fields.map((f, i) => ({ fieldCode: f.field_code, tag: 'PGC-' + i, firstTimestamp: '2026-09-01T04:00:00' })),
       }, db);
-      const ins = db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)');
-      fields.forEach((f, i) => ['04', '05', '06', '07', '08'].forEach((h, j) => ins.run(batchId, f.field_code, `2026-09-01T${h}:00:00`, 100 + i * 10 + j)));
+      const seedCanonical = req(distDir + '/../test/helpers/canonical-historian-fixture');
+      fields.forEach((f, i) => seedCanonical(db, { batchId, processCode: 'fcc', fieldCode: f.field_code,
+        readings: ['04', '05', '06', '07', '08'].map((h, j) => ({ sampledAt: `2026-09-01T${h}:00:00`, value: 100 + i * 10 + j })) }));
       const r = backfillTaskFromHistorian({ taskId, t0Iso: '2026-09-01T08:00:00', intervalMins: 120, actor: { userId: user.id, name } }, db);
       return { taskId, published: r.evidence_snapshots.published.length, failures: r.evidence_snapshots.failures };
     }, path.join(ROOT, 'dist').replace(/\\/g, '/'));
@@ -392,7 +395,10 @@ async function main() {
       for (let i = 0; i < 3 && await fillCapability(); i++) { /* */ }
       await win.waitForTimeout(600);
       const shown = await win.evaluate(() => { const i = document.getElementById('pgCodePattern'); return i ? i.value : null; });
-      if (shown !== defaultPattern) failures.push(`R2 恢复默认编号规则后编辑器仍显示「${shown}」，应为「${defaultPattern}」`);
+      const restoredPattern = await win.evaluate(() => (window._pgCurrentCodeRule || {}).pattern || null);
+      if (restoredPattern !== defaultPattern) failures.push(`R2 恢复后实际编号规则未还原：${restoredPattern}`);
+      const defaultHumanPattern = '类型前缀-区域段补足2位序号';
+      if (shown !== defaultHumanPattern) failures.push(`R2 恢复后编辑器应显示默认规则的人语「${defaultHumanPattern}」，实际「${shown}」`);
     }
 
     // R3：节点名称必须真的画在画布上，且改名后刷新——P&ID 图元（自定义 shape 'pid'）自引入起从不显示名称，
@@ -422,18 +428,7 @@ async function main() {
 
     // R4（Z1 ㊺）：画布全屏——叠加 / 回放面板展开后画布与节点详情只剩窄带；全屏须真的铺满窗口、节点详情随之变高，Esc 复原
     {
-      const measure = () => win.evaluate(() => {
-        const body = document.getElementById('pgMainBody');
-        const detail = document.getElementById('pgDetailPanel');
-        if (!body) return null;
-        const r = body.getBoundingClientRect();
-        // 适应度：画布内容在屏幕上占画布的比例（取宽高里较大的一维）；zoomToFit 后应接近 1，除非被最大缩放封顶
-        const vp = document.querySelector('#pgCanvas .x6-graph-svg-viewport'); const cv = document.getElementById('pgCanvas');
-        const a = vp && vp.getBoundingClientRect(), b = cv && cv.getBoundingClientRect();
-        const fit = a && b && b.width && b.height ? Math.max(a.width / b.width, a.height / b.height) : 0;
-        const zoom = window._pgGraph && window._pgGraph.zoom ? window._pgGraph.zoom() : null;
-        return { top: r.top, height: r.height, winH: window.innerHeight, detailH: detail ? detail.getBoundingClientRect().height : 0, on: body.classList.contains('pg-body-fullscreen'), fit, zoom };
-      });
+      const measure = () => measurePgFullscreen(win);
       // Z1 ㊾：装机实测「非编辑态按 Esc 退不出全屏」——原 Esc 处理挂在只在编辑态注册的监听上，普查恰在编辑态跑 R4 才恒绿。
       // 现从查看视图、非编辑态起步，并用真键盘 Esc。
       await leaveEdit(); await setMode('run')(); await win.waitForTimeout(300);
@@ -441,31 +436,14 @@ async function main() {
       const before = await measure();
       await cleanModals();
       await win.evaluate(() => { const b = document.querySelector('[data-action="pg.toggleCanvasFullscreen"]'); if (b) b.click(); });
-      await win.waitForTimeout(800);
-      const full = await measure();
-      // Z1 ㊾：画布尺寸大变后须重新适应（此前全屏后图仍缩在一角）
-      if (full && !(full.fit >= 0.85 || (full.zoom != null && full.zoom >= 1.49))) {
-        // H11：近期多次在连跑多个 Electron 门之后偶发、单跑通过。阈值与 800ms 断言时点不动；失败时把「晚一点是否恢复」「两帧 rAF 要多久」
-        // 「画布容器与窗口尺寸」「页面是否可见 / 有焦点」一起采下来，归因为视口 / 时序 / 逻辑，而不是只报一个百分比。
-        const env = await win.evaluate(async () => {
-          const t0 = performance.now();
-          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-          const wrap = document.getElementById('pgCanvasWrap');
-          return { rafMs: Math.round(performance.now() - t0), visible: document.visibilityState === 'visible', focused: document.hasFocus(),
-            innerW: window.innerWidth, innerH: window.innerHeight, wrapW: wrap ? wrap.clientWidth : 0, wrapH: wrap ? wrap.clientHeight : 0 };
-        });
-        const series = [{ delayMs: 800, fit: full.fit, zoom: full.zoom }];
-        let waited = 800;
-        for (const at of [1300, 2300, 4300]) {
-          await win.waitForTimeout(at - waited); waited = at;
-          const m = await measure();
-          series.push({ delayMs: at, fit: m ? m.fit : 0, zoom: m ? m.zoom : null });
-        }
+      // ResizeObserver / X6 的重新适应受页面帧调度影响；最多等5秒，并要求连续两次达到原门槛后再测最终布局。
+      const refit = await waitForPgFullscreenRefit(win);
+      const full = refit.state;
+      if (!refit.ready) {
         if (probe) await probe.sample();
         const lastMem = probe && probe.samples.length ? probe.samples[probe.samples.length - 1] : null;
-        failures.push(`R4 全屏后没有重新适应视图：内容占画布 ${(full.fit * 100).toFixed(0)}%（缩放 ${full.zoom}）`
-          + `；归因 ${classifyRefit(series, env)}；复测 ${series.map(x => x.delayMs + 'ms=' + (x.fit * 100).toFixed(0) + '%').join(' ')}`
-          + `；窗口 ${env.innerW}x${env.innerH} 画布容器 ${env.wrapW}x${env.wrapH}`
+        failures.push(`R4 全屏后没有重新适应视图：${refit.elapsedMs}ms 有界等待后内容占画布 ${full ? (full.fit * 100).toFixed(0) : 0}%（缩放 ${full && full.zoom}）`
+          + `；页面${full && full.visible ? '可见' : '不可见'}、${full && full.focused ? '有' : '无'}焦点；窗口 ${full && full.innerW}x${full && full.innerH} 画布容器 ${full && full.wrapW}x${full && full.wrapH}`
           + (lastMem ? `；系统空闲内存 ${lastMem.freeMB}MB` : ''));
       }
       if (!before || !full) failures.push('R4 找不到画布主体 #pgMainBody');

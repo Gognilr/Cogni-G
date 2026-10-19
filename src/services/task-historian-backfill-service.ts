@@ -108,7 +108,10 @@ export function backfillTaskFromHistorian(
     rows.map(row => String(row[spec.codeColumn] || '').trim()).filter(Boolean)))];
   if (codes.length === 0) throw codedError('TASK_NO_PROCESS_METRICS', '本任务没有任何可回填的字段');
 
-  const hits = historianImportService.queryTemporalSamples(codes, t0Iso, interval);
+  const task = db.prepare('SELECT process_code, production_batch_id FROM analysis_tasks WHERE id=?')
+    .get(taskId) as { process_code: string | null; production_batch_id: string | null };
+  if (!task?.process_code) throw codedError('TASK_PROCESS_REQUIRED','任务未指定所属工艺，无法从历史库回填');
+  const hits = historianImportService.queryTemporalSamples(task.process_code, codes, t0Iso, interval, actor.userId);
   const upstreamStmt = db.prepare(`SELECT id,quality_grade FROM data_lineage_records
     WHERE entity_type='import_batch' AND import_batch_id=? AND field_code=? ORDER BY created_at DESC,id DESC LIMIT 1`);
   const dictHit = db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=?');
@@ -116,8 +119,6 @@ export function backfillTaskFromHistorian(
     filled: 0, no_data: 0, filled_codes: [], no_data_codes: [], lineage_recorded: 0, unlinked_cells: 0,
     evidence_snapshots: { published: [], window: null, excluded_cells: 0, failures: [] },
   };
-  const task = db.prepare('SELECT process_code, production_batch_id FROM analysis_tasks WHERE id=?')
-    .get(taskId) as { process_code: string | null; production_batch_id: string | null };
   // 候选事实：按样本所属导入回执分组，事务末尾统一冻结
   const pendingFacts = new Map<number, Array<TaskFileEvidenceFact & { offset_minutes: number }>>();
 
@@ -157,15 +158,20 @@ export function backfillTaskFromHistorian(
         if (updated.changes !== 1) throw codedError('STATE_CONFLICT', `任务字段 ${fieldCode} 写入冲突`);
 
         for (const { spec: cellSpec, sample } of cells) {
-          const upstream = upstreamStmt.get(sample.import_batch_id, fieldCode) as { id: string; quality_grade: string } | undefined;
+          const upstreamRoots = sample.import_batch_ids.flatMap(batchId=>{
+            const row=upstreamStmt.get(batchId,fieldCode) as {id:string;quality_grade:string}|undefined;
+            return row?[{...row,batchId}]:[];
+          });
+          const upstream=upstreamRoots.find(row=>row.batchId===sample.import_batch_id);
           const locator = {
             target_table: spec.table,
             target_row_id: rowId,
             value_column: cellSpec.column,
             target_column: cellSpec.column,
             field_code: fieldCode,
-            historian_sample_id: sample.sample_id,
+            historian_reading_key: sample.reading_key,
             historian_import_batch_id: sample.import_batch_id,
+            source_batch_ids: sample.import_batch_ids,
             sampled_at: sample.sampled_at,
             anchor_t0: t0Iso,
             offset_minutes: cellSpec.offsetIntervals * interval,
@@ -190,13 +196,13 @@ export function backfillTaskFromHistorian(
             timestamp: null,
           }, db);
           result.lineage_recorded += 1;
-          if (upstream) {
+          if (upstream && upstreamRoots.length===sample.import_batch_ids.length) {
             recordTransformation({
-              inputLineageIds: String(upstream.id),
+              inputLineageIds: upstreamRoots.map(root=>root.id),
               outputLineageId: lineage.id,
               transformationType: 'historian_nearest_sample',
               parameters: {
-                historian_sample_id: sample.sample_id,
+                historian_reading_key: sample.reading_key,
                 sampled_at: sample.sampled_at,
                 anchor_t0: t0Iso,
                 offset_minutes: cellSpec.offsetIntervals * interval,
@@ -207,7 +213,8 @@ export function backfillTaskFromHistorian(
             }, db);
             // 能追溯到文件根的格子才进证据快照；字段不在字典的格子血缘不带 field_code，同样不进
             if (dictHit.get(fieldCode)) {
-              const list = pendingFacts.get(sample.import_batch_id) || [];
+              for (const sourceRoot of upstreamRoots) {
+              const list = pendingFacts.get(sourceRoot.batchId) || [];
               list.push({
                 lineage_id: lineage.id,
                 field_code: fieldCode,
@@ -215,20 +222,22 @@ export function backfillTaskFromHistorian(
                 unit: (row.unit as string | null) ?? null,
                 offset_minutes: cellSpec.offsetIntervals * interval,
                 locator: {
-                  import_batch_id: sample.import_batch_id,
+                  import_batch_id: sourceRoot.batchId,
+                  source_batch_ids:sample.import_batch_ids,
                   range_kind: 'historian_backfill',
                   window_id: null,
                   field_code: fieldCode,
                   anchor_t0: t0Iso,
                   offset_minutes: cellSpec.offsetIntervals * interval,
-                  historian_sample_id: sample.sample_id,
+                  historian_reading_key: sample.reading_key,
                   sampled_at: sample.sampled_at,
                   target_table: spec.table,
                   target_row_id: rowId,
                   target_column: cellSpec.column,
                 },
               });
-              pendingFacts.set(sample.import_batch_id, list);
+              pendingFacts.set(sourceRoot.batchId, list);
+              }
             } else {
               result.evidence_snapshots.excluded_cells += 1;
             }

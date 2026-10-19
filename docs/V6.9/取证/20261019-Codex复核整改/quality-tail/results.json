@@ -1,0 +1,1367 @@
+[
+  {
+    "key": "test:v67-k9-mapping-field-errors",
+    "code": 1,
+    "signal": null,
+    "error": null,
+    "log": "001-test-v67-k9-mapping-field-errors.log"
+  },
+  {
+    "key": "test:v67-k10-revision-set-replacement",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "002-test-v67-k10-revision-set-replacement.log"
+  },
+  {
+    "key": "test:v67-k12-impact-signature-parity",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "003-test-v67-k12-impact-signature-parity.log"
+  },
+  {
+    "key": "test:v67-j13-pack-graph-binding",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "004-test-v67-j13-pack-graph-binding.log"
+  },
+  {
+    "key": "test:v67-k15-login-overlay-race",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "005-test-v67-k15-login-overlay-race.log"
+  },
+  {
+    "key": "test:v67-j14-import-data-origin",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "006-test-v67-j14-import-data-origin.log"
+  },
+  {
+    "key": "test:v67-j15-text-encoding",
+    "code": 1,
+    "signal": null,
+    "error": null,
+    "log": "007-test-v67-j15-text-encoding.log"
+  },
+  {
+    "key": "test:v67-j16-steady-state-keys",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "008-test-v67-j16-steady-state-keys.log"
+  },
+  {
+    "key": "test:v67-j17-steady-diagnostics-state",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "009-test-v67-j17-steady-diagnostics-state.log"
+  },
+  {
+    "key": "test:v67-j18-fact-source",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "010-test-v67-j18-fact-source.log"
+  },
+  {
+    "key": "test:v67-j19-handover-template",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "011-test-v67-j19-handover-template.log"
+  },
+  {
+    "key": "test:v67-j20-process-scope",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "012-test-v67-j20-process-scope.log"
+  },
+  {
+    "key": "test:v67-j21-admission-entity",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "013-test-v67-j21-admission-entity.log"
+  },
+  {
+    "key": "test:v67-j24-quality-humanization",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "014-test-v67-j24-quality-humanization.log"
+  },
+  {
+    "key": "test:v67-j26-fact-origin",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "015-test-v67-j26-fact-origin.log"
+  },
+  {
+    "key": "test:v67-j28-training-outcome",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "016-test-v67-j28-training-outcome.log"
+  },
+  {
+    "key": "test:v67-j29-training-schema",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "017-test-v67-j29-training-schema.log"
+  },
+  {
+    "key": "test:v67-j30-label-feature",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "018-test-v67-j30-label-feature.log"
+  },
+  {
+    "key": "test:v67-j37-governance-grant",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "019-test-v67-j37-governance-grant.log"
+  },
+  {
+    "key": "test:v67-j38-registration-reach",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "020-test-v67-j38-registration-reach.log"
+  },
+  {
+    "key": "test:v63-q1-security-credibility-regression",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "021-test-v63-q1-security-credibility-regression.log"
+  },
+  {
+    "key": "test:v63-q1-ml-safety-offline",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "022-test-v63-q1-ml-safety-offline.log"
+  },
+  {
+    "key": "test:v63-q1-ui-governance-static",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "023-test-v63-q1-ui-governance-static.log"
+  },
+  {
+    "key": "test:v63-q1-presentation-safety-regression",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "024-test-v63-q1-presentation-safety-regression.log"
+  },
+  {
+    "key": "test:v63-q1-quantity-formatting",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "025-test-v63-q1-quantity-formatting.log"
+  },
+  {
+    "key": "test:v63-q1-data-factory-mechanism",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "026-test-v63-q1-data-factory-mechanism.log"
+  },
+  {
+    "key": "test:v63-q1-data-factory-defects",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "027-test-v63-q1-data-factory-defects.log"
+  },
+  {
+    "key": "test:v63-q1-data-factory-versioning",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "028-test-v63-q1-data-factory-versioning.log"
+  },
+  {
+    "key": "test:v63-q1-runtime-mode-a1",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "029-test-v63-q1-runtime-mode-a1.log"
+  },
+  {
+    "key": "test:v63-q1-shell-navigation-ui",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "030-test-v63-q1-shell-navigation-ui.log"
+  },
+  {
+    "key": "test:v63-q1-audit-chain-qw1",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "031-test-v63-q1-audit-chain-qw1.log"
+  },
+  {
+    "key": "test:v63-q1-retired-module-cleanup",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "032-test-v63-q1-retired-module-cleanup.log"
+  },
+  {
+    "key": "test:v63-q1-v45-migration",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "033-test-v63-q1-v45-migration.log"
+  },
+  {
+    "key": "test:v63-q1-b1-four-orthogonal",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "034-test-v63-q1-b1-four-orthogonal.log"
+  },
+  {
+    "key": "test:v63-q1-h1-quality-gate",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "035-test-v63-q1-h1-quality-gate.log"
+  },
+  {
+    "key": "test:v63-q1-h2-training-admission",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "036-test-v63-q1-h2-training-admission.log"
+  },
+  {
+    "key": "test:v63-q1-c1-provenance",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "037-test-v63-q1-c1-provenance.log"
+  },
+  {
+    "key": "test:v63-q1-d1-variable-semantics",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "038-test-v63-q1-d1-variable-semantics.log"
+  },
+  {
+    "key": "test:v63-q1-e1-quantity-core",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "039-test-v63-q1-e1-quantity-core.log"
+  },
+  {
+    "key": "test:v63-q1-b3-six-layer-provenance",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "040-test-v63-q1-b3-six-layer-provenance.log"
+  },
+  {
+    "key": "test:v63-q1-o1b-outbound-provenance",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "041-test-v63-q1-o1b-outbound-provenance.log"
+  },
+  {
+    "key": "test:v63-q1-c2-evidence-drawer",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "042-test-v63-q1-c2-evidence-drawer.log"
+  },
+  {
+    "key": "test:v63-q1-g5c-three-tier-disclosure",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "043-test-v63-q1-g5c-three-tier-disclosure.log"
+  },
+  {
+    "key": "test:v63-q1-f1-v47-migration",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "044-test-v63-q1-f1-v47-migration.log"
+  },
+  {
+    "key": "test:v63-q1-k1-v50-migration",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "045-test-v63-q1-k1-v50-migration.log"
+  },
+  {
+    "key": "test:v63-q1-g1-file-adapters",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "046-test-v63-q1-g1-file-adapters.log"
+  },
+  {
+    "key": "test:v63-q1-a3s-steady-state",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "047-test-v63-q1-a3s-steady-state.log"
+  },
+  {
+    "key": "test:v63-q1-g2-lims-adapter",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "048-test-v63-q1-g2-lims-adapter.log"
+  },
+  {
+    "key": "test:v63-q1-i1-reconciliation-precision",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "049-test-v63-q1-i1-reconciliation-precision.log"
+  },
+  {
+    "key": "test:v63-q1-n1-production-evidence",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "050-test-v63-q1-n1-production-evidence.log"
+  },
+  {
+    "key": "test:v63-q1-g3c-configuration-change-set",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "051-test-v63-q1-g3c-configuration-change-set.log"
+  },
+  {
+    "key": "test:v63-q1-n01-sandbox-alias",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "052-test-v63-q1-n01-sandbox-alias.log"
+  },
+  {
+    "key": "test:v63-m1-graph-registrar",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "053-test-v63-m1-graph-registrar.log"
+  },
+  {
+    "key": "test:v63-m1-maintainability",
+    "code": 1,
+    "signal": null,
+    "error": null,
+    "log": "054-test-v63-m1-maintainability.log"
+  },
+  {
+    "key": "test:v63-m1-maintainability-metric",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "055-test-v63-m1-maintainability-metric.log"
+  },
+  {
+    "key": "test:v64-b1-model-default",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "056-test-v64-b1-model-default.log"
+  },
+  {
+    "key": "test:v64-b3-genealogy",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "057-test-v64-b3-genealogy.log"
+  },
+  {
+    "key": "test:v64-b4-attention-bulk",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "058-test-v64-b4-attention-bulk.log"
+  },
+  {
+    "key": "test:v64-d1-evidence-reach",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "059-test-v64-d1-evidence-reach.log"
+  },
+  {
+    "key": "test:v64-u1-g2-process-graph",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "060-test-v64-u1-g2-process-graph.log"
+  },
+  {
+    "key": "test:v64-u567-ui",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "061-test-v64-u567-ui.log"
+  },
+  {
+    "key": "test:v64-a1-product-identity",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "062-test-v64-a1-product-identity.log"
+  },
+  {
+    "key": "test:v64-a2-data-location",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "063-test-v64-a2-data-location.log"
+  },
+  {
+    "key": "test:v64-x2-adjacent",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "064-test-v64-x2-adjacent.log"
+  },
+  {
+    "key": "test:v64-d2-expression-seed",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "065-test-v64-d2-expression-seed.log"
+  },
+  {
+    "key": "test:v64-g1-process-consistency",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "066-test-v64-g1-process-consistency.log"
+  },
+  {
+    "key": "test:v64-d3-semantic-fill",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "067-test-v64-d3-semantic-fill.log"
+  },
+  {
+    "key": "test:v64-u234-ui",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "068-test-v64-u234-ui.log"
+  },
+  {
+    "key": "test:v64-u5-report-time",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "069-test-v64-u5-report-time.log"
+  },
+  {
+    "key": "test:v64-q1-scaleup-scope",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "070-test-v64-q1-scaleup-scope.log"
+  },
+  {
+    "key": "test:v64-o64-4-page-split",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "071-test-v64-o64-4-page-split.log"
+  },
+  {
+    "key": "test:v64-r3-highrisk-direct",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "072-test-v64-r3-highrisk-direct.log"
+  },
+  {
+    "key": "test:v64-r1-whatif-override",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "073-test-v64-r1-whatif-override.log"
+  },
+  {
+    "key": "test:v64-r2-contract",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "074-test-v64-r2-contract.log"
+  },
+  {
+    "key": "test:v64-r2-diagnosis",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "075-test-v64-r2-diagnosis.log"
+  },
+  {
+    "key": "test:v64-r5-ts-canon",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "076-test-v64-r5-ts-canon.log"
+  },
+  {
+    "key": "test:v64-r6-move-safety",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "077-test-v64-r6-move-safety.log"
+  },
+  {
+    "key": "test:v66-r65-seed-reseed",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "078-test-v66-r65-seed-reseed.log"
+  },
+  {
+    "key": "test:v66-r66-uninstall-wipe",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "079-test-v66-r66-uninstall-wipe.log"
+  },
+  {
+    "key": "test:v64-r7-errfield",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "080-test-v64-r7-errfield.log"
+  },
+  {
+    "key": "test:v65-light",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "081-test-v65-light.log"
+  },
+  {
+    "key": "css:var-check",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "082-css-var-check.log"
+  },
+  {
+    "key": "table:align-check",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "083-table-align-check.log"
+  },
+  {
+    "key": "human:label-check",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "084-human-label-check.log"
+  },
+  {
+    "key": "demo:origin-check",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "085-demo-origin-check.log"
+  },
+  {
+    "key": "test:v68-a5-ml-disclosure",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "086-test-v68-a5-ml-disclosure.log"
+  },
+  {
+    "key": "test:v68-e2-onboarding-choice",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "087-test-v68-e2-onboarding-choice.log"
+  },
+  {
+    "key": "test:v68-e3-value-wording",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "088-test-v68-e3-value-wording.log"
+  },
+  {
+    "key": "test:v68-b2-file-lineage",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "089-test-v68-b2-file-lineage.log"
+  },
+  {
+    "key": "test:v68-b2-lab-historian-lineage",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "090-test-v68-b2-lab-historian-lineage.log"
+  },
+  {
+    "key": "test:v68-z1-file-evidence-graph",
+    "code": 1,
+    "signal": null,
+    "error": null,
+    "log": "091-test-v68-z1-file-evidence-graph.log"
+  },
+  {
+    "key": "test:v68-z1-enum-label-coverage",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "092-test-v68-z1-enum-label-coverage.log"
+  },
+  {
+    "key": "test:v68-b3-operator-mapping",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "093-test-v68-b3-operator-mapping.log"
+  },
+  {
+    "key": "test:v68-b3-tag-header-ranking",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "094-test-v68-b3-tag-header-ranking.log"
+  },
+  {
+    "key": "test:v68-b4-task-alignment",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "095-test-v68-b4-task-alignment.log"
+  },
+  {
+    "key": "test:v68-b5-import-task-handoff",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "096-test-v68-b5-import-task-handoff.log"
+  },
+  {
+    "key": "test:v68-b6-feedback-prefill",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "097-test-v68-b6-feedback-prefill.log"
+  },
+  {
+    "key": "test:v68-c1-outbound-identity",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "098-test-v68-c1-outbound-identity.log"
+  },
+  {
+    "key": "test:v68-c2-outbound-preview",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "099-test-v68-c2-outbound-preview.log"
+  },
+  {
+    "key": "test:v68-c3-outbound-policy-coverage",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "100-test-v68-c3-outbound-policy-coverage.log"
+  },
+  {
+    "key": "test:v68-c4-outbound-retry-preview",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "101-test-v68-c4-outbound-retry-preview.log"
+  },
+  {
+    "key": "test:v68-z1-preview-parity",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "102-test-v68-z1-preview-parity.log"
+  },
+  {
+    "key": "test:v68-f2-perturb-restore",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "103-test-v68-f2-perturb-restore.log"
+  },
+  {
+    "key": "test:v68-single-user-duty",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "104-test-v68-single-user-duty.log"
+  },
+  {
+    "key": "test:v68-rv1-local-endpoint",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "105-test-v68-rv1-local-endpoint.log"
+  },
+  {
+    "key": "test:v68-s0-outbound-bypass",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "106-test-v68-s0-outbound-bypass.log"
+  },
+  {
+    "key": "test:v68-s0-outbound-callsite-whitelist",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "107-test-v68-s0-outbound-callsite-whitelist.log"
+  },
+  {
+    "key": "test:v68-s1-import-confirm-once",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "108-test-v68-s1-import-confirm-once.log"
+  },
+  {
+    "key": "test:v68-s1-model-default-check",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "109-test-v68-s1-model-default-check.log"
+  },
+  {
+    "key": "test:v68-s1-task-center-stages",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "110-test-v68-s1-task-center-stages.log"
+  },
+  {
+    "key": "test:v68-s1-preview-countdown",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "111-test-v68-s1-preview-countdown.log"
+  },
+  {
+    "key": "test:v68-s1-start-analysis",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "112-test-v68-s1-start-analysis.log"
+  },
+  {
+    "key": "test:v68-s1-onboarding-steps",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "113-test-v68-s1-onboarding-steps.log"
+  },
+  {
+    "key": "test:v68-s1-graph-humanize",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "114-test-v68-s1-graph-humanize.log"
+  },
+  {
+    "key": "test:v68-s1-prompt-factory",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "115-test-v68-s1-prompt-factory.log"
+  },
+  {
+    "key": "test:v68-s1-outbound-history",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "116-test-v68-s1-outbound-history.log"
+  },
+  {
+    "key": "test:v68-s2-flow-guide",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "117-test-v68-s2-flow-guide.log"
+  },
+  {
+    "key": "test:v68-s2-import-entry",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "118-test-v68-s2-import-entry.log"
+  },
+  {
+    "key": "test:v68-s2-sandbox-entry-copy",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "119-test-v68-s2-sandbox-entry-copy.log"
+  },
+  {
+    "key": "test:v68-s2-scaleup-strict",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "120-test-v68-s2-scaleup-strict.log"
+  },
+  {
+    "key": "test:v68-s2-ml-research-entry",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "121-test-v68-s2-ml-research-entry.log"
+  },
+  {
+    "key": "test:v68-s2-customer-formal-mode",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "122-test-v68-s2-customer-formal-mode.log"
+  },
+  {
+    "key": "test:v68-s3-1-repeatability",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "123-test-v68-s3-1-repeatability.log"
+  },
+  {
+    "key": "test:v68-s3-7-graph-readiness-line",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "124-test-v68-s3-7-graph-readiness-line.log"
+  },
+  {
+    "key": "test:v68-s3-6-tail-steady-window",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "125-test-v68-s3-6-tail-steady-window.log"
+  },
+  {
+    "key": "test:v68-s3-5-lims-three-step",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "126-test-v68-s3-5-lims-three-step.log"
+  },
+  {
+    "key": "test:v68-h5-second-rule-both-ends",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "127-test-v68-h5-second-rule-both-ends.log"
+  },
+  {
+    "key": "test:v68-h9-step-and-expression-nested",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "128-test-v68-h9-step-and-expression-nested.log"
+  },
+  {
+    "key": "test:v68-s3-2-identity-preregistration",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "129-test-v68-s3-2-identity-preregistration.log"
+  },
+  {
+    "key": "test:v68-s3-2-data-engine",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "130-test-v68-s3-2-data-engine.log"
+  },
+  {
+    "key": "test:v68-s3-3-auto-pairing",
+    "code": 1,
+    "signal": null,
+    "error": null,
+    "log": "131-test-v68-s3-3-auto-pairing.log"
+  },
+  {
+    "key": "test:v68-h10-versioned-sidecar",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "132-test-v68-h10-versioned-sidecar.log"
+  },
+  {
+    "key": "test:v68-z1-outbound-leak-guard",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "133-test-v68-z1-outbound-leak-guard.log"
+  },
+  {
+    "key": "test:v68-d2-bundled-model-eligibility",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "134-test-v68-d2-bundled-model-eligibility.log"
+  },
+  {
+    "key": "test:v68-d4-recommendation-reactivation",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "135-test-v68-d4-recommendation-reactivation.log"
+  },
+  {
+    "key": "test:v68-d1-production-backtest",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "136-test-v68-d1-production-backtest.log"
+  },
+  {
+    "key": "test:v68-d3-cold-start",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "137-test-v68-d3-cold-start.log"
+  },
+  {
+    "key": "test:v68-s4-deduction-task",
+    "code": 1,
+    "signal": null,
+    "error": null,
+    "log": "138-test-v68-s4-deduction-task.log"
+  },
+  {
+    "key": "test:v68-s4-train-exclusion",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "139-test-v68-s4-train-exclusion.log"
+  },
+  {
+    "key": "test:v68-s4-outbound-two-process",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "140-test-v68-s4-outbound-two-process.log"
+  },
+  {
+    "key": "test:v68-s4-safety-gate",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "141-test-v68-s4-safety-gate.log"
+  },
+  {
+    "key": "test:v68-s4-ml-prior",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "142-test-v68-s4-ml-prior.log"
+  },
+  {
+    "key": "test:v68-s4-license-guard",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "143-test-v68-s4-license-guard.log"
+  },
+  {
+    "key": "test:v68-s4-ui-three-tabs",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "144-test-v68-s4-ui-three-tabs.log"
+  },
+  {
+    "key": "test:v68-s4-report-readonly",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "145-test-v68-s4-report-readonly.log"
+  },
+  {
+    "key": "test:v68-s4-e2e",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "146-test-v68-s4-e2e.log"
+  },
+  {
+    "key": "test:v68-s3-4-engine-card",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "147-test-v68-s3-4-engine-card.log"
+  },
+  {
+    "key": "test:v68-s5-1-dashboard",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "148-test-v68-s5-1-dashboard.log"
+  },
+  {
+    "key": "test:v68-s5-2-settings-groups",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "149-test-v68-s5-2-settings-groups.log"
+  },
+  {
+    "key": "test:v68-s5-3-entry-consolidation",
+    "code": 1,
+    "signal": null,
+    "error": null,
+    "log": "150-test-v68-s5-3-entry-consolidation.log"
+  },
+  {
+    "key": "test:v68-s6-1-boundary-card",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "151-test-v68-s6-1-boundary-card.log"
+  },
+  {
+    "key": "test:v68-h15-constraint-compiler-coverage",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "152-test-v68-h15-constraint-compiler-coverage.log"
+  },
+  {
+    "key": "test:v68-h17-second-rule-scoped-constraints",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "153-test-v68-h17-second-rule-scoped-constraints.log"
+  },
+  {
+    "key": "test:v68-s6-2-boundary-conflicts",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "154-test-v68-s6-2-boundary-conflicts.log"
+  },
+  {
+    "key": "test:v68-h12-versioned-endpoints",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "155-test-v68-h12-versioned-endpoints.log"
+  },
+  {
+    "key": "test:v68-h19-effective-bounds-disclosure",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "156-test-v68-h19-effective-bounds-disclosure.log"
+  },
+  {
+    "key": "test:v68-h18-structured-constraint-rules",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "157-test-v68-h18-structured-constraint-rules.log"
+  },
+  {
+    "key": "test:v68-h16-graph-boundary-editors",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "158-test-v68-h16-graph-boundary-editors.log"
+  },
+  {
+    "key": "test:v68-h8-pelt-false-alarm",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "159-test-v68-h8-pelt-false-alarm.log"
+  },
+  {
+    "key": "test:v68-h14-experience-draft-todo",
+    "code": 1,
+    "signal": null,
+    "error": null,
+    "log": "160-test-v68-h14-experience-draft-todo.log"
+  },
+  {
+    "key": "test:v69-claude-review",
+    "code": 1,
+    "signal": null,
+    "error": null,
+    "log": "161-test-v69-claude-review.log"
+  },
+  {
+    "key": "test:v69-u1-settings-gate",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "162-test-v69-u1-settings-gate.log"
+  },
+  {
+    "key": "test:v69-i0-confirm-reasons",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "163-test-v69-i0-confirm-reasons.log"
+  },
+  {
+    "key": "test:v69-i0-import-dead-paths",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "164-test-v69-i0-import-dead-paths.log"
+  },
+  {
+    "key": "test:v69-i0-lims-partial-accept",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "165-test-v69-i0-lims-partial-accept.log"
+  },
+  {
+    "key": "test:v69-i1-read-recipe",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "166-test-v69-i1-read-recipe.log"
+  },
+  {
+    "key": "test:v69-i2-tag-list",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "167-test-v69-i2-tag-list.log"
+  },
+  {
+    "key": "test:v69-i3a-raw-layer",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "168-test-v69-i3a-raw-layer.log"
+  },
+  {
+    "key": "test:v69-i3b-rebind",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "169-test-v69-i3b-rebind.log"
+  },
+  {
+    "key": "test:v69-independent-review",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "170-test-v69-independent-review.log"
+  },
+  {
+    "key": "test:v69-i3c-downstream",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "171-test-v69-i3c-downstream.log"
+  },
+  {
+    "key": "test:v69-i3c-ui",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "172-test-v69-i3c-ui.log"
+  },
+  {
+    "key": "test:v69-i3d-lims-rebind",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "173-test-v69-i3d-lims-rebind.log"
+  },
+  {
+    "key": "test:v69-g6-ipc-aliases",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "174-test-v69-g6-ipc-aliases.log"
+  },
+  {
+    "key": "test:v69-g9-unit-options",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "175-test-v69-g9-unit-options.log"
+  },
+  {
+    "key": "test:v69-g11-deterministic-observations",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "176-test-v69-g11-deterministic-observations.log"
+  },
+  {
+    "key": "test:v69-g11-migration",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "177-test-v69-g11-migration.log"
+  },
+  {
+    "key": "test:v69-g11-import-performance",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "178-test-v69-g11-import-performance.log"
+  },
+  {
+    "key": "test:v69-i4-read-port",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "179-test-v69-i4-read-port.log"
+  },
+  {
+    "key": "test:v69-i4-read-port-sqlite",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "180-test-v69-i4-read-port-sqlite.log"
+  },
+  {
+    "key": "test:v69-i4-task-evidence",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "181-test-v69-i4-task-evidence.log"
+  },
+  {
+    "key": "test:v69-i4-production-conflicts",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "182-test-v69-i4-production-conflicts.log"
+  },
+  {
+    "key": "test:v69-g1-g5",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "183-test-v69-g1-g5.log"
+  },
+  {
+    "key": "test:v69-u2-u7",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "184-test-v69-u2-u7.log"
+  },
+  {
+    "key": "test:v69-g3-explicit-scope",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "185-test-v69-g3-explicit-scope.log"
+  },
+  {
+    "key": "test:v69-g3-ipc-scope",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "186-test-v69-g3-ipc-scope.log"
+  },
+  {
+    "key": "test:v69-authorized-historian-reader",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "187-test-v69-authorized-historian-reader.log"
+  },
+  {
+    "key": "test:v69-g8-reader-consumers",
+    "code": 1,
+    "signal": null,
+    "error": null,
+    "log": "188-test-v69-g8-reader-consumers.log"
+  },
+  {
+    "key": "test:v69-f5-f8-layout-timezone",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "189-test-v69-f5-f8-layout-timezone.log"
+  },
+  {
+    "key": "test:v69-i0-disabled-reasons",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "190-test-v69-i0-disabled-reasons.log"
+  },
+  {
+    "key": "test:v69-u3-scaleup-e2e",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "191-test-v69-u3-scaleup-e2e.log"
+  },
+  {
+    "key": "test:v69-g8-compact",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "192-test-v69-g8-compact.log"
+  },
+  {
+    "key": "test:v69-g8-product-scale",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "193-test-v69-g8-product-scale.log"
+  },
+  {
+    "key": "test:v69-g8-source-scale",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "194-test-v69-g8-source-scale.log"
+  },
+  {
+    "key": "test:v69-g10-product-paths",
+    "code": 0,
+    "signal": null,
+    "error": null,
+    "log": "195-test-v69-g10-product-paths.log"
+  }
+]

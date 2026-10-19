@@ -18,6 +18,7 @@ import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { batchLineageService } from './batch-lineage-service';
 import { computeBatchQualitySummary, isBlockingGrade, UNASSESSED } from './batch-quality-summary';
+import { createProcessHistorianReader } from './authorized-historian-reader';
 import type {
   AssemblyCandidates,
   BatchAssemblyDraftFacts,
@@ -315,10 +316,15 @@ function computeMissing(db: Db, batchId: string): MissingComputation {
     missing.push({ field: 'process_window', reason: '缺少已确认过程时间窗', action: '返回步骤5确认稳态窗' });
   }
   let sampledWindow: WindowRow | null = null;
+  const reader = batch.process_code
+    ? createProcessHistorianReader(db, { processCode: batch.process_code, purpose: 'preview' })
+    : null;
   for (const win of windows) {
-    const sample = db.prepare(`SELECT 1 FROM historian_samples WHERE sampled_at >= ? AND sampled_at <= ? LIMIT 1`)
-      .get(win.window_start, win.window_end);
-    if (sample) { sampledWindow = win; break; }
+    const start = wallSeconds(win.window_start);
+    const end = wallSeconds(win.window_end);
+    if (!reader || !start || !end) continue;
+    const sample = reader.readProcessWindow({ start, end, pageSize: 1 });
+    if (sample.points.length > 0) { sampledWindow = win; break; }
   }
   if (windows.length > 0 && !sampledWindow) {
     missing.push({ field: 'process_window_samples', reason: '过程时间窗内没有可用历史样本', action: '返回步骤3核实该时间窗内的历史数据覆盖' });
@@ -340,6 +346,11 @@ function computeMissing(db: Db, batchId: string): MissingComputation {
     missing.push({ field: 'quality_exceptions', reason: '存在未处理的阻断级质量例外', action: '返回步骤4处理阻断级例外' });
   }
   return { batch, missing };
+}
+
+function wallSeconds(value: string): string | null {
+  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/.exec(value);
+  return match?.[1] ?? null;
 }
 
 /** 草稿写入后重算状态：draft ⇄ ready_for_confirmation；confirmed/locked 一律不动。 */

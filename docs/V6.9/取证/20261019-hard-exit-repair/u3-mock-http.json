@@ -1,0 +1,16 @@
+{
+  "bindHost": "127.0.0.1",
+  "calls": [
+    {
+      "method": "POST",
+      "url": "/v1/chat/completions",
+      "model": "u3-synthetic-model",
+      "stream": true,
+      "bodyBytes": 22439,
+      "authorizationPresent": true
+    }
+  ],
+  "syntheticKeyUsed": true,
+  "responseType": "synthetic-openai-compatible",
+  "externalProviders": false
+}

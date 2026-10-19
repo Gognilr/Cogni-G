@@ -154,7 +154,10 @@ app.whenReady().then(async () => {
       const message = JSON.stringify(imported);
       assert.ok(/文字编码/.test(message), `拒收原因应是编码：${message}`);
       assert.ok(!message.includes('�'), `报错里不得有乱码：${message}`);
-      assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM historian_samples WHERE sampled_at LIKE '2026-03-01%'").get().n, 0, '不得写入任何样本');
+      const reader = require('../dist/services/authorized-historian-reader')
+        .createProcessHistorianReader(db, { processCode: pc, purpose: 'display' });
+      const points = reader.readProcessWindow({ start: '2026-03-01T00:00:00', end: '2026-03-01T23:59:59', pageSize: 100 }).points;
+      assert.strictEqual(points.length, 0, '不得写入任何字段数据');
     });
 
     // ── F2 ─────────────────────────────────────────────────────────────────

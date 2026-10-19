@@ -1,0 +1,22 @@
+{
+  "suite": "k9-queue-fixture-and-m1-repository-extraction",
+  "date": "2026-10-19",
+  "results": [
+    {
+      "exit": 1,
+      "file": "k9-missing-queue-red.exit"
+    },
+    {
+      "exit": 0,
+      "file": "k9-shared-queue-fixture-green.exit"
+    },
+    {
+      "exit": 0,
+      "file": "k9-node-check.exit"
+    },
+    {
+      "exit": 0,
+      "file": "m1-after-extraction.exit"
+    }
+  ]
+}

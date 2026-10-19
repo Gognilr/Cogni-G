@@ -13,7 +13,7 @@ async function run(ctx) {
   } = ctx;
 
   // ══ S33 P0-B1 历史数据离线文件导入网关 ══════════════════════════════════
-    section('S33 P0-B1 历史导入网关（解析/防重/时间重叠阻断/稳态窗/确认/回填）');
+    section('S33 P0-B1 历史导入网关（解析/防重/重叠读数去重/稳态窗/确认/回填）');
 
   let histSvc = null;
   try { ({ historianImportService: histSvc } = require(path.join(R, 'dist/services/historian-import-service'))); } catch (e) { /* 加载失败下方 skip */ }
@@ -22,9 +22,15 @@ async function run(ctx) {
   else {
     const hdb = dbMod.getDatabase();
     let histBatchId = null;
+    let overlapBatchId = null;
+    const historianReader = processCode => require(path.join(R, 'dist/services/authorized-historian-reader'))
+      .createProcessHistorianReader(hdb, { processCode, purpose: 'display' });
+    const readH33Temp = (start, end) => historianReader('needle_coke').readFieldSeries({
+      fieldCode: 'H33_TEMP', start, end, pageSize: 100,
+    }).points;
 
-    await t('S33-1 五张新表 + field_dictionary.is_steady_key 列存在', () => {
-      for (const tb of ['historian_tag_mappings', 'historian_import_batches', 'historian_samples', 'historian_unmapped_rows', 'steady_state_windows']) {
+    await t('S33-1 导入表与规范来源表 + field_dictionary.is_steady_key 列存在', () => {
+      for (const tb of ['historian_tag_mappings', 'historian_import_batches', 'historian_observations', 'historian_observation_sources', 'historian_unmapped_rows', 'steady_state_windows']) {
         const row = hdb.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(tb);
         assertNotNull(row, `表 ${tb} 应存在`);
       }
@@ -39,8 +45,8 @@ async function run(ctx) {
     });
 
     await t('S33-3 CSV 宽表导入（含未映射位号 + 坏行 → 计数不静默丢弃）', async () => {
-      graphRepo.upsertField({ field_code: 'H33_TEMP', field_name: '历史温度', unit: '℃', field_category: 'process' });
-      graphRepo.upsertField({ field_code: 'H33_PRES', field_name: '历史压力', unit: 'MPa', field_category: 'process' });
+      graphRepo.upsertField({ field_code: 'H33_TEMP', field_name: '历史温度', unit: '℃', field_category: 'process', process_code:'needle_coke' });
+      graphRepo.upsertField({ field_code: 'H33_PRES', field_name: '历史压力', unit: 'MPa', field_category: 'process', process_code: 'needle_coke' });
       histSvc.upsertMapping({ tag_name: 'TI-3301.PV', field_code: 'H33_TEMP' });
       histSvc.upsertMapping({ tag_name: 'PI-3302.PV', field_code: 'H33_PRES', scale_factor: 0.001 }); // kPa→MPa
       const csvPath = path.join(testDir, 'h33_wide.csv');
@@ -51,14 +57,15 @@ async function run(ctx) {
       }
       lines.push('BAD_TIMESTAMP,1,2,3'); // 坏行
       fs.writeFileSync(csvPath, '﻿' + lines.join('\r\n'), 'utf8'); // 带 BOM + CRLF
-      const rep = await histSvc.importFile({ filePath: csvPath, layout: 'wide', operatorName: '测试' });
+      const rep = await histSvc.importFile({ filePath: csvPath, layout: 'wide', operatorName: '测试',processCode:'needle_coke' });
       histBatchId = rep.batchId;
       assertEq(rep.insertedSamples, 20, '2 个已映射位号 × 10 行 = 20 样本点');
       assertEq(rep.unmappedRowsStored, 10, 'FI-3399.PV 未映射 10 行暂存');
       assertEq(rep.badRows, 1, '1 条坏行被计数');
       // 单位换算验证：PI 原始 2000 × 0.001 = 2.0
-      const v = hdb.prepare("SELECT value FROM historian_samples WHERE field_code='H33_PRES' AND sampled_at='2026-01-01T08:00:00'").get();
-      assert(Math.abs(v.value - 2.0) < 1e-9, `scale 换算应得 2.0，实际 ${v && v.value}`);
+      const v = historianReader('needle_coke').readReceiptContribution({ batchId: histBatchId, pageSize: 100 })
+        .points.find(point => point.fieldCode === 'H33_PRES' && point.sampledAt === '2026-01-01T08:00:00');
+      assert(v && Math.abs(v.value - 2.0) < 1e-9, `scale 换算应得 2.0，实际 ${v && v.value}`);
     });
 
     await t('S33-4 同文件二次导入被 SHA256 阻断', async () => {
@@ -68,7 +75,7 @@ async function run(ctx) {
       assert(threw, '同 SHA 文件应阻断并提示已导入时间');
     });
 
-    await t('S33-5 部分重叠时间段整文件阻断（V6.8 H3）', async () => {
+    await t('S33-5 部分重叠文件保留两回执，同值读数去重且来源不丢（V6.9 R33）', async () => {
       const csvPath = path.join(testDir, 'h33_overlap.csv');
       const lines = ['time,TI-3301.PV'];
       for (let i = 5; i < 15; i++) { // 前 5 行与 S33-3 重叠（注意分钟进位，i≥12 跨到 09 时）
@@ -80,24 +87,35 @@ async function run(ctx) {
       fs.writeFileSync(csvPath, lines.join('\n'), 'utf8');
       const before = {
         batches: hdb.prepare('SELECT COUNT(*) AS n FROM historian_import_batches').get().n,
-        samples: hdb.prepare('SELECT COUNT(*) AS n FROM historian_samples').get().n,
+        canonicalTempPoints: readH33Temp('2026-01-01T08:00:00', '2026-01-01T09:10:00').length,
       };
-      let overlapErr = null;
-      try { await histSvc.importFile({ filePath: csvPath, layout: 'wide', operatorName: '测试' }); }
-      catch (error) { overlapErr = error; }
-      assertNotNull(overlapErr, '部分重叠文件不得靠样本级 UNIQUE 静默去重后继续导入');
-      assertEq(overlapErr.errorCode, 'HISTORIAN_TIME_RANGE_OVERLAP', '应返回可识别的重叠错误码');
-      assert(/未分类工艺/.test(overlapErr.message), '工艺范围未知时错误应说明本次按未分类工艺保守阻断');
-      assertEq(hdb.prepare('SELECT COUNT(*) AS n FROM historian_import_batches').get().n, before.batches, '阻断不得留下导入回执');
-      assertEq(hdb.prepare('SELECT COUNT(*) AS n FROM historian_samples').get().n, before.samples, '阻断不得留下部分样本');
+      const report = await histSvc.importFile({ filePath:csvPath, layout:'wide', operatorName:'测试' });
+      overlapBatchId = report.batchId;
+      assertEq(report.duplicateSamples,5,'重叠的五个同值读数必须记为复用');
+      assertEq(hdb.prepare('SELECT COUNT(*) n FROM historian_import_batches').get().n,before.batches+1,'合法重叠文件必须保留独立回执');
+      assertEq(readH33Temp('2026-01-01T08:00:00', '2026-01-01T09:10:00').length,before.canonicalTempPoints+5,'仅五个新时刻增加规范读数');
+      const overlapPoint = historianReader('needle_coke').readReceiptContribution({
+        batchId: histBatchId, start: '2026-01-01T08:25:00', end: '2026-01-01T08:25:00', pageSize: 20,
+      }).points.find(point => point.fieldCode === 'H33_TEMP' && point.sampledAt === '2026-01-01T08:25:00');
+      const sources = overlapPoint?.sources.map(source => source.receiptId).sort((a,b) => a-b) || [];
+      assertEq(JSON.stringify(sources),JSON.stringify([histBatchId,report.batchId]),'同值读数必须保留两份真实来源');
     });
 
-    await t('S33-6 补录映射后 reprocessUnmapped 二次入库', () => {
-      graphRepo.upsertField({ field_code: 'H33_FLOW', field_name: '历史流量', unit: 'm³/h', field_category: 'process' });
+    await t('S33-6 补录映射后按回执原值层统一推导入库', () => {
+      graphRepo.upsertField({ field_code: 'H33_FLOW', field_name: '历史流量', unit: 'm³/h', field_category: 'process', process_code: 'needle_coke' });
       histSvc.upsertMapping({ tag_name: 'FI-3399.PV', field_code: 'H33_FLOW' });
-      const res = histSvc.reprocessUnmapped(histBatchId);
-      assertEq(res.matched, 10, '10 行未映射应全部匹配');
-      assertEq(res.remaining, 0, '暂存清零');
+      const rawLayer = require(path.join(R, 'dist/services/historian-raw-layer'));
+      const mappingRows = hdb.prepare(`SELECT tag_name,field_code,scale_factor,offset_value
+        FROM historian_tag_mappings WHERE enabled=1`).all();
+      const mapping = new Map(mappingRows.map(row => [rawLayer.normalizeRawTag(row.tag_name), {
+        field_code: row.field_code, scale: Number(row.scale_factor), offset: Number(row.offset_value),
+      }]));
+      const derived = rawLayer.deriveReceiptFields(hdb, histBatchId, rawLayer.bindingFromLegacyMap(mapping));
+      assertEq(derived.unmappedStored, 0, '补齐对应后统一推导不应再留下未映射原值');
+      assertEq(hdb.prepare('SELECT COUNT(*) AS n FROM historian_unmapped_rows WHERE batch_id=?').get(histBatchId).n, 0, '原暂存清零');
+      const flowPoints = historianReader('needle_coke').readReceiptContribution({ batchId: histBatchId, pageSize: 100 })
+        .points.filter(point => point.fieldCode === 'H33_FLOW');
+      assertEq(flowPoints.length, 10, '10行原值应经统一推导形成10个规范时序点');
     });
 
     await t('S33-7 关键字段为空时稳态识别阻断提示', () => {
@@ -109,11 +127,11 @@ async function run(ctx) {
 
     let steadyBatchId = null;
     await t('S33-8 构造数据稳态识别：平稳4h+斜坡2h+平稳4h → 恰好 2 个窗', () => {
-      graphRepo.upsertField({ field_code: 'H33_KEY', field_name: '稳态关键参数', unit: '℃', field_category: 'process', is_steady_key: 1 });
+      graphRepo.upsertField({ field_code: 'H33_KEY', field_name: '稳态关键参数', unit: '℃', field_category: 'process', process_code: 'needle_coke', is_steady_key: 1 });
       // 直接构造批次 + 样本（5min 间隔，10h：0-4h=100 平稳，4-6h 线性爬升到 300，6-10h=300 平稳）
       const bRow = hdb.prepare("INSERT INTO historian_import_batches (file_name, file_sha256, row_count) VALUES ('synthetic.csv', 'sha_synthetic_33', 121)").run();
       steadyBatchId = bRow.lastInsertRowid;
-      const ins = hdb.prepare('INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?, ?, ?, ?)');
+      const readings=[];
       for (let i = 0; i <= 120; i++) { // 121 点，每 5min
         const totalMin = i * 5;
         const hh = String(Math.floor(totalMin / 60)).padStart(2, '0');
@@ -124,8 +142,9 @@ async function run(ctx) {
         if (hours <= 4) v = 100 + 0.1 * Math.sin(i);            // 平稳段 1（微噪声）
         else if (hours <= 6) v = 100 + (hours - 4) * 100;        // 斜坡 100→300（100/h）
         else v = 300 + 0.1 * Math.sin(i);                        // 平稳段 2
-        ins.run(steadyBatchId, 'H33_KEY', tIso, v);
+        readings.push({sampledAt:tIso,value:v});
       }
+      require('../helpers/canonical-historian-fixture')(hdb,{batchId:steadyBatchId,processCode:'needle_coke',fieldCode:'H33_KEY',readings});
       const res = histSvc.detectSteadyWindows(steadyBatchId, { windowHours: 2, stepMinutes: 30, slopeTol: 0.1, stdTol: 0.3 });
       assertEq(res.windows.length, 2, `应识别出恰好 2 个合并稳态窗，实际 ${res.windows.length}`);
       const stats0 = JSON.parse(res.windows[0].stats_json);
@@ -160,19 +179,23 @@ async function run(ctx) {
     });
 
     await t('S33-11 queryTemporal 最近邻回填（±15min 容差）', () => {
-      const res = histSvc.queryTemporal(['H33_KEY', 'NO_DATA_FIELD'], '2026-02-01T08:00:00', 120);
+      const res = histSvc.queryTemporal('needle_coke', ['H33_KEY', 'NO_DATA_FIELD'], '2026-02-01T08:00:00', 120);
       assertNotNull(res.H33_KEY, '有数据字段返回结构');
       assert(Math.abs(res.H33_KEY.t0 - 300) < 2, 'T₀(08:00) 应取平稳段2 值 ≈300');
       assert(Math.abs(res.H33_KEY.t_minus_2 - (100 + 0)) < 105, 'T-2(04:00) 在斜坡起点附近');
       assertEq(res.NO_DATA_FIELD.t0, null, '无数据字段三列均 null');
     });
 
-    await t('S33-12 deleteBatch 级联清理（samples + unmapped + candidate 窗）', () => {
+    await t('S33-12 deleteBatch 清回执暂存且保留其他回执的规范来源', () => {
       histSvc.deleteBatch(histBatchId);
-      const n1 = hdb.prepare('SELECT COUNT(*) AS n FROM historian_samples WHERE batch_id = ?').get(histBatchId).n;
-      const n2 = hdb.prepare('SELECT COUNT(*) AS n FROM historian_unmapped_rows WHERE batch_id = ?').get(histBatchId).n;
-      const n3 = hdb.prepare('SELECT COUNT(*) AS n FROM historian_import_batches WHERE batch_id = ?').get(histBatchId).n;
-      assertEq(n1 + n2 + n3, 0, '批次及其样本/暂存全部清除');
+      const unmapped = hdb.prepare('SELECT COUNT(*) AS n FROM historian_unmapped_rows WHERE batch_id = ?').get(histBatchId).n;
+      const receipt = hdb.prepare('SELECT COUNT(*) AS n FROM historian_import_batches WHERE batch_id = ?').get(histBatchId).n;
+      const remained = historianReader('needle_coke').readReceiptContribution({
+        batchId: overlapBatchId, start: '2026-01-01T08:25:00', end: '2026-01-01T08:25:00', pageSize: 20,
+      }).points.find(point => point.fieldCode === 'H33_TEMP' && point.sampledAt === '2026-01-01T08:25:00');
+      assertEq(unmapped + receipt, 0, '回执及其未映射暂存全部清除');
+      assert(remained && remained.sources.some(source => source.receiptId === overlapBatchId)
+        && !remained.sources.some(source => source.receiptId === histBatchId), '删除旧回执后共享规范事实由保留回执继续背书');
     });
 
     await t('S33-13 性能验收：10 万行长表 CSV 导入 < 30s', async () => {

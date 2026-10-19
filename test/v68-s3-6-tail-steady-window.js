@@ -21,8 +21,8 @@ const { app } = require('electron');
 
 const root = path.resolve(__dirname, '..');
 const HOUR = 3_600_000;
-const T0 = Date.parse('2026-09-01T00:00:00.000Z');
-const iso = ms => new Date(ms).toISOString();
+const T0 = Date.parse('2026-09-01T00:00:00');
+const iso = ms => { const d=new Date(ms); const pad=n=>String(n).padStart(2,'0'); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
 
 let passed = 0;
 let failed = 0;
@@ -199,8 +199,12 @@ async function main() {
           fields: codes.map(code => ({ fieldCode: code, tag: `S36-${code}`, firstTimestamp: iso(data[code][0].t - T0 + base) })),
         }, db);
         assert.strictEqual(lineage.records, codes.length, `回执字段血缘登记失败：${JSON.stringify(lineage.skipped)}`);
-        const insert = db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)');
-        for (const code of codes) for (const p of data[code]) insert.run(batchId, code, iso(p.t - T0 + base), p.v);
+        const raw = require(path.join(root,'dist/services/historian-raw-layer'));
+        const byTag = new Map();
+        codes.forEach((code,index) => { const tag='S36-'+code; byTag.set(raw.normalizeRawTag(tag),{field_code:code,scale:1,offset:0});
+          raw.writeRawColumn(db,batchId,{tag,columnIndex:index},data[code].map(p=>({sampledAt:iso(p.t-T0+base),value:p.v}))); });
+        db.prepare("INSERT INTO historian_receipt_bindings(batch_id,mapping_revision,reason,created_at) VALUES(?,NULL,'IMPORT',?)").run(batchId,new Date().toISOString());
+        db.transaction(()=>raw.deriveReceiptFields(db,batchId,{byTag,ignored:new Set()},new Set(codes)))();
       }
       return { batchId, base };
     };
@@ -264,7 +268,7 @@ async function main() {
     await test('② 所选时段内无样本的字段：不进任务，结果 / 审计 / 预览如实列出（复核 R2）', () => {
       const data = { ...tailData(), [f.early]: series(3, () => 7, 51) };
       const { batchId } = createReceipt('tail-omit', data);
-      const preview = handoffService.previewEvidenceWindow(batchId, processCode);
+      const preview = handoffService.previewEvidenceWindow(batchId, processCode, undefined, actor.user_id);
       assert.deepStrictEqual(preview.omitted_field_names, ['S3-6 early'], '预览必须提前告知哪些字段不会补入');
       const created = handoffService.handoff({ batch_id: batchId, process_code: processCode, mode: 'create', analysis_purpose: '时段外字段', actor });
       assert.strictEqual(created.evidence_window.kind, 'tail_steady');
@@ -312,8 +316,8 @@ async function main() {
     await test('③ 预览只读：返回与交接同口径的时段与趋势条，库内零写入', () => {
       const { batchId: previewBatch, base: PB } = createReceipt('preview', tailData());
       const before = db.prepare('SELECT total_changes() AS n').get().n;
-      const auto = handoffService.previewEvidenceWindow(previewBatch, processCode);
-      const whole = handoffService.previewEvidenceWindow(previewBatch, processCode, 'whole_file');
+      const auto = handoffService.previewEvidenceWindow(previewBatch, processCode, undefined, actor.user_id);
+      const whole = handoffService.previewEvidenceWindow(previewBatch, processCode, 'whole_file', actor.user_id);
       assert.strictEqual(db.prepare('SELECT total_changes() AS n').get().n, before, '预览不得写库');
       assert.deepStrictEqual({ kind: auto.selection.kind, start: auto.selection.start }, { kind: 'tail_steady', start: iso(PB + 4 * HOUR) });
       assert.strictEqual(whole.selection.reason, 'USER_WHOLE_FILE');
@@ -406,7 +410,7 @@ async function main() {
             previewImportWindow: async (input) => {
               calls.preview.push(input);
               if (delays[calls.preview.length - 1]) await delays[calls.preview.length - 1];
-              return { ok: true, data: { selection: input.window_mode === 'whole_file' ? wholeSel : selection, trend,
+              return { ok: true, data: { prepared_sha256:'a'.repeat(64), selection: input.window_mode === 'whole_file' ? wholeSel : selection, trend,
                 omitted_field_names: input.window_mode === 'whole_file' ? [] : ['早段字段'] } };
             },
             handoffImportedReceipt: async (input) => {
@@ -459,6 +463,7 @@ async function main() {
       await card.actions['op.submitTaskHandoff'](42, 'TIMESERIES');
       assert.strictEqual(card.calls.handoff.length, 1);
       assert.strictEqual(card.calls.handoff[0].window_mode, 'whole_file', '提交必须带上所选的 window_mode');
+      assert.strictEqual(card.calls.handoff[0].expected_prepared_sha256,'a'.repeat(64),'提交必须带服务端预览指纹');
     });
     await test('④ 时段外字段：提交前提示、提交后列出未补入（复核 R2）', async () => {
       const card = await loadCard('TIMESERIES');

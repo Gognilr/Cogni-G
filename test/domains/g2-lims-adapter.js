@@ -104,7 +104,7 @@ async function run({
       await t('SG2-7 化验落库：每个化验值一条血缘行，且带真实文件 SHA', () => {
         db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, data_type, field_category, unit) VALUES ('sg2_moisture', 'SG2 水分', 'number', 'quality', '%')").run();
         db.prepare("UPDATE field_dictionary SET process_code='fcc' WHERE field_code='sg2_moisture'").run();
-        const before = db.prepare("SELECT COUNT(*) n FROM data_lineage_records WHERE entity_type='historian_sample'").get().n;
+        const before = db.prepare("SELECT COUNT(*) n FROM data_lineage_records WHERE entity_type='historian_field_reading'").get().n;
         const realSha = crypto.createHash('sha256').update(fs.readFileSync(labCsv)).digest('hex');
         const res = labSvc.writeToHistorian(
           labCsv,
@@ -116,12 +116,16 @@ async function run({
         );
         assertEq(res.count, 1, '应写入 1 条化验值');
         assertEq(res.lineageRecorded, 1, '应产出 1 条逐值级血缘（不是聚合成 1 行批次级）');
-        const importedSample = db.prepare(`SELECT data_origin FROM historian_samples
-          WHERE batch_id=? AND field_code='sg2_moisture' AND sampled_at='2026-03-01T08:00:00'`).get(res.batchId);
-        assertEq(importedSample.data_origin, 'IMPORTED', '实验室报表回录的值必须继承 IMPORTED 回执来源');
-        const after = db.prepare("SELECT COUNT(*) n FROM data_lineage_records WHERE entity_type='historian_sample'").get().n;
+        const importedReceipt = db.prepare('SELECT data_origin,process_code FROM historian_import_batches WHERE batch_id=?').get(res.batchId);
+        assertEq(importedReceipt.data_origin, 'IMPORTED', '实验室报表回执必须标记为 IMPORTED');
+        const historianReader = require(path.join(R, 'dist/services/authorized-historian-reader'))
+          .createProcessHistorianReader(db, { processCode: importedReceipt.process_code, purpose: 'display' });
+        const importedPoint = historianReader.readReceiptContribution({ batchId: res.batchId, pageSize: 100 })
+          .points.find(point => point.fieldCode === 'sg2_moisture' && point.sampledAt === '2026-03-01T08:00:00');
+        assertNotNull(importedPoint, '实验室回录值必须通过规范历史读口按回执读取');
+        const after = db.prepare("SELECT COUNT(*) n FROM data_lineage_records WHERE entity_type='historian_field_reading'").get().n;
         assertEq(after - before, 1, '逐值级：每个化验值一行');
-        const row = db.prepare("SELECT * FROM data_lineage_records WHERE entity_type='historian_sample' ORDER BY rowid DESC LIMIT 1").get();
+        const row = db.prepare("SELECT * FROM data_lineage_records WHERE entity_type='historian_field_reading' ORDER BY rowid DESC LIMIT 1").get();
         assertEq(row.source_file_sha256, realSha, '血缘必须记**真实文件内容 SHA**（证据层不得失真）');
         assertEq(row.source_declared_by, '化验室张工', '来源声明人随行');
         assertEq(row.acquisition_source, 'FILE', '文件来源');

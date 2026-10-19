@@ -1,0 +1,134 @@
+{
+  "task": "Q-G8-09",
+  "date": "2026-10-19",
+  "scope": [
+    "scripts/validate-fieldtest-seed-db.cjs",
+    "test/v67-j84-fieldtest-seed-provenance.js"
+  ],
+  "results": {
+    "syntaxValidator": 0,
+    "syntaxGate": 0,
+    "validatorGate": 0,
+    "validatorGatePasses": 13,
+    "nullWindowMutation": 1,
+    "nullWindowMutationFailure": "FIELDTEST_WINDOW_NULL_PROCESS_FAIL_CLOSED",
+    "realSeedGate": 0,
+    "realSeedDatabaseFacts": 0,
+    "realSeedValidatorCleanClone": 0,
+    "oldValidatorRealSeed": 1
+  },
+  "realSeed": {
+    "gate": "TC65-SEED-ENTRY",
+    "sourceScratch": "E:\\CogniG-scratch\\v69-legacy-historian-fixtures-20261019\\v65-s2-seed-entry-q08-build.log",
+    "database": "E:\\CogniG-scratch\\v69-legacy-historian-fixtures-20261019\\cognig-v65-s2-K208Hl\\one\\chemical-decision.db",
+    "databaseSha256": "AC5B2355F0E8F120EC451D37B3CEA6893B809B9E0CD93A141F5B231E7A28B44D",
+    "userVersion": 119,
+    "rawBlocks": 24,
+    "receiptBindings": 6,
+    "observations": 600,
+    "sources": 600,
+    "contributions": 600,
+    "receipts": 6,
+    "origins": "SYNTHETIC_DEMO",
+    "cleanupForValidatorProbe": "在独立scratch克隆中仅关闭active runtime并删除两类启动审计；实际seed库未改动"
+  },
+  "sourceSha256": {
+    "validator": "B5DB1831CCF781F2ED8D5DF33BA5685984E9FF5DFE541E6F9E3FA5D1FEA1BACA",
+    "gate": "9D8196130A3F7ED80189B55E8E009340899552FC27BE235C1CD7099204B4B5DB"
+  },
+  "evidence": [
+    {
+      "file": "canonical-source-origin-mutation.red.exit",
+      "sha256": "6B86B273FF34FCE19D6B804EFF5A3F5747ADA4EAA22F1D49C01E52DDB7875B4B"
+    },
+    {
+      "file": "canonical-source-origin-mutation.red.log",
+      "sha256": "D86D8FF2429CE14837CCAA66FC29D6E9400F00856A65C57B37523415CF3DFFBD"
+    },
+    {
+      "file": "gate-node-check.exit",
+      "sha256": "5FECEB66FFC86F38D952786C6D696C79C2DBC239DD4E91B46729D73A27FB57E9"
+    },
+    {
+      "file": "gate-node-check.log",
+      "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+    },
+    {
+      "file": "null-window-process-mutation.red.exit",
+      "sha256": "6B86B273FF34FCE19D6B804EFF5A3F5747ADA4EAA22F1D49C01E52DDB7875B4B"
+    },
+    {
+      "file": "null-window-process-mutation.red.log",
+      "sha256": "82D0E89C535D448EF00C6C9C241ED52FFFE229CF2BAEA8497B4F0DD2ECBCA0C7"
+    },
+    {
+      "file": "old-v119-schema-red.exit",
+      "sha256": "6B86B273FF34FCE19D6B804EFF5A3F5747ADA4EAA22F1D49C01E52DDB7875B4B"
+    },
+    {
+      "file": "old-v119-schema-red.log",
+      "sha256": "7B2C35F17DA9FF3957BEB3073270B31B801FE1AAF7D7E1594B84F49828A5824A"
+    },
+    {
+      "file": "old-validator-real-v119-seed.red.exit",
+      "sha256": "6B86B273FF34FCE19D6B804EFF5A3F5747ADA4EAA22F1D49C01E52DDB7875B4B"
+    },
+    {
+      "file": "old-validator-real-v119-seed.red.log",
+      "sha256": "E28098EB52A17F4B127C78D37304777979A910FE7ADDC2CD996F80C1F043FB35"
+    },
+    {
+      "file": "real-v119-seed-facts.exit",
+      "sha256": "5FECEB66FFC86F38D952786C6D696C79C2DBC239DD4E91B46729D73A27FB57E9"
+    },
+    {
+      "file": "real-v119-seed-facts.log",
+      "sha256": "6325F269A4EE899DB22150A6136C23E98988EE40868C9FA85B0703CEE18C4E1D"
+    },
+    {
+      "file": "real-v119-seed-gate.exit",
+      "sha256": "13BF7B3039C63BF5A50491FA3CFD8EB4E699D1BA1436315AEF9CBE5711530354"
+    },
+    {
+      "file": "real-v119-seed-gate.log",
+      "sha256": "8D05498130893E1EA8FF3CD717E26008D5547AF63C3578DA377C38664CB67DBD"
+    },
+    {
+      "file": "real-v119-seed-validator-cleaned-clone.exit",
+      "sha256": "5FECEB66FFC86F38D952786C6D696C79C2DBC239DD4E91B46729D73A27FB57E9"
+    },
+    {
+      "file": "real-v119-seed-validator-cleaned-clone.log",
+      "sha256": "4341B48FE6BF861AF38E42CA2D06CB0ABC198ABD3442C7F60A2F25C244535A3E"
+    },
+    {
+      "file": "validator-gate-13pass.exit",
+      "sha256": "5FECEB66FFC86F38D952786C6D696C79C2DBC239DD4E91B46729D73A27FB57E9"
+    },
+    {
+      "file": "validator-gate-13pass.log",
+      "sha256": "3C9200CE85E0F401FB8C5D230F19C2D48590BFA3891264302A4CF87175694A3E"
+    },
+    {
+      "file": "validator-node-check.exit",
+      "sha256": "5FECEB66FFC86F38D952786C6D696C79C2DBC239DD4E91B46729D73A27FB57E9"
+    },
+    {
+      "file": "validator-node-check.log",
+      "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+    },
+    {
+      "file": "copy-sha256-check.log",
+      "sha256": "18199009AE53D9471545E635B32848B825755ADBB8ED5CC852E42B86F66528F1"
+    },
+    {
+      "file": "copy-sha256-check.exit",
+      "sha256": "5FECEB66FFC86F38D952786C6D696C79C2DBC239DD4E91B46729D73A27FB57E9"
+    }
+  ],
+  "copyVerification": {
+    "exit": 0,
+    "checkedFiles": 12,
+    "log": "copy-sha256-check.log"
+  }
+}

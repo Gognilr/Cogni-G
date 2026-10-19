@@ -23,6 +23,7 @@
  * 用法：npx electron --no-sandbox test/v67-j66-evidence-drilldown.js
  */
 const assert = require('assert');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -40,14 +41,14 @@ const PROCESS = 'needle_coke';
 const BATCH_ID = 'j66-batch-001';
 const WIN_ID = 'j66-win-001';
 const LOT_ID = 'j66-lot-001';
-const WIN_START = '2026-07-02T00:00:00.000Z';
-const WIN_END = '2026-07-02T06:00:00.000Z';
+const WIN_START = '2026-07-02T00:00:00';
+const WIN_END = '2026-07-02T06:00:00';
 const FIELD = 'j66_reactor_temp';
 const UNIT = '℃';
 const SAMPLES = [
-  ['2026-07-02T00:30:00.000Z', 100],
-  ['2026-07-02T03:00:00.000Z', 102],
-  ['2026-07-02T05:30:00.000Z', 107],
+  ['2026-07-02T00:30:00', 100],
+  ['2026-07-02T03:00:00', 102],
+  ['2026-07-02T05:30:00', 107],
 ];
 
 app.whenReady().then(() => {
@@ -65,17 +66,19 @@ app.whenReady().then(() => {
     const provenance = require(path.join(root, 'dist', 'services', 'data-provenance-service'));
 
     // ── 夹具：回执 + 样本 + 批次 + 过程窗 → 确认 → 建任务（走真实服务，不直插血缘）──
-    const importBatchId = Number(db.prepare(
-      `INSERT INTO historian_import_batches (file_name, file_sha256, row_count, status)
-       VALUES ('j66.xlsx', 'j66sha', 3, 'imported')`).run().lastInsertRowid);
     db.prepare(`INSERT OR REPLACE INTO field_dictionary (field_code, field_name, process_code, unit, field_category)
                 VALUES (?,?,?,?,?)`).run(FIELD, 'J66 反应温度', PROCESS, UNIT, 'process');
-    for (const [at, value] of SAMPLES) {
-      db.prepare('INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?,?,?,?)')
-        .run(importBatchId, FIELD, at, value);
-    }
+    const j66FileSha = crypto.createHash('sha256').update('j66.xlsx').digest('hex');
+    const importBatchId = Number(db.prepare(
+      `INSERT INTO historian_import_batches (file_name, file_sha256, row_count, status, process_code)
+       VALUES ('j66.xlsx', ?, 3, 'imported', ?)`)
+      .run(j66FileSha, PROCESS).lastInsertRowid);
+    require('./helpers/canonical-historian-fixture')(db, {
+      batchId: importBatchId, processCode: PROCESS, fieldCode: FIELD,
+      readings: SAMPLES.map(([sampledAt, value]) => ({ sampledAt: sampledAt.slice(0, 19), value })),
+    });
     recordAggregateFileLineage({
-      batchId: importBatchId, fileName: 'j66.xlsx', fileSha256: 'j66sha',
+      batchId: importBatchId, fileName: 'j66.xlsx', fileSha256: j66FileSha,
       sourceSystem: 'DCS_FILE_EXPORT', declaredBy: 'J66 管理员', declaredAt: WIN_START,
       qualityCode: 'GOOD', qualityGrade: 'A',
       fields: [{ fieldCode: FIELD, tag: 'TI-1001', firstTimestamp: SAMPLES[0][0] }],

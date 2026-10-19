@@ -3,6 +3,10 @@ import { type VersionedMigration, MigrationError } from './types';
 
 /** G11 candidate facts. Deliberately no historic backfill. */
 export function migrateV117ObservationContributions(db: Database.Database): void {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='historian_observation_contributions'").get()) {
+    verifyV117ObservationContributions(db);
+    return;
+  }
   db.exec(`
     CREATE TABLE historian_observation_contributions (
       observation_id INTEGER NOT NULL,

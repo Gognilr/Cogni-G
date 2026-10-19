@@ -14,7 +14,7 @@
  *   ② 「H1 接入导入主链」整条主线唯一的证据是一句 `assert(/runImportQualityAssessment/)`
  *      源码正则，于是导入侧评估写的 batch_id 恒为 NULL、与批次聚合完全不连通这件事
  *      一路绿灯通过；
- *   ③ 010 的夹具直接 INSERT historian_samples，恰好违反本服务自己定的
+ *   ③ 010 的夹具绕过正式摄入写入存储，恰好违反本服务自己定的
  *      「调用方不得直接写投影表」不变式，测试库从头就两表不同步而无人察觉。
  * 因此本文件的硬规矩：**质量聚合一律经 batch-quality-summary 真模块，
  * 导入侧一律经真实 importFile()，观测一律经 ingestObservations()。**
@@ -81,7 +81,10 @@ async function main() {
   const importSrc = fs.readFileSync(path.join(root, 'src', 'services', 'historian-import-service.ts'), 'utf8');
   assert(!/INSERT OR IGNORE INTO historian_samples/i.test(importSrc),
     'M7：导入主链不得再用 INSERT OR IGNORE 吞观测冲突');
-  assert(/ingestObservations/.test(importSrc), 'M7：导入主链必须经 ingestObservations 写观测');
+  const rawSrc = fs.readFileSync(path.join(root, 'src', 'services', 'historian-raw-layer.ts'), 'utf8');
+  const compactWriterSrc = fs.readFileSync(path.join(root, 'src', 'services', 'historian-compact-observation-writer.ts'), 'utf8');
+  assert(/deriveReceiptFields/.test(importSrc) && /ingestObservations/.test(rawSrc) && /export function ingestObservations/.test(compactWriterSrc),
+    'M7：导入主链必须经原值推导和 compact canonical writer 写观测');
   // B5 有界内存门：暂存样本必须分页取出，常驻行数封顶。
   // 对整张暂存表 .all() 会一次物化 50 万行；.iterate() 则会与同连接的写入互斥。
   assert(/WHERE col = \? AND rowid > \? ORDER BY rowid LIMIT \$\{STAGE_PAGE_ROWS\}/.test(importSrc),
@@ -103,23 +106,35 @@ async function main() {
 
   const { ingestObservations, resolveObservationConflict } = require(
     path.join(root, 'dist', 'services', 'observation-ingestion-service'));
+  const createReader = require(path.join(root, 'dist', 'services', 'authorized-historian-reader')).createProcessHistorianReader;
   const { computeBatchQualitySummary, UNASSESSED } = require(
     path.join(root, 'dist', 'services', 'batch-quality-summary'));
   const { HistorianImportService, historianImportService } = require(
     path.join(root, 'dist', 'services', 'historian-import-service'));
   const { batchAssemblyService } = require(path.join(root, 'dist', 'services', 'batch-assembly-service'));
+  function canonical(fieldCode, sampledAt, processCode='P1') {
+    return createReader(db,{processCode,purpose:'display'}).readFieldSeries({fieldCode,start:sampledAt,end:sampledAt,pageSize:10}).points[0] || null;
+  }
+  function canonicalRange(fieldCode,start,end,processCode='P1') {
+    return createReader(db,{processCode,purpose:'display'}).readFieldSeries({fieldCode,start,end,pageSize:100}).points;
+  }
+  function bindReceipt(batchId) {
+    db.prepare("INSERT INTO historian_receipt_bindings(batch_id,reason,created_at) VALUES(?,'IMPORT',?)")
+      .run(batchId,now);
+  }
 
   // ── 夹具：回执 + 字段 ────────────────────────────────────────────────────
   const now = '2026-07-31T00:00:00.000Z';
   db.prepare(`INSERT INTO process_defs(process_code, process_name) VALUES ('P1','M7 测试工艺')`).run();
-  db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, imported_at)
-    VALUES ('a.csv', 'sha-a', ?)`).run(now);
-  db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, imported_at)
-    VALUES ('b.csv', 'sha-b', ?)`).run(now);
+  db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, imported_at,process_code,data_origin)
+    VALUES ('a.csv', 'sha-a', ?,'P1','IMPORTED')`).run(now);
+  db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, imported_at,process_code,data_origin)
+    VALUES ('b.csv', 'sha-b', ?,'P1','IMPORTED')`).run(now);
   db.prepare(`INSERT INTO field_dictionary (field_code, field_name, process_code, is_steady_key, is_steady_required)
     VALUES ('T101', '温度1', 'P1', 1, 1)`).run();
   const batchA = db.prepare('SELECT batch_id FROM historian_import_batches WHERE file_sha256=?').get('sha-a').batch_id;
   const batchB = db.prepare('SELECT batch_id FROM historian_import_batches WHERE file_sha256=?').get('sha-b').batch_id;
+  bindReceipt(batchA); bindReceipt(batchB);
 
   // ── TC61-DQOBS-001：同键同值复用 canonical 并追加来源 ────────────────────
   const r1 = ingestObservations(db, batchA, [{ fieldCode: 'T101', sampledAt: '2026-07-01T08:00:00', value: 100 }]);
@@ -129,7 +144,7 @@ async function main() {
   assert.strictEqual(r2.reused, 1, '001: 同键同值应复用 canonical');
   assert.strictEqual(r2.created + r2.reused + r2.conflicts + r2.rejected, 1, '001: 同值来源输入不可重复计数');
   assert.strictEqual(r2.conflicts, 0, '001: 同键同值不应产生冲突');
-  assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_observation_sources').get().n, 2,
+  assert.strictEqual(canonical('T101', '2026-07-01T08:00:00').sources.length, 2,
     '001: 两个回执都应登记来源关系');
   console.log('TC61-DQOBS-001 通过：同键同值复用 canonical 并追加来源');
 
@@ -145,23 +160,16 @@ async function main() {
   assert.strictEqual(conflict.existing_value, 100, '002: 冲突记录应保留原值');
   assert.strictEqual(conflict.incoming_value, 105, '002: 冲突记录应保留新值');
   assert.strictEqual(
-    db.prepare('SELECT value FROM historian_observations WHERE field_code=? AND sampled_at=?')
-      .get('T101', '2026-07-01T08:00:00').value, 100,
+    canonical('T101', '2026-07-01T08:00:00').value, 100,
     '002: canonical 值不应被静默改写');
   console.log('TC61-DQOBS-002 通过：同键异值进冲突队列并去重，canonical 不被静默改写');
 
   // ── TC61-DQOBS-003：REPLACE 同步 canonical/投影、摘除旧来源、写审计 ──────
   resolveObservationConflict(db, conflict.conflict_id, 'RESOLVED_REPLACE', 'admin', '新值为准');
   assert.strictEqual(
-    db.prepare('SELECT value FROM historian_observations WHERE field_code=? AND sampled_at=?')
-      .get('T101', '2026-07-01T08:00:00').value, 105, '003: REPLACE 后 canonical 应更新');
-  assert.strictEqual(
-    db.prepare('SELECT value FROM historian_samples WHERE field_code=? AND sampled_at=?')
-      .get('T101', '2026-07-01T08:00:00').value, 105, '003: REPLACE 后兼容投影应同步更新');
+    canonical('T101', '2026-07-01T08:00:00').value, 105, '003: REPLACE 后 canonical 应更新');
   // 只提供过旧值的回执必须摘除来源：留着等于让它为一个从未上报过的值背书，血缘成伪证。
-  const srcBatches = db.prepare(`SELECT s.batch_id FROM historian_observation_sources s
-    JOIN historian_observations o ON o.observation_id = s.observation_id
-    WHERE o.field_code='T101' AND o.sampled_at='2026-07-01T08:00:00'`).all().map(r => r.batch_id);
+  const srcBatches = canonical('T101', '2026-07-01T08:00:00').sources.map(source=>source.receiptId);
   assert.ok(!srcBatches.includes(batchA), '003: 只提供过旧值的回执必须从来源中摘除');
   assert.ok(srcBatches.includes(batchB), '003: 新值来源必须登记');
   // 裁定 20：人工改写测量事实必须留痕。
@@ -226,29 +234,32 @@ async function main() {
   // ── TC61-DQOBS-009：v66/v117 观测结构校验 ──────────────────────────────
   assert.deepStrictEqual(
     db.prepare('PRAGMA table_info(historian_observations)').all().map(c => c.name),
-    ['observation_id', 'field_code', 'sampled_at', 'value', 'created_at'], '009: historian_observations 列结构');
+    ['field_id', 'sampled_second', 'value'], '009: historian_observations 复合键结构');
   assert.deepStrictEqual(
     db.prepare('PRAGMA table_info(historian_observation_sources)').all().map(c => c.name),
-    ['id', 'observation_id', 'batch_id', 'created_at'], '009: historian_observation_sources 列结构');
+    ['field_id', 'sampled_second', 'batch_id'], '009: historian_observation_sources 复合键结构');
   const cftCols = db.prepare('PRAGMA table_info(historian_observation_conflicts)').all().map(c => c.name);
   assert.ok(cftCols.includes('status') && cftCols.includes('existing_value') && cftCols.includes('incoming_value'),
     '009: historian_observation_conflicts 关键列存在');
   assert.deepStrictEqual(db.prepare('PRAGMA table_info(historian_observation_contributions)').all().map(c => c.name),
-    ['observation_id', 'batch_id', 'candidate_value'], '009: G11贡献事实表列结构');
+    ['field_id', 'sampled_second', 'batch_id', 'candidate_value'], '009: G11贡献事实复合键结构');
   assert.deepStrictEqual(db.prepare('PRAGMA foreign_key_list(historian_observation_conflicts)').all(), [],
     '009: 冲突审计保留原receipt编号，不受receipt外键级联/阻断');
   assert.ok(db.prepare('PRAGMA table_info(field_dictionary)').all().map(c => c.name).includes('is_steady_required'),
     '009: field_dictionary.is_steady_required 存在');
-  console.log('TC61-DQOBS-009 通过：v66/v117 观测结构校验');
+  assert.ok(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='historian_samples'").get(),
+    '009: G8退役后不得残留样本投影表');
+  console.log('TC61-DQOBS-009 通过：v66/v117/v119 canonical结构校验');
 
   // ── TC61-DQOBS-010：稳态窗缺必需键生成 insufficient_data ────────────────
-  // 夹具一律经 ingestObservations——直接写 historian_samples 会让两表从头不同步，
+  // 夹具一律经 ingestObservations——绕过摄入服务会让规范事实从头不同步，
   // 那正是首轮这条用例的问题（它自己违反了本服务定的不变式）。
   db.prepare(`INSERT INTO field_dictionary (field_code, field_name, process_code, is_steady_key, is_steady_required)
     VALUES ('T102', '温度2', 'P1', 1, 0)`).run();
-  db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, imported_at)
-    VALUES ('c.csv', 'sha-c', ?)`).run(now);
+  db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, imported_at,process_code,data_origin)
+    VALUES ('c.csv', 'sha-c', ?,'P1','IMPORTED')`).run(now);
   const batchC = db.prepare('SELECT batch_id FROM historian_import_batches WHERE file_sha256=?').get('sha-c').batch_id;
+  bindReceipt(batchC);
   const t0 = new Date('2026-07-01T00:00:00').getTime();
   const cRows = [];
   for (let i = 0; i < 50; i++) {
@@ -269,31 +280,29 @@ async function main() {
     '010: 缺必需键不得生成 candidate 窗');
   console.log('TC61-DQOBS-010 通过：缺必需稳态键生成 insufficient_data，不生成 candidate');
 
-  // ── TC61-DQOBS-011 ★：删回执后重导，兼容投影必须完整恢复 ─────────────────
-  // 首轮实现里 deleteBatch 删投影行却保留 canonical 观测，重导时 ingestObservations
-  // 命中残留 canonical 走「同值复用」分支只补来源不补投影，historian_samples 从此永久为空。
-  // 而稳态检测、质量评估、批次组装读的都是这张投影表——一次普通纠错动作就让数据消失。
-  db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, imported_at)
-    VALUES ('d.csv', 'sha-d', ?)`).run(now);
+  // ── TC61-DQOBS-011 ★：删回执后重导，canonical key 仅保留有效贡献 ──────────
+  db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, imported_at,process_code,data_origin)
+    VALUES ('d.csv', 'sha-d', ?,'P1','IMPORTED')`).run(now);
   const batchD = db.prepare('SELECT batch_id FROM historian_import_batches WHERE file_sha256=?').get('sha-d').batch_id;
+  bindReceipt(batchD);
   const dRows = [];
   for (let i = 0; i < 5; i++) dRows.push({ fieldCode: 'T102', sampledAt: `2026-08-01T0${i}:00:00`, value: 300 + i });
   ingestObservations(db, batchD, dRows);
-  const beforeDelete = db.prepare("SELECT COUNT(*) n FROM historian_samples WHERE field_code='T102' AND sampled_at LIKE '2026-08-01%'").get().n;
-  assert.strictEqual(beforeDelete, 5, '011: 前置条件——首次写入应有 5 行投影');
+  const dStart='2026-08-01T00:00:00', dEnd='2026-08-01T23:59:59';
+  const beforeDelete = canonicalRange('T102',dStart,dEnd).length;
+  assert.strictEqual(beforeDelete, 5, '011: 前置条件——首次写入应有 5 个规范读数');
   historianImportService.deleteBatch(batchD);
-  assert.strictEqual(
-    db.prepare("SELECT COUNT(*) n FROM historian_observations WHERE field_code='T102' AND sampled_at LIKE '2026-08-01%'").get().n, 0,
-    '011: 删回执后已无任何来源的 canonical 观测必须一并回收，否则重导会被「同值复用」吞掉');
-  db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, imported_at)
-    VALUES ('d.csv', 'sha-d2', ?)`).run(now);
+  assert.strictEqual(canonicalRange('T102',dStart,dEnd).length,0,
+    '011: 删除最后来源回执后，已无贡献的规范键必须回收');
+  db.prepare(`INSERT INTO historian_import_batches (file_name, file_sha256, imported_at,process_code,data_origin)
+    VALUES ('d.csv', 'sha-d2', ?,'P1','IMPORTED')`).run(now);
   const batchD2 = db.prepare('SELECT batch_id FROM historian_import_batches WHERE file_sha256=?').get('sha-d2').batch_id;
+  bindReceipt(batchD2);
   const redo = ingestObservations(db, batchD2, dRows);
   assert.strictEqual(redo.created, 5, '011: 重导必须真正新建 5 条观测（而非复用残留 canonical）');
-  assert.strictEqual(
-    db.prepare("SELECT COUNT(*) n FROM historian_samples WHERE field_code='T102' AND sampled_at LIKE '2026-08-01%'").get().n, 5,
-    '011: 重导后兼容投影必须完整恢复，否则下游全链读不到数据');
-  console.log('TC61-DQOBS-011 通过：删回执后重导，canonical 与兼容投影完整恢复');
+  assert.strictEqual(canonicalRange('T102',dStart,dEnd).length,5,
+    '011: 重导后 canonical reader 必须重新读取 5 个规范事实');
+  console.log('TC61-DQOBS-011 通过：删回执后重导，规范事实可重新读取');
 
   // ── TC61-DQOBS-012 ★：真实 importFile 产出逐字段评估，并经血缘纳入批次受控范围 ──
   // 首轮此处只有一句源码正则，于是「导入侧评估 batch_id 恒为 NULL、与批次聚合完全不连通」

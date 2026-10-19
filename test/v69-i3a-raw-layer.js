@@ -60,6 +60,7 @@ app.whenReady().then(async () => {
   try {
     const database = require('../dist/main/database');
     const db = database.initDatabase(path.join(dir, 'i3a.db'));
+    const { epochSecondsToWallTime } = require('../dist/services/historian-field-read-service');
     const packSvc = require('../dist/services/industry-pack-service');
     const pack = packSvc.parsePackFile(fs.readFileSync(path.join(root, 'resources', 'industry-packs', 'fcc.cgpack'), 'utf8'));
     packSvc.importPack(db, { manifest: pack.manifest, payload: pack.payload }, { strategy: 'skip', packId: pack.manifest.pack_id });
@@ -111,20 +112,29 @@ app.whenReady().then(async () => {
     reports.push(await runFile('b.csv', fileLines(3, 30, { blanks: true })));
     reports.push(await runFile('c.csv', fileLines(6, 18)));
     const ordinal = new Map(reports.map((r, i) => [r.batchId, i + 1]));
-    const snapshot = () => ({
+    const compactSourceRows = () => db.prepare(`SELECT o.field_id,o.sampled_second,f.field_code,o.value,s.batch_id
+      FROM historian_observations o JOIN historian_field_keys f USING(field_id)
+      JOIN historian_observation_sources s USING(field_id,sampled_second)
+      ORDER BY f.field_code,o.sampled_second,s.batch_id`).all();
+    const snapshot = () => {
+      const compactRows = compactSourceRows();
+      const samples = new Map();
+      for (const row of compactRows) {
+        const key = `${row.field_id}\0${row.sampled_second}`;
+        if (!samples.has(key)) samples.set(key, row); // legacy golden's single current locator: first canonical source
+      }
+      return ({
       reports: reports.map(r => ({
         totalDataRows: r.totalDataRows, insertedSamples: r.insertedSamples, duplicateSamples: r.duplicateSamples,
         conflictSamples: r.conflictSamples, unmappedTags: r.unmappedTags, unmappedRowsStored: r.unmappedRowsStored,
         badRows: r.badRows, timeFrom: r.timeFrom, timeTo: r.timeTo, qualityScore: r.qualityScore,
       })),
-      samples: db.prepare('SELECT batch_id, field_code, sampled_at, value FROM historian_samples ORDER BY field_code, sampled_at').all()
-        .map(r => [ordinal.get(r.batch_id), r.field_code, r.sampled_at, r.value]),
-      observations: db.prepare(`SELECT o.field_code, o.sampled_at, o.value, s.batch_id FROM historian_observations o
-        JOIN historian_observation_sources s ON s.observation_id=o.observation_id ORDER BY o.field_code, o.sampled_at, s.batch_id`).all()
-        .map(r => [r.field_code, r.sampled_at, r.value, ordinal.get(r.batch_id)]),
+      samples: [...samples.values()].map(r => [ordinal.get(r.batch_id), r.field_code, epochSecondsToWallTime(r.sampled_second), r.value]),
+      observations: compactRows.map(r => [r.field_code, epochSecondsToWallTime(r.sampled_second), r.value, ordinal.get(r.batch_id)]),
       unmapped: db.prepare('SELECT batch_id, tag_name, sampled_at, value FROM historian_unmapped_rows ORDER BY batch_id, tag_name, sampled_at').all()
         .map(r => [ordinal.get(r.batch_id), r.tag_name, r.sampled_at, r.value]),
     });
+    };
 
     if (writeGolden) {
       fs.mkdirSync(path.dirname(GOLDEN), { recursive: true });

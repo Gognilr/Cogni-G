@@ -517,6 +517,13 @@
       _paint();
     },
     'src.legacyUseSelected': function () { _useSelectedLegacyInPublish(); },
+    'src.focusLegacyRows': function () {
+      var target = document.getElementById('srcLegacyRows');
+      if (!target) return;
+      target.scrollIntoView({ block: 'center' });
+      var firstChoice = target.querySelector('input[type="checkbox"]');
+      if (firstChoice) firstChoice.focus();
+    },
 
     'src.pubSelectProfile': function (el) { _pubSelectProfile(el && el.value ? el.value : ''); },
     'src.pubUseHistory': function (revision) { _useHistoricalRevision(revision); },
@@ -643,6 +650,10 @@
           '<button class="gw-btn primary gw-btn-sm" ' + (selectedCount ? '' : 'disabled') + ' ' +
             gwAction('src.legacyUseSelected') + '>' +
             escapeHtml(t('把所选 {n} 条一起带入映射规则发布', { n: selectedCount })) + '</button>' +
+          (!selectedCount ? '<span role="status" style="font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' +
+            escapeHtml(t('请先勾选至少一条待归属且启用的位号。')) + ' ' +
+            '<button class="gw-btn gw-btn-sm" ' + gwAction('src.focusLegacyRows') + '>' + escapeHtml(t('定位到可选择的位号')) + '</button>' +
+          '</span>' : '') +
           '<span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
             escapeHtml(t('带入后仍需在「映射规则发布」中选择目标来源档案、填写变更摘要并预览影响，才会正式归属。')) + '</span>' +
         '</div>'
@@ -673,7 +684,7 @@
           : '') + '</td>' +
       '</tr>';
     }).join('');
-    var table = '<div class="table-wrapper"><table class="gw-table w-full text-left"><thead><tr>' +
+    var table = '<div id="srcLegacyRows" class="table-wrapper"><table class="gw-table w-full text-left"><thead><tr>' +
       '<th></th>' +
       '<th>' + escapeHtml(t('原始位号')) + '</th>' +
       '<th>' + escapeHtml(t('目标字段')) + '</th>' +

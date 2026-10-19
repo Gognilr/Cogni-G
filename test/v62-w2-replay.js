@@ -39,6 +39,8 @@ app.whenReady().then(() => {
     const processCode = 'W2-PC';
     const fieldCode = 'W2-FLOW';
     const goldenFieldCode = 'W2-FLOW';
+    db.prepare(`INSERT INTO process_defs (process_code,process_name,industry,is_builtin,created_at,updated_at)
+      VALUES (?,?,?,0,?,?)`).run(processCode, 'W2 Replay Fixture', 'test', NOW, NOW);
     const createBatch = (id, no) => db.prepare(`INSERT INTO production_batches
       (id,process_code,batch_type,batch_no,start_time,end_time,status,data_quality_grade,created_by_user_id,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(id, processCode, 'process', no, '2026-08-01T00:00:00.000Z', '2026-08-01T06:00:00.000Z', 'confirmed', 'A', actorId, NOW, NOW);
@@ -99,11 +101,18 @@ app.whenReady().then(() => {
     db.prepare(`INSERT INTO historian_import_batches (file_name,file_sha256,row_count,time_from,time_to,status,imported_by,imported_at)
       VALUES (?,?,?,?,?,?,?,?)`).run('w2.csv', 'w2-file-sha', 4, WINDOW.start, WINDOW.end, 'imported', 'W2', NOW);
     const importBatchId = Number(db.prepare('SELECT batch_id FROM historian_import_batches WHERE file_sha256=?').get('w2-file-sha').batch_id);
-    const insertSample = db.prepare('INSERT INTO historian_samples(batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)');
-    insertSample.run(importBatchId, fieldCode, '2026-08-01T01:10:00.000Z', 10);
-    insertSample.run(importBatchId, fieldCode, '2026-08-01T02:10:00.000Z', 20);
-    insertSample.run(importBatchId, fieldCode, '2026-08-01T03:10:00.000Z', 30);
-    insertSample.run(importBatchId, fieldCode, '2026-08-01T04:10:00.000Z', 40);
+    const seedCanonicalHistorianFixture = require('./helpers/canonical-historian-fixture');
+    seedCanonicalHistorianFixture(db, {
+      batchId: importBatchId,
+      processCode,
+      fieldCode,
+      readings: [
+        { sampledAt: '2026-08-01T01:10:00', value: 10 },
+        { sampledAt: '2026-08-01T02:10:00', value: 20 },
+        { sampledAt: '2026-08-01T03:10:00', value: 30 },
+        { sampledAt: '2026-08-01T04:10:00', value: 40 },
+      ],
+    });
     db.prepare(`INSERT INTO process_events(task_id,event_type,severity,started_at,ended_at,description,source,created_at)
       VALUES (?,?,?,?,?,?,?,?)`).run(current.taskId, 'feed_change', 'warning', '2026-08-01T02:30:00.000Z', '2026-08-01T02:40:00.000Z', 'W2 event', 'manual', NOW);
     db.prepare(`INSERT INTO task_data_quality_flags(task_id,field_code,quality_type,quality_note,affected_duration_minutes)
@@ -146,7 +155,21 @@ app.whenReady().then(() => {
       actor_user_id: actorId, actor_name: actor.name, actor_role: actor.role,
     });
     assert.strictEqual(currentSnapshot.status, 'VALID', JSON.stringify(currentSnapshot));
-
+    const originalTimezone = process.env.TZ;
+    let utcMetric;
+    let tokyoMetric;
+    try {
+      process.env.TZ = 'UTC';
+      const utcTimeline = replay.replay({ snapshotId: currentSnapshot.id, bucketCount: 8 });
+      utcMetric = utcTimeline.lanes.metrics[0];
+      process.env.TZ = 'Asia/Tokyo';
+      const tokyoTimeline = replay.replay({ snapshotId: currentSnapshot.id, bucketCount: 8 });
+      tokyoMetric = tokyoTimeline.lanes.metrics[0];
+    } finally {
+      if (originalTimezone === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTimezone;
+    }
+    assert.deepStrictEqual(tokyoMetric, utcMetric, 'GRAPH_REPLAY_CANONICAL_WALL_TIME_INDEPENDENT_OF_HOST_TZ');
     const timeline = replay.replay({ snapshotId: currentSnapshot.id, bucketCount: 8 });
     assert.strictEqual(timeline.contract, 'graph_replay_timeline.v1');
     assert.strictEqual(timeline.raw_points_externalized, false);

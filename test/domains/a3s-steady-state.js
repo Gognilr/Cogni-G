@@ -205,14 +205,15 @@ async function run({
         graphRepo.upsertField({ field_code: 'a3s_key_temp', field_name: 'A3s 稳态关键温度', unit: '℃', field_category: 'process', is_steady_key: 1 });
         const b = a3db.prepare("INSERT INTO historian_import_batches (file_name, file_sha256, row_count) VALUES ('a3s_synthetic.csv','sha_a3s_synthetic',145)").run();
         a3BatchId = b.lastInsertRowid;
-        const ins = a3db.prepare('INSERT INTO historian_samples (batch_id, field_code, sampled_at, value) VALUES (?,?,?,?)');
+        const readings=[];
         const r = rootRng.derive('e2e');
         for (let i = 0; i <= 144; i++) { // 12h × 5min：0-5h 稳 100 → 5-6h 爬升到 140 → 6-12h 稳 140
           const tm = i * 5, hh = String(Math.floor(tm / 60)).padStart(2, '0'), mm = String(tm % 60).padStart(2, '0');
           const h = tm / 60;
           const base = h <= 5 ? 100 : (h <= 6 ? 100 + (h - 5) * 40 : 140);
-          ins.run(a3BatchId, 'a3s_key_temp', `2026-03-01T${hh}:${mm}:00`, base + 0.3 * r.normal());
+          readings.push({sampledAt:`2026-03-01T${hh}:${mm}:00`,value:base+0.3*r.normal()});
         }
+        require('../helpers/canonical-historian-fixture')(a3db,{batchId:Number(a3BatchId),processCode:'needle_coke',fieldCode:'a3s_key_temp',readings});
         const res = histSvcA3.detectSteadyWindows(a3BatchId, { windowHours: 2, stepMinutes: 30 });
         a3Windows = res.windows;
         assert(a3Windows.length >= 1, `应识别出候选稳态窗，实际 ${a3Windows.length}`);

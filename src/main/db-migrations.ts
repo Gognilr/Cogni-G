@@ -19,6 +19,8 @@ import Database from 'better-sqlite3';
 import { makeLogger } from './logger';
 import { VersionedMigration, LEGACY_BASELINE_VERSION, MigrationError } from './migrations/types';
 import { VERSIONED_MIGRATIONS } from './migrations/registry';
+import { verifyV118ExperienceScope } from './migrations/v118';
+import { verifyV119CompactHistorian } from './migrations/v119';
 import { runLegacyBaseline, seedLegacyTemplateData, isLegacySchemaDatabase } from './migrations/legacy-baseline';
 import { verifyV53Schema } from './migrations/v053';
 import { verifyV54Schema } from './migrations/v054';
@@ -102,6 +104,8 @@ export { migrateV114ForTest, V114_REVERSE_SQL } from './migrations/v114';
 export { migrateV115ForTest, V115_REVERSE_SQL } from './migrations/v115';
 export { migrateV116ForTest, V116_REVERSE_SQL } from './migrations/v116';
 export { migrateV117ObservationContributions as migrateV117ForTest, reverseV117ForTest } from './migrations/v117';
+export { migrateV119CompactHistorian as migrateV119ForTest, verifyV119CompactHistorian, reverseV119ForTest } from './migrations/v119';
+export { migrateV118ExperienceScope as migrateV118ForTest, verifyV118ExperienceScope, reverseV118ForTest } from './migrations/v118';
 
 /**
  * 注册表最新版本（= 全新库建成 / 存量库升级完成后应达到的 user_version）。
@@ -199,6 +203,8 @@ export function verifyPostMigration(database: Database.Database, appliedAny: boo
   verifyV75MeasurementSemantics(database);
   verifyV76SteadyAlignment(database);
   verifyV77DecisionProof(database);
+  verifyV118ExperienceScope(database);
+  verifyV119CompactHistorian(database);
 
   if (appliedAny) {
     const integrity = database.pragma('integrity_check', { simple: true }) as unknown as string;

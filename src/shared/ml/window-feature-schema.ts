@@ -316,6 +316,7 @@ export const WINDOW_FEATURE_SCHEMA_V1_HASH = computeWindowFeatureSchemaHash(WIND
  */
 export const WINDOW_FEATURE_SCHEMA_VERSION = 'winfeat.v2';
 
+// 冻结的 winfeat.v2 契约文本保留历史来源标签以保持模型哈希；当前读取实现经统一字段读口。
 const V2_SOURCE_MEAN = 'steady_state_windows.stats_json.{field}.mean（稳态窗样本）'
   + ' | historian_samples 在 [label_sampled_at − lag_max, label_sampled_at − lag_min] 内按'
   + ' quality_lag_configs.aggregation 聚合（化验配对样本）';

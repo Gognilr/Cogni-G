@@ -1,9 +1,10 @@
+import { historianReadingKey, HISTORIAN_READING_ENTITY_TYPE, readCanonicalReceiptPoint } from './historian-reading-identity';
 /**
  * V6.0 G2：表格型 LIMS 本地文件的生产导入入口。
  *
  * 该服务只接受 LimsFileAdapter 已识别的真实文件记录；不读取网络 LIMS API，也不把
  * 未映射项目、同字段同采样时刻的冲突或不完整的五项身份信息悄悄写成“成功”。
- * 化验的五项原始语义保存在逐值级 LAB_RESULT 血缘中，historian_samples 继续只承担
+ * 化验的五项原始语义保存在逐值级 LAB_RESULT 血缘中，当前读数按显式字段/时刻定位，规范层承担
  * field_code × sampled_at × value 的既有时序契约。
  */
 import * as path from 'path';
@@ -22,6 +23,7 @@ import { recordOrigin } from './data-provenance-service';
 import { ingestObservations } from './observation-ingestion-service';
 import { computeAutomaticMappingHeaderFingerprint } from './automatic-mapping-decision-service';
 import { SourceProfileService } from './source-profile-service';
+import { wallTimeToEpochSeconds } from './historian-field-read-service';
 
 export class LimsImportError extends Error {
   readonly errorCode: string;
@@ -264,13 +266,14 @@ export class LimsImportService {
     const db = getDatabase();
     const seen = new Set<string>();
     const fieldExists = db.prepare('SELECT 1 FROM field_dictionary WHERE field_code = ?');
-    const sampleExists = db.prepare('SELECT id FROM historian_samples WHERE field_code = ? AND sampled_at = ?');
+    const sampleExists = db.prepare(`SELECT 1 FROM historian_observations o
+      JOIN historian_field_keys f USING(field_id) WHERE f.field_code = ? AND o.sampled_second = ?`);
     for (const record of acceptedRecords) {
       const key = `${record.fieldCode}\u0000${record.sampledAt}`;
       if (seen.has(key)) throw new LimsImportError('LIMS_SAMPLE_CONFLICT', `文件内存在同一字段同一采样时刻的多条化验值：${record.fieldCode} @ ${record.sampledAt}`);
       seen.add(key);
       if (!fieldExists.get(record.fieldCode)) throw new LimsImportError('LIMS_FIELD_NOT_FOUND', `字段字典不存在 ${record.fieldCode}，不能接收化验值`);
-      if (sampleExists.get(record.fieldCode, record.sampledAt)) {
+      if (sampleExists.get(record.fieldCode, wallTimeToEpochSeconds(record.sampledAt))) {
         throw new LimsImportError('LIMS_SAMPLE_CONFLICT', `历史库已存在 ${record.fieldCode} @ ${record.sampledAt}；为避免覆盖或吞值，需人工处置`);
       }
     }
@@ -283,20 +286,19 @@ export class LimsImportService {
       importedBy: declaration.declaredBy, processCode: input.processCode ?? null,
       sourceDeclaredBy: declaration.declaredBy, sourceDeclaredAt: declaration.declaredAt,
     }, db);
-    // V6.8 H1：样本投影继承回执来源，避免已声明的文件导入落到 LEGACY_EXISTING 默认值。
-    const inserted: Array<{ id: number; record: LabRecord }> = [];
+    // LIMS 原值与规范字段贡献随回执同事务写入；逐值血缘使用稳定字段/秒地址，不依赖物理行 ID。
+    const inserted: Array<{ readingKey: string; record: LabRecord }> = [];
     for (const record of acceptedRecords) {
       const result = ingestObservations(db, batchId, [{ fieldCode: record.fieldCode, sampledAt: record.sampledAt, value: record.value }]);
       if (result.created !== 1) throw new LimsImportError('LIMS_SAMPLE_CONFLICT', `化验值未能落库：${record.fieldCode} @ ${record.sampledAt}`);
-      const sample = sampleExists.get(record.fieldCode, record.sampledAt) as { id: number };
-      inserted.push({ id: sample.id, record });
+      inserted.push({ readingKey: historianReadingKey(record.fieldCode, record.sampledAt), record });
     }
 
     let lineageRecorded = 0;
     for (const row of inserted) {
       // G2 全局裁定 4：化验值必须逐值建血缘；五项语义随原始值证据保存，供 G4 对齐读取。
       recordOrigin({
-        dataClass: 'LAB_RESULT', entityType: 'historian_sample', entityId: String(row.id), fieldCode: row.record.fieldCode,
+        dataClass: 'LAB_RESULT', entityType: HISTORIAN_READING_ENTITY_TYPE, entityId: row.readingKey, fieldCode: row.record.fieldCode,
         valueKind: 'OBSERVED', acquisitionSource: 'FILE', verificationStatus: row.record.reviewState,
         qualityGrade: 'B', sourceSystem: 'LIMS_FILE_EXPORT', sourceRecordId: row.record.sampleNo,
         sourceFileSha256: preview.fileSha256, sourceLocator: `${preview.fileName}#${row.record.sourceRow}`,
@@ -316,35 +318,57 @@ export class LimsImportService {
       lineageRecorded++;
     }
     if (input.onCommitted) input.onCommitted(batchId);
+    if (!db.prepare('SELECT 1 FROM historian_receipt_bindings WHERE batch_id=?').get(batchId))
+      db.prepare("INSERT INTO historian_receipt_bindings(batch_id,mapping_revision,reason,created_at) VALUES(?,NULL,'IMPORT',?)").run(batchId,new Date().toISOString());
     return { batchId, inserted: inserted.length, lineageRecorded, fileSha256: preview.fileSha256, timeRange: acceptedRange, quality: preview.quality, excluded };
     })();
   }
 
-  /** G4 的生产数据入口：只返回来自 LIMS_FILE_EXPORT 的逐值记录，绝不把 DCS 时序误当化验值。 */
+  /** G4 的生产数据入口：返回 LIMS 文件导出与化验报告文件中的规范逐值记录，不把 DCS 时序或任务格子血缘当作化验值。 */
   listForAlignment(processCode?: string | null, limit = 500): LimsAlignmentRecord[] {
     const safeLimit = Math.min(Math.max(parseInt(String(limit), 10) || 500, 1), 500);
     const db = getDatabase();
-    const rows = db.prepare(`
-      SELECT l.id, l.timestamp, l.source_record_id, l.original_value_json
+    const page = db.prepare(`
+      SELECT l.id, l.timestamp, l.field_code, l.import_batch_id, l.source_record_id, l.original_value_json, l.current_value_json
       FROM data_lineage_records l
       LEFT JOIN field_dictionary f ON f.field_code = l.field_code
       WHERE json_extract(l.original_value_json, '$.dataClass') = 'LAB_RESULT'
-        AND l.source_system = 'LIMS_FILE_EXPORT'
-        AND l.entity_type='historian_sample'
-        AND EXISTS (SELECT 1 FROM historian_samples s WHERE CAST(s.id AS TEXT)=l.entity_id AND s.field_code=l.field_code AND s.sampled_at=l.timestamp)
-        AND l.rowid=(SELECT MAX(latest.rowid) FROM data_lineage_records latest WHERE latest.entity_type=l.entity_type AND latest.entity_id=l.entity_id AND latest.field_code=l.field_code AND latest.source_system=l.source_system)
+        AND l.source_system IN ('LIMS_FILE_EXPORT', 'LAB_REPORT_FILE')
+        AND l.entity_type='historian_field_reading'
+        AND l.rowid=(SELECT MAX(latest.rowid) FROM data_lineage_records latest WHERE latest.entity_type=l.entity_type AND latest.entity_id=l.entity_id AND latest.field_code=l.field_code AND latest.source_system=l.source_system AND latest.import_batch_id=l.import_batch_id)
         AND (? IS NULL OR f.process_code = ?)
-      ORDER BY l.timestamp DESC, l.id DESC LIMIT ?
-    `).all(processCode ?? null, processCode ?? null, safeLimit) as Array<{ id: string; timestamp: string | null; source_record_id: string | null; original_value_json: string | null }>;
-    return rows.flatMap(row => {
-      if (!row.timestamp) return [];
-      try {
-        const envelope = JSON.parse(row.original_value_json ?? '{}') as { originalValue?: { testedAt?: unknown; sampleNo?: unknown } };
-        const raw = envelope.originalValue ?? {};
-        return [{ id: row.id, sampled_at: row.timestamp, tested_at: typeof raw.testedAt === 'string' ? raw.testedAt : null,
-          sample_no: typeof raw.sampleNo === 'string' ? raw.sampleNo : null, source_record_id: row.source_record_id }];
-      } catch { return []; }
-    });
+        AND l.timestamp IS NOT NULL
+        AND (? IS NULL OR l.timestamp < ? OR (l.timestamp = ? AND l.id < ?))
+      ORDER BY l.timestamp DESC, l.id DESC
+      LIMIT 500
+    `);
+    const result:LimsAlignmentRecord[]=[];
+    let cursorAt:string|null=null, cursorId:string|null=null;
+    while(result.length<safeLimit) {
+      // Release the lineage query before canonical validation starts its transaction.
+      const rows = page.all(processCode ?? null, processCode ?? null, cursorAt, cursorAt, cursorAt, cursorId) as Array<{
+        id:string; timestamp:string; field_code:string; import_batch_id:number; source_record_id:string|null;
+        original_value_json:string|null; current_value_json:string|null;
+      }>;
+      if (!rows.length) break;
+      for(const row of rows) {
+        if (!row.timestamp) continue;
+        const point=readCanonicalReceiptPoint(db,row.import_batch_id,row.field_code,row.timestamp);
+        if (!point) continue;
+        let envelope:{value?:unknown;originalValue?:{testedAt?:unknown;sampleNo?:unknown}};
+        try { envelope=JSON.parse(row.original_value_json ?? '{}'); } catch { continue; }
+        let storedValue:unknown;
+        try { storedValue=JSON.parse(row.current_value_json??'null'); } catch { continue; }
+        if(storedValue !== point.value) continue;
+        const raw=envelope.originalValue??{};
+        result.push({id:row.id,sampled_at:row.timestamp,tested_at:typeof raw.testedAt==='string'?raw.testedAt:null,
+          sample_no:typeof raw.sampleNo==='string'?raw.sampleNo:null,source_record_id:row.source_record_id});
+        if(result.length>=safeLimit) break;
+      }
+      const last=rows[rows.length-1];cursorAt=last.timestamp;cursorId=last.id;
+      if(rows.length<500) break;
+    }
+    return result;
   }
 }
 

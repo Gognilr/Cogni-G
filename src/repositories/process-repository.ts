@@ -11,6 +11,8 @@ import { batchTraceService } from '../services/batch-trace-service';
 import { predictionObservationService } from '../services/prediction-observation-service';
 import { inspectTaskValueEvidence } from '../services/task-value-evidence-service';
 import { assertTaskValuesWritable, assertValueRowWritable } from '../shared/scaleup-deduction-exclusion';
+import { createProcessHistorianReader } from '../services/authorized-historian-reader';
+import { wallTimeToEpochSeconds } from '../services/historian-field-read-service';
 
 /**
  * V6.7 J53：预测台账自动登记的记账人。
@@ -570,11 +572,11 @@ export class ProcessRepository {
   /**
    * P1-1：字段历史分位数包（P10/P25/P50/P75/P90 + recent_mean）。
    *
-   * 数据源优先级：historian_samples（该 field ≥100 点）> 归档/历史任务实例值（≥10 条，
+   * 数据源优先级：规范时序读数（该 field ≥100 点）> 归档/历史任务实例值（≥10 条，
    * 跨三张指标表 UNION）。样本不足返回 null——宁缺毋滥，样本不足的分位数是噪声（验收①）。
    *
    * 分位数口径：排序后取第 ⌈N×p⌉ 行（1-indexed → idx=⌈N×p⌉−1，边界 clamp）。
-   * recent_mean = 最近 10 条均值（historian 按 sampled_at DESC；任务实例按 task_id DESC 近似时序）。
+   * recent_mean = 最近 10 条均值（规范时序按 sampled_at DESC；任务实例按 task_id DESC 近似时序）。
    *
    * p25/p75 供 P1-3 黄金批次对照的 IQR 归一化使用（IQR=p75−p25）。
    *
@@ -596,26 +598,13 @@ export class ProcessRepository {
       return sorted[idx];
     };
 
-    // 优先 historian_samples（DESC 便于取 recent，上限 5000 防超大表全表排序）
-    // M10：asOf 与 sampled_at 同为本地朴素时间戳（historian 导入侧统一写入），
-    // 归一化到「去 'T'、截到秒」后比较，避免 'T'(0x54) 与 ' '(0x20) 混形静默错筛。
-    const asOfNorm = typeof asOf === 'string' && asOf.trim()
-      ? asOf.trim().replace('T', ' ').replace(/(\.\d+)?Z?$/, '').slice(0, 19)
-      : null;
-    const histRows = (asOfNorm
-      ? db.prepare(
-        `SELECT value AS v FROM historian_samples
-          WHERE field_code = ? AND value IS NOT NULL
-            AND substr(replace(sampled_at,'T',' '),1,19) <= ?
-          ORDER BY sampled_at DESC LIMIT 5000`
-      ).all(fieldCode, asOfNorm)
-      : db.prepare(
-        'SELECT value AS v FROM historian_samples WHERE field_code = ? AND value IS NOT NULL ORDER BY sampled_at DESC LIMIT 5000'
-      ).all(fieldCode)) as { v: number }[];
+    // Read the newest unique canonical keys in bounded descending pages. A fixed
+    // top-K buffer prevents scanning/materializing the full history.
+    const histValues = this.readRecentCanonicalFieldValues(db, fieldCode, 5000, asOf);
 
     let ordered: number[]; // recency DESC
-    if (histRows.length >= 100) {
-      ordered = histRows.map(r => r.v).filter(isFin);
+    if (histValues.length >= 100) {
+      ordered = histValues.filter(isFin);
     } else {
       const taskRows = db.prepare(`
         SELECT v FROM (
@@ -652,6 +641,72 @@ export class ProcessRepository {
     };
   }
 
+  /** Resolve only explicitly applicable processes and retain a bounded newest-first unique key set. */
+  private readRecentCanonicalFieldValues(db: ReturnType<typeof getDatabase>, fieldCode: string, limit: number, asOf?: string | null): number[] {
+    return db.transaction(() => this.readRecentCanonicalFieldValuesSnapshot(db, fieldCode, limit, asOf))();
+  }
+
+  private readRecentCanonicalFieldValuesSnapshot(db: ReturnType<typeof getDatabase>, fieldCode: string, limit: number, asOf?: string | null): number[] {
+    let end: string | undefined;
+    if (typeof asOf === 'string' && asOf.trim()) {
+      const match = asOf.trim().match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?Z?$/);
+      if (!match) return [];
+      end = `${match[1]}T${match[2]}`;
+      try { wallTimeToEpochSeconds(end); } catch { return []; }
+    }
+    const definition = db.prepare('SELECT process_code FROM field_dictionary WHERE field_code=?').get(fieldCode) as
+      { process_code: string | null } | undefined;
+    if (!definition) return [];
+    let processCodes: string[];
+    if (definition.process_code) {
+      processCodes = db.prepare('SELECT process_code FROM process_defs WHERE process_code=?').get(definition.process_code)
+        ? [definition.process_code] : [];
+    } else {
+      processCodes = (db.prepare(`SELECT DISTINCT n.process_code AS processCode
+        FROM cp_graph_node_metrics m JOIN cp_graph_nodes n ON n.node_id=m.node_id
+        JOIN process_defs p ON p.process_code=n.process_code
+        WHERE m.field_code=? AND n.process_code IS NOT NULL ORDER BY n.process_code`).all(fieldCode) as Array<{ processCode: string }>)
+        .map(row => row.processCode);
+    }
+    if (!processCodes.length) return [];
+
+    const retained: Array<{ sampledAt: string; value: number }> = [];
+    const retainedKeys = new Set<string>();
+    for (const processCode of processCodes) {
+      const reader = createProcessHistorianReader(db, { processCode, purpose: 'preview' });
+      let cursor: string | undefined;
+      let stopThisProcess = false;
+      while (!stopThisProcess) {
+        const page = reader.readFieldSeries({ fieldCode, ...(end ? { end } : {}), pageSize: Math.min(limit, 500),
+          order: 'desc', ...(cursor ? { cursor } : {}) });
+        for (const point of page.points) {
+          const key = `${point.fieldCode}\u0000${point.sampledAt}`;
+          if (retainedKeys.has(key)) continue;
+          if (retained.length >= limit && point.sampledAt <= retained[retained.length - 1].sampledAt) {
+            stopThisProcess = true;
+            break;
+          }
+          let low = 0, high = retained.length;
+          while (low < high) {
+            const mid = (low + high) >>> 1;
+            if (retained[mid].sampledAt > point.sampledAt) low = mid + 1;
+            else high = mid;
+          }
+          retained.splice(low, 0, { sampledAt: point.sampledAt, value: point.value });
+          retainedKeys.add(key);
+          if (retained.length > limit) {
+            const removed = retained.pop()!;
+            retainedKeys.delete(`${fieldCode}\u0000${removed.sampledAt}`);
+          }
+        }
+        if (stopThisProcess || !page.hasMore) break;
+        cursor = page.nextCursor ?? undefined;
+        if (!cursor) break;
+      }
+    }
+    return retained.map(point => point.value);
+  }
+
   /**
    * P6-9 MAD 罕见值拦截 + 数字换位检测。
    * 只提示，不阻断——罕见值可能是真实异常工况记录。
@@ -666,7 +721,7 @@ export class ProcessRepository {
     const kRow = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'mad_sanity_k'").get() as { setting_value: string } | undefined;
     const k = kRow ? (parseFloat(kRow.setting_value) || 5) : 5;
 
-    // 收集历史值：任务实例值 ∪ historian_samples 最近 1000 点
+    // 收集历史值：任务实例值 ∪ 规范时序最近 1000 个唯一字段时间键
     const taskRows = db.prepare(`
       SELECT actual_value AS v FROM task_process_metric_values
         WHERE field_code = ? AND actual_value IS NOT NULL
@@ -681,12 +736,8 @@ export class ProcessRepository {
         AND task_id NOT IN (SELECT id FROM analysis_tasks WHERE task_type = 'scale_up_deduction')
     `).all(fieldCode, fieldCode, fieldCode) as { v: number }[];
 
-    const histRows = db.prepare(
-      'SELECT value AS v FROM historian_samples WHERE field_code = ? ORDER BY sampled_at DESC LIMIT 1000'
-    ).all(fieldCode) as { v: number }[];
-
-    const values = [...taskRows, ...histRows]
-      .map(r => r.v)
+    const histValues = this.readRecentCanonicalFieldValues(db, fieldCode, 1000);
+    const values = [...taskRows.map(row => row.v), ...histValues]
       .filter((v): v is number => typeof v === 'number' && isFinite(v));
 
     if (values.length < 20) return { level: 'ok', detail: null };

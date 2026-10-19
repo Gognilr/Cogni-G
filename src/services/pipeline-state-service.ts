@@ -24,6 +24,7 @@ import type {
   PipelineState,
   PipelineStepState,
 } from '../shared/types/pipeline-state';
+import { createProcessHistorianReader } from './authorized-historian-reader';
 
 export class PipelineStateError extends Error {
   constructor(public readonly errorCode: string, message: string) {
@@ -126,7 +127,7 @@ export class PipelineStateService {
     const steps: PipelineStepState[] = [
       this.sourceStep(receiptRow),
       this.templateStep(receiptRow),
-      this.mappingStep(db, batchId),
+      this.mappingStep(db, batchId, receiptRow.process_code),
       this.qualityStep(db, linkedBatchIds),
       this.steadyStateStep(db, batchId),
       this.batchAssemblyStep(linkedProductionBatches),
@@ -167,14 +168,25 @@ export class PipelineStateService {
     };
   }
 
-  /** 步骤③位号映射：historian_unmapped_rows 剩余数量决定阻断；已全部落入 historian_samples 才算完成。 */
-  private mappingStep(db: ReturnType<typeof getDatabase>, batchId: number): PipelineStepState {
+  /** 步骤③位号映射：unmapped 仍阻断；映射数按本回执支持的规范字段键去重。 */
+  private mappingStep(db: ReturnType<typeof getDatabase>, batchId: number, processCode: string | null): PipelineStepState {
     const unmappedCount = Number(
       (db.prepare('SELECT COUNT(*) AS n FROM historian_unmapped_rows WHERE batch_id = ?').get(batchId) as { n: number }).n
     );
-    const mappedCount = Number(
-      (db.prepare('SELECT COUNT(*) AS n FROM historian_samples WHERE batch_id = ?').get(batchId) as { n: number }).n
-    );
+    const mappedCount = db.transaction(() => {
+      let count = 0;
+      if (!processCode || !db.prepare('SELECT 1 FROM process_defs WHERE process_code=?').get(processCode)) return count;
+      const reader = createProcessHistorianReader(db, { processCode, purpose: 'receipt' });
+      let cursor: string | undefined;
+      do {
+        const page = reader.readReceiptContribution({ batchId, pageSize: 500, ...(cursor ? { cursor } : {}) });
+        for (const point of page.points) {
+          if (point.sources.some(source => source.receiptId === batchId)) count += 1;
+        }
+        cursor = page.hasMore ? page.nextCursor ?? undefined : undefined;
+      } while (cursor);
+      return count;
+    })();
     let status: PipelineStepState['status'];
     if (unmappedCount > 0) status = 'NEEDS_ACTION';
     else if (mappedCount > 0) status = 'COMPLETED';

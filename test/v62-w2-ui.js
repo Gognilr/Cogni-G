@@ -9,6 +9,7 @@ const root = path.resolve(__dirname, '..');
 const read = relative => fs.readFileSync(path.join(root, relative), 'utf8');
 const contract = read('src/shared/contracts/graph-replay.ts');
 const service = read('src/services/graph-replay-service.ts');
+const reader = read('src/services/authorized-historian-reader.ts');
 const ipc = read('src/main/ipc/graph.ts');
 const preload = read('src/main/preload.ts');
 const page = read('src/renderer/pages/page-process-graph.js');
@@ -28,9 +29,11 @@ check('001', () => {
 check('002', () => {
   assert(service.includes('contextCompilerService.compile'));
   assert(service.includes("profiles: [GRAPH_REPLAY_PROFILE]"));
-  assert(service.includes('FROM historian_samples'));
-  assert(service.includes('aggregateField'));
-  assert(service.includes('LIMIT ?'));
+  assert(service.includes(`createProcessHistorianReader(db, { processCode, purpose: 'display' })`), '回放必须走服务端按本工艺授权的展示读口');
+  assert(service.includes('reader.readFieldSeries({ fieldCode, start, end, pageSize, cursor })'), '字段回放必须经统一读口分页');
+  assert(service.includes('Math.min(1000'), '字段分页必须保留1000条上限');
+  assert(reader.includes('WHERE process_code=? ORDER BY batch_id'), '后台展示读口仅枚举精确工艺回执');
+  assert(reader.includes('PROCESS_HISTORIAN_READER_PROCESS_UNREGISTERED'), '后台展示读口要求已登记工艺');
   assert(service.includes('raw_points_externalized: false'));
 });
 

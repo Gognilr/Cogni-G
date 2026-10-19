@@ -1,3 +1,4 @@
+import { taskFileConflictSummary } from '../../services/task-file-evidence-snapshot-service';
 import { makeLogger } from '../logger';
 const log = makeLogger('IPC/Task');
 import { ipcMain } from 'electron';
@@ -99,6 +100,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       analysis_purpose: z.string().trim().min(1).max(1000),
       // V6.8 S3-6：证据时段（缺省 = 末段稳态时段，找不到退回整份文件）
       window_mode: z.enum(['auto', 'whole_file']).optional(),
+      expected_prepared_sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     }).strict(), raw);
     if (!parsed.ok) return parsed.result;
     let actor: ReturnType<typeof ctx.currentUser>;
@@ -113,6 +115,8 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       } else if (parsed.data.task_id !== undefined) {
         return ipcErr('B5_INVALID_INPUT', '新建任务请求不应携带已有任务编号');
       }
+      const preview = taskImportHandoffService.previewEvidenceWindow(parsed.data.batch_id, parsed.data.process_code, parsed.data.window_mode, actor.id);
+      if (preview && !parsed.data.expected_prepared_sha256) return ipcErr('I4_PREVIEW_REQUIRED', '请先预览证据时段，再提交任务');
       const result = taskImportHandoffService.handoff({
         ...parsed.data,
         actor: { user_id: actor.id, name: actor.display_name || actor.username },
@@ -140,7 +144,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       productionBatchAccessService.assertImportBatch(actor, parsed.data.batch_id);
       productionBatchAccessService.assertProcessScope(actor, parsed.data.process_code);
       return ipcOk(taskImportHandoffService.previewEvidenceWindow(
-        parsed.data.batch_id, parsed.data.process_code, parsed.data.window_mode,
+        parsed.data.batch_id, parsed.data.process_code, parsed.data.window_mode, actor.id,
       ));
     } catch (error) {
       return ipcErr((error as { errorCode?: string }).errorCode || 'TASK_IMPORT_WINDOW_PREVIEW_FAILED', (error as Error).message);
@@ -381,7 +385,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     // yieldEventLoop：让出事件循环一轮，确保已排队的 IPC 响应先处理，
     // 再执行多张子表的同步 SQLite 查询，减少主进程事件循环独占时间。
     await new Promise(resolve => setImmediate(resolve));
-    return { ...processRepository.getTaskDetail(taskId), binding_corrections: taskBindingCorrections(getDatabase(), taskId) };
+    return { ...processRepository.getTaskDetail(taskId), binding_corrections: taskBindingCorrections(getDatabase(), taskId), file_conflicts: taskFileConflictSummary(getDatabase(), taskId) };
   });
 
   ipcMain.handle('task:reanalyseBindingCorrection', (_event, raw: unknown, capabilityToken?: string) => {

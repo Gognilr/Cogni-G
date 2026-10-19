@@ -9,6 +9,7 @@ app.whenReady().then(async () => {
   const database = require('../dist/main/database');
   try {
     const db = database.initDatabase(path.join(dir, 'lab.db'));
+    const { epochSecondsToWallTime } = require('../dist/services/historian-field-read-service');
     const packs = require('../dist/services/industry-pack-service');
     const pack = packs.parsePackFile(fs.readFileSync('resources/industry-packs/fcc.cgpack', 'utf8'));
     packs.importPack(db, { manifest: pack.manifest, payload: pack.payload }, { strategy: 'skip', packId: pack.manifest.pack_id });
@@ -28,8 +29,18 @@ app.whenReady().then(async () => {
       { raw_tag: '温度甲', candidate_index: index, source_unit: unit.unit_code, unit_action: 'CONVERT' }, { raw_tag: '留存项目', skip: true },
     ] }, actor);
     const receipt = await lims.importFile({ filePath: file, processCode: 'fcc', operatorName: actor.operatorName, operatorUserId: uid });
+    await test('LAB_CURRENT_READING_KEY_HAS_NO_RETIRED_ROW_ID_DEPENDENCY', () => {
+      const roots=db.prepare("SELECT entity_type,entity_id,field_code,timestamp FROM data_lineage_records WHERE import_batch_id=? AND source_system='LIMS_FILE_EXPORT' AND field_code IS NOT NULL").all(receipt.batchId);
+      assert.ok(roots.length>=2,'LAB_CURRENT_READING_KEY_HAS_NO_RETIRED_ROW_ID_DEPENDENCY');
+      assert.ok(roots.every(row=>row.entity_type==='historian_field_reading'),'LAB_CURRENT_READING_KEY_HAS_NO_RETIRED_ROW_ID_DEPENDENCY');
+      for(const row of roots) assert.deepStrictEqual(JSON.parse(row.entity_id),['historian_field_reading.v1',row.field_code,row.timestamp]);
+      assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='historian_samples'").get(),undefined,
+        'v119 retires the projection; no row identifier is repurposed');
+    });
     const oldTask = require('../dist/services/task-import-handoff-service').taskImportHandoffService.handoff({ batch_id: receipt.batchId,
       process_code: 'fcc', mode: 'create', analysis_purpose: '化验更正前分析', actor: { user_id: uid, name: actor.operatorName } });
+    const frozenEvidence = () => db.prepare('SELECT payload_json,snapshot_sha256 FROM task_file_evidence_snapshots WHERE task_id=? ORDER BY rowid').all(oldTask.task_id);
+    const frozenEvidenceBefore = frozenEvidence();
     db.prepare("UPDATE analysis_tasks SET task_status='decision_finalized' WHERE id=?").run(oldTask.task_id);
     const taskValues = () => JSON.stringify(['task_process_metric_values','task_product_result_values','task_raw_material_values','task_intermediate_values']
       .filter(table => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table))
@@ -71,28 +82,33 @@ app.whenReady().then(async () => {
       assert.strictEqual(job.status, 'DONE', job.error);
       assert.strictEqual(job.result.receipts_skipped.length, 0, '有血缘原值的化验不得跳过');
       assert.ok(require('../dist/services/rebind-downstream').isCorrectedWindow(db, pairedWindow), '化验更正必须排除配对到另一回执的已确认窗');
-      const values = () => db.prepare('SELECT field_code,sampled_at,value FROM historian_samples WHERE batch_id=? ORDER BY sampled_at').all(receipt.batchId);
-      const actual = values();
+      const values = batchId => db.prepare(`SELECT f.field_code,c.sampled_second,c.candidate_value AS value
+        FROM historian_observation_contributions c JOIN historian_field_keys f USING(field_id)
+        WHERE c.batch_id=? ORDER BY f.field_code,c.sampled_second,c.candidate_value`).all(batchId)
+        .map(row => ({ field_code: row.field_code, sampled_at: epochSecondsToWallTime(row.sampled_second), value: row.value }));
+      const actual = values(receipt.batchId);
       assert.strictEqual(actual.length, 2);
       assert.ok(actual.every(row => row.field_code === newField));
       assert.ok(Math.abs(actual[0].value - ((920-32)*5/9)) < 1e-6 && Math.abs(actual[1].value - ((930-32)*5/9)) < 1e-6, '原值只换算一次：' + JSON.stringify(actual));
       rebind.runRebindJob(db, changed.rebind_job_id);
-      assert.deepStrictEqual(values(), actual, 'DONE 重执行必须一致');
+      assert.deepStrictEqual(values(receipt.batchId), actual, 'DONE 重执行必须一致');
       const freshFile = path.join(dir, 'lab-b.csv');
       fs.writeFileSync(freshFile, content.replace(/2026-06-01/g, '2026-06-02'));
       const fresh = await lims.importFile({ filePath: freshFile, processCode: 'fcc', operatorName: actor.operatorName, operatorUserId: uid });
       const comparable = rows => rows.map(r => ({ field: r.field_code, time: r.sampled_at.slice(10), value: r.value }));
-      assert.deepStrictEqual(comparable(actual), comparable(db.prepare('SELECT field_code,sampled_at,value FROM historian_samples WHERE batch_id=? ORDER BY sampled_at').all(fresh.batchId)), '重算与按新对应新导入逐值一致');
+      assert.deepStrictEqual(comparable(actual), comparable(values(fresh.batchId)), '重算与按新对应新导入逐值一致');
       assert.strictEqual(taskValues(), taskBefore, '化验更正也不能修改已决策任务值');
       assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM task_binding_corrections WHERE task_id=? AND batch_id=?').get(oldTask.task_id, receipt.batchId).n, 1, '化验交接链接必须被更正标注');
       const correctedLineage = db.prepare("SELECT id FROM data_lineage_records WHERE import_batch_id=? AND field_code=? AND json_extract(original_value_json,'$.originalValue.reboundFrom') IS NOT NULL LIMIT 1").get(receipt.batchId, newField);
       assert.ok(correctedLineage, '重推化验必须追加逐值血缘');
       assert.ok(db.prepare('SELECT 1 FROM data_transformations WHERE output_lineage_id=?').get(correctedLineage.id), '新血缘须能回溯原始文件行');
+      assert.deepStrictEqual(frozenEvidence(), frozenEvidenceBefore, '已冻结旧证据的payload和摘要必须逐字节不变');
       const extra = svc.receiptColumnCandidates(db, receipt.batchId, '留存项目');
       const extraIndex = extra.decision.candidates.findIndex(c => c.field_code === oldField);
       const restored = confirmation.changeColumnMapping({ batch_id: receipt.batchId, choice: { raw_tag: '留存项目', candidate_index: extraIndex, source_unit: 'f', unit_action: 'CONVERT' } }, (column, pc) => decisions.changeCandidates(column, pc), actor);
       assert.strictEqual(rebind.runRebindJob(db, restored.rebind_job_id).status, 'DONE');
-      const restoredValue = db.prepare('SELECT value FROM historian_samples WHERE batch_id=? AND field_code=?').get(receipt.batchId, oldField);
+      const restoredValue = db.prepare(`SELECT candidate_value AS value FROM historian_observation_contributions c
+        JOIN historian_field_keys f USING(field_id) WHERE c.batch_id=? AND f.field_code=?`).get(receipt.batchId, oldField);
       assert.ok(Math.abs(restoredValue.value - ((940-32)*5/9)) < 1e-6, '不导入的化验项目更正后可从血缘原值恢复');
     });
     exitCode = failed ? 1 : 0;

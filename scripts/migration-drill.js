@@ -153,6 +153,7 @@ function createMinimalV1Fixture(filePath, opts = {}) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       task_id INTEGER,
       action TEXT NOT NULL,
+      entry_hash TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -205,6 +206,21 @@ function createMinimalV1Fixture(filePath, opts = {}) {
       field_name TEXT NOT NULL,
       unit TEXT
     );
+
+    -- The real v1 baseline already contains this table; v118 extends it.
+    CREATE TABLE historian_import_batches (
+      batch_id INTEGER PRIMARY KEY AUTOINCREMENT,file_name TEXT NOT NULL,file_sha256 TEXT NOT NULL UNIQUE,
+      row_count INTEGER NOT NULL DEFAULT 0,time_from TEXT,time_to TEXT,status TEXT NOT NULL DEFAULT 'imported',
+      imported_by TEXT,imported_at TEXT NOT NULL DEFAULT(datetime('now'))
+    );
+    CREATE TABLE historian_samples (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,batch_id INTEGER NOT NULL,field_code TEXT NOT NULL,
+      sampled_at TEXT NOT NULL,value REAL NOT NULL,UNIQUE(field_code,sampled_at),
+      FOREIGN KEY(batch_id) REFERENCES historian_import_batches(batch_id)
+    );
+    CREATE INDEX idx_hist_field_time ON historian_samples(field_code,sampled_at);
+    CREATE TABLE expert_experiences (id INTEGER PRIMARY KEY, experience_code TEXT);
+    CREATE TABLE process_defs (process_code TEXT PRIMARY KEY);
 
     CREATE TABLE users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

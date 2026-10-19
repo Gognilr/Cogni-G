@@ -16,9 +16,18 @@ app.whenReady().then(async () => {
     database = require(path.join(root, 'dist', 'main', 'database'));
     database.initDatabase(path.join(dir, 'a4.db'));
     const db = database.getDatabase();
+    // V119: historical read counts are derived from canonical observation sources.
+    const countCanonicalSamples = () => db.prepare('SELECT COUNT(*) AS n FROM historian_observation_sources').get().n;
+    const canonicalAt = sampledAt => db.prepare(`SELECT o.value, COUNT(s.batch_id) AS source_count
+      FROM historian_observations o
+      JOIN historian_field_keys f ON f.field_id=o.field_id
+      LEFT JOIN historian_observation_sources s ON s.field_id=o.field_id AND s.sampled_second=o.sampled_second
+      WHERE f.field_code='a4_temp' AND o.sampled_second=? GROUP BY o.field_id,o.sampled_second`)
+      .get(Math.floor(Date.parse(`${sampledAt}Z`) / 1000));
     const { historianImportService } = require(path.join(root, 'dist', 'services', 'historian-import-service'));
     const { validateIndustrialDataContract } = require(path.join(root, 'dist', 'services', 'industrial-data-contract-service'));
-    db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, data_type, field_category, unit) VALUES ('a4_temp', 'A4 温度', 'number', 'process', 'C')").run();
+    db.prepare("INSERT OR IGNORE INTO process_defs(process_code,process_name) VALUES ('A4-PC','A4 契约测试工艺')").run();
+    db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code, field_name, data_type, field_category, unit, process_code) VALUES ('a4_temp', 'A4 温度', 'number', 'process', 'C', 'A4-PC')").run();
     db.prepare("INSERT INTO historian_tag_mappings (tag_name, field_code, scale_factor, offset_value, enabled) VALUES ('A4-TI', 'a4_temp', 1, 0, 1)").run();
     const csv = path.join(dir, 'a4.csv');
     fs.writeFileSync(csv, 'time,A4-TI\n2026-07-15 08:00:00,100\n2026-07-15 08:05:00,101\n', 'utf8');
@@ -32,7 +41,7 @@ app.whenReady().then(async () => {
     assert.strictEqual(report.dataContract.eventTime, '2026-07-15T08:00:00', '采样时间必须来自文件样本');
     assert.strictEqual(report.dataContract.idempotencyKey.length, 64, '文件 SHA 应成为幂等键');
     assert.strictEqual(report.dataContract.resumeStrategy, 'reprocess_unmapped_only');
-    assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM historian_samples').get().n, 2);
+    assert.strictEqual(countCanonicalSamples(), 2, '合法契约写入的两条规范观测来源必须可核验');
 
     await assert.rejects(
       () => historianImportService.importFile({ filePath: csv, layout: 'wide', operatorName: '契约测试', dataContract: { ...contract, sourceSystem: 'unknown' } }),
@@ -44,22 +53,39 @@ app.whenReady().then(async () => {
     assert.throws(() => validateIndustrialDataContract({ ...contract, sourceTimezone: 'not-a-timezone' }, 'historian_export', '2026-07-15T08:00:00', 'key'), /IANA 时区/, '时区不明必须阻断');
     assert.throws(() => validateIndustrialDataContract({ ...contract, unitsConfirmed: false }, 'historian_export', '2026-07-15T08:00:00', 'key'), /单位/, '单位未确认必须阻断');
 
-    const csvOverlap = path.join(dir, 'a4-overlap.csv');
+    const csvOverlap = path.join(dir, 'a4-overlap-same-value.csv');
     fs.writeFileSync(csvOverlap, 'time,A4-TI\n2026-07-15 08:05:00,101\n2026-07-15 08:10:00,102\n', 'utf8');
     const beforeOverlap = {
       batches: db.prepare('SELECT COUNT(*) AS n FROM historian_import_batches').get().n,
-      samples: db.prepare('SELECT COUNT(*) AS n FROM historian_samples').get().n,
+      samples: countCanonicalSamples(),
     };
-    await assert.rejects(
-      () => historianImportService.importFile({ filePath: csvOverlap, layout: 'wide', operatorName: '契约测试', dataContract: { ...contract, sourceRecord: 'DCS-HIST-20260715-02' } }),
-      error => error.errorCode === 'HISTORIAN_TIME_RANGE_OVERLAP' && /整文件未导入/.test(error.message),
-      '相邻来源回执共享边界时刻时应按重叠整文件阻断，不能只靠样本唯一键静默去重',
-    );
-    assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM historian_import_batches').get().n, beforeOverlap.batches, '重叠阻断不得创建导入回执');
-    assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM historian_samples').get().n, beforeOverlap.samples, '重叠阻断不得写入部分样本');
+    const sameValueOverlap = await historianImportService.importFile({ filePath: csvOverlap, layout: 'wide', operatorName: '契约测试', dataContract: { ...contract, sourceRecord: 'DCS-HIST-20260715-02' } });
+    assert.strictEqual(sameValueOverlap.duplicateSamples, 1, 'R33: 相同读数重叠应合并为已有规范观测');
+    assert.strictEqual(sameValueOverlap.insertedSamples, 1, 'R33: 同一文件中新时刻仍应写入规范观测');
+    assert.deepStrictEqual(canonicalAt('2026-07-15T08:05:00'), { value: 101, source_count: 2 },
+      'R33/R43: 相同读数应由两个回执共同支持一个规范值');
+    assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM historian_import_batches').get().n, beforeOverlap.batches + 1,
+      'R33: 逐读数冲突/合并策略仍应保存完整导入回执');
+
+    const csvConflict = path.join(dir, 'a4-overlap-conflict.csv');
+    fs.writeFileSync(csvConflict, 'time,A4-TI\n2026-07-15 08:05:00,999\n2026-07-15 08:12:00,102\n', 'utf8');
+    const beforeConflictSources = countCanonicalSamples();
+    const conflictImport = await historianImportService.importFile({ filePath: csvConflict, layout: 'wide', operatorName: '契约测试', dataContract: { ...contract, sourceRecord: 'DCS-HIST-20260715-02-CONFLICT' } });
+    assert.strictEqual(conflictImport.conflictSamples, 1, 'R33: 异值重叠必须作为单读数冲突留痕');
+    assert.strictEqual(conflictImport.insertedSamples, 1, 'R33: 同文件无冲突读数仍应完整入规范层');
+    assert.deepStrictEqual(canonicalAt('2026-07-15T08:05:00'), { value: 101, source_count: 2 },
+      'R43: 未裁决异值不得改写已有规范值或伪装成canonical来源');
+    const openConflict = db.prepare(`SELECT status,existing_value,incoming_value,existing_batch,incoming_batch
+      FROM historian_observation_conflicts WHERE field_code='a4_temp' AND sampled_at='2026-07-15T08:05:00'
+        AND incoming_batch=?`).get(conflictImport.batchId);
+    assert.deepStrictEqual(openConflict, { status: 'OPEN', existing_value: 101, incoming_value: 999,
+      existing_batch: Number(report.batchId), incoming_batch: Number(conflictImport.batchId) },
+    'R33/R43: 异值冲突必须保留双方值与回执身份');
+    assert.strictEqual(countCanonicalSamples(), beforeConflictSources + 1,
+      'R33: 冲突回执不得成为规范来源，但同文件新读数仍需保留');
 
     const csvNextRange = path.join(dir, 'a4-next-range.csv');
-    fs.writeFileSync(csvNextRange, 'time,A4-TI\n2026-07-15 08:10:00,102\n2026-07-15 08:15:00,103\n', 'utf8');
+    fs.writeFileSync(csvNextRange, 'time,A4-TI\n2026-07-15 08:20:00,104\n2026-07-15 08:25:00,105\n', 'utf8');
     const nextRange = await historianImportService.importFile({ filePath: csvNextRange, layout: 'wide', operatorName: '契约测试', dataContract: { ...contract, sourceRecord: 'DCS-HIST-20260715-03' } });
     assert.strictEqual(nextRange.insertedSamples, 2, '不重叠时间范围应可正常导入');
     await assert.rejects(

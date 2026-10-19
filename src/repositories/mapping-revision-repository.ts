@@ -27,7 +27,6 @@ const REQUIRED_TABLES = [
   'historian_mapping_backfill_operations',
   'historian_mapping_exceptions',
   'historian_unmapped_rows',
-  'historian_samples',
   'field_dictionary',
   'cp_graph_nodes',
   'cp_graph_node_metrics',
@@ -736,14 +735,6 @@ export class MappingRevisionRepository implements SourceMappingRevisionGovernanc
       FROM historian_unmapped_rows
       WHERE batch_id IN (${placeholders})
       ORDER BY batch_id, id`).all(...batchIds) as UnmappedHistorianRow[];
-  }
-
-  findSample(fieldCode: string, sampledAt: string): HistorianSampleRow | null {
-    return (this.database.prepare(`SELECT id, batch_id, field_code, sampled_at, value
-      FROM historian_samples WHERE field_code=? AND sampled_at=?`).get(
-      fieldCode,
-      sampledAt,
-    ) as HistorianSampleRow | undefined) ?? null;
   }
 
   readTargetField(fieldCode: string, processCode: string): TargetFieldState | null {

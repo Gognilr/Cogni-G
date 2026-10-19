@@ -1992,7 +1992,7 @@ function _bcConflictRowHtml(c, processCode) {
   _bcConflictIndex.push({ editor: c.editor, process_code: processCode });
   return '<div class="bc-conflict" data-bc-conflict="' + escapeHtml(c.kind) + '">' +
     '<span class="bc-conflict-text">' + escapeHtml(_bcConflictText(c)) + '</span>' +
-    '<button class="btn btn-outline btn-xs bc-edit" title="' + escapeHtml(_bcEditHint(c.editor)) + '" ' + gwAction('rules.boundaryConflictEdit', idx) + '>' + t('在哪里改') + '</button>' +
+    '<button class="btn btn-outline btn-xs bc-edit" title="' + escapeHtml(_bcEditHint(c.editor)) + '" ' + gwAction('rules.boundaryConflictEdit', idx) + '>' + t('修改') + '</button>' +
   '</div>';
 }
 
@@ -2024,7 +2024,7 @@ function _bcRowHtml(item, extraLabel) {
     '<span class="bc-val mono-num">' + (value ? escapeHtml(value) : '<span class="cell-empty">—</span>') + '</span>' +
     '<span class="bc-tags">' + _bcTags(item) + '</span>' +
     source +
-    '<button class="btn btn-outline btn-xs bc-edit" title="' + escapeHtml(_bcEditHint(item.editor)) + '" ' + gwAction('rules.boundaryEdit', idx) + '>' + t('在哪里改') + '</button>' +
+    '<button class="btn btn-outline btn-xs bc-edit" title="' + escapeHtml(_bcEditHint(item.editor)) + '" ' + gwAction('rules.boundaryEdit', idx) + '>' + t('修改') + '</button>' +
   '</div>';
 }
 
@@ -2036,7 +2036,7 @@ function _bcCardHtml(card) {
     '<div class="bc-head"><span class="bc-name txt-1line" title="' + escapeHtml(card.field_name) + '">' + escapeHtml(card.field_name) + '</span>' +
       (card.unit ? '<span class="bc-unit">' + escapeHtml(card.unit) + '</span>' : '') +
       '<span class="gw-tag ' + (card.manipulable ? 'tag-success' : 'tag-draft') + '" data-bc-manipulable="' + (card.manipulable ? '1' : '0') + '">' + escapeHtml(card.manipulable ? t('可调') : t('不可调')) + '</span>' +
-      '<button class="btn btn-outline btn-xs bc-edit" title="' + escapeHtml(t('在字段字典里修改')) + '" ' + gwAction('rules.boundaryEditField', card.field_code) + '>' + t('是否可调在哪里改') + '</button>' +
+      '<button class="btn btn-outline btn-xs bc-edit" title="' + escapeHtml(t('在字段字典里修改')) + '" ' + gwAction('rules.boundaryEditField', card.field_code) + '>' + t('修改') + '</button>' +
     '</div>' + _bcCardConflictsHtml(card.field_code) + rows + '</div>';
 }
 

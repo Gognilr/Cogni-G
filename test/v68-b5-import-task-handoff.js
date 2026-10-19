@@ -44,6 +44,7 @@ async function main() {
     }
 
     const receiptService = require(path.join(root, 'dist', 'services', 'import-receipt-service'));
+    const historianRaw = require(path.join(root, 'dist', 'services', 'historian-raw-layer'));
     const handoffService = require(path.join(root, 'dist', 'services', 'task-import-handoff-service')).taskImportHandoffService;
     const taskRepository = require(path.join(root, 'dist', 'repositories', 'task-repository')).taskRepository;
     const hash = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -66,10 +67,15 @@ async function main() {
           fields: [{ fieldCode: code, tag: `B5-${suffix}`, firstTimestamp: start }],
         }, db);
         assert.strictEqual(lineage.records, 1, `回执字段血缘登记失败：${JSON.stringify(lineage.skipped)}`);
-        values.forEach((value, index) => db.prepare(`INSERT INTO historian_samples
-          (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)`).run(
-          batchId, code, new Date(startDate.getTime() + index * 20 * 60_000).toISOString(), value,
-        ));
+        db.prepare(`INSERT INTO historian_receipt_bindings
+          (batch_id,profile_id,profile_version,mapping_revision,reason,actor_name,created_at)
+          VALUES (?,NULL,NULL,NULL,'IMPORT','V6.8 B5 操作员',?)`).run(batchId, new Date().toISOString());
+        const tag = `B5-${suffix}`;
+        historianRaw.writeRawColumn(db, batchId, { tag, columnIndex: 0 }, values.map((value, index) => ({
+          sampledAt: new Date(startDate.getTime() + index * 20 * 60_000).toISOString().slice(0, 19), value,
+        })));
+        const binding = { byTag: new Map([[historianRaw.normalizeRawTag(tag), { field_code: code, scale: 1, offset: 0 }]]), ignored: new Set() };
+        db.transaction(() => historianRaw.deriveReceiptFields(db, batchId, binding, new Set([code])))();
       }
       return { batchId, fileSha };
     };
@@ -77,10 +83,15 @@ async function main() {
     const actor = { user_id: userId, name: 'V6.8 B5 操作员' };
     const receiptA = createReceipt('series-a', fields.a, [2, 4, 6]);
     const beforeProdSnapshots = db.prepare('SELECT COUNT(*) AS n FROM production_evidence_snapshots').get().n;
-    const requestA = {
-      batch_id: receiptA.batchId, process_code: processCode, mode: 'create',
-      analysis_purpose: '核对升温段稳定性', actor,
+    const withPreparedHash = request => {
+      const preview = handoffService.previewEvidenceWindow(request.batch_id, request.process_code,
+        request.window_mode || 'auto', userId);
+      return preview ? { ...request, expected_prepared_sha256: preview.prepared_sha256 } : request;
     };
+    const requestA = withPreparedHash({
+      batch_id: receiptA.batchId, process_code: processCode, mode: 'create',
+      analysis_purpose: '核对升温段稳定性', actor, window_mode: 'whole_file',
+    });
     const created = handoffService.handoff(requestA);
     assert.strictEqual(created.source_kind, 'HISTORIAN_TIMESERIES');
     assert.strictEqual(created.added_field_count, 1);
@@ -112,7 +123,7 @@ async function main() {
     assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM audit_logs WHERE action_code='TASK_IMPORT_RECEIPT_LINKED'
       AND action_target_id=?`).get(created.task_id).n, 1, '回执交接必须审计');
 
-    const replay = handoffService.handoff(requestA);
+    const replay = handoffService.handoff(withPreparedHash(requestA));
     assert.strictEqual(replay.task_id, created.task_id, '重复点击必须返回同一任务');
     assert.strictEqual(replay.idempotent_replay, true);
     assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM task_file_evidence_snapshots WHERE task_id=?').get(created.task_id).n,
@@ -121,7 +132,7 @@ async function main() {
       1, '幂等重放不得重复写回执关联');
     assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM audit_logs WHERE action_code='TASK_IMPORT_RECEIPT_LINKED'
       AND action_target_id=?`).get(created.task_id).n, 1, '幂等重放不得重复审计');
-    assert.throws(() => handoffService.handoff({ ...requestA, analysis_purpose: '另一项分析目的' }),
+    assert.throws(() => handoffService.handoff(withPreparedHash({ ...requestA, analysis_purpose: '另一项分析目的' })),
       error => error.errorCode === 'B5_IDEMPOTENCY_CONFLICT');
 
     const taskToSupplement = taskRepository.createTask({
@@ -142,10 +153,10 @@ async function main() {
       VALUES (?,?,?,?,?,'c',77)`).run(taskToSupplement.id, existingStage, existingUnit, fields.a, '已有值');
 
     const receiptB = createReceipt('series-b', fields.b, [10, 14]);
-    const attached = handoffService.handoff({
+    const attached = handoffService.handoff(withPreparedHash({
       batch_id: receiptB.batchId, process_code: processCode, mode: 'attach', task_id: taskToSupplement.id,
-      analysis_purpose: '补入另一字段作对照', actor,
-    });
+      analysis_purpose: '补入另一字段作对照', actor, window_mode: 'whole_file',
+    }));
     assert.strictEqual(attached.task_id, taskToSupplement.id);
     assert.strictEqual(attached.added_field_count, 1);
     assert.strictEqual(db.prepare(`SELECT actual_value FROM task_process_metric_values
@@ -156,10 +167,10 @@ async function main() {
 
     const receiptCollision = createReceipt('series-collision', fields.a, [1, 3]);
     const linkCountBeforeCollision = db.prepare('SELECT COUNT(*) AS n FROM task_import_handoff_links').get().n;
-    assert.throws(() => handoffService.handoff({
+    assert.throws(() => handoffService.handoff(withPreparedHash({
       batch_id: receiptCollision.batchId, process_code: processCode, mode: 'attach', task_id: taskToSupplement.id,
-      analysis_purpose: '重复字段必须阻断', actor,
-    }), error => error.errorCode === 'B5_TASK_FIELD_CONFLICT' && error.message.includes(fields.a)
+      analysis_purpose: '重复字段必须阻断', actor, window_mode: 'whole_file',
+    })), error => error.errorCode === 'B5_TASK_FIELD_CONFLICT' && error.message.includes(fields.a)
       && error.message.includes('从历史库取时序'));  // ㉔：拒绝必须给出正确出路
     assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM task_import_handoff_links').get().n,
       linkCountBeforeCollision, '字段冲突时不得留下回执关联');
@@ -182,10 +193,10 @@ async function main() {
       BEGIN SELECT RAISE(ABORT,'B5 forced snapshot failure'); END`);
     let failed = null;
     try {
-      handoffService.handoff({
+      handoffService.handoff(withPreparedHash({
         batch_id: receiptFailure.batchId, process_code: processCode, mode: 'create',
-        analysis_purpose: '验证事务回滚', actor,
-      });
+        analysis_purpose: '验证事务回滚', actor, window_mode: 'whole_file',
+      }));
     } catch (error) { failed = error; }
     finally { db.exec('DROP TRIGGER IF EXISTS b5_test_fail_snapshot'); }
     assert.ok(failed, '快照发布失败必须让整个任务交接失败');

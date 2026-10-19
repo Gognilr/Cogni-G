@@ -48,6 +48,7 @@ const key = prefix => `${prefix}-k9-${String(++keySeq).padStart(6, '0')}`;
 function harness() {
   const db = new Database(':memory:');
   db.exec(ddl());
+  require('./helpers/rebind-queue-fixture')(db);
   db.prepare('INSERT INTO process_defs(process_code) VALUES (?)').run('PROC-A');
   db.prepare('INSERT INTO process_defs(process_code) VALUES (?)').run('PROC-B');
   db.prepare('INSERT INTO cp_graph_nodes(node_id,process_code) VALUES (?,?)').run('node-a', 'PROC-A');

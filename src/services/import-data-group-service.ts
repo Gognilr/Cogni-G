@@ -4,6 +4,7 @@ import { isCorrectedWindow } from './rebind-downstream';
 import { parseWindowStats, type SteadyWindow } from './historian-import-service';
 import { isEngineAdmittedOrigin } from './ml-engine-contract';
 import { STEADY_METHOD_ID } from './steady-state-detector';
+import { createProcessHistorianReader } from './authorized-historian-reader';
 
 export interface ImportDataGroup { id: string; kind: 'IMPORT_RECEIPT'; importReceiptId: number; processCode: string }
 
@@ -25,13 +26,31 @@ export function resolveImportDataGroup(db: Database.Database, window: SteadyWind
       AND NOT EXISTS (SELECT 1 FROM source_mapping_revision_revocation_receipts r WHERE r.batch_id=b.batch_id)`)
     .get(window.batch_id) as { data_origin: string | null } | undefined;
   if (!receipt || !isEngineAdmittedOrigin(receipt.data_origin) || receipt.data_origin !== window.data_origin) return null;
-  const span = db.prepare(`SELECT MIN(s.sampled_at) AS start, MAX(s.sampled_at) AS end, COUNT(*) AS n
-    FROM historian_samples s JOIN field_dictionary f ON f.field_code=s.field_code
-    WHERE s.batch_id=? AND f.process_code=? AND f.field_category='process'`).get(window.batch_id, window.process_code) as {
-    start: string | null; end: string | null; n: number;
-  };
+  const processFields = new Set((db.prepare(`SELECT field_code FROM field_dictionary
+    WHERE process_code=? AND field_category='process'`).all(window.process_code) as Array<{ field_code: string }>).map(row => row.field_code));
+  if (!processFields.size) return null;
+  const span = db.transaction(() => {
+    // The concrete window ID was checked above. Fresh candidates need current facts
+    // to be reconfirmed; a stale window remains rejected by its immutable marker.
+    const reader = createProcessHistorianReader(db, { processCode: window.process_code!, purpose: 'receipt' });
+    let cursor: string | undefined;
+    let start: string | null = null;
+    let end: string | null = null;
+    let count = 0;
+    do {
+      const page = reader.readReceiptContribution({ batchId: Number(window.batch_id), pageSize: 500, ...(cursor ? { cursor } : {}) });
+      for (const point of page.points) {
+        if (!processFields.has(point.fieldCode) || !point.sources.some(source => source.receiptId === Number(window.batch_id))) continue;
+        if (!start || point.sampledAt < start) start = point.sampledAt;
+        if (!end || point.sampledAt > end) end = point.sampledAt;
+        count += 1;
+      }
+      cursor = page.hasMore ? page.nextCursor ?? undefined : undefined;
+    } while (cursor);
+    return { start, end, count };
+  })();
   const start = Date.parse(window.win_start), end = Date.parse(window.win_end);
-  if (!span.n || !span.start || !span.end || !Number.isFinite(start) || !Number.isFinite(end)
+  if (!span.count || !span.start || !span.end || !Number.isFinite(start) || !Number.isFinite(end)
     || start < Date.parse(span.start) || end > Date.parse(span.end)) return null;
   return { id: `import-receipt:${window.batch_id}:${window.process_code}`, kind: 'IMPORT_RECEIPT',
     importReceiptId: Number(window.batch_id), processCode: window.process_code };

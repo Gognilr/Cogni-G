@@ -127,6 +127,7 @@ async function main() {
   const { linkSteadyWindowToProductionBatch } = require(dist('services', 'steady-window-batch-link-service'));
   const mlBridge = require(dist('services', 'ml-bridge-service')).mlBridgeService;
   const { dxfImportCommitService } = require(dist('services', 'dxf-import-commit-service'));
+  const { createProcessHistorianReader } = require(dist('services', 'authorized-historian-reader'));
 
   // ML 替身：捕获真实入池样本供断言，不联网、不起 Python。
   const pooled = [];
@@ -241,7 +242,8 @@ async function main() {
   const dcsFile = writeDcsCsv('DCS_Q3_0601.csv', '2026-06-01');
   const dcsReport = await hist.importFile({ filePath: dcsFile, layout: 'wide', operatorName: OPERATOR });
   assert.ok(dcsReport.batchId, '003: DCS 导入必须返回回执');
-  const dcsSamples = db.prepare('SELECT COUNT(*) n FROM historian_samples WHERE batch_id=?').get(dcsReport.batchId).n;
+  const dcsReader = createProcessHistorianReader(db, { processCode: PC, purpose: 'display' });
+  const dcsSamples = dcsReader.readReceiptContribution({ batchId: dcsReport.batchId, pageSize: 500 }).points.length;
   assert.strictEqual(dcsSamples, 362, '003: 181 行 × 2 个位号必须全部落成样本');
   console.log(`TC61-E2E-003 通过：DCS 回执 #${dcsReport.batchId}，已映射样本 ${dcsSamples} 条`);
 
@@ -305,8 +307,8 @@ async function main() {
   const grades = {};
   const assess = (fieldCode) => {
     const meta = loadFieldMeta(db, fieldCode);
-    const points = db.prepare('SELECT sampled_at ts, value FROM historian_samples WHERE field_code=? ORDER BY sampled_at')
-      .all(fieldCode).map(r => ({ ts: r.ts, value: r.value }));
+    const points = createProcessHistorianReader(db, { processCode: PC, purpose: 'display' })
+      .readFieldSeries({ fieldCode, pageSize: 1000 }).points.map(row => ({ ts: row.sampledAt, value: row.value }));
     assert(points.length > 0, `005: ${fieldCode} 必须已有真实样本才谈得上质量评估`);
     const assessment = assessQuality({ fieldCode, unit: meta.unit, points }, meta);
     persistAssessment(db, assessment, { entityType: 'field_series', entityId: fieldCode, assessedBy: OPERATOR });
@@ -508,7 +510,7 @@ async function main() {
   const sha3 = crypto.createHash('sha256').update(fs.readFileSync(dcsFile3)).digest('hex');
   const beforeFail = {
     receipts: db.prepare('SELECT COUNT(*) n FROM historian_import_batches').get().n,
-    samples: db.prepare('SELECT COUNT(*) n FROM historian_samples').get().n,
+    samples: db.prepare('SELECT COUNT(*) n FROM historian_observation_sources').get().n,
   };
   const ghost = '00000000-0000-4000-8000-000000000000';
   await assert.rejects(() => hist.importFile({
@@ -535,8 +537,8 @@ async function main() {
   }), 'NEG-7: 注入的事务中途失败必须真的抛错');
   assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_import_batches').get().n, beforeFail.receipts,
     'NEG-7: 中途失败不得残留回执');
-  assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_samples').get().n, beforeFail.samples,
-    'NEG-7: 中途失败不得残留样本');
+  assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_observation_sources').get().n, beforeFail.samples,
+    'NEG-7: 中途失败不得残留规范观测来源');
   assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_import_batches WHERE file_sha256=?').get(sha3).n, 0,
     'NEG-7: 失败文件的 SHA 不得被登记，否则重试会被误判为已导入而永久卡死');
   const retry = await hist.importFile({ filePath: dcsFile3, layout: 'wide', operatorName: OPERATOR });

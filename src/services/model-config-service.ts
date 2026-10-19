@@ -9,6 +9,12 @@ import { buildProviderHeaders, buildProviderRequestBody, isAnthropicNative } fro
 
 export type ModelProviderType = 'local' | 'cloud';
 
+/** Online routing and default activation share one credential usability rule. */
+export function isProviderOnlineUsable(provider: Pick<ModelProviderConfig, 'provider_type' | 'api_key'>): boolean {
+  return provider.provider_type === 'local'
+    || (typeof provider.api_key === 'string' && provider.api_key.trim().length > 4);
+}
+
 export interface ModelProviderConfig {
   id: string;
   name: string;
@@ -683,8 +689,8 @@ export class ModelConfigService {
     // 装机实测：填好 Key 点「设为默认」后库里是 enabled=false/is_default=true，选模型弹窗报
     // 「暂无已启用的大模型」。「设为默认」即激活：可用（本地或已配 Key 的云端）就一并启用，
     // 不可用则拒绝——不留下「默认却未启用」的状态。
-    const usable = provider.provider_type === 'local' || !!provider.api_key;
-    if (!provider.enabled && !usable) return false;
+    const usable = isProviderOnlineUsable(provider);
+    if (!usable) return false;
     provider.enabled = true;
     this.providers.forEach(p => { p.is_default = (p.id === id); });
     this.saveToStorage();

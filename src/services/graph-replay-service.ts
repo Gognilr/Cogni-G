@@ -27,6 +27,8 @@ import {
 import { contextCompilerService } from './context-compiler-service';
 import { FILE_EVIDENCE_KIND, FILE_EVIDENCE_LABEL, isFileEvidenceRef, loadFileEvidenceAuthority } from './file-evidence-snapshot-ref';
 import { goldenCohortMemberSnapshotIds, goldenCohortService } from './golden-cohort-service';
+import { createProcessHistorianReader } from './authorized-historian-reader';
+import { wallTimeToEpochSeconds } from './historian-field-read-service';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -110,6 +112,15 @@ function parseInstant(value: unknown): number | null {
   if (typeof value !== 'string' || !value.trim()) return null;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** File snapshots keep historian wall-clock boundaries without a zone suffix. */
+function parseFileEvidenceTime(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value)) {
+    try { return wallTimeToEpochSeconds(value) * 1000; } catch { return null; }
+  }
+  return parseInstant(value);
 }
 
 function iso(value: number): string {
@@ -300,26 +311,26 @@ function aggregateField(
   end: number,
   bucketCount: number,
 ): GraphReplayBucket[] {
-  const buckets = new Map<number, { values: number[]; first: HistorianRow; last: HistorianRow }>();
+  const buckets = new Map<number, { values: number[]; first: HistorianRow; last: HistorianRow; firstAt: number; lastAt: number }>();
   const span = end - start;
   for (const row of rows) {
-    const at = parseInstant(row.sampled_at);
-    if (at === null || at < start || at > end || !finite(row.value)) continue;
+    let at: number;
+    try { at = wallTimeToEpochSeconds(row.sampled_at) * 1000; } catch { continue; }
+    if (at < start || at > end || !finite(row.value)) continue;
     const index = Math.min(bucketCount - 1, Math.max(0, Math.floor((at - start) / span * bucketCount)));
     const current = buckets.get(index);
-    if (!current) buckets.set(index, { values: [row.value], first: row, last: row });
+    if (!current) buckets.set(index, { values: [row.value], first: row, last: row, firstAt: at, lastAt: at });
     else {
       current.values.push(row.value);
-      if (at < parseInstant(current.first.sampled_at)!) current.first = row;
-      if (at >= parseInstant(current.last.sampled_at)!) current.last = row;
+      if (at < current.firstAt) { current.first = row; current.firstAt = at; }
+      if (at >= current.lastAt) { current.last = row; current.lastAt = at; }
     }
   }
   return [...buckets.entries()].sort(([left], [right]) => left - right).map(([index, bucket]) => {
     const values = bucket.values;
     const first = bucket.first.value;
     const last = bucket.last.value;
-    const firstAt = parseInstant(bucket.first.sampled_at)!;
-    const lastAt = parseInstant(bucket.last.sampled_at)!;
+    const { firstAt, lastAt } = bucket;
     const delta = last - first;
     const elapsedMinutes = Math.max(0, (lastAt - firstAt) / 60000);
     const range = bucketRange(start, end, bucketCount, index);
@@ -338,6 +349,31 @@ function aggregateField(
       n: values.length,
     };
   });
+}
+
+function readCanonicalHistorianRows(
+  db: Database.Database,
+  processCode: string,
+  fieldCodes: readonly string[],
+  start: string,
+  end: string,
+  limit: number,
+): { rows: HistorianRow[]; truncated: boolean } {
+  // Graph replay is a user-facing display path. It may show explicitly registered
+  // synthetic demo origins, while task/training purposes remain production-only.
+  const reader = createProcessHistorianReader(db, { processCode, purpose: 'display' });
+  const rows: HistorianRow[] = [];
+  for (const fieldCode of fieldCodes) {
+    let cursor: string | undefined;
+    do {
+      const pageSize = Math.min(1000, Math.max(1, limit - rows.length));
+      const page = reader.readFieldSeries({ fieldCode, start, end, pageSize, cursor });
+      for (const point of page.points) rows.push({ field_code: point.fieldCode, sampled_at: point.sampledAt, value: point.value });
+      if (rows.length >= limit) return { rows, truncated: page.hasMore || fieldCodes.indexOf(fieldCode) < fieldCodes.length - 1 };
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor);
+  }
+  return { rows, truncated: false };
 }
 
 function snapshotFactBuckets(
@@ -662,22 +698,22 @@ export class GraphReplayService {
     try { auth = loadFileEvidenceAuthority(db, input.snapshotId); } catch (error) {
       throw new GraphReplayError(String((error as { errorCode?: string }).errorCode || 'FILE_EVIDENCE_INVALID'), (error as Error).message);
     }
-    const evidenceStart = parseInstant(auth.evidence_window_start);
-    const evidenceEnd = parseInstant(auth.evidence_window_end);
+    const evidenceStart = parseFileEvidenceTime(auth.evidence_window_start);
+    const evidenceEnd = parseFileEvidenceTime(auth.evidence_window_end);
     if (evidenceStart === null || evidenceEnd === null || evidenceStart >= evidenceEnd) {
       throw new GraphReplayError('EVIDENCE_WINDOW_INVALID', '文件来源证据的时间窗缺失或只有单一时刻，无法回放（从历史库回填时请使用大于 0 的采样间隔，使窗覆盖多个时刻）');
     }
     const hasStart = input.windowStart != null;
     const hasEnd = input.windowEnd != null;
     if (hasStart !== hasEnd) throw new GraphReplayError('REPLAY_WINDOW_BOUNDS_REQUIRED', '回放视口必须同时提供开始和结束时间');
-    const start = hasStart ? parseInstant(input.windowStart) : evidenceStart;
-    const end = hasEnd ? parseInstant(input.windowEnd) : evidenceEnd;
+    const start = hasStart ? parseFileEvidenceTime(input.windowStart) : evidenceStart;
+    const end = hasEnd ? parseFileEvidenceTime(input.windowEnd) : evidenceEnd;
     if (start === null || end === null || start >= end) throw new GraphReplayError('REPLAY_WINDOW_INVALID', '回放视口时间边界无效');
     if (start < evidenceStart || end > evidenceEnd) throw new GraphReplayError('REPLAY_WINDOW_OUTSIDE_EVIDENCE', '回放视口超出证据时间窗');
     const localNaive = (ms: number): string => {
       const d = new Date(ms);
       const pad = (n: number) => String(n).padStart(2, '0');
-      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
     };
     const bucketCount = boundedBucketCount(input.bucketCount);
     const diagnostics: GraphReplayDiagnostic[] = [{
@@ -712,14 +748,11 @@ export class GraphReplayService {
     const fieldLimit = 300;
     const selectedFields = fields.slice(0, fieldLimit);
     if (fields.length > fieldLimit) diagnostics.push({ code: 'METRIC_FIELD_BUDGET', message: `字段超过回放上限，已保留前 ${fieldLimit} 个图谱绑定字段`, count: fields.length - fieldLimit });
-    const marks = selectedFields.map(() => '?').join(',');
-    const historianRows = hasTable(db, 'historian_samples') && marks
-      ? db.prepare(`SELECT field_code,sampled_at,value FROM historian_samples
-          WHERE field_code IN (${marks}) AND julianday(sampled_at)>=julianday(?) AND julianday(sampled_at)<=julianday(?)
-          ORDER BY field_code,sampled_at,id LIMIT ?`)
-        .all(...selectedFields.map(field => field.field_code), localNaive(start), localNaive(end), 100000) as HistorianRow[]
-      : [];
-    if (historianRows.length >= 100000) diagnostics.push({ code: 'HISTORIAN_AGGREGATE_TRUNCATED', message: '本机 historian 聚合读取达到安全上限，结果标记为部分' });
+    const canonicalRead = selectedFields.length > 0
+      ? readCanonicalHistorianRows(db, auth.process_code, selectedFields.map(field => field.field_code), localNaive(start), localNaive(end), 100000)
+      : { rows: [], truncated: false };
+    const historianRows = canonicalRead.rows;
+    if (canonicalRead.truncated) diagnostics.push({ code: 'HISTORIAN_AGGREGATE_TRUNCATED', message: '本机 historian 聚合读取达到安全上限，结果标记为部分' });
     const rowsByField = new Map<string, HistorianRow[]>();
     for (const row of historianRows) {
       const list = rowsByField.get(row.field_code) ?? [];
@@ -801,14 +834,16 @@ export class GraphReplayService {
     const selectedFields = fields.slice(0, fieldLimit);
     if (fields.length > fieldLimit) diagnostics.push({ code: 'METRIC_FIELD_BUDGET', message: `字段超过回放上限，已保留前 ${fieldLimit} 个快照绑定字段`, count: fields.length - fieldLimit });
     const fieldSet = new Set(selectedFields.map(field => field.field_code));
-    const marks = selectedFields.map(() => '?').join(',');
-    const historianRows = hasTable(db, 'historian_samples') && marks
-      ? db.prepare(`SELECT field_code,sampled_at,value FROM historian_samples
-          WHERE field_code IN (${marks}) AND julianday(sampled_at)>=julianday(?) AND julianday(sampled_at)<=julianday(?)
-          ORDER BY field_code,sampled_at,id LIMIT ?`)
-        .all(...selectedFields.map(field => field.field_code), iso(window.start), iso(window.end), 100000) as HistorianRow[]
-      : [];
-    if (historianRows.length >= 100000) diagnostics.push({ code: 'HISTORIAN_AGGREGATE_TRUNCATED', message: '本机 historian 聚合读取达到安全上限，结果标记为部分', count: historianRows.length });
+    const localNaive = (ms: number): string => {
+      const d = new Date(ms);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+    };
+    const canonicalRead = selectedFields.length > 0
+      ? readCanonicalHistorianRows(db, authority.process_code, selectedFields.map(field => field.field_code), localNaive(window.start), localNaive(window.end), 100000)
+      : { rows: [], truncated: false };
+    const historianRows = canonicalRead.rows;
+    if (canonicalRead.truncated) diagnostics.push({ code: 'HISTORIAN_AGGREGATE_TRUNCATED', message: '本机 historian 聚合读取达到安全上限，结果标记为部分', count: historianRows.length });
     const rowsByField = new Map<string, HistorianRow[]>();
     for (const row of historianRows) {
       const list = rowsByField.get(row.field_code) ?? [];

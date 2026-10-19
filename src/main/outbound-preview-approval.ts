@@ -40,6 +40,8 @@ export interface OutboundPreviewRequest {
   previously_confirmed: boolean;
   can_send: boolean;
   coverage_issues: OutboundPolicyCoverageIssue[];
+  /** Local request explanation only; never includes the excluded experience content. */
+  excluded_unscoped_experience_count?: number;
   created_at: string;
   /** V6.8 S1-4：本次确认窗口的到期时间（ISO）；超时视同「未确认」，零发送。 */
   expires_at: string;

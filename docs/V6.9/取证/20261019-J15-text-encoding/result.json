@@ -1,0 +1,16 @@
+{
+  "test": "test/v67-j15-text-encoding.js",
+  "nodeCheck": 0,
+  "j15Exit": 0,
+  "passed": 7,
+  "failed": 0,
+  "originalRedSource": "E:\\CogniG-scratch\\v69-quality-tail-20261019\\007-test-v67-j15-text-encoding.log",
+  "originalRedSha256": "60C92EC66C6F1379C456BAF8FE3729C7980085557CF738B945B5EFC5704A0354",
+  "dynamicChecks": [
+    "UTF-8/GBK adjudication retained",
+    "GBK bytes decoded through shared csvRows using readHeadText encoding",
+    "adapter GBK result retained",
+    "BOM removal and lossy rejection retained",
+    "panel encoding notice retained"
+  ]
+}

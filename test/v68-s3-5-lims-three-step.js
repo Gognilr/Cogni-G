@@ -165,7 +165,7 @@ async function main() {
       const ignoredRaw = db.prepare("SELECT original_value_json FROM data_lineage_records WHERE import_batch_id=? AND entity_type='lims_raw_record'").get(importedA.batchId);
       assert.strictEqual(JSON.parse(ignoredRaw.original_value_json).originalValue.itemName, 'S35-OTHER', '不导入也保留原始项目，供以后更正');
       state.batchA = importedA.batchId;
-      assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM historian_samples WHERE batch_id=? AND field_code=?').get(state.batchA, field.noise).n, 0, '被忽略的项目不得入库');
+      assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM historian_observation_contributions c JOIN historian_field_keys f USING(field_id) WHERE c.batch_id=? AND f.field_code=?').get(state.batchA, field.noise).n, 0, '被忽略的项目不得入库');
       const frozen = db.prepare('SELECT mapping_scope,mapping_revision,operator_user_id FROM historian_import_mapping_receipts WHERE batch_id=?').get(state.batchA);
       assert.deepStrictEqual({ scope: frozen.mapping_scope, rev: frozen.mapping_revision, uid: frozen.operator_user_id }, { scope: 'SCOPED', rev: 1, uid: actor.userId });
       const importedB = await limsOperatorImportService.importFile({ filePath: files.b, processCode, operatorName: actor.operatorName, operatorUserId: actor.userId });
@@ -305,11 +305,11 @@ async function main() {
       const s = preview.automaticMapping.plan.summary;
       assert.deepStrictEqual({ needs: s.needs_confirmation, auto: s.auto_apply }, { needs: 1, auto: 1 }, '已确认的辛烷值复用，只问新增的那一项');
       assert.strictEqual(decisionOf(preview, 'S35-NEW').disposition, 'NEEDS_CONFIRMATION');
-      const samplesBefore = db.prepare('SELECT COUNT(*) AS n FROM historian_samples').get().n;
+      const samplesBefore = db.prepare('SELECT COUNT(*) AS n FROM historian_observations').get().n;
       const batchesBefore = db.prepare('SELECT COUNT(*) AS n FROM historian_import_batches').get().n;
       await assert.rejects(() => limsOperatorImportService.importFile({ filePath: files.c, processCode, operatorName: actor.operatorName, operatorUserId: actor.userId }),
         e => e.errorCode === 'LIMS_OPERATOR_MAPPING_PENDING');
-      assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM historian_samples').get().n, samplesBefore);
+      assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM historian_observations').get().n, samplesBefore);
       assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM historian_import_batches').get().n, batchesBefore);
     });
 
@@ -413,10 +413,12 @@ async function main() {
         fields: bound.map((code, i) => ({ fieldCode: code, tag: 'TS-' + i, firstTimestamp: start.toISOString() })),
       }, db);
       assert.strictEqual(lineage.records, 4);
-      for (const code of bound) {
-        [1, 2, 3].forEach((v, i) => db.prepare('INSERT INTO historian_samples (batch_id,field_code,sampled_at,value) VALUES (?,?,?,?)')
-          .run(tsBatch, code, new Date(start.getTime() + i * 20 * 60_000).toISOString(), v));
-      }
+      const raw = require(path.join(root,'dist/services/historian-raw-layer'));
+      const byTag = new Map();
+      bound.forEach((code,index) => { const tag='TS-'+index; byTag.set(tag,{field_code:code,scale:1,offset:0});
+        raw.writeRawColumn(db,tsBatch,{tag,columnIndex:index},[1,2,3].map((value,i)=>({sampledAt:new Date(start.getTime()+i*20*60_000).toISOString().slice(0,19),value}))); });
+      db.prepare("INSERT INTO historian_receipt_bindings(batch_id,mapping_revision,reason,created_at) VALUES(?,NULL,'IMPORT',?)").run(tsBatch,new Date().toISOString());
+      db.transaction(()=>raw.deriveReceiptFields(db,tsBatch,{byTag,ignored:new Set()},new Set(bound)))();
       const ts = taskImportHandoffService.handoff({ batch_id: tsBatch, process_code: layerProc, mode: 'create', analysis_purpose: '时序对照', actor: actorHandoff, window_mode: 'whole_file' });
       assert.strictEqual(ts.source_kind, 'HISTORIAN_TIMESERIES');
       const seen = new Set();

@@ -89,23 +89,31 @@ function gbk(text) {
   ok();
 }
 
-// J15-5 CSV 适配器真的走了嗅探，而不是仍在硬解 UTF-8。
+// J15-5 流式 worker 把开头嗅探所得编码交给共享 CSV reader，而不是自己另写解码规则。
 {
   const exec = csvSource
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .split('\n').filter(l => !/^\s*(\/\/|\*)/.test(l)).join('\n');
   // V6.9 I1：整份读入走 decodeTextBuffer，只读开头走 readHeadText（内部同一判定）；守的是「走了嗅探」，不是某个变量名。
   assert(/decodeTextBuffer\(|readHeadText\(/.test(exec), 'J15-5：CSV 适配器没有调用编码嗅探');
-  // V6.9 F1：正式导入的流式读取器也必须按判定出的编码解码（此前只修了预览，GBK 导入整份失败）。
+  // V6.9 F1：worker 委托共享行读取器；head.encoding 是与本次 recipe 同一开头窗口得出的编码判定。
   const worker = fs.readFileSync(path.join(__dirname, '..', 'src', 'services', 'historian-stream-worker.ts'), 'utf8');
-  assert(/readHeadText\(/.test(worker) && /new TextDecoder\(encoding === 'gbk'/.test(worker) && !/encoding:\s*'utf8',\s*highWaterMark/.test(worker),
-    'J15-5：流式导入仍写死 UTF-8，没有按读法判定的编码解码');
+  const sharedRows = fs.readFileSync(path.join(root, 'src', 'services', 'file-adapters', 'csv-rows.ts'), 'utf8');
+  assert(/import\s*\{\s*csvRows\s*\}\s*from\s*['"]\.\/file-adapters\/csv-rows['"]/.test(worker),
+    'J15-5：流式 worker 未接共享 CSV 行读取器');
+  assert(/const\s+head\s*=\s*readHeadText\(realPath,\s*IMPORT_BUDGET\.previewHeadBytes\)/.test(worker),
+    'J15-5：worker 未从同一开头窗口取得编码判定');
+  assert.strictEqual((worker.match(/csvRows\(realPath,\s*head\.encoding\)/g) || []).length, 2,
+    'J15-5：worker 的计数与实际消费必须都把开头判定编码传给共享 reader');
+  assert(/export\s+async\s+function\*\s+csvRows\(filePath:\s*string,\s*encoding:\s*'utf8'\s*\|\s*'gbk'\)/.test(sharedRows),
+    'J15-5：共享 reader 没有显式接收编码参数');
+  assert(/new\s+TextDecoder\(encoding\s*===\s*'gbk'\s*\?\s*'gb18030'\s*:\s*'utf-8'\)/.test(sharedRows),
+    'J15-5：共享 reader 没有按传入读法选择 UTF-8/GB18030 解码');
   assert(!/buffer\.toString\('utf8'\)/.test(exec),
     "J15-5：CSV 适配器里仍留着 buffer.toString('utf8') 的硬解写法");
-  ok();
 }
 
-// J15-6 端到端：真 GBK 的 CSV 文件，表头必须解出中文且回报编码。
+// J15-5 动态 + J15-6 端到端：真 GBK 字节经 shared reader 解码，适配器也回报 GBK。
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'j15-'));
   const file = path.join(dir, 'FCC-gbk.csv');
@@ -113,6 +121,15 @@ function gbk(text) {
     gbk('时间戳,反应器温度'), Buffer.from('\n2026-06-01T00:00:00,500\n', 'utf8'),
   ]));
   return (async () => {
+    const { readHeadText } = require(path.join(root, 'dist', 'services', 'file-adapters', 'read-recipe'));
+    const { csvRows } = require(path.join(root, 'dist', 'services', 'file-adapters', 'csv-rows'));
+    const head = readHeadText(file);
+    assert.strictEqual(head.encoding, 'gbk', 'J15-5：共享流式读头未判为 GBK');
+    const streamedRows = [];
+    for await (const row of csvRows(file, head.encoding)) streamedRows.push(row);
+    assert.deepStrictEqual(streamedRows[0], ['时间戳', '反应器温度'], 'J15-5：共享流式 reader 未按读头 GBK 解出表头');
+    assert.deepStrictEqual(streamedRows[1], ['2026-06-01T00:00:00', '500'], 'J15-5：共享流式 reader 的数据行错误');
+    ok();
     const parsed = await new CsvFileAdapter().parseLocalFile(file);
     assert.deepStrictEqual(parsed.header, ['时间戳', '反应器温度'],
       `J15-6：GBK 文件的表头没有解出中文：${JSON.stringify(parsed.header)}`);

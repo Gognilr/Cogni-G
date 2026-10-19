@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { readAffectedTasks } from './source-mapping-affected-tasks';
+import { createProcessHistorianReader } from './authorized-historian-reader';
 
 export function isCorrectedWindow(db: Database.Database, windowId: number): boolean {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='historian_corrected_windows'").get()) return false;
@@ -17,11 +18,39 @@ export function markRebindDownstream(db: Database.Database, batchId: number, job
   db.prepare(`INSERT OR IGNORE INTO historian_corrected_windows(window_id,batch_id,job_id,corrected_at)
     SELECT window_id,batch_id,?,? FROM steady_state_windows WHERE batch_id=? AND status='confirmed'`).run(jobId, now, batchId);
   // 化验回执的标签可能配到另一份时序回执的窗，不能只按窗本身的回执号排除。
-  db.prepare(`INSERT OR IGNORE INTO historian_corrected_windows(window_id,batch_id,job_id,corrected_at)
-    SELECT DISTINCT w.window_id,COALESCE(w.batch_id,s.batch_id),?,? FROM label_pairings p
-    JOIN historian_samples s ON s.field_code=p.label_field_code AND s.sampled_at=p.label_sampled_at
-    JOIN steady_state_windows w ON w.window_id=p.window_id
-    WHERE s.batch_id=? AND w.status='confirmed'`).run(jobId, now, batchId);
+  const receipt = db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?').get(batchId) as
+    { process_code: string | null } | undefined;
+  if (receipt?.process_code) {
+    const labelRows = db.prepare(`SELECT DISTINCT w.window_id,COALESCE(w.batch_id,?) AS batch_id,
+        p.label_field_code,p.label_sampled_at
+      FROM label_pairings p JOIN steady_state_windows w ON w.window_id=p.window_id
+      WHERE w.status='confirmed' AND w.process_code=?`).all(batchId, receipt.process_code) as Array<{
+        window_id: number; batch_id: number; label_field_code: string; label_sampled_at: string;
+      }>;
+    const labels = new Map<string, Array<{ windowId: number; batchId: number }>>();
+    for (const row of labelRows) {
+      const key = `${row.label_field_code}\u0000${row.label_sampled_at}`;
+      const matches = labels.get(key) ?? [];
+      matches.push({ windowId: Number(row.window_id), batchId: Number(row.batch_id) });
+      labels.set(key, matches);
+    }
+    if (labels.size > 0) {
+      const reader = createProcessHistorianReader(db, { processCode: receipt.process_code, purpose: 'receipt' });
+      let cursor: string | undefined;
+      do {
+        const page = reader.readReceiptContribution({ batchId, pageSize: 500, cursor });
+        for (const point of page.points) {
+          if (!point.receiptContributions?.some(source => source.receiptId === batchId)) continue;
+          const matches = labels.get(`${point.fieldCode}\u0000${point.sampledAt}`) ?? [];
+          for (const match of matches) {
+            db.prepare(`INSERT OR IGNORE INTO historian_corrected_windows(window_id,batch_id,job_id,corrected_at)
+              VALUES(?,?,?,?)`).run(match.windowId, match.batchId, jobId, now);
+          }
+        }
+        cursor = page.nextCursor ?? undefined;
+      } while (cursor);
+    }
+  }
   // 未确认的派生统计不再代表当前数据；已确认/已拒绝的旧记录继续留作证据。
   db.prepare("DELETE FROM steady_state_windows WHERE batch_id=? AND status IN ('candidate','insufficient_data')").run(batchId);
 }

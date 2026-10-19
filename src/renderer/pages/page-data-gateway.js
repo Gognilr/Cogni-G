@@ -877,7 +877,7 @@ window.dgDoImport = async function () {
   var btn = document.getElementById('dgImportBtn');
   if (btn) { btn.disabled = true; btn.textContent = t('导入中…'); }
   var plan = _dgBatchImportPlan(_dgPreview);
-  if (!plan.ok) { if (btn) { btn.disabled = false; btn.textContent = t('开始导入'); } showToast(plan.message, 'error'); return; }
+  if (!plan.ok) { if (btn) { btn.disabled = false; btn.textContent = t('开始导入'); } showToast(gwApiErr({ ok: false, errorMsg: plan.message }, t('导入计划生成失败，请检查映射后重试')), 'error'); return; }
   var operator = (typeof currentOperatorName !== 'undefined' && currentOperatorName) || '';
   var r = await window.api.historian.importFile({ filePath: _dgPreview.filePath, layout: layout, operatorName: operator, dataContract: {
     sourceSystem: 'historian_export', sourceRecord: _dgPreview.filePath,
@@ -1649,7 +1649,11 @@ window.dgRejectSelected = async function () {
 async function _dgRenderBrowseTab() {
   var el = _dgContent();
   if (!el) return;
-  var fr = await window.api.historian.listSampleFields();
+  if (!_dgProcess) {
+    el.innerHTML = gwEmpty({ icon: 'filter', title: t('请选择工艺范围'), desc: t('请选择一个工艺范围后再浏览历史数据。') });
+    return;
+  }
+  var fr = await window.api.historian.listSampleFields(_dgProcess);
   var fields = (fr && fr.ok && fr.data) ? fr.data : [];
   if (fields.length === 0) {
     el.innerHTML = gwEmpty({ icon: 'upload', title: t('历史库暂无数据'), desc: t('请先切换到「批量入库（不建任务）」Tab，导入 DCS 历史导出文件，即可在此浏览或检索历史数据。') });
@@ -1732,7 +1736,8 @@ window.dgBrowseFindSimilar = async function () {
   }
   if (area) area.innerHTML = '<div style="color:var(--text-muted);padding:12px 0">' + t('MASS 检索中…（需 ML 服务在线）') + '</div>';
   try {
-    var r = await window.api.historian.findSimilarEpisodes(sel.value, fromEl.value + ':00', toEl.value + ':59', 3);
+    var r = await window.api.historian.findSimilarEpisodes({ processCode: _dgProcess, fieldCode: sel.value,
+      tFrom: fromEl.value + ':00', tTo: toEl.value + ':59', topK: 3 });
     var d = (r && r.ok) ? r.data : null;
     if (!d || !d.ok) { if (area) area.innerHTML = '<div style="color:var(--danger);padding:12px 0">' + escapeHtml(gwApiErr(d, gwApiErr(r, t('检索失败')))) + '</div>'; return; }
     _dgRenderSimilar(d);
@@ -1857,7 +1862,8 @@ window.dgBrowseQuery = async function () {
   var toEl = document.getElementById('dgBrowseTo');
   var fromIso = fromEl && fromEl.value ? fromEl.value + ':00' : undefined;
   var toIso = toEl && toEl.value ? toEl.value + ':59' : undefined;
-  var r = await window.api.historian.querySamples(sel.value, fromIso, toIso, 10000);
+  if (!_dgProcess) { showToast(t('请先选择一个工艺范围'), 'warning'); return; }
+  var r = await window.api.historian.querySamples({ processCode: _dgProcess, fieldCode: sel.value, fromIso: fromIso, toIso: toIso, limit: 10000 });
   if (!r.ok) { showToast(gwApiErr(r, t('查询失败')), 'error'); return; }
   var pts = r.data || [];
   var statsEl = document.getElementById('dgBrowseStats');
@@ -1937,7 +1943,11 @@ async function _dgRenderViolationTab() {
   if (!el) return;
 
   // 先拉字段列表（判断是否有数据）
-  var fr = await window.api.historian.listSampleFields();
+  if (!_dgProcess) {
+    el.innerHTML = gwEmpty({ icon: 'filter', title: t('请选择工艺范围'), desc: t('请选择一个工艺范围后再回放越限。') });
+    return;
+  }
+  var fr = await window.api.historian.listSampleFields(_dgProcess);
   var fields = (fr && fr.ok && fr.data) ? fr.data : [];
   if (fields.length === 0) {
     el.innerHTML = gwEmpty({ icon: 'upload', title: t('历史库暂无数据'), desc: t('请先切换到「批量入库（不建任务）」Tab，导入 DCS 历史导出文件，即可在此检索和回放历史数据。') });
@@ -1982,6 +1992,7 @@ window.dgVioReplay = async function () {
   var summaryEl = document.getElementById('dgVioSummary');
   var tableEl  = document.getElementById('dgVioTable');
   if (!summaryEl || !tableEl) return;
+  if (!_dgProcess) { showToast(t('请先选择一个工艺范围'), 'warning'); return; }
 
   summaryEl.innerHTML = '<span style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale))">' + t('正在分析...') + '</span>';
   tableEl.innerHTML = '';
@@ -1989,6 +2000,7 @@ window.dgVioReplay = async function () {
   _dgViolDetailField = null;
 
   var opts = {};
+  opts.processCode = _dgProcess;
   if (fieldEl && fieldEl.value) opts.fieldCodes = [fieldEl.value];
   if (fromEl && fromEl.value) opts.fromIso = fromEl.value + ':00';
   if (toEl && toEl.value) opts.toIso = toEl.value + ':59';
@@ -2111,7 +2123,9 @@ async function _dgVioDrawDetail(rep) {
     fromIso = new Date(new Date(rep.segments[0].start).getTime() - pad).toISOString().slice(0, 19);
     toIso   = new Date(new Date(rep.segments[rep.segments.length - 1].end).getTime() + pad).toISOString().slice(0, 19);
   }
-  var qr = await window.api.historian.querySamples(rep.field_code, fromIso, toIso, 20000);
+  if (!_dgProcess) { chartEl.style.display = 'none'; return; }
+  var qr = await window.api.historian.querySamples({ processCode: _dgProcess, fieldCode: rep.field_code,
+    fromIso: fromIso, toIso: toIso, limit: 20000 });
   if (!qr.ok || !qr.data || qr.data.length === 0) { chartEl.style.display = 'none'; return; }
   chartEl.style.display = 'block';
 
