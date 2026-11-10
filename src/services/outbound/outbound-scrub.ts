@@ -6,6 +6,7 @@ const log = makeLogger('Svc/scrub');
  * 消息级净化、硬约束违规动作过滤。纯函数，无服务状态。
  */
 import { auditRepository } from '../../repositories/audit-repository';
+import { legacyMaterialAliases } from './legacy-material-aliases';
 
 /**
  * Z1 ㉝：设备名常是字段名的一部分（「再生器」⊂「再生器密相温度」）。整段文本里直接把设备名换成
@@ -340,21 +341,12 @@ export function scrubOutboundText(taskId: number, text: string): string {
       }
 
       // 3. 原料/产品真实名称 → MAT_n（与金丝雀 materialNames 清单同源）
-      const matNames = new Set<string>();
-      try {
-        (db.prepare('SELECT material_type_name AS n FROM task_raw_materials WHERE task_id = ?').all(taskId) as { n: string }[])
-          .forEach(r => { const n = (r.n || '').trim(); if (n.length >= 3) matNames.add(n); });
-      } catch { /* 降级 */ }
-      try {
-        (db.prepare('SELECT product_name AS n FROM cp_graph_product_defs WHERE is_active = 1').all() as { n: string }[])
-          .forEach(r => { const n = (r.n || '').trim(); if (n.length >= 3) matNames.add(n); });
-      } catch { /* 降级 */ }
-      let mi = 0;
-      for (const n of [...matNames].sort((a, b) => b.length - a.length)) {
-        mi++;
-        if (out.includes(n)) out = out.split(n).join('MAT_' + mi);
-      }
-
+      const materialAliases = legacyMaterialAliases(db, taskId);
+      out = replaceDisplayNamesKeepingFieldNames(db, out, materialAliases.map(row=>row.name), input => {
+        let replaced=input;
+        for (const row of materialAliases) replaced=replaced.split(row.name).join(row.alias);
+        return replaced;
+      });
       return out;
     } catch {
       return text; // 清洗自身异常不阻断；金丝雀仍是独立兜底防线

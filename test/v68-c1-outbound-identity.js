@@ -144,6 +144,25 @@ app.whenReady().then(() => {
         'CDP 必须先投影、扫描，再序列化与计算完整性摘要');
     });
 
+    test('T3_ALL_NARRATIVE_FIELDS_RESTORE_AND_EXPERIENCE_DRAFT_ZERO_ALIASES', () => {
+      const {legacyMaterialAliases,assertNoOutboundAliases}=require('../dist/services/outbound/legacy-material-aliases');
+      const material=legacyMaterialAliases(db,taskId).find(row=>row.name===`${ids}催化原料`);
+      assert.ok(material);
+      const fieldAlias=projection.projectOutboundIdentityPayload(taskId,{field_code:fieldCode}).field_code;
+      const text=`降低${material.alias}硫含量，核对${fieldAlias}`;
+      const restored=projection.restoreOutboundIdentityPayload(taskId,{goal:{goal_text:text},objective:text,risk_notes:text,constraint_notes:text,evidence:{summary:text},explanations:[text]});
+      assert.ok(restored.goal.goal_text.includes(`${ids}催化原料`),'T3_GOAL_TEXT_RESTORED');
+      assertNoOutboundAliases(restored);
+      db.prepare(`INSERT INTO recommendations(task_id,recommendation_code,recommendation_type,goal_type,goal_text,action_target_type,action_target_code,action_target_name,action_direction,expert_decision_status,final_execution_value)
+        VALUES(?,'T3-R','adjustment','quality',?,'field',?,'温度','increase','accepted',321)`).run(taskId,text,fieldCode);
+      const drafts=require('../dist/services/experience-draft-service').experienceDraftService;
+      const pending=drafts.persistForTask(taskId);
+      assert.ok(pending.length>0);
+      pending.forEach(draft=>assert.doesNotThrow(()=>assertNoOutboundAliases(draft),'T3_EXPERIENCE_DRAFT_ZERO_ALIASES'));
+      const saved=drafts.confirm(pending[0].draft_id,'C1 回归操作员');
+      assertNoOutboundAliases(db.prepare('SELECT experience_title,experience_body FROM expert_experiences WHERE id=?').get(saved.experience_id));
+      assert.throws(()=>assertNoOutboundAliases({goal:'MAT_9999'}),/仍含未还原/,'T3_UNKNOWN_ALIAS_REFUSES_SAVE');
+    });
     console.log(failed === 0 ? 'TC68-C1-OUTBOUND-IDENTITY 全部通过' : `TC68-C1-OUTBOUND-IDENTITY 失败 ${failed} 项`);
   } catch (error) {
     failed++;

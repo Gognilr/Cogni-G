@@ -1,0 +1,13 @@
+{
+  "observed": true,
+  "window": {
+    "app": "process:E:\\GitHub\\Cogni-G\\release\\V6.9-20261026-N1-T-group-complete\\win-unpacked\\CogniG.exe",
+    "id": 11211466,
+    "title": "工智策 - 离线质量预测与工艺智能决策系统"
+  },
+  "accessibility": {
+    "document_text": "￼",
+    "focused_element": "10 ドキュメント 工智策 - 离线质量预测与工艺智能决策系统 Value: file:///E:/GitHub/Cogni-G/release/V6.9-20261026-N1-T-group-complete/win-unpacked/resources/app.asar/src/renderer/index.html ID: RootWebArea",
+    "tree": "Window: \"工智策 - 离线质量预测与工艺智能决策系统\", App: CogniG.exe.\n\t0 ウィンドウ 工智策 - 离线质量预测与工艺智能决策系统 Secondary Actions: Raise\n\t\t1 ウィンドウ (disabled)\n\t\t2 領域 工智策 - 离线质量预测与工艺智能决策系统\n\t\t\t3 領域\n\t\t\t\t4 領域\n\t\t\t\t\t5 領域\n\t\t\t\t\t\t6 領域\n\t\t\t\t\t\t\t7 領域\n\t\t\t\t\t\t\t\t8 領域\n\t\t\t\t\t\t\t\t\t10 ドキュメント 工智策 - 离线质量预测与工艺智能决策系统 Value: file:///E:/GitHub/Cogni-G/release/V6.9-20261026-N1-T-group-complete/win-unpacked/resources/app.asar/src/renderer/index.html ID: RootWebArea\n\t\t\t\t\t\t\t\t\t\t11 グラフィック 工智策 Cogni-G\n\t\t\t\t\t\t\t\t\t\t12 見出し 初始化系统 ID: authTitle\n\t\t\t\t\t\t\t\t\t\t13 テキスト 首次使用，请创建管理员账户\n\t\t\t\t\t\t\t\t\t\t14 編集 (settable, string) 姓名（如：张工） Description: 姓名（如：张工） ID: initDisplayName\n\t\t\t\t\t\t\t\t\t\t15 編集 (settable, string) 用户名（如：admin） Description: 用户名（如：admin） ID: initUsername\n\t\t\t\t\t\t\t\t\t\t16 編集 (settable, string) 密码至少8位，且必须包含大写字母、小写字母和数字 Description: 密码至少8位，且必须包含大写字母、小写字母和数字 ID: initPassword\n\t\t\t\t\t\t\t\t\t\t17 グループ Description: 显示密码\n\t\t\t\t\t\t\t\t\t\t\t18 テキスト 👁\n\t\t\t\t\t\t\t\t\t\t19 編集 (settable, string) 确认密码 Description: 确认密码 ID: initPasswordConfirm\n\t\t\t\t\t\t\t\t\t\t20 グループ Description: 显示密码\n\t\t\t\t\t\t\t\t\t\t\t21 テキスト 👁\n\t\t\t\t\t\t\t\t\t\t22 ボタン 创建并登录 ID: authSubmitBtn\n\t\t\t\t\t\t\t\t\t\t23 ボタン 退出程序\n\t\t\t\t\t\t\t\t\t\t24 テキスト |\n\t\t\t\t\t\t\t\t\t\t25 ボタン 中文 / English Description: 语言 / Language\n\t\t\t\t\t\t\t\t9 領域\n\nDocument text: ```\n￼\n```"
+  }
+}

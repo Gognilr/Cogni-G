@@ -1,0 +1,14 @@
+{
+  "result": "PASS",
+  "userData": "E:\\CogniG-scratch\\v69-activation-repack-20261020/activation-ui-1792493476921/userData",
+  "screenshot": "E:\\CogniG-scratch\\v69-activation-repack-20261020/activation-ui-1792493476921/activation.png",
+  "mode": "PRODUCTION",
+  "packaged": true,
+  "licenseValid": false,
+  "machineCodeMatchesService": true,
+  "pageErrors": [],
+  "consoleErrors": [
+    "The Content Security Policy directive 'frame-ancestors' is ignored when delivered via a <meta> element."
+  ],
+  "note": "独立scratch初始化测试管理员；未导入许可证、模型或真实API密钥"
+}

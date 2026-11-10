@@ -1,0 +1,62 @@
+[
+  {
+    "file": "verify-final.log",
+    "bytes": 6524819,
+    "sha256": "bafce7535f36e40e90806a661e6092bcc6a5a991d13b3e451c914f1fa4f8f265"
+  },
+  {
+    "file": "verify-final.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "ui.log",
+    "bytes": 3611,
+    "sha256": "faf2716e124fb3255080de345b6e87413e93bd709ddb8ec177c23db360238a77"
+  },
+  {
+    "file": "ui.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "focused-suite.log",
+    "bytes": 496,
+    "sha256": "b3dd8a585d7592a5e0eaf25d9626e84409c222e681c4702afdf66a680dfb23c5"
+  },
+  {
+    "file": "all-mutations.log",
+    "bytes": 1135,
+    "sha256": "a5bb23effb4adccf11f9bfe0f60b25223f7f1c9ef3ce773372314254a4b898aa"
+  },
+  {
+    "file": "回退反例/summary.json",
+    "bytes": 4812,
+    "sha256": "4bbc1b5aceaabdc9d1fd5290caecda806c955fb6c15d6667fb79caaf336457a3"
+  },
+  {
+    "file": "出包/artifacts.json",
+    "bytes": 447,
+    "sha256": "1fe52d57d5b9bbcd5c83c368c979e0b60e39a15f9cae66d5156699fbda18dbb5"
+  },
+  {
+    "file": "出包/installer-identity.json",
+    "bytes": 522,
+    "sha256": "18501f857af0e3703ccee5f5dca915f3c5875ba68329e62443abd63056178a15"
+  },
+  {
+    "file": "出包/package-consistency.json",
+    "bytes": 314140,
+    "sha256": "dfb083582daa5de99cd65af1d46c4bd92e7b564604b6a6f9b7b5530b337fabad"
+  },
+  {
+    "file": "出包/main-variant-comparison.json",
+    "bytes": 3778577,
+    "sha256": "4b66c9aedfeb3c62083e67a64618a01ac79b93ded5da7fb3fcf35bcdbf7f6999"
+  },
+  {
+    "file": "出包/gateway-variant-comparison.json",
+    "bytes": 170480,
+    "sha256": "32999cc00aaf9056cfc86ba330718cde226ad7bfe68daf544d4d9d83e18f9e69"
+  }
+]

@@ -178,7 +178,8 @@ window._continueTaskAnalysis = async function(taskId, status, opts) {
   try { providers = await window.api.model.listProviders(); } catch (e) { providers = []; }
   var enabled = (providers || []).filter(function(p) { return p.enabled; });
   var sandboxOn = !!window._sandboxActive;
-  if (policy === 'cloud_only' && !sandboxOn && enabled.length === 1 && enabled[0].provider_type === 'cloud') {
+  var offlineLicensed=typeof window.featureVisible==='function' && window.featureVisible('offline.cdp');
+  if (!offlineLicensed && policy === 'cloud_only' && !sandboxOn && enabled.length === 1 && enabled[0].provider_type === 'cloud') {
     try { await window.api.task.update(taskId, { outbound_permission: true }); }
     catch (e) { showToast(t('外发授权记录失败，请重试: ') + gwApiErr(e, t('未知错误')), 'error'); return { ok: false, step: 'permission' }; }
     // 之后是既有主链路：callModel → C2 完整外发预览（唯一必经的人工确认）

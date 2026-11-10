@@ -1576,7 +1576,7 @@ function _mlReceiptRow(row) {
       '<div><b class="mono">' + escapeHtml(row.training_run_id || ('#' + row.id)) + '</b>' +
         '<div style="margin-top:4px;color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' +
           escapeHtml(t('工艺：') + (row.process_code || '-') + ' · ' + t('收据状态：') + row.status
-            + ' · ' + (row.created_at || '').slice(0, 16)) +
+            + ' · ' + formatUtcDate(row.created_at)) +
         '</div>' +
       '</div>' + right +
     '</div>' + reason +
@@ -1730,7 +1730,7 @@ window.mlPredictionLedger = async function(modelId) {
       '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale))">' + escapeHtml(row.predicted_value == null ? '—' : String(row.predicted_value)) + '</td>' +
       '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale))">' + interval + '</td>' +
       '<td style="padding:4px 8px;font-size:calc(11px * var(--font-scale))">' + actual + '</td>' +
-      '<td style="padding:4px 8px;font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(String(row.created_at || '').slice(0, 16)) + '</td>' +
+      '<td style="padding:4px 8px;font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(formatUtcDate(row.created_at)) + '</td>' +
     '</tr>';
   }
 

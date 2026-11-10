@@ -1,0 +1,158 @@
+[
+  {
+    "file": "after.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "after.log",
+    "sha256": "f25d7238828c19e6b5f283851eb83843daa9d3f7df9714b881c66ee322f1c710"
+  },
+  {
+    "file": "archive.cjs",
+    "sha256": "544bc380e01def5e4fd3d21fd1d5d38e41631e67a3d398998bbf44649fbf5cd3"
+  },
+  {
+    "file": "before.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "before.log",
+    "sha256": "443692f22c671f475fe0603701fc0aaf1ab54b36241d4ef50a345eb3368459c5"
+  },
+  {
+    "file": "binary-check.cjs",
+    "sha256": "abe90473d53d6fcdf5f4f8bcd729c50e21a16a69d99c21361018a1f2a4ee7158"
+  },
+  {
+    "file": "binary-check.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "binary-check.json",
+    "sha256": "9e850f89f041699c528fbac5867521927af214c28df4c365d1f7c5e00d68f2a4"
+  },
+  {
+    "file": "binary-check.log",
+    "sha256": "0bc1c4d9b5292cd7de56225bc06253f64f1b5f4068fbf4fd2030106b74958af2"
+  },
+  {
+    "file": "build.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "build.log",
+    "sha256": "423ceeed49df2a95f47525866327a71f5a3f880496a4ea170c0681a5f5d45c4c"
+  },
+  {
+    "file": "delivery.json",
+    "sha256": "38375405fda3dab3f1230ef11e10dd8fbb737b5283c748898dddbd41941c457c"
+  },
+  {
+    "file": "diff-check.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "diff-check.log",
+    "sha256": "3afcd2a0fc36ea89cf65e9d109ab601e47480920d5f4782287370f2c06204b05"
+  },
+  {
+    "file": "doc-links.log",
+    "sha256": "ad3118bc5bbc60fd30bb9696929ea01abbfd130a1fc2bc60130901de19d3b510"
+  },
+  {
+    "file": "docs-truth.log",
+    "sha256": "f975c3679e5e427ac6c5658f62d4ac069689c01994cf07a90e2a1a34d34a8966"
+  },
+  {
+    "file": "final-doc-links.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "final-doc-links.log",
+    "sha256": "0c433c2fb5d23bc7aea5ffe33431805d96a6d59b2e8288cb43010285ad389948"
+  },
+  {
+    "file": "final-docs-truth.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "final-docs-truth.log",
+    "sha256": "f975c3679e5e427ac6c5658f62d4ac069689c01994cf07a90e2a1a34d34a8966"
+  },
+  {
+    "file": "final-targeted.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "final-targeted.log",
+    "sha256": "8eab42b6e9754656e57041553acc322ebd6e5b6c4e80e186cbf6900d6ee40045"
+  },
+  {
+    "file": "mutation-binding.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "mutation-binding.log",
+    "sha256": "3728246d3d3a5fd2f1b6c92f8b2cf6373aba1f2c2af03c48f18e145706d1ae69"
+  },
+  {
+    "file": "mutation-flagship.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "mutation-flagship.log",
+    "sha256": "5e257808fde7c3a43d8cb274281350057670a4d8a1de55ea42b38b4943fc6d6d"
+  },
+  {
+    "file": "mutation-key.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "mutation-key.log",
+    "sha256": "e0d79d20d1d1199938db84b7b310337741e5f43ba2fcbf332a3af4816884cc93"
+  },
+  {
+    "file": "mutations.cjs",
+    "sha256": "5f1b16bcd7b36f2de864d83609165021df0912e83d0cb0bf82123e5a737d9068"
+  },
+  {
+    "file": "mutations.json",
+    "sha256": "b67c4f5eac31a867f266f1b73562f173fbcf33e5de6e17bc4a1b8c0f85f99165"
+  },
+  {
+    "file": "npm-build.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "npm-build.log",
+    "sha256": "49febf8a2c4733ffcbf538c8b4724313ec984fe0310d6e27d83e2911a2a6c970"
+  },
+  {
+    "file": "production-exe-no-key.log",
+    "sha256": "e10ee9351381ffd78a6d0f122f256e76ad6f839d2ede7e50abe1df192668847a"
+  },
+  {
+    "file": "production-exe-wrong-key.log",
+    "sha256": "8787d948cba94c2f7858c66eb68e79bf0cb5d4805d4f1827dcf947f79b71af77"
+  },
+  {
+    "file": "README.md",
+    "sha256": "a640f8ee833418164edc5ceff98908d19e71053988460d032355e134f2dcf544"
+  },
+  {
+    "file": "testkey-exe-build.log",
+    "sha256": "66f32d156b13c9c94355998d0aeb4f786dccbb6c976eb43ea1f5920537d3cb54"
+  },
+  {
+    "file": "testkey-exe-issue.log",
+    "sha256": "3044980f878817f64899b5604d2d084a96d979433207460f3856072e07d3c793"
+  },
+  {
+    "file": "verify.exit",
+    "sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  {
+    "file": "verify.log",
+    "sha256": "9793b75ac337976d51269a96900121eec645fedf01270ac0b178ad228a3dc441"
+  }
+]

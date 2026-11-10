@@ -1,0 +1,13 @@
+{
+  "name": "gateway",
+  "mode": "normal",
+  "exe": "E:\\GitHub\\Cogni-G\\release\\CdpGateway-V6.9-20261023-N1-T-group\\win-unpacked\\工智策·外发网关.exe",
+  "pid": 12684,
+  "scratch": "E:/CogniG-scratch/v69-t7-gateway-normal-YbuDcp",
+  "marker": "E:\\GitHub\\Cogni-G\\docs\\V6.9\\取证\\20261023-T组出包\\gateway-normal-12684-uia.json",
+  "startedAt": "2026-10-26T08:45:42.635Z",
+  "exit": 1,
+  "normalStartup": true,
+  "port9333Listening": false,
+  "cleanup": "Owned process tree stopped after native startup observation; no graceful-quit assertion"
+}

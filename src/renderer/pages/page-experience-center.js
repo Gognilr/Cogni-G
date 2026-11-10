@@ -93,7 +93,7 @@ async function renderExperienceCenter() {
         '<td><span class="gw-tag tag-calling">' + escapeHtml(t(experienceTypeLabels[e.experience_type] || e.experience_type)) + '</span></td>' +
         '<td>' + escapeHtml(e.owner_expert_name) + '</td>' +
         '<td><span class="tag ' + (expDisabled ? 'tag-draft' : 'tag-success') + '">' + (expDisabled ? t('禁用') : t('启用')) + '</span></td>' +
-        '<td style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));white-space:nowrap">' + (e.created_at ? formatDate(e.created_at) : '—') + '</td>' +
+        '<td style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));white-space:nowrap">' + (e.created_at ? formatUtcDate(e.created_at) : '—') + '</td>' +
         '<td style="white-space:nowrap">' +
           '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('exp.viewDetail', e.id) + '>' + t('详情') + '</button> ' +
           '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('exp.editScope', e.id, e.source_task_id ? 'SOURCE' : (e.applicability_scope || ''), e.applicable_process_code || '') + '>' + ((!e.source_task_id && !e.applicability_scope) ? t('指定适用范围') : t('编辑适用范围')) + '</button> ' +

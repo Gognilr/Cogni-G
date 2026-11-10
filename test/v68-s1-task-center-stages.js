@@ -44,6 +44,7 @@ function boot(tasks, extra) {
       showSkeleton: () => {},
       gwEmpty: () => '<div class="empty"></div>',
       formatDate: (v) => String(v || ''),
+      formatUtcDate: (v) => String(v || ''),
       taskListFilter: filter,
       currentPageSize: 20,
       currentOperatorName: '测试员',

@@ -652,7 +652,7 @@ export class PromptRenderingService {
             const trigger = e.trigger_condition ? `触发: ${e.trigger_condition}\n  ` : '';
             const forbidden = e.forbidden_action ? `\n  禁止: ${e.forbidden_action}` : '';
             const body = e.experience_body ? `\n  详细: ${e.experience_body.slice(0, 200)}` : '';
-            return `[${e.experience_type}|相关度${score}分|${scopeTag}] 《${e.experience_title}》(${e.owner_expert_name})\n  ${trigger}推荐: ${e.recommended_action}${forbidden}${body}`;
+            return `[${e.experience_type}|相关度${score}分|${scopeTag}] 《${e.experience_title}》\n  ${trigger}推荐: ${e.recommended_action}${forbidden}${body}`;
           }).join('\n\n');
         } else {
           expText = `无与本任务相关的专家经验（库中经验的任务类型或适用装置区/工段/单元均不匹配「${taskType}」任务）`;

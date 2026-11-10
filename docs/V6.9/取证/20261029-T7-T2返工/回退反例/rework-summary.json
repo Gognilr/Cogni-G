@@ -1,0 +1,59 @@
+[
+  {
+    "name": "t1service",
+    "exit": 1,
+    "expected": [
+      "FAIL T1_AUDIT_PARTIAL_SUCCESS",
+      "FAIL T1_DECISION_DOM_PARTIAL_WARNING"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t2-queue",
+    "exit": 1,
+    "expected": [
+      "FAIL T2_ACTIVE_PROCESSING_AND_WAITING_NOT_RESET",
+      "PASS T2_STARTUP_ONE_MINUTE_ORPHAN_RESET",
+      "PASS T2_PERIODIC_FAKE_CLOCK_RESET"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t7prefix",
+    "exit": 1,
+    "expected": [
+      "PASS T7_MAIN_DOUBLE_PREFIX",
+      "FAIL T7_MAIN_SINGLE_PREFIX",
+      "FAIL T7_MAIN_SLASH_PREFIX",
+      "PASS T7_GATEWAY_DOUBLE_PREFIX"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t7gatewayprefix",
+    "exit": 1,
+    "expected": [
+      "PASS T7_GATEWAY_DOUBLE_PREFIX",
+      "FAIL T7_GATEWAY_SINGLE_PREFIX",
+      "FAIL T7_GATEWAY_SLASH_PREFIX",
+      "PASS T7_MAIN_DOUBLE_PREFIX"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t8send",
+    "exit": 1,
+    "expected": [
+      "FAIL T8_IPC_SINGLE_UNCONFIRMED_ZERO_HTTP"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t8multi",
+    "exit": 1,
+    "expected": [
+      "FAIL T8_IPC_MULTI_UNCONFIRMED_ZERO_HTTP"
+    ],
+    "valid": true
+  }
+]

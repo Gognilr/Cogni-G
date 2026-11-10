@@ -1,0 +1,14 @@
+[
+  {
+    "file": "E:\\GitHub\\Cogni-G\\release\\V6.9-20261026-N1-T-group-complete\\工智策 Setup 1.1.5.exe",
+    "bytes": 351482610,
+    "sha256": "9332e52e3ef315727eb03ce23d1887aa4d8c1ee2eb1579095841f1330ded24e3",
+    "signature": "NotSigned"
+  },
+  {
+    "file": "E:\\GitHub\\Cogni-G\\release\\CdpGateway-V6.9-20261023-N1-T-group\\工智策·外发网关 Setup 1.0.0.exe",
+    "bytes": 100353264,
+    "sha256": "e3ee6c95d98572951564e9eb38b84a51e5debebdf79ca6cb5f006fce06331771",
+    "signature": "NotSigned"
+  }
+]

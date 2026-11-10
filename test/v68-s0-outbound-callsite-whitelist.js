@@ -59,8 +59,8 @@ const WHITELIST = {
     reason: '本地模型健康探测：只发无正文、无密钥的 GET（读模型列表），不携带任务数据；RV-1 起探测地址在 IPC 入口限定为本机或内网。',
   },
   'CdpGateway/src/main/index.ts': {
-    calls: 2,
-    reason: '离线外发网关（独立应用）：只把主程序导出的 .cdp 包里已脱敏、已过 C1 投影的消息原样发给模型；目的地强制公网 HTTPS（assertPublicHttpsDestination），DNS 解析拒绝私网（publicOnlyLookup），拒绝重定向，响应限 2 MiB。',
+    calls: 1,
+    reason: '离线外发网关（独立应用）：只把主程序导出的 .cdp 包里已脱敏、已过 C1 投影的消息原样发给模型；目的地强制公网 HTTPS（assertPublicHttpsDestination），DNS 解析拒绝私网（publicOnlyLookup），拒绝重定向；V6.9 G12 起流式接收（请求函数 https.request 由本文件注入 chat-stream.ts，后者不引入任何网络模块），正文限 2 MiB、原始字节限 64 MiB。',
   },
 };
 
@@ -179,9 +179,11 @@ test('⑥ CdpGateway 唯一出站点：先校验公网 HTTPS 目的地，解析�
   assert.ok(found['CdpGateway/src/main/index.ts'], 'CdpGateway 的出站点必须被扫描识别（含别名写法）');
   const gw = fs.readFileSync(path.join(CDP_SRC, 'main', 'index.ts'), 'utf8');
   const guard = gw.indexOf('await assertPublicHttpsDestination(');
-  const send = gw.indexOf('.request(');
+  // V6.9 G12：请求函数在 index.ts 里以 https.request 注入给 chat-stream.ts 执行；锁的是注入点本身。
+  const send = gw.search(/\bhttps\.request\b/);
   assert.ok(guard > 0 && send > guard, '发请求之前必须先 assertPublicHttpsDestination');
-  assert.ok(/lookup:\s*publicOnlyLookup/.test(gw.slice(send, send + 400)), '请求必须使用 publicOnlyLookup 解析（拒绝私网 / 重绑定）');
+  assert.ok(/lookup:\s*publicOnlyLookup/.test(gw.slice(send, send + 600)), '请求必须使用 publicOnlyLookup 解析（拒绝私网 / 重绑定）');
+  assert.ok(!found['CdpGateway/src/main/chat-stream.ts'], 'chat-stream.ts 只执行注入的请求函数，自身不得引入网络模块');
   const renderer = path.join(CDP_SRC, 'renderer');
   const rendererHits = fs.existsSync(renderer) ? walk(renderer).filter((f) => scanSource(fs.readFileSync(f, 'utf8')).length) : [];
   assert.deepStrictEqual(rendererHits, [], 'CdpGateway 渲染层不得有出站调用');

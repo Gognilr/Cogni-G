@@ -17,12 +17,12 @@ import { taskStateMachine } from '../services/task-state-machine';
  * ANALYSIS_FAILED（与服务内失败兜底同口径）。正常失败路径已在服务内置为 ANALYSIS_FAILED，
  * 届时此处判断 task_status!==calling_model 自然跳过，不重复写。
  */
-function _ensureNotStuckCalling(taskId: number | undefined): void {
+function _ensureNotStuckCalling(taskId: number | undefined, cancelled = false): void {
   if (taskId == null) return;
   try {
     const t = taskRepository.getTaskById(taskId);
     if (t && t.task_status === TaskStatus.CALLING_MODEL) {
-      taskStateMachine.finalizeModelCall(taskId, 'failed', _processing?.operatorName || '模型队列');
+      taskStateMachine.finalizeModelCall(taskId, cancelled ? 'cancelled' : 'failed', _processing?.operatorName || '模型队列');
     }
   } catch { /* 兜底不抛 */ }
 }
@@ -108,7 +108,7 @@ async function _processNext(): Promise<void> {
         );
 
     // #17：非成功结果（含金丝雀 CANCELLED 等早退）若任务仍卡在 calling_model，统一回退
-    if (!result.success) _ensureNotStuckCalling(_processing.taskId);
+    if (!result.success) _ensureNotStuckCalling(_processing.taskId, result.call_status === 'cancelled');
 
     _win?.webContents.send('model:callComplete', {
       taskId: _processing.taskId,

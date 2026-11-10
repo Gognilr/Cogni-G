@@ -51,6 +51,7 @@ import {
 import { MAX_RESPONSE_BYTES, MAX_OUTBOUND_REQUEST_BYTES, loadRetryConfig, isRetryableHttpStatus, executeHttpAttempt, estimateTokens, pruneContextForTokenBudget, compactObject, extractExternalOnly, extractCoreOnly, sleep, TransportDiagnostic } from './outbound/http-transport';
 import { diagnoseEmptyCompletion, isBudgetExhausted } from './outbound/completion-diagnosis';
 import { isProviderOnlineUsable, isReasoningModel } from './model-config-service';
+import { completionAuditDetail, retryTruncatedCompletion } from './outbound/truncated-completion';
 import { buildProviderHeaders, buildProviderRequestBody } from './outbound/provider-protocol';
 import { applyLlmOutputPolicy, markAiHypothesis } from './llm-output-policy-service';
 import { getDatabase } from '../main/database';
@@ -424,7 +425,7 @@ export interface MultiCallOptions {
 }
 
 export interface ModelResponsePersistenceUnit {
-  outcome: 'succeeded' | 'failed';
+  outcome: 'succeeded' | 'failed' | 'cancelled';
   persistArtifacts: () => void;
   persistCallMetadata: () => void;
   persistBusinessAudit: () => void;
@@ -456,7 +457,7 @@ export function commitModelResponseAtomically(params: {
 
 export function commitStagedModelResponsesAtomically(params: {
   taskId: number;
-  outcome: 'succeeded' | 'failed';
+  outcome: 'succeeded' | 'failed' | 'cancelled';
   operatorName: string;
   stage: ModelResponsePersistenceStage;
   persistAggregate: () => void;
@@ -1756,7 +1757,7 @@ export class ExternalModelCallService {
     const finishCreatedAuditAsFailure = (result: ModelCallResult): ModelCallResult => {
       const durationMs = Date.now() - startTime;
       const failedUnit: ModelResponsePersistenceUnit = {
-        outcome: 'failed',
+        outcome: result.call_status === CallStatus.CANCELLED ? 'cancelled' : 'failed',
         persistArtifacts: () => {
           if (deferredDpBudgetUnits > 0) this.consumeDpBudgetStrict(deferredDpBudgetUnits);
         },
@@ -1780,7 +1781,7 @@ export class ExternalModelCallService {
         },
         persistBusinessAudit: () => {
           auditRepository.writeAuditLog({
-            action_code: AuditActionCode.MODEL_CALL_FAILED,
+            action_code: result.call_status === CallStatus.CANCELLED ? 'MODEL_CALL_CANCELLED' : AuditActionCode.MODEL_CALL_FAILED,
             action_target_type: 'analysis_task',
             action_target_id: taskId,
             operator_name: operatorName,
@@ -1871,6 +1872,16 @@ export class ExternalModelCallService {
       }
     }
 
+    if (attemptResult) attemptResult = await retryTruncatedCompletion({ attempt:attemptResult,
+      reasoning:isReasoningModel({model_name:apiModelName}),body:apiBody,maxTokens:apiMaxTokens,
+      allowed:(body,maxTokens) => validateC5FinalOutboundBody({body,messages:apiMessages,is_cloud:!isLocalProvider,
+        token_budget:inputTokenLimit,max_request_bytes:MAX_OUTBOUND_REQUEST_BYTES,session_used_tokens:_sessionBudget.used,
+        reserved_output_tokens:isLocalProvider?0:maxTokens,expected_graph_block_count:_graphModeEnabled?1:0}).allowed,
+      execute:async body => { attemptCount++;
+        if (!isLocalProvider) _sessionBudget.consume('truncated_output_retry',estimateTokens(body));
+        return executeGuardedOutboundAttempt(taskId,isLocalProvider,outboundPreviewSession,
+        'truncated_output_retry',this.config.endpoint_url,headers,body,this.config.timeout_ms); },
+    });
     // 根据最终 attemptResult 决定 callStatus
     if (!attemptResult) {
       // 理论上不会走到这里，保底处理
@@ -2104,6 +2115,7 @@ export class ExternalModelCallService {
           return finishCreatedAuditAsFailure({ ...blocked, audit_id: audit.id });
         }
         responsePayload = _processed.responsePayload;
+        completionAuditDetail(responsePayload,attemptResult.completion,_processed.recommendations.length);
         if (responsePayload) {
           callStatus = CallStatus.SUCCESS;
           const secondRuleResult = _processed.secondRuleResult;
@@ -2367,7 +2379,7 @@ export class ExternalModelCallService {
       if (callStatus === CallStatus.SUCCESS) {
       // GD-4 Stage 3 · 8.8 语料自动采集——每次成功的调用都写入 T4（越早蓄水越好）
       // 仅采集云端路径（本地路径的原始数据不进入脱敏态语料库）
-      if (!isLocalProvider) {
+      if (!isLocalProvider && !responsePayload?.truncated) {
         try {
           const { distillationCorpusRepository: _dcr } = require('../repositories/distillation-corpus-repository') as typeof import('../repositories/distillation-corpus-repository');
 
@@ -2416,6 +2428,7 @@ export class ExternalModelCallService {
           request_id: requestId,
           duration_ms: durationMs,
           recommendation_count: responsePayload?.recommendations?.length || 0,
+          ...completionAuditDetail(responsePayload,attemptResult?.completion,_recCountThisCall),
           decision_evidence: createDecisionEvidence(true),
         }),
       });
@@ -2566,7 +2579,8 @@ export class ExternalModelCallService {
 
     // ── 聚合收尾：≥1 模型落了建议 → 待决策；否则可重试失败态 ───────────────────
     const durationMs = Date.now() - startTime;
-    const aggregateOutcome = anySaved ? 'succeeded' : 'failed';
+    const allCancelled = persistenceStage.units.length > 0 && persistenceStage.units.every(unit=>unit.outcome==='cancelled');
+    const aggregateOutcome = anySaved ? 'succeeded' : allCancelled ? 'cancelled' : 'failed';
     try {
       commitStagedModelResponsesAtomically({
         taskId,
@@ -2610,7 +2624,7 @@ export class ExternalModelCallService {
         } catch { /* 仲裁算法失败不阻断：已落库建议仍可逐条决策 */ }
 
         auditRepository.writeAuditLog({
-          action_code: anySaved ? 'MULTI_MODEL_DISPATCH_SUCCEEDED' : 'MULTI_MODEL_DISPATCH_FAILED',
+          action_code: anySaved ? 'MULTI_MODEL_DISPATCH_SUCCEEDED' : allCancelled ? 'MULTI_MODEL_DISPATCH_CANCELLED' : 'MULTI_MODEL_DISPATCH_FAILED',
           action_target_type: 'analysis_task',
           action_target_id: taskId,
           operator_name: operatorName,
@@ -2652,7 +2666,7 @@ export class ExternalModelCallService {
       const detail = reasons.length
         ? `所有所选模型均未产出可用建议。逐模型原因：${reasons.join('；')}`
         : '所有所选模型均未产出可用建议，且未回传任何原因——请查看审计中心的外发记录定位。';
-      return { success: false, request_id: requestId, call_status: CallStatus.FAILED, audit_id: 0,
+      return { success: false, request_id: requestId, call_status: allCancelled ? CallStatus.CANCELLED : CallStatus.FAILED, audit_id: 0,
         error_message: `${detail} 任务不会进入待决策，可点击「重试」重新调用。`,
         duration_ms: durationMs, recommendation_count: 0 };
     }

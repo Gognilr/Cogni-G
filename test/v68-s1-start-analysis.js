@@ -55,6 +55,7 @@ function boot(over) {
     switchPage: () => {},
     showConfirmModal: (message, onConfirm) => { log.confirms.push({ message, onConfirm }); },
     window: {
+      featureVisible: key => key==='offline.cdp' && !!over.offline,
       _sandboxActive: !!over.sandbox,
       runTaskBalanceCheck: over.balance,
       api: {
@@ -201,6 +202,10 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 5));
     }
   });
 
+  await test('T9_SINGLE_CLOUD_WITH_OFFLINE_LICENSE_ALWAYS_SHOWS_METHOD_CHOICE', async()=>{
+    const x=boot({offline:true});await x.env.window.startTaskAnalysis(5);
+    assert.equal(x.log.choose,1);assert.equal(x.log.calls.length,0);
+  });
   console.log(`[V68-S1-START-ANALYSIS] ${passed}/${passed + failed} 通过`);
   process.exit(failed ? 1 : 0);
 })().catch((error) => { console.error(error); process.exit(1); });

@@ -1,6 +1,7 @@
 import { getDatabase } from '../../main/database';
 import { auditRepository } from '../../repositories/audit-repository';
 import { protectedSettingsSecretService } from '../protected-settings-secret-service';
+import { legacyMaterialAliases } from './legacy-material-aliases';
 
 type IdentityKind =
   | 'task' | 'process' | 'plant' | 'area_code' | 'area_name' | 'stage_code' | 'stage_name'
@@ -533,6 +534,7 @@ export function restoreOutboundIdentityPayload<T>(taskId: number, payload: T): T
 
   const structural = new Map<string, string>();
   const readable = new Map<string, string>();
+  for (const row of legacyMaterialAliases(db, taskId)) { structural.set(row.alias,row.name);readable.set(row.alias,row.name); }
   for (const token of inventory.tokens) {
     // 还原给本地看的用库里原文写法（⑰：NFKC 形式会把「℃」显示成「°C」）。
     const localText = token.surfaces.find(surface => surface !== token.value) ?? token.value;
@@ -559,10 +561,9 @@ export function restoreOutboundIdentityPayload<T>(taskId: number, payload: T): T
     if (typeof value !== 'string') return value;
     const whole = structural.get(value.trim());
     if (whole !== undefined) return whole;
-    if (!/_[A-F0-9]{20}/.test(value)) return value;
     let out = value;
     for (const alias of aliases) {
-      if (out.includes(alias)) out = out.split(alias).join(readable.get(alias) as string);
+      if (out.includes(alias)) out = out.replace(new RegExp(escapeRegExp(alias)+'(?![A-Za-z0-9_])','g'), () => readable.get(alias) as string);
     }
     return out;
   };

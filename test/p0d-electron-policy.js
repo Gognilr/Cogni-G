@@ -208,3 +208,26 @@ try {
 }
 
 console.log('P0-D Electron 43 版本锁与安全策略契约通过');
+
+// T7 capability: execute the policy compiled from each actual entry-point module.
+for (const prefix of ['', 'CdpGateway/']) {
+  const policyPath = path.join(rootDir, prefix, 'src/main/packaged-debug-policy.ts');
+  const compiled = require('typescript').transpileModule(fs.readFileSync(policyPath, 'utf8'), {compilerOptions:{module:1,target:9}}).outputText;
+  const policyModule = {exports:{}};
+  require('vm').runInNewContext(compiled,{exports:policyModule.exports,module:policyModule,process:{env:{COGNIG_ALLOW_DEBUG:'1'}}});
+  const switches = ['remote-debugging-port','remote-debugging-pipe','remote-debugging-address','inspect','inspect-brk','inspect-port','debug','debug-brk','js-flags'];
+  for (const name of switches) for (const arg of ['--'+name,'-'+name,'/'+name,'--'+name.toUpperCase(),'--'+name+'=9333','/'+name.toUpperCase()+'=9333']) {
+    assert.equal(policyModule.exports.blockedPackagedDebugArgument(true,['app',arg]),arg,'T7_PACKAGED_DEBUG_REJECTED '+prefix+arg);
+    assert.equal(policyModule.exports.blockedPackagedDebugArgument(false,['app',arg]),null,'T7_DEVELOPMENT_UNCHANGED');
+  }
+  for (const name of switches) assert.ok(policyModule.exports.blockedPackagedDebugArgument(true,['app'],key=>key===name),'T7_CHROMIUM_PARSED_SWITCH_REJECTED '+prefix+name);
+  const guard=readText(prefix+'src/main/packaged-debug-guard.ts');
+  assert.match(guard,/name\s*=>\s*app\.commandLine\.hasSwitch\(name\)/,'T7_NATIVE_SWITCH_QUERY_WIRED');
+  assert.equal(policyModule.exports.blockedPackagedDebugArgument(true,['app','--user-data-dir=fixture']),null,'T7_NORMAL_START_ALLOWED');
+  const entry=fs.readFileSync(path.join(rootDir,prefix,'src/main/index.ts'),'utf8');
+  assert.ok(entry.startsWith("import './packaged-debug-guard';"),'T7_GUARD_BEFORE_BUSINESS_IMPORTS');
+  const fuses=JSON.parse(fs.readFileSync(path.join(rootDir,prefix,'package.json'),'utf8')).build.electronFuses;
+  assert.equal(fuses.enableNodeCliInspectArguments,false,'T7_INSPECT_FUSE_DISABLED');
+  assert.equal(fuses.enableNodeOptionsEnvironmentVariable,false,'T7_NO_ENVIRONMENT_BYPASS');
+}
+console.log('PASS T7_PACKAGED_DEBUG_REJECTED; T7_NORMAL_START_ALLOWED; T7_NO_ENVIRONMENT_BYPASS');

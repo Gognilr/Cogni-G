@@ -14,6 +14,8 @@ import { ruleRepository } from '../repositories/rule-repository';
 import { closedLoopService, type ExperienceDraft } from './closed-loop-service';
 import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
 import { AuditActionCode, ExperienceType } from '../shared/enums';
+import { restoreOutboundIdentityPayload } from './outbound/outbound-identity-projection';
+import { assertNoOutboundAliases } from './outbound/legacy-material-aliases';
 
 export class ExperienceDraftError extends Error {
   constructor(public readonly errorCode: string, message: string) {
@@ -104,7 +106,9 @@ export class ExperienceDraftService {
       VALUES (?, ?, ?, ?, ?, 'pending', ?)`);
     const now = new Date().toISOString();
     for (const draft of drafts) {
-      insert.run(taskId, draft.experience_code, draft.polarity, JSON.stringify(draft), basisText(taskName, draft), now);
+      const restored=restoreOutboundIdentityPayload(taskId,draft);
+      assertNoOutboundAliases(restored);
+      insert.run(taskId, restored.experience_code, restored.polarity, JSON.stringify(restored), basisText(taskName, restored), now);
     }
     return this.listPendingForTask(taskId);
   }
@@ -148,6 +152,9 @@ export class ExperienceDraftService {
         if (action) draft.recommended_action = action;
         if (edits && 'signal_text' in edits) draft.success_signal = signal;
       }
+      const restored=restoreOutboundIdentityPayload(row.source_task_id,draft);
+      Object.assign(draft,restored);
+      assertNoOutboundAliases(draft);
       const existing = db.prepare('SELECT id FROM expert_experiences WHERE experience_code = ?').get(draft.experience_code) as { id: number } | undefined;
       let experienceId: number;
       if (existing) {

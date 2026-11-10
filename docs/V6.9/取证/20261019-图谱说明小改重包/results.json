@@ -1,0 +1,22 @@
+[
+  {
+    "name": "build",
+    "code": 0
+  },
+  {
+    "name": "graph-hint-test",
+    "code": 0
+  },
+  {
+    "name": "build-unpacked",
+    "code": 0
+  },
+  {
+    "name": "build-installer",
+    "code": 0
+  },
+  {
+    "name": "verify-first-run",
+    "code": 0
+  }
+]

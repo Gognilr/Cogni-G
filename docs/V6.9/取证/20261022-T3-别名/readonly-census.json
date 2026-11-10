@@ -1,0 +1,38 @@
+[
+  {
+    "scope": "active",
+    "file": "chemical-decision.db",
+    "table": "expert_experiences",
+    "total": 108,
+    "alias_row_count": 0,
+    "ids": []
+  },
+  {
+    "scope": "active",
+    "file": "chemical-decision.db",
+    "table": "experience_drafts",
+    "total": 4,
+    "alias_row_count": 0,
+    "ids": []
+  },
+  {
+    "scope": "N1-inactive-archive",
+    "file": "chemical-decision.db",
+    "table": "expert_experiences",
+    "total": 2,
+    "alias_row_count": 1,
+    "ids": [
+      2
+    ]
+  },
+  {
+    "scope": "N1-inactive-archive",
+    "file": "chemical-decision.db",
+    "table": "experience_drafts",
+    "total": 2,
+    "alias_row_count": 1,
+    "ids": [
+      2
+    ]
+  }
+]

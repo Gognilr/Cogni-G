@@ -1,0 +1,9 @@
+{
+  "exit": 0,
+  "checks": 3,
+  "productionExeMissingKeyRejected": true,
+  "productionExeWrongKeyRejected": true,
+  "testKeyExeIssuedValidMachineBoundLicense": true,
+  "testOnlyExpectedPublicKeyReplaced": true,
+  "productionPrivateKeyRead": false
+}

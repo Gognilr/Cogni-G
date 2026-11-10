@@ -1,3 +1,4 @@
+import './packaged-debug-guard';
 import { app, BrowserWindow, Menu, Tray, nativeImage, screen, nativeTheme, dialog } from 'electron';
 import path from 'path';
 import fs from 'fs';

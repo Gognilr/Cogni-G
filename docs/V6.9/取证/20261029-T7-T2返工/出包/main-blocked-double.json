@@ -1,0 +1,12 @@
+{
+  "name": "main",
+  "mode": "blocked",
+  "prefix": "--",
+  "exe": "E:\\GitHub\\Cogni-G\\release\\V6.9-20261029-N1-rework\\win-unpacked\\CogniG.exe",
+  "pid": 28188,
+  "scratch": "E:/CogniG-scratch/v69-t7-main-blocked-n6unhs",
+  "marker": "E:\\GitHub\\Cogni-G\\docs\\V6.9\\取证\\20261029-T7-T2返工\\出包\\main-blocked-28188-uia.json",
+  "startedAt": "2026-10-29T12:33:24.277Z",
+  "exit": 1,
+  "port9333Listening": false
+}

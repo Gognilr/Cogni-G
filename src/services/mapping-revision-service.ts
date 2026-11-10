@@ -147,6 +147,7 @@ const MappingDecisionSchema = z.object({
 
 const AutomaticMappingPlanSchema = z.object({
   local_only: z.literal(true),
+  tag_list_active: z.boolean().optional(),
   header_fingerprint_sha256: z.string().regex(SHA256).toLowerCase(),
   source_profile: z.object({
     profile_id: z.string().uuid(),

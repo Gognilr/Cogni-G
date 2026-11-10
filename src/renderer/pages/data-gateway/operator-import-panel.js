@@ -414,6 +414,8 @@
     var blocked = plan.decisions.filter(function (d) { return d.disposition === 'BLOCKED'; });
 
     var body = head + _countCardsHtml(s.auto_apply, needsConfirm.length, s.blocked);
+    var tagPrefilled = needsConfirm.filter(function(d) { return d.method === 'TAG_LIST_EXACT'; }).length;
+    if (tagPrefilled) body += '<div class="text-xs">' + escapeHtml(t('已按位号表预填 {n} 列，确认一次即可；仍需选择 {m} 列', { n: tagPrefilled, m: needsConfirm.length - tagPrefilled })) + '</div>';
     if (deferredCount) {
       body += '<div style="margin:6px 0;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
         escapeHtml(t('{n} 列选了以后再说：这次不导入到参数，原值会先保存；以后在同格式文件上确认对应后，可在数据网关点「重跑映射」补进来', { n: deferredCount })) + '</div>';
@@ -423,7 +425,7 @@
         escapeHtml(t('已按此前确认忽略 {n} 列（不导入、不询问）', { n: s.ignored })) + '</div>';
     }
     // V6.9 I2：还没有位号表、又有列要逐个确认时，告诉管理员可以先导入工厂点表
-    var hasTagList = plan.decisions.some(function (d) { return d.method === 'TAG_LIST_EXACT'; });
+    var hasTagList = plan.tag_list_active === true;
     var adminUser = (typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role === 'admin');
     if (needsConfirm.length && !hasTagList && adminUser && window.GwTagListImport) {
       body += '<div style="margin:6px 0;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
@@ -569,7 +571,7 @@
     });
     // V6.9 I2 / R31：本工艺有位号表时，表里没有的列默认「以后再说」（原值保存、不挡导入，可以改）；
     // 没有位号表时不这样做——否则第一份文件会悄悄什么都不导。
-    var tagListActive = _mode !== 'LIMS' && plan.decisions.some(function (d) { return d.method === 'TAG_LIST_EXACT'; });
+    var tagListActive = _mode !== 'LIMS' && plan.tag_list_active === true;
     if (tagListActive) {
       plan.decisions.forEach(function (decision) {
         if (decision.disposition === 'NEEDS_CONFIRMATION' && !_tsChoices[decision.raw_tag]) _tsChoices[decision.raw_tag] = { defer: true };
@@ -952,15 +954,15 @@
 
   function _tsReceiptHtml() {
     var rep = _tsReport;
-    var unmapped = rep.unmappedTags ? rep.unmappedTags.length : 0;
+    var unmapped = Object.prototype.hasOwnProperty.call(rep, 'unmappedTagCount') ? rep.unmappedTagCount : rep.unmappedTags ? rep.unmappedTags.length : 0;
     return '<div style="border:1px solid var(--success,var(--color-legacy-16a34a));border-radius:8px;padding:10px 12px">' +
       '<div style="font-weight:600;color:var(--success,var(--color-legacy-16a34a));margin-bottom:6px">' +
         escapeHtml(rep.duplicateImportedAt
-          ? t('该文件已导入过（回执 #{id}，{time}），以下操作基于这份已有回执', { id: rep.batchId, time: rep.duplicateImportedAt })
+          ? t('该文件已导入过（回执 #{id}，{time}），以下操作基于这份已有回执', { id: rep.batchId, time: formatUtcDate(rep.duplicateImportedAt) })
           : t('导入完成（回执 #{id}）', { id: rep.batchId })) + '</div>' +
       '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
-        escapeHtml(t('入库样本点 {n} 个', { n: rep.insertedSamples })) + '<br>' +
-        escapeHtml(t('未映射位号 {n} 个', { n: unmapped })) +
+        escapeHtml(t('入库样本点 {n} 个', { n: rep.insertedSamples == null ? t('未知') : rep.insertedSamples })) + '<br>' +
+        escapeHtml(t('未映射位号 {n} 个', { n: unmapped == null ? t('未知') : unmapped })) +
       '</div>' +
       (unmapped > 0
         ? '<div style="margin-top:8px"><button class="gw-btn" ' + gwAction('op.openUnmappedException', rep.batchId) + '>' +
@@ -1028,10 +1030,10 @@
     return '<div style="border:1px solid var(--success,var(--color-legacy-16a34a));border-radius:8px;padding:10px 12px">' +
       '<div style="font-weight:600;color:var(--success,var(--color-legacy-16a34a));margin-bottom:6px">' +
         escapeHtml(rep.duplicateImportedAt
-          ? t('该文件已导入过（回执 #{id}，{time}），以下操作基于这份已有回执', { id: rep.batchId, time: rep.duplicateImportedAt })
+          ? t('该文件已导入过（回执 #{id}，{time}），以下操作基于这份已有回执', { id: rep.batchId, time: formatUtcDate(rep.duplicateImportedAt) })
           : t('导入完成（回执 #{id}）', { id: rep.batchId })) + '</div>' +
       '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
-        escapeHtml(t('入库化验记录 {n} 条', { n: Number(rep.inserted) || 0 })) +
+        escapeHtml(t('入库化验记录 {n} 条', { n: rep.inserted == null ? t('未知') : Number(rep.inserted) })) +
       '</div>' +
       _taskHandoffHtml(Number(rep.batchId), 'LIMS') +
       '<div style="margin-top:8px"><button class="gw-btn" ' + gwAction('op.startOver') + '>' + escapeHtml(t('继续导入下一份文件')) + '</button></div>' +
@@ -1405,6 +1407,12 @@
     }
     _tsPreview = r.data;
     _mode = 'TIMESERIES';
+    if (_tsPreview && _tsPreview.duplicate) {
+      var duplicate = _tsPreview.duplicate;
+      _tsReport = { batchId:duplicate.batchId, insertedSamples:duplicate.insertedSamples, unmappedTagCount:duplicate.unmappedTagCount, duplicateImportedAt:duplicate.importedAt };
+      _persistReceiptDraft();
+      return;
+    }
     var automatic = _tsPreview && _tsPreview.automaticMapping;
     var plan = automatic && automatic.plan;
     if (plan && plan.source_profile && plan.source_profile.default_timezone) {
@@ -1528,6 +1536,12 @@
     }
     _limsPreview = r.data;
     _mode = 'LIMS';
+    if (_limsPreview && _limsPreview.duplicate) {
+      var duplicate = _limsPreview.duplicate;
+      _limsReport = { batchId:duplicate.batchId, inserted:duplicate.insertedSamples, duplicateImportedAt:duplicate.importedAt };
+      _persistReceiptDraft();
+      return;
+    }
     _seedDefaultChoices();
   }
 

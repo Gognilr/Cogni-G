@@ -542,6 +542,8 @@ export function registerMlHandlers(ctx: IpcContext): void {
   // 手动重启 ML 服务
   ipcMain.handle('ml:restart', async () => {
     try {
+      ctx.requireAdmin();
+      resetMlRestartCount();
       setMlUserStopped(false); // W4-1：清除停止锁
       stopMlService();
       await new Promise(r => setTimeout(r, 800)); // 等待进程退出

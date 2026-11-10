@@ -1,4 +1,5 @@
 import { taskRepository } from '../repositories/task-repository';
+import { restoreOutboundIdentityPayload } from './outbound/outbound-identity-projection';
 import { processRepository } from '../repositories/process-repository';
 import { recommendationRepository } from '../repositories/recommendation-repository';
 import { ruleRepository } from '../repositories/rule-repository';
@@ -117,7 +118,7 @@ export class ClosedLoopService {
    * 决策已定、反馈已落库，故 rec 决策状态 + 真实结果都可用。
    */
   generateExperienceDrafts(taskId: number): ExperienceDraft[] {
-    const recommendations = recommendationRepository.listRecommendationsByTask(taskId);
+    const recommendations = recommendationRepository.listRecommendationsByTask(taskId).map(rec => restoreOutboundIdentityPayload(taskId, rec));
     const task = taskRepository.getTaskById(taskId);
     if (!task || recommendations.length === 0) return [];
     // V6.8 H14：放大推演任务的数值是起始规模基准值，不是真实观测——其反馈不产生经验草稿（判据单一来源见 shared/scaleup-deduction-exclusion）。

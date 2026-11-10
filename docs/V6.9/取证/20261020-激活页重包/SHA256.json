@@ -1,0 +1,158 @@
+[
+  {
+    "file": "activation-package-check.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "activation-test.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "activation-test.log",
+    "sha256": "4a228962be74eb696b9bf5fcb2eab97736fba736fe8cd91249ce44f7cebc0c81"
+  },
+  {
+    "file": "activation-ui.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "activation-ui.json",
+    "sha256": "745217091f8fafee8b6576f6626e3bb1aa1bd797370106d81754c69b37223528"
+  },
+  {
+    "file": "activation-ui.log",
+    "sha256": "71da27789b39b8df66280cc5d4b7f91dc3fc382a27b55bdfe90048ec2c3c1da5"
+  },
+  {
+    "file": "archive.cjs",
+    "sha256": "ca51bb4f6c298c38df82619cdc2e00e06f3bd8cf2dd5aea7860bfb806c856434"
+  },
+  {
+    "file": "build-installer.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "build-installer.log",
+    "sha256": "e9e9739225dea98486ad9d512b90f1c26343b5a8bb1a5dbab74e4f49fae2d6fd"
+  },
+  {
+    "file": "build-unpacked.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "build-unpacked.log",
+    "sha256": "7cec794abe4604c8af5f4a66e5f67c8f39c5b69c71480c9428d48f0ad4fd4b5b"
+  },
+  {
+    "file": "build.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "build.log",
+    "sha256": "37b06c0c97e9a58cef96746eb5cd05e66ff4e0ef7376e486b82bf8ca3747b3a5"
+  },
+  {
+    "file": "builder-config.cjs",
+    "sha256": "7124814a24cc0de3fa3e66e86e6b1eb653dab7e03c4b3aa82c56b6b70096afa3"
+  },
+  {
+    "file": "check-activation-ui.cjs",
+    "sha256": "4fd2eba2fa1b06078d21c76b6e7f8046030a6af9932bf6d7563df4f633fdbe75"
+  },
+  {
+    "file": "deliver.cjs",
+    "sha256": "8cdb7159ace536dc2bd5d9d362f55f35738965555e273b5065fce7828651c551"
+  },
+  {
+    "file": "delivery.json",
+    "sha256": "a1f0c4273a725f8861f60b3f878121b51b9b40e303af534c62e6a1cb53992137"
+  },
+  {
+    "file": "design-lint.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "design-lint.log",
+    "sha256": "ab097fe1d006c2a8f2d392625ba68f3be598ce0eb37869b81499e8470bccb341"
+  },
+  {
+    "file": "diff-check.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "i18n-check.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "i18n-check.log",
+    "sha256": "af1251d7c17a66ce8d19d08a386e2a98b5c213a1269f94e2a58f91d72a7878c8"
+  },
+  {
+    "file": "n3-package-verification-2026-10-20T10-49-19-491Z-51864.json",
+    "sha256": "a843cfedcc5eafd277a5bff3199e0dbdc5d5f62232a1164521f442bcef049f41"
+  },
+  {
+    "file": "README.md",
+    "sha256": "21b9822c2a2fa396d4d9b280a5824cc631db5aa7e337457fed330d7e9960a9f9"
+  },
+  {
+    "file": "results.json",
+    "sha256": "c11ceb4aa7714fe3036a1adedb80808c863728655edaa601e8b2849fe927ef91"
+  },
+  {
+    "file": "runner.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "runner.js",
+    "sha256": "dae798840fce709091fd41bb137d5f5563cbf9ea0daf4825de306e17bb274517"
+  },
+  {
+    "file": "source-snapshot.json",
+    "sha256": "504cb0e399adc06d69539a5520143fe008dee8fd2c3eb5cc45273b5c60dc1744"
+  },
+  {
+    "file": "test-doc-links.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "test-doc-links.log",
+    "sha256": "71556cc446ff867f442ba6e8a422b67d07b3dcdf0c802bad9b7432ccc688f6e6"
+  },
+  {
+    "file": "test-docs-truth.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "test-docs-truth.log",
+    "sha256": "8dc13c1160d08076686015d9b83684e652038c00829d4bb20271ded61ddb7d2e"
+  },
+  {
+    "file": "test-ui.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "test-ui.log",
+    "sha256": "e682a821bafe7033f24dfde7190f1f393ba3b9af7d7c7040557a656779db266b"
+  },
+  {
+    "file": "verify-first-run.exit",
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "verify-first-run.log",
+    "sha256": "0fee02c961c9b4c1c483b519b54168fc2255438c1f5f9bb1d0fa3315c7a44e08"
+  },
+  {
+    "file": "verify-n3-fieldtest.js",
+    "sha256": "b9a76050e7848ba938daf92de37ba95c000a0a6820489d140410ac7f75f4df08"
+  },
+  {
+    "file": "激活页.png",
+    "sha256": "e6fd0aeef78a619de64c24da2c5e315d8ab38945afc5b180354a54043764e03a"
+  },
+  {
+    "file": "空库首启.png",
+    "sha256": "ecdf3d937a05f01a0b7f3dda4ec3c79b98778ea57e682d47f641acb4d41a41d0"
+  }
+]

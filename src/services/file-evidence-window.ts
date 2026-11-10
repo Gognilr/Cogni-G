@@ -2,7 +2,7 @@
  * V6.8 S3-6（复审 F11）：文件建任务默认取**文件末段最近一段稳态时段**作为证据时段。
  *
  * 此前交接把整份文件的时间范围一锅平均：文件里工况变过（升降负荷、切换原料）时，均值描述的是一个不存在的工况。
- * 现在默认从文件最后时刻往前，按 8 → 4 小时依次试，取「所有稳态判定关键字段都判为稳态」的最长一段；
+ * 现在默认从文件最后时刻往前，按 4 小时起逐小时扩到 min(24 小时, 文件时长一半)，取「所有稳态判定关键字段都判为稳态」的最短可用一段；
  * 找不到 / 文件不足 4 小时 / 没有设关键字段 → 退回整份文件，并给出人话提示。使用者可在建任务卡上改为整份文件。
  *
  * 判稳口径与 `historian-import-service.detectSteadyWindows` 一致：Cao–Rhinehart R 统计量判稳，且窗内无 PELT 变点。
@@ -28,8 +28,17 @@ export interface EvidenceWindowSelection {
 
 export interface SeriesPoint { t: number; at: string; v: number }
 
-export const TAIL_WINDOW_MAX_HOURS = 8;
+export const TAIL_WINDOW_MAX_HOURS = 24;
 export const TAIL_WINDOW_MIN_HOURS = 4;
+/** Include a fractional final cap so both the pure and paged readers use identical windows. */
+export function tailWindowCandidateHours(fileSpanMs: number): number[] {
+  const cap = Math.min(TAIL_WINDOW_MAX_HOURS, fileSpanMs / 3_600_000 / 2);
+  if (cap < TAIL_WINDOW_MIN_HOURS) return [];
+  const hours = Array.from({length: Math.floor(cap) - TAIL_WINDOW_MIN_HOURS + 1}, (_, i) => TAIL_WINDOW_MIN_HOURS + i);
+  if (cap > Math.floor(cap)) hours.push(cap);
+  return hours;
+}
+
 /** 每个关键字段在窗内至少要有这么多点才判（少于则这一档窗长不算稳态，不放宽） */
 export const TAIL_WINDOW_MIN_POINTS = 10;
 /**
@@ -43,6 +52,8 @@ export interface EvidenceWindowSummaryField {
   fieldCode: string;
   lastAt: string;
   lastT: number;
+  firstT?: number;
+  count?: number;
 }
 export interface EvidenceWindowSummaryCandidate {
   hours: number;
@@ -70,8 +81,10 @@ export function selectEvidenceWindowFromSummaries(args: {
   if (fileEnd.t - fileStart.t < TAIL_WINDOW_MIN_HOURS * HOUR) return { kind: 'whole_file', reason: 'FILE_TOO_SHORT', start: fileStart.at, end: fileEnd.at,
     hours: (fileEnd.t - fileStart.t) / HOUR, key_fields: keys, hint: HINTS.FILE_TOO_SHORT };
   let sparseAtShortest = false;
-  for (const candidate of args.candidates) {
+  const maxHours=Math.min(TAIL_WINDOW_MAX_HOURS,(fileEnd.t-fileStart.t)/HOUR/2);
+  for (const candidate of [...args.candidates].sort((a,b)=>a.hours-b.hours)) {
     const hours = candidate.hours;
+    if (hours>maxHours) continue;
     if (tailEnd - hours * HOUR < fileStart.t) continue;
     const steady = keys.every(code => {
       const rawCount = candidate.rawCounts[code] ?? 0;
@@ -90,7 +103,8 @@ export function selectEvidenceWindowFromSummaries(args: {
       end: candidate.maxPoint.at, hours, key_fields: keys, hint: HINTS.TAIL_STEADY };
   }
   const reason = sparseAtShortest ? 'KEY_FIELDS_SPARSE' : 'NO_TAIL_STEADY';
-  return { kind: 'whole_file', reason, start: fileStart.at, end: fileEnd.at, hours: (fileEnd.t - fileStart.t) / HOUR, key_fields: keys, hint: HINTS[reason] };
+  const interval=Math.max(0,...args.fields.filter(field=>keys.includes(field.fieldCode)).map(field=>field.count && field.count>1 && field.firstT!==undefined ? (field.lastT-field.firstT)/(field.count-1) : 0));
+  return { kind: 'whole_file', reason, start: fileStart.at, end: fileEnd.at, hours: (fileEnd.t - fileStart.t) / HOUR, key_fields: keys, hint: reason==='KEY_FIELDS_SPARSE'?sparseHint(interval,maxHours):HINTS[reason] };
 }
 
 const HOUR = 3_600_000;
@@ -101,8 +115,12 @@ const HINTS: Record<EvidenceWindowReason, string> = {
   FILE_TOO_SHORT: '文件时长不足 4 小时，已按整份文件汇总。',
   NO_STEADY_KEYS: '这份文件里没有设置稳态判定关键字段的测点，已按整份文件汇总（可在「工艺图谱 → 字典管理」勾选关键字段）。',
   NO_TAIL_STEADY: '文件内工况有明显变化，末段找不到 4 小时以上的稳态时段，已按整份文件汇总。',
-  KEY_FIELDS_SPARSE: '稳态判定关键字段在文件末段的数据点太少（4 小时内不足 10 个），无法判断是否稳定，已按整份文件汇总。',
+  KEY_FIELDS_SPARSE: '稳态判定关键字段在可用末段的数据点太少（不足 10 个），无法判断是否稳定，已按整份文件汇总。',
 };
+
+function sparseHint(intervalMs:number,maxHours:number): string {
+  return HINTS.KEY_FIELDS_SPARSE+`平均采样间隔约 ${Math.round(intervalMs/HOUR*1000)/1000} 小时，需要至少 ${TAIL_WINDOW_MIN_POINTS} 个点；可用末段上限 ${Math.round(maxHours*1000)/1000} 小时。`;
+}
 
 function wholeFile(series: Record<string, SeriesPoint[]>, reason: EvidenceWindowReason, keyFields: string[]): EvidenceWindowSelection | null {
   const all = Object.values(series).flat();
@@ -136,7 +154,8 @@ export function selectEvidenceWindow(
   let tailEnd = -Infinity;
   for (const code of keys) tailEnd = Math.max(tailEnd, series[code][series[code].length - 1].t);
   let sparseAtShortest = false;   // 最短一档里有关键字段点数不足：原因是数据太稀，不是工况变化
-  for (let hours = TAIL_WINDOW_MAX_HOURS; hours >= TAIL_WINDOW_MIN_HOURS; hours--) {
+  const maxHours=Math.min(TAIL_WINDOW_MAX_HOURS,(fileEnd-fileStart)/HOUR/2);
+  for (const hours of tailWindowCandidateHours(fileEnd - fileStart)) {
     const from = tailEnd - hours * HOUR;
     if (from < fileStart) continue;   // 文件不够这么长：试更短的
     const steady = keys.every(code => {
@@ -156,7 +175,9 @@ export function selectEvidenceWindow(
       return { kind: 'tail_steady', reason: 'TAIL_STEADY', start: startPoint.at, end: endPoint.at, hours, key_fields: keys, hint: HINTS.TAIL_STEADY };
     }
   }
-  return wholeFile(series, sparseAtShortest ? 'KEY_FIELDS_SPARSE' : 'NO_TAIL_STEADY', keys);
+  const fallback=wholeFile(series, sparseAtShortest ? 'KEY_FIELDS_SPARSE' : 'NO_TAIL_STEADY', keys);
+  if(fallback && sparseAtShortest) fallback.hint=sparseHint(Math.max(...keys.map(code=>{const list=series[code];return list.length>1?(list[list.length-1].t-list[0].t)/(list.length-1):0;})),maxHours);
+  return fallback;
 }
 
 /** 等时长分桶取均值，桶数 ≤ max；点数不超过 max 时原样返回（不改变现有口径）。 */

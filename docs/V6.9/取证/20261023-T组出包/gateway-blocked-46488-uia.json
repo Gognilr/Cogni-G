@@ -1,0 +1,12 @@
+{
+  "observed": true,
+  "window": {
+    "app": "process:E:\\GitHub\\Cogni-G\\release\\CdpGateway-V6.9-20261023-N1-T-group\\win-unpacked\\工智策·外发网关.exe",
+    "id": 30616280,
+    "title": "Error"
+  },
+  "accessibility": {
+    "focused_element": "0 ダイアログ Error Secondary Actions: Raise",
+    "tree": "Window: \"Error\", App: 工智策·外发网关.exe.\n\t0 ダイアログ Error Secondary Actions: Raise\n\t\t1 イメージ MainInstructionIcon ID: MainIcon\n\t\t2 テキスト 调试入口已禁用 / Debugging disabled ID: MainInstruction\n\t\t3 テキスト 正式安装包不允许调试开关，请移除调试参数后重新启动。 Debugging switches are disabled in this installed application. ID: ContentText\n\t\t4 ボタン OK ID: CommandButton_1\n\t\t5 タイトル バー (settable, string) Value: Error ID: TitleBar\n\t\t\t6 メニュー バー システム ID: SystemMenuBar\n\t\t\t\t7 メニュー項目 システム\n\t\t\t8 ボタン 閉じる ID: Close\n\nThe focused UI element is 0 ダイアログ Error Secondary Actions: Raise."
+  }
+}

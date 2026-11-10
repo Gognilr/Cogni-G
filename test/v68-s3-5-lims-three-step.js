@@ -165,6 +165,9 @@ async function main() {
       const ignoredRaw = db.prepare("SELECT original_value_json FROM data_lineage_records WHERE import_batch_id=? AND entity_type='lims_raw_record'").get(importedA.batchId);
       assert.strictEqual(JSON.parse(ignoredRaw.original_value_json).originalValue.itemName, 'S35-OTHER', '不导入也保留原始项目，供以后更正');
       state.batchA = importedA.batchId;
+      const duplicatePreview=await limsOperatorImportService.preview(files.a,processCode);
+      assert.equal(duplicatePreview.duplicate.batchId,importedA.batchId,'T12_LIMS_DUPLICATE_PREVIEW_ORIGINAL_RECEIPT');
+      assert.equal(duplicatePreview.automaticMapping.plan,null,'T12_LIMS_DUPLICATE_NO_MAPPING_QUESTIONS');
       assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM historian_observation_contributions c JOIN historian_field_keys f USING(field_id) WHERE c.batch_id=? AND f.field_code=?').get(state.batchA, field.noise).n, 0, '被忽略的项目不得入库');
       const frozen = db.prepare('SELECT mapping_scope,mapping_revision,operator_user_id FROM historian_import_mapping_receipts WHERE batch_id=?').get(state.batchA);
       assert.deepStrictEqual({ scope: frozen.mapping_scope, rev: frozen.mapping_revision, uid: frozen.operator_user_id }, { scope: 'SCOPED', rev: 1, uid: actor.userId });
@@ -332,10 +335,12 @@ async function main() {
       // 同格式文件重新走确认；此前断言的「BLOCKED」正是撤销后该格式永久导不进的缺陷。
       assert.strictEqual(db.prepare('SELECT current_mapping_revision AS r FROM source_profiles WHERE profile_id=? AND version=?')
         .get(profile.profile_id, profile.version).r, 0, '没有更早的有效版本时档案应回到未确认');
-      const after = await limsOperatorImportService.preview(files.b, processCode);
+      const afterFile=path.join(dir,'lims-s35-after-revocation.csv');
+      fs.writeFileSync(afterFile,fs.readFileSync(files.b,'utf8')+'\n'); // New file receipt; same columns still require reconfirmation after revocation.
+      const after = await limsOperatorImportService.preview(afterFile, processCode);
       assert.notStrictEqual(after.automaticMapping.status, 'BLOCKED', `撤销后同格式文件不得被阻断：${after.automaticMapping.blockReason || ''}`);
       assert.ok(!(after.automaticMapping.plan.decisions || []).some(d => d.disposition === 'AUTO_APPLY'), '撤销后不得再自动复用已撤销的映射版本');
-      await assert.rejects(() => limsOperatorImportService.importFile({ filePath: files.b, processCode, operatorName: actor.operatorName, operatorUserId: actor.userId }),
+      await assert.rejects(() => limsOperatorImportService.importFile({ filePath: afterFile, processCode, operatorName: actor.operatorName, operatorUserId: actor.userId }),
         e => e.errorCode === 'LIMS_OPERATOR_MAPPING_PENDING', '撤销后须先重新确认才能导入');
     });
 

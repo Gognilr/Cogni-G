@@ -8,11 +8,12 @@
     "dev": "concurrently \"tsc -w -p tsconfig.main.json\" \"electron .\"",
     "build": "tsc -p tsconfig.main.json && electron-builder",
     "start": "electron .",
-    "test": "tsc -p tsconfig.main.json && node test/security-boundaries.test.js",
+    "test": "tsc -p tsconfig.main.json && node test/security-boundaries.test.js && node test/chat-stream.test.js && node test/outbound-confirmation.test.js && node test/outbound-ipc.test.js",
     "test:p0d-electron-policy": "node ../test/p0d-electron-policy.js",
     "build:icon": "electron-icon-builder --input=./logo.png --output=./assets --flatten && copy assets\\icons\\1024x1024.png assets\\icons\\icon.png"
   },
   "build": {
+    "electronFuses": {"runAsNode": false, "enableNodeOptionsEnvironmentVariable": false, "enableNodeCliInspectArguments": false},
     "appId": "com.gongzhice.cdp-gateway",
     "productName": "工智策·外发网关",
     "directories": {

@@ -320,7 +320,7 @@ function _collabRenderPreview() {
   var m = _collabImportFile && _collabImportFile.manifest ? _collabImportFile.manifest : {};
   var html = '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:10px">' +
     t('来源机') + '：<strong>' + escapeHtml(m.machine_label || '-') + '</strong> · ' +
-    t('打包时间') + '：<span style="font-family:var(--font-mono)">' + escapeHtml((m.created_at || '').slice(0, 19).replace('T', ' ')) + '</span></div>';
+    t('打包时间') + '：<span style="font-family:var(--font-mono)">' + escapeHtml(formatUtcDate(m.created_at)) + '</span></div>';
 
   function secHead(name) {
     return '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;margin:10px 0 6px">' + name + '</div>';
@@ -477,7 +477,7 @@ window.collabLoadLog = async function() {
         '<td style="font-family:var(--font-mono);font-size:calc(11px * var(--font-scale))" title="' + escapeHtml(r.sha256 || '') + '">' + escapeHtml((r.sha256 || '').slice(0, 12)) + '…</td>' +
         '<td>' + escapeHtml(hmacLabel) + '</td>' +
         '<td style="font-family:var(--font-mono);font-size:calc(11px * var(--font-scale))">' + escapeHtml(resultTxt) + '</td>' +
-        '<td style="font-size:calc(11px * var(--font-scale))">' + formatDate(r.created_at) + '</td>' +
+        '<td style="font-size:calc(11px * var(--font-scale))">' + formatUtcDate(r.created_at) + '</td>' +
       '</tr>';
     });
     html += '</tbody></table>';
@@ -578,7 +578,7 @@ async function loadBackupHistory() {
         '<td>' + eventLabel + '</td>' +
         '<td style="font-family:var(--font-mono);font-size:calc(11px * var(--font-scale))">' + escapeHtml(r.file || '-') + '</td>' +
         '<td>' + escapeHtml(r.operator || '-') + '</td>' +
-        '<td style="font-size:calc(11px * var(--font-scale))">' + formatDate(r.created_at) + '</td>' +
+        '<td style="font-size:calc(11px * var(--font-scale))">' + formatUtcDate(r.created_at) + '</td>' +
       '</tr>';
     });
     html += '</tbody></table>';

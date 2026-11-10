@@ -116,7 +116,7 @@ function fn(name) {
   // 两侧口径一旦分家，"修改"会被误判成"新增 + 移除"，而移除是本门重点警示的方向。
   const { normalizeMappingRawTag } =
     require(path.join(root, 'dist', 'repositories', 'mapping-revision-repository'));
-  const normSrc = exec.match(/function _normTag\(tag\) \{(.*?)\}\n/);
+  const normSrc = exec.match(/function _normTag\(tag\) \{(.*?)\}\r?\n/);
   assert(normSrc, 'K10-7 夹具：未找到 _normTag 实现');
   const rendererNorm = new Function('tag', normSrc[1]);
   for (const sample of ['tic-100.pv', ' TIC-100.PV ', 'ＴＩＣ－１００', 'FI-5001', 'ai_4101']) {

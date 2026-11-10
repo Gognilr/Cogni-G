@@ -1,4 +1,4 @@
-﻿
+
 function renderTaskFileConflicts(summary) {
   if (!summary || !summary.count) return '';
   var rows = (summary.details || []).map(function (row) {
@@ -161,7 +161,7 @@ async function renderTaskCenter() {
         '<td><span class="gw-tag ' + routingTagClass + '" title="' + routingLockTitle + '"><span class="dot"></span>' + routingLabel + routingLockBadge + '</span></td>' +
         '<td><span class="gw-tag ' + confTagClass + '"><span class="dot"></span>' + escapeHtml(confLabel) + '</span></td>' +
         '<td>' + escapeHtml(t.creator_name) + '</td>' +
-        '<td class="mono text-xs">' + formatDate(t.created_at) + '</td>' +
+        '<td class="mono text-xs">' + formatUtcDate(t.created_at) + '</td>' +
         '<td style="white-space:nowrap">' + (function(){
           var tid = t.id; var st = t.task_status; var tcode = t.task_code;
           var primary = '';
@@ -173,7 +173,7 @@ async function renderTaskCenter() {
           }
           else if (st === 'calling_model') primary = '<span class="gw-tag tag-calling"><span class="dot"></span>' + window.t('调用中…') + '</span>';
           else if (st === 'awaiting_offline_result') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.showReceiveOfflineResultModal', tid) + '>' + window.t('导入结果') + '</button>';
-          else if (st === 'analysis_failed') primary = '<button class="gw-btn danger" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.retryCallModel', tid) + '>' + window.t('重试') + '</button>';
+          else if (st === 'analysis_failed') primary = (t.interruption_reason === 'PREVIOUS_RUN_INTERRUPTED' ? '<span class="text-xs">' + escapeHtml(window.t('上次运行中断，请重新分析。')) + '</span> ' : '') + '<button class="gw-btn danger" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.retryCallModel', tid) + '>' + window.t('重新分析') + '</button>';
           else if (st === 'result_generated' || st === 'awaiting_expert_decision') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.openExpertDecision', tid) + '>' + window.t('专家决策') + '</button>';
           else if (st === 'decision_finalized') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.showFeedbackModal', tid) + '>' + window.t('填写反馈') + '</button>';
           else if (st === 'awaiting_feedback') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.showFeedbackModal', tid) + '>' + window.t('填写反馈') + '</button>';
@@ -774,8 +774,8 @@ window.viewTaskDetail = async function(taskId) {
         return window.t('跟随全局默认') + ' <span style="color:var(--text-secondary);font-size:calc(11px * var(--font-scale))">' + window.t('（未锁定，会随「系统设置」全局路由切换而变化）') + '</span>';
       })() + '</div></div>' +
       '<div class="detail-item"><div class="label">' + window.t('创建人') + '</div><div class="value">' + escapeHtml(t.creator_name) + '</div></div>' +
-      '<div class="detail-item"><div class="label">' + window.t('创建时间') + '</div><div class="value">' + formatDate(t.created_at) + '</div></div>' +
-      '<div class="detail-item"><div class="label">' + window.t('更新时间') + '</div><div class="value">' + formatDate(t.updated_at) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + window.t('创建时间') + '</div><div class="value">' + formatUtcDate(t.created_at) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + window.t('更新时间') + '</div><div class="value">' + formatUtcDate(t.updated_at) + '</div></div>' +
       '</div>';
     body = renderTaskFileConflicts(detail.file_conflicts) + body;
     if (window.GwBindingCorrection) body = window.GwBindingCorrection.taskBanner(detail.binding_corrections || []) + body;
@@ -962,7 +962,7 @@ window.viewTaskDetail = async function(taskId) {
         body += '<div class="five-part-section" style="margin-top:16px">' +
           '<h4 style="display:flex;align-items:center;gap:8px">' + icon('activity') + ' ' + window.t('分析快照版本') +
             (snaps.length > 1 ? '<span style="font-size:calc(11px * var(--font-scale));font-weight:400;color:var(--text-secondary)">' + window.t('共 {n} 次分析，下方为最近一次', { n: snaps.length }) + '</span>' : '') +
-            (snap.created_at ? '<span style="font-size:calc(11px * var(--font-scale));font-weight:400;color:var(--text-secondary)">' + formatDate(snap.created_at) + '</span>' : '') +
+            (snap.created_at ? '<span style="font-size:calc(11px * var(--font-scale));font-weight:400;color:var(--text-secondary)">' + formatUtcDate(snap.created_at) + '</span>' : '') +
           '</h4>' +
           '<div class="detail-grid">' +
             '<div class="detail-item"><div class="label">' + window.t('脱敏版本') + '</div><div class="value" style="font-family:var(--font-mono);font-size:calc(12px * var(--font-scale))">' + escapeHtml(snap.desens_version || '—') + '</div></div>' +
@@ -1902,9 +1902,7 @@ window.executeSubmitTask = async function(taskId) {
         } else if (exportResult && exportResult.ok) {
           showToast(t('.cdp 文件已导出：') + exportResult.filePath, 'success');
           if (!doOnline) {
-            // 仅离线导出：将任务推进到"等待离线结果"状态
-            try { await window.api.task.transition(taskId, 'awaiting_offline_result', currentOperatorName); }
-            catch (_e) { showToast(t('任务状态推进失败，请在任务详情中手动处理'), 'error'); }
+            // 主进程先推进状态、再写文件；渲染层不能在文件落地后补一次可能失败的迁移。
             renderTaskCenter();
           }
         } else {

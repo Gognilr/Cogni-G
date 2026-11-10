@@ -5,7 +5,7 @@ import type { CurrentUser } from '../main/ipc-context';
 import { productionBatchAccessService } from './production-batch-access-service';
 import { type HistorianFieldReadService, type HistorianFieldReadPoint } from './historian-field-read-service';
 import { createAuthorizedHistorianReader } from './authorized-historian-reader';
-import { selectEvidenceWindowFromSummaries, steadyKeyFieldsFor, type EvidenceWindowMode, type EvidenceWindowSelection, type SeriesPoint, TAIL_WINDOW_MAX_HOURS, TAIL_WINDOW_MIN_HOURS, STEADY_CHECK_MAX_POINTS } from './file-evidence-window';
+import { selectEvidenceWindowFromSummaries, steadyKeyFieldsFor, type EvidenceWindowMode, type EvidenceWindowSelection, type SeriesPoint, tailWindowCandidateHours, STEADY_CHECK_MAX_POINTS } from './file-evidence-window';
 import { readLabRawRecords } from './lims-raw-layer';
 import { canonicalJson, semanticSha256Hex } from '../shared/contracts/canonical-hash';
 
@@ -96,7 +96,7 @@ function prepare(db: Database.Database, input: PrepareTaskImportFieldWindowInput
   if (!reader.allowedBatchIds.includes(input.receiptId)) fail('I4_PREPARED_ENTRY_RECEIPT_FORBIDDEN');
   const pageSize = 500;
   const steadyKeys = steadyKeyFieldsFor(db, processCode);
-  const entryFields = new Map<string, { first: SeriesPoint; last: SeriesPoint }>();
+  const entryFields = new Map<string, { first: SeriesPoint; last: SeriesPoint; count: number }>();
   let entryCanonicalKeys = 0;
   const receiptCounts = walkPages(cursor => reader.readReceiptContribution({
     pageSize, batchId: input.receiptId, ...(cursor ? { cursor } : {}) }), point => {
@@ -107,7 +107,8 @@ function prepare(db: Database.Database, input: PrepareTaskImportFieldWindowInput
       const value = own[0].value; // G11 same-receipt candidates are numerically ordered; use the source's actual lowest value for selection.
       const item = { at: point.sampledAt, t: Date.parse(point.sampledAt), v: value };
       let acc = entryFields.get(point.fieldCode);
-      if (!acc) { acc = { first: item, last: item }; entryFields.set(point.fieldCode, acc); }
+      if (!acc) { acc = { first: item, last: item, count:0 }; entryFields.set(point.fieldCode, acc); }
+      acc.count++;
       if (item.t < acc.first.t) acc.first = item;
       if (item.t > acc.last.t) acc.last = item;
     });
@@ -116,11 +117,10 @@ function prepare(db: Database.Database, input: PrepareTaskImportFieldWindowInput
     if (!fileStart || acc.first.t < fileStart.t) fileStart = acc.first;
     if (!fileEnd || acc.last.t > fileEnd.t) fileEnd = acc.last;
   }
-  const summaryFields = [...entryFields.entries()].map(([fieldCode, acc]) => ({ fieldCode, lastAt: acc.last.at, lastT: acc.last.t }));
+  const summaryFields = [...entryFields.entries()].map(([fieldCode, acc]) => ({ fieldCode, firstT:acc.first.t, count:acc.count, lastAt: acc.last.at, lastT: acc.last.t }));
   const selectedSteadyFields = steadyKeys.filter(code => entryFields.has(code));
   const tailEnd = selectedSteadyFields.reduce((latest, code) => Math.max(latest, entryFields.get(code)!.last.t), -Infinity);
-  const candidateStates = Array.from({ length: TAIL_WINDOW_MAX_HOURS - TAIL_WINDOW_MIN_HOURS + 1 }, (_, index) => {
-    const hours = TAIL_WINDOW_MAX_HOURS - index;
+  const candidateStates = tailWindowCandidateHours((fileEnd?.t ?? 0) - (fileStart?.t ?? 0)).map(hours => {
     return { hours, from: tailEnd - hours * 3_600_000, rawCounts: {} as Record<string, number>,
       bucketSums: {} as Record<string, number[]>, bucketCounts: {} as Record<string, number[]>, rawValues: {} as Record<string, number[]>,
       minPoint: null as SeriesPoint | null, maxPoint: null as SeriesPoint | null };

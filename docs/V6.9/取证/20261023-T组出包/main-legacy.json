@@ -1,0 +1,12 @@
+{
+  "name": "main",
+  "mode": "legacy",
+  "exe": "E:\\CogniG-scratch\\v69-t7-main-forensic-Iw7zjF\\CogniG.exe",
+  "pid": 27632,
+  "scratch": "E:/CogniG-scratch/v69-t7-main-legacy-wjSZTl",
+  "marker": "E:\\GitHub\\Cogni-G\\docs\\V6.9\\取证\\20261023-T组出包\\main-legacy-27632-uia.json",
+  "startedAt": "2026-10-28T09:01:44.743Z",
+  "listeningWhileRunning": true,
+  "exit": 1,
+  "cleanup": "Owned fixture tree stopped after recording debug listener"
+}

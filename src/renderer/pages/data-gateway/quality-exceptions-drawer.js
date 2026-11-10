@@ -49,7 +49,7 @@ function _dgqListHtml(events) {
       '<td style="' + cell + '">' + escapeHtml(t(_dgQEventLabel(e.event_type))) + '</td>' +
       '<td style="' + cell + '">' + escapeHtml(window.HumanLabels.enumLabel('severity', e.severity)) + '</td>' +
       '<td style="' + cell + '">' + escapeHtml(e.field_code || '—') + '</td>' +
-      '<td style="' + cell + '">' + escapeHtml((e.created_at || '').slice(0, 19)) + '</td>' +
+      '<td style="' + cell + '">' + escapeHtml(formatUtcDate(e.created_at)) + '</td>' +
     '</tr>';
   }).join('');
   return (events.length >= _DGQ_LIMIT

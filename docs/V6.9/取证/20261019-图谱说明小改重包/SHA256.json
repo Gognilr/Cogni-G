@@ -1,0 +1,147 @@
+[
+  {
+    "file": "build-installer.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "build-installer.log",
+    "bytes": 1175,
+    "sha256": "b2573a10656bf8e93d2eaa2ab3e0f8e2fe0d51fa80d49e5f63193abd7c54df7b"
+  },
+  {
+    "file": "build-unpacked.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "build-unpacked.log",
+    "bytes": 3099,
+    "sha256": "30e1a6d88c9332e28c3ce2c5921652ed8286b818da70991e10417db75938771e"
+  },
+  {
+    "file": "build.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "build.log",
+    "bytes": 581,
+    "sha256": "5741dad63f03033c6d66fd14cf300da9ce00e8ba66bfec980ea344c95876935e"
+  },
+  {
+    "file": "builder-config.cjs",
+    "bytes": 283,
+    "sha256": "571f2bff03cf2f5ab0414ac7dbb1c1cf6cd950e47ed90259981357ee211b65ed"
+  },
+  {
+    "file": "check-hint.js",
+    "bytes": 1250,
+    "sha256": "83e940fe3a78218e8a91c521e4e774f95e745081999a60ae92d5f500edf752fa"
+  },
+  {
+    "file": "delivery.json",
+    "bytes": 507,
+    "sha256": "0265793d4537db892184ee1167af1ad2a755c3a332232581fad51550a64efe07"
+  },
+  {
+    "file": "diff-check.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "diff-check.log",
+    "bytes": 227,
+    "sha256": "c762c9d707a031789c9edb0ae794f8b9e35617a627ff9edac7f40eec8614e542"
+  },
+  {
+    "file": "graph-hint-package-check.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "graph-hint-package-check.json",
+    "bytes": 299,
+    "sha256": "81dd6bc0d39b7c68a0621ba01493443b2af73a632e2a1bbc82bdc2260b9afd0c"
+  },
+  {
+    "file": "graph-hint-test.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "graph-hint-test.log",
+    "bytes": 678,
+    "sha256": "77ee0e7adbd5ed07983bcdd475bd7e0d37cc04a4606ce8187af9e4d2d2ed25b1"
+  },
+  {
+    "file": "n3-package-verification-2026-10-19T14-01-52-689Z-26064.json",
+    "bytes": 7764,
+    "sha256": "29f66ba96f6cfaa3589cba42a089b558504f393f507d120b1e5034ecadfa3147"
+  },
+  {
+    "file": "README.md",
+    "bytes": 1216,
+    "sha256": "bfaf9f5bc51b03334c77170edecb750deb6b5394edf2baa11791ffbb0a5cbb03"
+  },
+  {
+    "file": "results.json",
+    "bytes": 262,
+    "sha256": "41b28c386c8236e5838b04fdf804677004b5343187b476b1f1e84093804acd16"
+  },
+  {
+    "file": "runner.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "runner.js",
+    "bytes": 1448,
+    "sha256": "c6ae549c4b2884cce211c7ff76df9a37107caed57f88aeb5bc35a5b1b136fc48"
+  },
+  {
+    "file": "test-doc-links.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "test-doc-links.log",
+    "bytes": 312,
+    "sha256": "89beede88211e47964951b006fd91f83ccf24b62c04c3fac137db246eca9fa5e"
+  },
+  {
+    "file": "test-docs-truth.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "test-docs-truth.log",
+    "bytes": 523,
+    "sha256": "8faf5cfc16e3a8248de6d37bab9316e3e28770d37b0d6c7a76e007803ca75e4c"
+  },
+  {
+    "file": "verify-first-run.exit",
+    "bytes": 1,
+    "sha256": "5feceb66ffc86f38d952786c6d696c79c2dbc239dd4e91b46729d73a27fb57e9"
+  },
+  {
+    "file": "verify-first-run.log",
+    "bytes": 7249,
+    "sha256": "8d03102fd3dfae68844e63508e2a36a292138a6162db03e3c34eaf35e9dcc6c9"
+  },
+  {
+    "file": "verify-n3-fieldtest.js",
+    "bytes": 14470,
+    "sha256": "ef6b01434a00bbc3ed551632eb2d84135ddf4c6ce9f83721ef65742bfb30f05b"
+  },
+  {
+    "file": "交付身份.json",
+    "bytes": 8611,
+    "sha256": "773ddc2545001f2906a8ea0f3976924530aeda2da15d79138630fad5bf5f0454"
+  },
+  {
+    "file": "首启.png",
+    "bytes": 301054,
+    "sha256": "2b0c78131dc9d576ddb83be095557fc519c2fcca6751a2c6151a96bd560d3b6f"
+  }
+]

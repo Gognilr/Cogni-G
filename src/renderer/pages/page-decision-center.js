@@ -613,6 +613,33 @@ async function _operateDecisionPipeline(taskId, operation) {
   }
 }
 
+function decisionNarrativeText(value) {
+  return String(value || '').replace(/[\[\]\s,，、]*\[待本地证据复核\](?:[\[\]\s,，、]*\[待本地证据复核\])*[\[\]]*/g,t('数值待核'));
+}
+function renderDecisionNarrative(value) {
+  var text=String(value || ''), hidden=text.includes('[待本地证据复核]');
+  var sentences=text.match(/[^。！？；\n]+[。！？；\n]?/g) || [];
+  var html=sentences.map(function(sentence) {
+    var count=(sentence.match(/\[待本地证据复核\]/g)||[]).length;
+    var body=escapeHtml(decisionNarrativeText(sentence));
+    if(count>1) return '<details><summary>'+escapeHtml(t('数值待核'))+'</summary><p>'+body+'</p></details>';
+    return '<span title="'+escapeHtml(hidden?t('部分数值缺少可核实的本地证据'):'')+'">'+body+'</span>';
+  }).join('');
+  return html;
+}
+
+function renderPartialCompletionWarning(logs, taskId) {
+  var calls=(logs || []).filter(function(log){return log.action_code==='MODEL_CALL_SUCCEEDED' || log.action_code==='MODEL_CALL_FAILED';})
+    .sort(function(a,b){return b.id-a.id;});
+  if (!calls.length) return '';
+  var detail;
+  try { detail=JSON.parse(calls[0].detail_json || '{}'); } catch(error) { return ''; }
+  if (detail.completion_state!=='partial_success' || !detail.truncated) return '';
+  return '<div class="gw-card" role="alert" style="border-color:var(--warning);margin-bottom:12px">' +
+    '<strong>'+escapeHtml(t('本次模型输出被截断，只收到 {n} 条完整建议，可能不全',{n:detail.salvaged_count || 0}))+'</strong> ' +
+    '<button class="gw-btn" '+gwAction('dec.cloneTask',taskId)+'>'+escapeHtml(t('重新分析'))+'</button></div>';
+}
+
 window.viewDecisionDetail = async function(taskId) {
   window._currentDecisionTaskId = taskId;
   // #12：点开即清未读（决策中心落点）。fire-and-forget，列表返回时按新状态重渲。
@@ -1174,7 +1201,7 @@ window.viewDecisionDetail = async function(taskId) {
             ? { value: (r.suggested_range_min !== null ? r.suggested_range_min : '?') + ' ~ ' + (r.suggested_range_max !== null ? r.suggested_range_max : '?') + (r.unit || ''), tone: 'muted' }
             : null;
           var _ttdRisk = r.risk_notes
-            ? { value: r.risk_notes, tone: 'warning' }
+            ? { value: decisionNarrativeText(r.risk_notes), tone: 'warning' }
             : (r.priority_level === 'high' ? { value: t('高优先级'), tone: 'warning' } : null);
           // Z1 ㉟：本次没有本地模型参与（V6.8 R1 云端分析不依赖 ML）时，模型资格/OOD 是「不适用」，不是「未知」
           var _ttdNoLocalModel = !(mlPredRaw && mlPredRaw.prediction_json) && _aggConf === null;
@@ -1236,8 +1263,9 @@ window.viewDecisionDetail = async function(taskId) {
             '<div class="five-part-section"><h4>' + t('目标') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + escapeHtml(r.goal_text || '-') + '</p></div>' +
             '<div class="five-part-section"><h4>' + t('动作方向') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + _dirLabel + unitStr + '</p></div>' +
             (r.suggested_range_min !== null || r.suggested_range_max !== null ? '<div class="five-part-section"><h4>' + t('建议范围') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + (r.suggested_range_min !== null ? r.suggested_range_min : '?') + ' ~ ' + (r.suggested_range_max !== null ? r.suggested_range_max : '?') + unitStr + '</p></div>' : '') +
-            (r.constraint_notes ? '<div class="five-part-section"><h4>' + t('约束') + '</h4><p style="font-size:calc(12px * var(--font-scale));color:var(--warning)">' + escapeHtml(r.constraint_notes) + '</p></div>' : '') +
-            (r.risk_notes ? '<div class="five-part-section"><h4>' + t('风险') + '</h4><p style="font-size:calc(12px * var(--font-scale));color:var(--danger)">' + escapeHtml(r.risk_notes) + '</p></div>' : '') +
+            (r.constraint_notes ? '<div class="five-part-section"><h4>' + t('约束') + '</h4><div style="font-size:calc(12px * var(--font-scale));color:var(--warning)">' + renderDecisionNarrative(r.constraint_notes) + '</div></div>' : '') +
+            (r.risk_notes ? '<div class="five-part-section"><h4>' + t('风险') + '</h4><div style="font-size:calc(12px * var(--font-scale));color:var(--danger)">' + renderDecisionNarrative(r.risk_notes) + '</div></div>' : '') +
+            ((String(r.constraint_notes || '')+String(r.risk_notes || '')).includes('[待本地证据复核]') ? '<p class="text-xs">'+escapeHtml(t('模型给出的部分数值无法用本厂数据核实，已隐藏'))+'</p>' : '') +
             '<div class="five-part-section"><h4>' + t('决策状态') + '</h4><p style="font-size:calc(12px * var(--font-scale))">' + escapeHtml(statusLabel) +
               (r.final_execution_value !== null ? t('，批准值：') + r.final_execution_value + unitStr : '') +
             '</p></div>' +
@@ -1309,6 +1337,7 @@ window.viewDecisionDetail = async function(taskId) {
 
     el.innerHTML =
       '<div class="page-container flex-col h-full">' +
+      renderPartialCompletionWarning(_decisionAuditLogs, taskId) +
       // ── 沉浸式顶栏（sticky，含返回 + 任务信息 + 决策完成按钮）──
       '<div style="position:sticky;top:0;z-index:20;background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin-bottom:10px;box-shadow:0 2px 8px color-mix(in srgb, black 12%, transparent);flex-shrink:0">' +
         '<div style="display:flex;align-items:center;gap:10px;flex-wrap:nowrap;min-width:0">' +

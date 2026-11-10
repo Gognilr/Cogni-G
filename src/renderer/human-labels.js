@@ -56,6 +56,7 @@
     // ── 大模型调用 ──
     MODEL_CALL_STARTED: '模型调用开始', MODEL_CALL_RETRYING: '模型调用重试',
     MODEL_CALL_SUCCEEDED: '模型调用成功', MODEL_CALL_FAILED: '模型调用失败',
+    MODEL_CALL_CANCELLED: '模型调用已取消',
     MULTI_MODEL_DISPATCH_STARTED: '多模型分发开始',
     MODEL_PROVIDER_ACTIVATED: '启用模型服务商',
     ROUTING_CONFIG_UPDATED: '更新路由配置',

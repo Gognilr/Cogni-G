@@ -29,6 +29,8 @@ import { referentialIntegrityService } from '../services/referential-integrity-s
 import { getMlModelsDir } from './ml-paths';
 import { writeBundledModelOrigin } from '../services/bundled-model-provenance';
 import type { StartupFailure, StartupStage } from './startup-failure';
+import { resetInterruptedCalls, scheduleCallingWatchdog } from '../services/calling-model-watchdog';
+import { mqGetStatus } from './model-queue';
 
 export { getMlModelsDir };
 
@@ -605,64 +607,26 @@ export function stopMlService(): void {
   }
 }
 
-/**
- * Watchdog：应用启动时扫描并修复僵死在 calling_model 的任务。
- *
- * 触发场景：Node 进程在 calling_model 期间被强制 kill（断电/OOM/强制关闭），
- * 此时 ANALYSIS_FAILED 的正常 catch 路径未执行，任务永远卡住。
- *
- * 策略：updated_at 超过 WATCHDOG_TIMEOUT_MS 的 calling_model 任务
- *       视为僵死，回拨至 analysis_failed，允许用户自行重试。
- * 阈值取 max(model_timeout_ms + 60s, 10min)，确保正常分析不被误判。
- */
-export function runCallingModelWatchdog(): void {
+/** 运行时巡检默认只处理超时；bootstrap 显式执行重启孤儿回拨。 */
+const callingProcessStartedAt = Date.now() - process.uptime() * 1000;
+let callingWatchdogTimer: ReturnType<typeof setInterval> | null = null;
+app.once('before-quit', () => { if (callingWatchdogTimer) clearInterval(callingWatchdogTimer); callingWatchdogTimer = null; });
+export function runCallingModelWatchdog(startup = false): void {
   try {
-    const db = getDatabase();
-    const configuredTimeoutMs = parseInt(settingsRepository.get('model_timeout_ms') || '60000', 10) || 60000;
-    const watchdogMs = Math.max(configuredTimeoutMs + 60_000, 10 * 60_000); // 最少 10 分钟
-    const thresholdIso = new Date(Date.now() - watchdogMs).toISOString();
-
-    const stuckTasks = db.prepare(
-      `SELECT id, task_code FROM analysis_tasks
-       WHERE task_status = 'calling_model' AND datetime(updated_at) < datetime(?)`
-    ).all(thresholdIso) as Array<{ id: number; task_code: string }>;
-
-    if (stuckTasks.length === 0) return;
-
-    watchdogLog.warn(`发现 ${stuckTasks.length} 个僵死的 calling_model 任务，自动回拨为 analysis_failed`);
-    const updateStmt = db.prepare(
-      `UPDATE analysis_tasks
-       SET task_status = 'analysis_failed', updated_at = datetime('now')
-       WHERE id = ?`
-    );
-    for (const task of stuckTasks) {
-      db.transaction(() => {
-        updateStmt.run(task.id);
-        // OBS-7：被回拨任务的未完成外发记录同步收口，不能留下永久 sending。
-        // 这里只更新可变外发台账；audit_logs 仍仅通过 writeAuditLog 追加封链。
-        db.prepare(`UPDATE external_call_audits SET call_status='timeout',
-          error_message='调用因任务超时由系统回拨；未取得完成回执'
-          WHERE task_id=? AND call_status='sending'`).run(task.id);
-        auditRepository.writeAuditLog({
-          action_code: 'WATCHDOG_RESET' as any,
-          action_target_type: 'analysis_task',
-          action_target_id: task.id,
-          operator_name: 'system_watchdog',
-          detail_json: JSON.stringify({
-            reason: `calling_model 状态超过阈值 ${watchdogMs / 1000}s，Watchdog 自动回拨`,
-            task_code: task.task_code,
-            threshold_iso: thresholdIso,
-          }),
-        });
-      })();
-      watchdogLog.warn(`任务 ${task.task_code} (id=${task.id}) 已回拨至 analysis_failed`);
-    }
-  } catch (err) {
-    // Watchdog 本身不能拖垮启动流程
-    watchdogLog.warn(`执行失败（跳过）: ${(err as Error).message}`);
-  }
+    const queue = startup ? null : mqGetStatus();
+    const activeTaskIds = queue ? [...(queue.processing ? [queue.processing.taskId] : []), ...queue.waiting.map(item => item.taskId)] : [];
+    const count = resetInterruptedCalls(getDatabase(), {
+      startup, startedAt: callingProcessStartedAt, now: Date.now(),
+      activeTaskIds,
+      timeoutMs: parseInt(settingsRepository.get('model_timeout_ms') || '60000', 10),
+    }, (taskId, taskCode, reasonCode, threshold) => auditRepository.writeAuditLog({
+      action_code: 'WATCHDOG_RESET' as any, action_target_type: 'analysis_task',
+      action_target_id: taskId, operator_name: 'system_watchdog',
+      detail_json: JSON.stringify({ reason_code: reasonCode, task_code: taskCode, threshold_iso: threshold }),
+    }));
+    if (count) watchdogLog.warn(`已回拨 ${count} 个中断或超时的分析任务`);
+  } catch (err) { watchdogLog.warn(`执行失败（跳过）: ${(err as Error).message}`); }
 }
-
 /** R61：最近一次启动失败的阶段与原文，供 index.ts 组装可诊断的失败弹窗。 */
 let _lastBootstrapFailure: StartupFailure | null = null;
 
@@ -718,7 +682,9 @@ export function bootstrapApp(): boolean {
       historianImportService.backfillSteadyWindowProcess();
     } catch { /* 回填失败不阻断启动 */ }
     stage = 'watchdog';
-    runCallingModelWatchdog(); // 启动时一次性扫描并修复僵死任务
+    runCallingModelWatchdog(true);
+    if (callingWatchdogTimer) clearInterval(callingWatchdogTimer);
+    callingWatchdogTimer = scheduleCallingWatchdog(() => runCallingModelWatchdog());
   } catch (err) {
     // 原文不裁剪：被裁掉的往往正是 SQLITE_* 原因码或缺失的表名。
     const detail = err instanceof Error ? (err.stack || err.message) : String(err);

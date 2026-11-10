@@ -258,7 +258,7 @@ function _trainingRenderHistory() {
       '<td>' + escapeHtml(s.trainee || '-') + '</td>' +
       '<td class="mono-num">' + escapeHtml(String((s.actions || []).length)) + '</td>' +
       '<td class="mono-num">' + _trainingFmt(score.total, 2) + '</td>' +
-      '<td class="mono text-xs">' + escapeHtml(s.created_at || '-') + '</td>' +
+      '<td class="mono text-xs">' + escapeHtml(formatUtcDate(s.created_at)) + '</td>' +
     '</tr>';
   });
   html += '</tbody></table></div></div>';

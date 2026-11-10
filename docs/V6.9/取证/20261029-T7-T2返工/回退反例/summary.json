@@ -1,0 +1,284 @@
+[
+  {
+    "name": "t1service",
+    "exit": 1,
+    "expected": [
+      "FAIL T1_AUDIT_PARTIAL_SUCCESS",
+      "FAIL T1_DECISION_DOM_PARTIAL_WARNING"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t2-startup",
+    "exit": 1,
+    "expected": [
+      "FAIL T2_"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t2-periodic",
+    "exit": 1,
+    "expected": [
+      "FAIL T2_"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t2-queue",
+    "exit": 1,
+    "expected": [
+      "FAIL T2_ACTIVE_PROCESSING_AND_WAITING_NOT_RESET",
+      "PASS T2_STARTUP_ONE_MINUTE_ORPHAN_RESET",
+      "PASS T2_PERIODIC_FAKE_CLOCK_RESET"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t3goal",
+    "exit": 1,
+    "expected": [
+      "T3_GOAL_TEXT_RESTORED"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t3draft",
+    "exit": 1,
+    "expected": [
+      "T3_EXPERIENCE_DRAFT_ZERO_ALIASES"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t4",
+    "exit": 1,
+    "expected": [
+      "作者"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t5",
+    "exit": 1,
+    "expected": [
+      "T5_GATEWAY_TRUTHFUL_CONFIDENTIALITY"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t7",
+    "exit": 1,
+    "expected": [
+      "T7_PACKAGED_DEBUG_REJECTED"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t7prefix",
+    "exit": 1,
+    "expected": [
+      "PASS T7_MAIN_DOUBLE_PREFIX",
+      "FAIL T7_MAIN_SINGLE_PREFIX",
+      "FAIL T7_MAIN_SLASH_PREFIX",
+      "PASS T7_GATEWAY_DOUBLE_PREFIX"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t7gatewayprefix",
+    "exit": 1,
+    "expected": [
+      "PASS T7_GATEWAY_DOUBLE_PREFIX",
+      "FAIL T7_GATEWAY_SINGLE_PREFIX",
+      "FAIL T7_GATEWAY_SLASH_PREFIX",
+      "PASS T7_MAIN_DOUBLE_PREFIX"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t8send",
+    "exit": 1,
+    "expected": [
+      "FAIL T8_IPC_SINGLE_UNCONFIRMED_ZERO_HTTP"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t8multi",
+    "exit": 1,
+    "expected": [
+      "FAIL T8_IPC_MULTI_UNCONFIRMED_ZERO_HTTP"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t8hash",
+    "exit": 1,
+    "expected": [
+      "FAIL T8_MISSING_APPROVED_HASH_FAILS_CLOSED"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t9",
+    "exit": 1,
+    "expected": [
+      "FAIL T9_CANCEL_PREVIEW_READY_WITHOUT_FAILURE_AUDIT"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t9choice",
+    "exit": 1,
+    "expected": [
+      "T9_SINGLE_CLOUD_WITH_OFFLINE_LICENSE_ALWAYS_SHOWS_METHOD_CHOICE"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t10",
+    "exit": 1,
+    "expected": [
+      "FAIL T10_FAILED_TASK_OFFLINE_FINAL_AWAITING"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t11",
+    "exit": 1,
+    "expected": [
+      "T11_SECOND_FILE_ZERO_REQUIRED_CHOICES"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t12",
+    "exit": 1,
+    "expected": [
+      "T12_DUPLICATE_DETECTED_DURING_PREVIEW"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t13",
+    "exit": 1,
+    "expected": [
+      "T13_HOURLY_TAIL_STEADY"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t14",
+    "exit": 1,
+    "expected": [
+      "T14_NO_BRACKET_PLACEHOLDER_CHAINS"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t17",
+    "exit": 1,
+    "expected": [
+      "ML服务: 可用（尚无本厂模型）"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t20",
+    "exit": 1,
+    "expected": [
+      "T20_SQLITE_UTC_EXPLICIT_ZONE"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t21",
+    "exit": 1,
+    "expected": [
+      "T21_PREFILLED_COLUMNS_DISTINGUISHED"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t22",
+    "exit": 1,
+    "expected": [
+      "T22_REOPEN_IMPORTED_PACK_SELECTS_MOST_RECENT"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t6census",
+    "exit": 1,
+    "expected": [
+      "CdpGateway/src/renderer/index.html",
+      "内联处理器回潮"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t6-delete",
+    "exit": 1,
+    "expected": [
+      "T6_DELETE_LEAVES_ONE_MODEL"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t6-duplicate",
+    "exit": 1,
+    "expected": [
+      "T6_DUPLICATE_SAVE_UPDATES_EXISTING"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t15",
+    "exit": 1,
+    "expected": [
+      "T15_FAILURE_INLINE_REASON"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t16",
+    "exit": 1,
+    "expected": [
+      "T16_REAL_COMPLETION_FOUR_RECOMMENDATIONS"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t18",
+    "exit": 1,
+    "expected": [
+      "T18_ENGLISH_VISIBLE_TEXT_NO_CHINESE"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t19",
+    "exit": 1,
+    "expected": [
+      "T19_DEFAULT_FOLLOWS_SYSTEM"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t25",
+    "exit": 1,
+    "expected": [
+      "T25_OLD_CHECKLIST_REDIRECTS_TO_CURRENT"
+    ],
+    "valid": true
+  },
+  {
+    "name": "t23",
+    "exit": 1,
+    "expected": [
+      "T23_SANDBOX_STATUS_LOCAL_ONLY"
+    ],
+    "valid": true
+  }
+]

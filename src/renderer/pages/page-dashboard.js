@@ -293,7 +293,7 @@ function _sceneDomainEconomics(econ) {
       '<div style="font-weight:700;margin-bottom:8px">' + t('最新任务毛利快照') + '</div>' +
       (snap ? (
         '<div class="dash-kpi-value" style="font-size:2em;margin-bottom:6px">' + _numRoll(_fmt(snap.gross_margin)) + '</div>' +
-        '<div class="text-xs text-gray-500">' + escapeHtml(snap.task_code || snap.task_name || '') + ' · ' + escapeHtml(snap.created_at || '') + '</div>'
+        '<div class="text-xs text-gray-500">' + escapeHtml(snap.task_code || snap.task_name || '') + ' · ' + escapeHtml(formatUtcDate(snap.created_at)) + '</div>'
       ) : '<div class="dash-na">' + t('暂无核算记录') + '</div>') +
     '</div>' +
     '<div class="gw-card" style="padding:14px">' +

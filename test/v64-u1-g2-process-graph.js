@@ -45,6 +45,8 @@ check('U1 视图说明不再单行省略截断', () => {
   assert.ok(!/white-space:\s*nowrap/.test(style),
     '视图说明不得 nowrap——大字号档下会把唯一解释视图用途的文案裁成前几个字');
   assert.ok(/line-clamp:\s*2/.test(style), '应改为两行钳制');
+  // V6.9：写死 max-width 会让一句说明在工具栏还有空位时被硬折成两行；宽度要随内容，两行钳制只作极窄兜底
+  assert.ok(!/max-width\s*:/.test(style), '视图说明不得写死 max-width——会在有空位时被硬折成两行');
 });
 
 check('U1 视图说明挂 title 全文兜底', () => {

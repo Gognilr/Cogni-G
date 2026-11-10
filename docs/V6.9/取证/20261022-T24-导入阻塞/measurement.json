@@ -1,0 +1,174 @@
+{
+  "scratch": "E:/CogniG-scratch/v69-t24-measure-FTVg0m",
+  "input": "FCC-历史数据-批次4-劣质原料.csv",
+  "input_bytes": 23989,
+  "input_sha256": "abbbcadbfa1469bef274e92fb6f3055ae37d437f1632fd312b670ca1d3b6def8",
+  "inserted": 0,
+  "duplicate_samples": 3478,
+  "measurement_setup": "Archived N1 DB copy; original report cells unchanged, one trailing blank line added for a distinct file receipt",
+  "import_ms": 293.37700000000007,
+  "longest_event_loop_delay_ms": 194918.3844,
+  "sample_interval_ms": 10,
+  "engine_outcomes": [
+    {
+      "coalesced": false,
+      "run_id": 9,
+      "status": "FAILED",
+      "stage": "TRAIN",
+      "reason_code": "ML_ENGINE_TRAINING_BLOCKED",
+      "reason_text": "样本准入或训练被拦：数据等级 D 不可通过批准放行正式训练（仅 B 级可批准；C/D 与未评估须先修复数据或改走研发训练）"
+    }
+  ],
+  "hot_functions": [
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 26328.069
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 23783.428
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 18992.304
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 16438.184
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 9469.75
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 8294.098
+    },
+    {
+      "function": "read",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-service.js",
+      "line": 154,
+      "self_ms": 7077.618
+    },
+    {
+      "function": "read",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-service.js",
+      "line": 154,
+      "self_ms": 5997.401
+    },
+    {
+      "function": "validWallSeconds",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-service.js",
+      "line": 24,
+      "self_ms": 4319.873
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 4236.457
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 3614.973
+    },
+    {
+      "function": "validWallSeconds",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-service.js",
+      "line": 24,
+      "self_ms": 3612.27
+    },
+    {
+      "function": "validWallSeconds",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-service.js",
+      "line": 24,
+      "self_ms": 3555.147
+    },
+    {
+      "function": "validWallSeconds",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-service.js",
+      "line": 24,
+      "self_ms": 3548.166
+    },
+    {
+      "function": "(garbage collector)",
+      "url": "",
+      "line": 0,
+      "self_ms": 3443.761
+    },
+    {
+      "function": "wallTimeToEpochSeconds",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-service.js",
+      "line": 37,
+      "self_ms": 3335.29
+    },
+    {
+      "function": "validWallSeconds",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-service.js",
+      "line": 24,
+      "self_ms": 3206.082
+    },
+    {
+      "function": "(idle)",
+      "url": "",
+      "line": 0,
+      "self_ms": 3141.156
+    },
+    {
+      "function": "validWallSeconds",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-service.js",
+      "line": 24,
+      "self_ms": 3136.344
+    },
+    {
+      "function": "validWallSeconds",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-service.js",
+      "line": 24,
+      "self_ms": 3097.175
+    },
+    {
+      "function": "wallTimeToEpochSeconds",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-service.js",
+      "line": 37,
+      "self_ms": 3017.415
+    },
+    {
+      "function": "readFact",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-compact-adapter.js",
+      "line": 88,
+      "self_ms": 2955.266
+    },
+    {
+      "function": "validWallSeconds",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-service.js",
+      "line": 24,
+      "self_ms": 2892.45
+    },
+    {
+      "function": "readFact",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-compact-adapter.js",
+      "line": 88,
+      "self_ms": 2352.28
+    },
+    {
+      "function": "epochSecondsToWallTime",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-service.js",
+      "line": 48,
+      "self_ms": 2031.092
+    }
+  ]
+}

@@ -47,6 +47,7 @@ function makeSandbox() {
   }, extra || {});
   const ctx = {
     console, setTimeout: () => 0, clearTimeout() {},
+    formatUtcDate: value => String(value || ''), // Isolated host; real UTC formatting has its own T20 gate.
     navigator: { userAgent: 'node' }, localStorage: { getItem() { return null; }, setItem() {} },
     document: {
       createElement: () => mkEl(''), getElementById: id => els[id] || null,

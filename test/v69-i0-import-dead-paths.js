@@ -113,16 +113,21 @@ app.whenReady().then(async () => {
       const batchB = impB.data.batchId;
       assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM historian_unmapped_rows WHERE batch_id=?').get(batchB).n, 18, '新列原值应暂存');
 
+      const duplicateB = await preview(fileB);
+      assert.strictEqual(duplicateB.data.duplicate.batchId, batchB, 'T12 原文件应直接返回原回执');
+      assert.strictEqual(duplicateB.data.automaticMapping, undefined, 'T12 重复文件不重新询问表头');
+      const fileBNext = write('b-next.csv', ['v69_t_a', 'v69_t_b', 'v69_t_c'], '2026-01-03T00:00:00Z');
+
       // 「以后再说」：不对应、不忽略、不改映射版本；下次预览这一列仍待确认
       const revBefore = db.prepare('SELECT MAX(mapping_revision) r FROM source_profile_mapping_revisions').get().r;
-      const deferred = await handlers.get('sourceProfile:confirmOperatorMappings')({}, { file_path: fileB, process_code: pc,
+      const deferred = await handlers.get('sourceProfile:confirmOperatorMappings')({}, { file_path: fileBNext, process_code: pc,
         default_timezone: 'Asia/Shanghai', choices: [{ raw_tag: 'v69_t_c', defer: true }] }, token);
       assert.strictEqual(deferred.ok, true, JSON.stringify(deferred));
       assert.strictEqual(db.prepare('SELECT MAX(mapping_revision) r FROM source_profile_mapping_revisions').get().r, revBefore, '以后再说不得产生新映射版本');
       assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM source_profile_ignored_tags WHERE raw_tag='v69_t_c'").get().n, 0, '以后再说不得记为忽略');
-      assert.strictEqual((await preview(fileB)).data.automaticMapping.plan.summary.needs_confirmation, 1, '下次仍应询问这一列');
+      assert.strictEqual((await preview(fileBNext)).data.automaticMapping.plan.summary.needs_confirmation, 1, '下份同格式文件仍应询问这一列');
 
-      const confirmedC = await confirm(fileB, ['v69_t_c']);
+      const confirmedC = await confirm(fileBNext, ['v69_t_c']);
       assert.strictEqual(confirmedC.ok, true, JSON.stringify(confirmedC));
       assert.strictEqual(handlers.has('historian:reprocessUnmapped'), false, '旧重跑入口已由补齐作业接管');
       const job = db.prepare("SELECT job_id FROM historian_rebind_jobs ORDER BY rowid DESC LIMIT 1").get();

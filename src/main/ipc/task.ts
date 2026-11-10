@@ -29,6 +29,7 @@ import { taskImportHandoffService } from '../../services/task-import-handoff-ser
 import { taskBindingCorrections, reanalyseBindingCorrection } from '../../services/binding-correction-service';
 import { isProductionMode } from '../../services/runtime-mode-service';
 import { TaskType, ConfidentialityLevel } from '../../shared/enums';
+import { callingInterruptionReason } from '../../services/calling-model-watchdog';
 import { processOutboundCompletion } from '../../services/outbound/outbound-completion-processor';
 
 export function registerTaskHandlers(ctx: IpcContext): void {
@@ -207,9 +208,11 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     // V6.1 R3：operator 可见自己创建、负责或执行的任务；admin 看全部。
     const cu = (() => { try { return ctx.currentUser(); } catch { return null; } })();
     if (cu && cu.role === 'operator') {
-      return taskRepository.listTasks({ ...(params || {}), creator_user_id: undefined, access_user_id: cu.id });
+      const result = taskRepository.listTasks({ ...(params || {}), creator_user_id: undefined, access_user_id: cu.id });
+      return { ...result, tasks: result.tasks.map(task => ({ ...task, interruption_reason: task.task_status === 'analysis_failed' ? callingInterruptionReason(getDatabase(), task.id) : null })) };
     }
-    return taskRepository.listTasks(params);
+    const result = taskRepository.listTasks(params);
+    return { ...result, tasks: result.tasks.map(task => ({ ...task, interruption_reason: task.task_status === 'analysis_failed' ? callingInterruptionReason(getDatabase(), task.id) : null })) };
   });
 
   ipcMain.handle('task:getById', (_event, taskId: number) => {

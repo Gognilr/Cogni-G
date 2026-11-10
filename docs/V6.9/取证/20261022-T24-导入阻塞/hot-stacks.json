@@ -1,0 +1,50 @@
+[
+  [
+    "(root) > (anonymous) > pairLabelsWithFeatures > resolveImportDataGroup > sqliteTransaction > (anonymous) > readReceiptContribution > readReceiptContribution > read > readPage > sqliteTransaction > (anonymous) > readPageSnapshot > (anonymous)",
+    26951.52399999995
+  ],
+  [
+    "(root) > newCycle > pairLabelsWithFeatures > resolveImportDataGroup > sqliteTransaction > (anonymous) > readReceiptContribution > readReceiptContribution > read > readPage > sqliteTransaction > (anonymous) > readPageSnapshot > (anonymous)",
+    24293.709999999952
+  ],
+  [
+    "(root) > (anonymous) > pairLabelsWithFeatures > resolveImportDataGroup > sqliteTransaction > (anonymous) > readReceiptContribution > readReceiptContribution > read > readPage > sqliteTransaction > (anonymous) > readPageSnapshot > (anonymous) > readFact > (anonymous)",
+    19015.249999999964
+  ],
+  [
+    "(root) > newCycle > pairLabelsWithFeatures > resolveImportDataGroup > sqliteTransaction > (anonymous) > readReceiptContribution > readReceiptContribution > read > readPage > sqliteTransaction > (anonymous) > readPageSnapshot > (anonymous) > readFact > (anonymous)",
+    16447.57400000002
+  ],
+  [
+    "(root) > (anonymous) > pairLabelsWithFeatures > resolveImportDataGroup > sqliteTransaction > (anonymous) > readReceiptContribution > readReceiptContribution > read > readPage > sqliteTransaction > (anonymous) > readPageSnapshot > (anonymous) > readFact > readCorrectedWindows > (anonymous)",
+    9469.749999999993
+  ],
+  [
+    "(root) > newCycle > pairLabelsWithFeatures > resolveImportDataGroup > sqliteTransaction > (anonymous) > readReceiptContribution > readReceiptContribution > read > readPage > sqliteTransaction > (anonymous) > readPageSnapshot > (anonymous) > readFact > readCorrectedWindows > (anonymous)",
+    8294.097999999989
+  ],
+  [
+    "(root) > (anonymous) > pairLabelsWithFeatures > resolveImportDataGroup > sqliteTransaction > (anonymous) > readReceiptContribution > readReceiptContribution > read",
+    7077.617999999988
+  ],
+  [
+    "(root) > newCycle > pairLabelsWithFeatures > resolveImportDataGroup > sqliteTransaction > (anonymous) > readReceiptContribution > readReceiptContribution > read",
+    5997.401000000004
+  ],
+  [
+    "(root) > (anonymous) > pairLabelsWithFeatures > resolveImportDataGroup > sqliteTransaction > (anonymous) > readReceiptContribution > readReceiptContribution > read > readPage > sqliteTransaction > (anonymous) > readPageSnapshot > (anonymous) > epochSecondsToWallTime > validWallSeconds",
+    4319.873000000006
+  ],
+  [
+    "(root) > (anonymous) > pairLabelsWithFeatures > resolveImportDataGroup > sqliteTransaction > (anonymous) > readReceiptContribution > readReceiptContribution > read > readPage > sqliteTransaction > (anonymous) > readPageSnapshot > (anonymous) > readFact > readFieldScope > (anonymous)",
+    4236.456999999995
+  ],
+  [
+    "(root) > newCycle > pairLabelsWithFeatures > resolveImportDataGroup > sqliteTransaction > (anonymous) > readReceiptContribution > readReceiptContribution > read > readPage > sqliteTransaction > (anonymous) > readPageSnapshot > (anonymous) > readFact > readFieldScope > (anonymous)",
+    3614.972999999996
+  ],
+  [
+    "(root) > newCycle > pairLabelsWithFeatures > resolveImportDataGroup > sqliteTransaction > (anonymous) > readReceiptContribution > readReceiptContribution > read > readPage > sqliteTransaction > (anonymous) > readPageSnapshot > (anonymous) > epochSecondsToWallTime > validWallSeconds",
+    3612.27
+  ]
+]

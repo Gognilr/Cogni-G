@@ -320,7 +320,9 @@ async function renderProcessGraph() {
         // U1：原来是 white-space:nowrap + 单行省略，在"大"字号档（--font-scale:1.42）下
         // 视图说明只剩前几个字，等于把唯一解释"这个视图能干什么"的文案裁掉。改两行钳制 +
         // title 全文兜底：宽度不够时换行而不是截断，鼠标悬停仍可读到完整句子。
-        '<span id="pgViewModeHint" role="status" aria-live="polite" style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);max-width:360px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35"></span>' +
+        // 不再写死 max-width:360px——字号档稍大时一句说明就被硬折成两行，而工具栏右侧明明还空着；
+        // 改为按内容宽度占位，工具栏真放不下时整段换到下一行，仍是单行；两行钳制只留给极窄窗口兜底。
+        '<span id="pgViewModeHint" role="status" aria-live="polite" style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);flex:0 1 auto;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35"></span>' +
         // 阶段 A：工艺过滤下拉
         '<span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;margin-left:8px">' +
         '<label for="pgProcessFilter" style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);white-space:nowrap">' + t('工艺：') + '</label>' +

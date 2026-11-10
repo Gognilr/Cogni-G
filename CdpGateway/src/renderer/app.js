@@ -16,6 +16,7 @@ function escapeHtml(s) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 }
+function userText(s) { return '<span data-gw-user>' + escapeHtml(s) + '</span>'; }
 
 /* ── 赛博解密动效 ─────────────────────────────────────────────────────────── */
 function cryptoDecryptEffect(element, realText, onDone) {
@@ -107,9 +108,9 @@ function applyLoadedPayload(filePath, payload) {
     '<div class="gw-file-info">' +
       '<span class="gw-file-info-icon">📦</span>' +
       '<div class="gw-file-info-main">' +
-        '<div class="gw-file-info-name"><span class="gw-decrypt-text scrambling" id="fileInfoName"></span></div>' +
+        '<div class="gw-file-info-name"><span class="gw-decrypt-text scrambling" id="fileInfoName" data-gw-user></span></div>' +
         '<div class="gw-file-info-meta">' +
-          '任务：' + escapeHtml(task.task_name || task.task_code || '—') + '　' +
+          '任务：' + userText(task.task_name || task.task_code || '—') + '　' +
           '类型：' + escapeHtml(task.task_type || '—') +
         '</div>' +
       '</div>' +
@@ -163,14 +164,13 @@ function renderModelCheckList() {
   listEl.innerHTML = configuredModels.map(function(m, i) {
     return '<label style="display:flex;align-items:center;gap:10px;padding:8px 10px;' +
       'border:1px solid var(--gw-border);border-radius:6px;cursor:pointer;' +
-      'background:var(--gw-card-bg);transition:background 0.15s" ' +
-      'onmouseover="this.style.background=\'var(--gw-hover)\'" ' +
-      'onmouseout="this.style.background=\'var(--gw-card-bg)\'">' +
+      'background:var(--gw-bg-2);transition:background 0.15s" ' +
+      '>' +
       '<input type="checkbox" class="model-check" data-idx="' + i + '" checked ' +
         'style="width:16px;height:16px;cursor:pointer">' +
       '<div style="flex:1">' +
-        '<div style="font-size:13px;font-weight:600;color:var(--gw-text)">' + escapeHtml(m.label || m.model) + '</div>' +
-        '<div style="font-size:11px;color:var(--gw-text-muted)">' + escapeHtml(m.model) + '  ·  超时 ' + (m.timeout || 120) + 's</div>' +
+        '<div style="font-size:13px;font-weight:600;color:var(--gw-text)">' + userText(m.label || m.model) + '</div>' +
+        '<div style="font-size:11px;color:var(--gw-text-muted)">' + userText(m.model) + '  ·  无输出超时 ' + (m.timeout || 120) + 's</div>' +
       '</div>' +
     '</label>';
   }).join('');
@@ -207,8 +207,8 @@ function buildPreviewHtml(payload) {
     '<div class="gw-preview-section-title">任务概述</div>' +
     '<table class="gw-preview-table"><thead><tr><th>字段</th><th>值</th></tr></thead><tbody>' +
     '<tr><td>类型</td><td>' + escapeHtml(typeMap[task.task_type] || task.task_type || '—') + '</td></tr>' +
-    '<tr><td>目标</td><td>' + escapeHtml(task.target_summary || '—') + '</td></tr>' +
-    '<tr><td>约束</td><td>' + escapeHtml(task.constraint_summary || '—') + '</td></tr>' +
+    '<tr><td>目标</td><td>' + userText(task.target_summary || '—') + '</td></tr>' +
+    '<tr><td>约束</td><td>' + userText(task.constraint_summary || '—') + '</td></tr>' +
     '</tbody></table></div>';
 
   var metrics = payload.process_metric_values || [];
@@ -216,7 +216,7 @@ function buildPreviewHtml(payload) {
     html += '<div class="gw-preview-section"><div class="gw-preview-section-title">工艺参数（' + metrics.length + ' 项）</div>' +
       '<table class="gw-preview-table"><thead><tr><th>名称</th><th>实际值</th><th>目标值</th><th>单位</th></tr></thead><tbody>';
     metrics.forEach(function(m) {
-      html += '<tr><td>' + escapeHtml(m.field_name || m.field_code || '—') + '</td>' +
+      html += '<tr><td>' + userText(m.field_name || m.field_code || '—') + '</td>' +
         '<td>' + escapeHtml(m.actual_value != null ? m.actual_value : '—') + '</td>' +
         '<td>' + escapeHtml(m.target_value != null ? m.target_value : '—') + '</td>' +
         '<td>' + escapeHtml(m.unit || '') + '</td></tr>';
@@ -229,7 +229,7 @@ function buildPreviewHtml(payload) {
     html += '<div class="gw-preview-section"><div class="gw-preview-section-title">中间检测结果（' + stages.length + ' 项）</div>' +
       '<table class="gw-preview-table"><thead><tr><th>名称</th><th>当前值</th><th>目标值</th><th>单位</th></tr></thead><tbody>';
     stages.forEach(function(r) {
-      html += '<tr><td>' + escapeHtml(r.result_name || r.field_code || '—') + '</td>' +
+      html += '<tr><td>' + userText(r.result_name || r.field_code || '—') + '</td>' +
         '<td>' + escapeHtml(r.current_value_number != null ? r.current_value_number : '—') + '</td>' +
         '<td>' + escapeHtml(r.target_value_number != null ? r.target_value_number : '—') + '</td>' +
         '<td>' + escapeHtml(r.unit || '') + '</td></tr>';
@@ -242,7 +242,7 @@ function buildPreviewHtml(payload) {
     html += '<div class="gw-preview-section"><div class="gw-preview-section-title">产品质量指标（' + products.length + ' 项）</div>' +
       '<table class="gw-preview-table"><thead><tr><th>名称</th><th>实际值</th><th>目标值</th><th>单位</th></tr></thead><tbody>';
     products.forEach(function(p) {
-      html += '<tr><td>' + escapeHtml(p.metric_name || p.field_code || '—') + '</td>' +
+      html += '<tr><td>' + userText(p.metric_name || p.field_code || '—') + '</td>' +
         '<td>' + escapeHtml(p.actual_value != null ? p.actual_value : '—') + '</td>' +
         '<td>' + escapeHtml(p.target_value != null ? p.target_value : '—') + '</td>' +
         '<td>' + escapeHtml(p.unit || '') + '</td></tr>';
@@ -288,16 +288,16 @@ function startModelTimers(models) {
     var startTime = Date.now();
     var timerEl   = document.getElementById('mp-timer-' + i);
     var statusEl  = document.getElementById('mp-status-' + i);
-    if (statusEl) { statusEl.className = 'gw-model-progress-status running'; statusEl.textContent = 'PROC'; }
+    if (statusEl) { statusEl.className = 'gw-model-progress-status running'; statusEl.textContent = '处理中'; }
     var interval = setInterval(function() {
       var elapsed = (Date.now() - startTime) / 1000;
-      if (timerEl) timerEl.textContent = 'WAIT ' + elapsed.toFixed(1) + 's';
+      if (timerEl) timerEl.textContent = '等待 ' + elapsed.toFixed(1) + 's';
     }, 100);
     modelTimers[i] = { interval: interval, startTime: startTime };
   });
 }
 
-function stopModelTimer(idx, success) {
+function stopModelTimer(idx, success, error) {
   var t = modelTimers[idx];
   if (!t) return;
   clearInterval(t.interval);
@@ -305,11 +305,11 @@ function stopModelTimer(idx, success) {
   var timerEl  = document.getElementById('mp-timer-' + idx);
   var barEl    = document.getElementById('mp-bar-'   + idx);
   var statusEl = document.getElementById('mp-status-' + idx);
-  if (timerEl)  timerEl.textContent = 'DONE ' + elapsed.toFixed(1) + 's';
+  if (timerEl)  timerEl.textContent = '已完成 ' + elapsed.toFixed(1) + 's';
   if (barEl)    barEl.className = 'gw-model-progress-bar-fill ' + (success ? 'done' : 'error');
   if (statusEl) {
     statusEl.className = 'gw-model-progress-status ' + (success ? 'ready' : 'error');
-    statusEl.textContent = success ? 'READY' : 'ERROR';
+    statusEl.textContent = success ? '就绪' : (error || '调用失败') + '；检查 Key、换模型或重试。';
   }
   delete modelTimers[idx];
 }
@@ -320,6 +320,36 @@ function stopAllModelTimers() {
 }
 
 /* ── 发送分析（支持多模型并行）─────────────────────────────────────────────── */
+async function confirmGatewayOutbound(payload, models) {
+  var preview = await window.api.gateway.prepare(payload, models);
+  if (!preview || !preview.ok) throw new Error(preview && preview.error || '无法生成出境内容预览');
+  return new Promise(function(resolve) {
+    var overlay=document.createElement('div');
+    overlay.className='gw-modal-overlay';
+    overlay.style.cssText='position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center';
+    var panel=document.createElement('div');
+    panel.style.cssText='background:var(--gw-bg-2);color:var(--gw-text);padding:24px;border-radius:12px;max-width:850px;width:90%;max-height:85vh;overflow:auto';
+    panel.innerHTML='<h2>确认完整出境内容</h2><p>请逐个核对目标、模型、完整请求体与 SHA-256。确认后才发送。</p>' +
+      '<p>确认有效期至：'+escapeHtml(preview.expiresAt)+'</p>';
+    preview.requests.forEach(function(request) {
+      var details=document.createElement('details');
+      details.innerHTML='<summary>'+userText(request.label)+' · '+userText(request.model)+'</summary><p>'+userText(request.target)+'</p><p style="overflow-wrap:anywhere">SHA-256: '+escapeHtml(request.bodySha256)+'</p>';
+      var pre=document.createElement('pre'); pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere'; pre.textContent=request.body;
+      details.appendChild(pre); panel.appendChild(details);
+    });
+    var confirm=document.createElement('button'), cancel=document.createElement('button');
+    confirm.className='gw-btn gw-btn-primary'; confirm.textContent='确认并发送'; confirm.dataset.action='confirm-outbound';
+    cancel.className='gw-btn gw-btn-outline'; cancel.textContent='取消发送'; cancel.dataset.action='cancel-outbound';
+    function finish(value) { clearTimeout(expiry); document.removeEventListener('keydown',escape); overlay.remove(); resolve(value); }
+    function escape(event) { if(event.key==='Escape') finish(null); }
+    confirm.addEventListener('click',function(){finish({token:preview.token,hashes:preview.requests.map(function(request){return request.bodySha256;})});});
+    cancel.addEventListener('click',function(){finish(null);});
+    document.addEventListener('keydown',escape);
+    var expiry=setTimeout(function(){finish(null);},Math.max(0,Date.parse(preview.expiresAt)-Date.now()));
+    panel.appendChild(confirm);panel.appendChild(cancel);overlay.appendChild(panel);document.body.appendChild(overlay);
+  });
+}
+
 window.sendAnalysis = async function() {
   if (!currentPayload) { showToast('请先加载 .cdp 文件', 'error'); return; }
 
@@ -331,6 +361,15 @@ window.sendAnalysis = async function() {
   var selectedModels = checked.map(function(el) {
     return configuredModels[parseInt(el.dataset.idx)];
   }).filter(Boolean);
+  var payloadForSend = JSON.parse(JSON.stringify(currentPayload));
+  selectedModels = JSON.parse(JSON.stringify(selectedModels));
+  var approval;
+  var confirmButton = document.getElementById('btnSend');
+  if (confirmButton.disabled) return;
+  confirmButton.disabled=true;
+  try { approval=await confirmGatewayOutbound(payloadForSend,selectedModels); }
+  catch(error) { showToast(error.message,'error'); }
+  if (!approval) { confirmButton.disabled=false; return; }
 
   var btnSend  = document.getElementById('btnSend');
   var btnAbort = document.getElementById('btnAbort');
@@ -354,7 +393,7 @@ window.sendAnalysis = async function() {
     multiList.style.display = 'flex';
     multiList.innerHTML = selectedModels.map(function(m, i) {
       return '<div id="mp-row-' + i + '" class="gw-model-progress-row">' +
-        '<span class="gw-model-progress-label">' + escapeHtml(m.label || m.model) + '</span>' +
+        '<span class="gw-model-progress-label">' + userText(m.label || m.model) + '</span>' +
         '<div class="gw-model-progress-bar-track">' +
           '<div class="gw-model-progress-bar-fill running" id="mp-bar-' + i + '"></div>' +
         '</div>' +
@@ -383,7 +422,8 @@ window.sendAnalysis = async function() {
 
   // 提示词不再由网关传：它已经在包的 request.messages 里，由主程序生成。
   try {
-    var res = await window.api.gateway.sendMulti(currentPayload, selectedModels);
+    var res = await window.api.gateway.sendMulti(payloadForSend, selectedModels, approval);
+    if (!res.ok) throw new Error(res.error || '发送被拒绝');
     window.api.gateway.offProgress();
 
     currentMultiResults = res.results || [];
@@ -392,9 +432,10 @@ window.sendAnalysis = async function() {
 
     // 停止所有计时器，更新各模型最终状态
     currentMultiResults.forEach(function(r, i) {
-      stopModelTimer(i, r.ok);
+      stopModelTimer(i, r.ok, r.error);
     });
     stopAllModelTimers();
+    renderMultiResult(currentMultiResults);
 
     var succeeded = currentMultiResults.filter(function(r) { return r.ok; });
     if (!succeeded.length) {
@@ -407,7 +448,6 @@ window.sendAnalysis = async function() {
       // 单模型兼容：currentResult 取第一个成功结果
       currentResult = succeeded[0].result;
       rawResponseText = succeeded[0].rawResponse || '';
-      renderMultiResult(currentMultiResults);
       showToast(
         '分析完成：' + succeeded.length + ' 个模型成功' +
         (res.failCount ? '，' + res.failCount + ' 个失败' : ''),
@@ -445,7 +485,7 @@ var confCls  = { high: 'gw-badge-high', medium: 'gw-badge-medium', low: 'gw-badg
 var confText = { high: '高置信', medium: '中置信', low: '低置信' };
 
 function buildRecCardsHtml(recs) {
-  if (!recs || !recs.length) return '<div class="gw-empty"><div class="gw-empty-icon">🤔</div>模型未返回具体建议</div>';
+  if (!recs || !recs.length) return '<div class="gw-empty">条数以主程序导入为准</div>';
   var html = '<div class="gw-rec-list">';
   recs.forEach(function(r) {
     var p = Math.min(Math.max(parseInt(r.priority_level) || 3, 1), 5);
@@ -461,7 +501,7 @@ function buildRecCardsHtml(recs) {
         '<div class="gw-rec-header">' +
           '<div class="gw-rec-header-left">' +
             '<div class="gw-rec-target">P' + p + '　' + escapeHtml(r.action_target_name || '未指定对象') + '</div>' +
-            '<div class="gw-rec-goal">' + escapeHtml(r.goal_text || '') + '</div>' +
+            '<div class="gw-rec-goal">' + userText(r.goal_text || '') + '</div>' +
           '</div>' +
           '<div class="gw-rec-badges">' +
             '<span class="gw-badge gw-badge-type">' + escapeHtml(typeNames[r.recommendation_type] || r.recommendation_type || '') + '</span>' +
@@ -470,13 +510,32 @@ function buildRecCardsHtml(recs) {
           '</div>' +
         '</div>' +
         rangeText +
-        (r.reasoning ? '<div class="gw-rec-reasoning">' + escapeHtml(r.reasoning) + '</div>' : '') +
+        (r.reasoning ? '<div class="gw-rec-reasoning">' + userText(r.reasoning) + '</div>' : '') +
       '</div>';
   });
   return html + '</div>';
 }
 
 // 多模型结果渲染：按模型分组展示 + 控制导出按钮
+function gatewayResultPreview(result) {
+  var raw = result && result.raw_completion || '';
+  var recs = result && result.recommendations;
+  if (!Array.isArray(recs)) {
+    try {
+      var text = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+      var parsed = JSON.parse(text);
+      recs = parsed.recommendations;
+    } catch (e) { recs = null; }
+  }
+  return { parsed: Array.isArray(recs), chars: raw.length, recs: Array.isArray(recs) ? recs.map(function(r) {
+    var five = r.suggestion_five_part || {};
+    return Object.assign({}, r, five.action || {}, five.magnitude || {}, {
+      goal_text: (five.goal || {}).goal_text || r.goal_text,
+      reasoning: (five.evidence || {}).model_reasoning_summary || r.reasoning
+    });
+  }) : [] };
+}
+
 function renderMultiResult(results) {
   var cardResult = document.getElementById('cardResult');
   cardResult.style.display = '';
@@ -485,23 +544,25 @@ function renderMultiResult(results) {
 
   // 统计栏
   var totalRecs = 0;
-  succeeded.forEach(function(r) { totalRecs += (r.result.recommendations || []).length; });
+  var allParsed = true;
+  succeeded.forEach(function(r) { var preview = gatewayResultPreview(r.result); totalRecs += preview.recs.length; if (!preview.parsed) allParsed = false; });
   var statHtml =
     '<div class="gw-result-stat"><div class="gw-result-stat-num">' + succeeded.length + '</div><div class="gw-result-stat-label">成功模型</div></div>' +
-    '<div class="gw-result-stat"><div class="gw-result-stat-num">' + totalRecs + '</div><div class="gw-result-stat-label">总建议数</div></div>' +
+    '<div class="gw-result-stat"><div class="gw-result-stat-num">' + (allParsed ? totalRecs : '—') + '</div><div class="gw-result-stat-label">总建议数（展示用）</div></div>' +
     (failed.length ? '<div class="gw-result-stat" style="color:var(--gw-danger)"><div class="gw-result-stat-num">' + failed.length + '</div><div class="gw-result-stat-label">失败模型</div></div>' : '');
   document.getElementById('resultSummary').innerHTML = statHtml;
 
   // 按模型分块
   var html = '';
   results.forEach(function(r) {
+    var preview = gatewayResultPreview(r.result);
     html += '<div style="margin-bottom:20px">' +
       '<div style="font-size:13px;font-weight:700;color:var(--gw-text);margin-bottom:8px;' +
         'padding:6px 10px;background:var(--gw-bg);border-left:3px solid var(--gw-primary);border-radius:0 4px 4px 0">' +
-        (r.ok ? '✅' : '❌') + ' ' + escapeHtml(r.label) +
-        (r.ok ? '<span style="font-weight:400;color:var(--gw-text-muted);font-size:11px;margin-left:8px">' + (r.result.recommendations || []).length + ' 条建议</span>' : '<span style="color:var(--gw-danger);font-size:11px;margin-left:8px">' + escapeHtml(r.error || '') + '</span>') +
+        (r.ok ? '✅' : '❌') + ' ' + userText(r.label) +
+        (r.ok ? '<span style="font-weight:400;color:var(--gw-text-muted);font-size:11px;margin-left:8px">' + (preview.parsed ? preview.recs.length + ' 条建议' : '已收到回答（' + preview.chars + ' 字），条数以主程序导入为准') + '</span>' : '<span style="color:var(--gw-danger);font-size:11px;margin-left:8px">' + escapeHtml(r.error || '调用失败') + '；检查 Key、换模型或重试。</span>') +
       '</div>' +
-      (r.ok ? buildRecCardsHtml(r.result.recommendations) : '') +
+      (r.ok ? buildRecCardsHtml(preview.recs) : '') +
     '</div>';
   });
   document.getElementById('resultList').innerHTML = html;
@@ -625,11 +686,11 @@ function renderModelList() {
       '<div class="gw-mc-icon">' + icon + '</div>' +
       '<div class="gw-mc-body">' +
         '<div class="gw-mc-label">' +
-          escapeHtml(m.label || m.model) +
+          userText(m.label || m.model) +
           (i === 0 ? '<span class="gw-mc-tag gw-mc-tag-default">默认</span>' : '') +
         '</div>' +
         '<div class="gw-mc-meta">' +
-          escapeHtml(m.model) + ' · ' + escapeHtml(urlShort) + ' · 超时 ' + (m.timeout || 120) + 's' +
+          userText(m.model) + ' · ' + escapeHtml(urlShort) + ' · 无输出超时 ' + (m.timeout || 120) + 's' +
         '</div>' +
       '</div>' +
       '<div class="gw-mc-actions">' +
@@ -694,13 +755,15 @@ window.deleteModel = async function(idx) {
   var label = m.label || m.model || '该模型';
   // 自定义确认 Toast 替代 window.confirm
   showConfirmToast('确认删除「' + label + '」？', async function() {
-    configuredModels.splice(idx, 1);
+    var currentIndex = configuredModels.indexOf(m);
+    if (currentIndex < 0) return;
+    configuredModels.splice(currentIndex, 1);
     await persistModels();
     renderModelList();
     // 同步刷新步骤二的勾选列表（若文件已加载）
     if (currentPayload) renderModelCheckList();
-    showToast('已删除「' + label + '」', 'info');
-  });
+    showToast('已删除「' + label + '」', 'info', [label]);
+  }, [label]);
 };
 
 window.saveModelForm = async function() {
@@ -712,6 +775,14 @@ window.saveModelForm = async function() {
   if (!baseUrl || !model) { showToast('请填写接口地址和模型名称', 'error'); return; }
   var entry = { label: label || model, baseUrl, apiKey, model, timeout };
   var editIdx = parseInt(document.getElementById('cfgEditIndex').value);
+  var duplicateIdx = configuredModels.findIndex(function(existing, idx) {
+    return idx !== editIdx && existing.baseUrl.replace(/\/+$/, '') === baseUrl.replace(/\/+$/, '') && existing.model === model && existing.label === entry.label;
+  });
+  if (duplicateIdx >= 0) {
+    configuredModels[duplicateIdx] = entry;
+    if (editIdx >= 0) configuredModels.splice(editIdx, 1);
+    showToast('已更新已有的同名模型配置', 'info');
+  } else
   if (editIdx >= 0) {
     configuredModels[editIdx] = entry;
   } else {
@@ -817,8 +888,8 @@ window.refreshAudit = async function() {
       html += '<tr>' +
         '<td>' + escapeHtml(String(r.ts || '').replace('T', ' ').slice(0, 19)) + '</td>' +
         '<td style="word-break:break-all">' + escapeHtml(String(r.target || '')) + '</td>' +
-        '<td>' + escapeHtml(String(r.label || r.model || '')) + '</td>' +
-        '<td>' + escapeHtml(String(r.task_code || '')) +
+        '<td>' + userText(String(r.label || r.model || '')) + '</td>' +
+        '<td>' + userText(String(r.task_code || '')) +
           (r.input_manifest_prefix ? '<br><span style="color:var(--gw-text-muted)">' + escapeHtml(r.input_manifest_prefix) + '…</span>' : '') + '</td>' +
         '<td>' + (r.duration_ms != null ? Math.round(r.duration_ms / 100) / 10 + ' s' : '—') + '</td>' +
         '<td style="color:' + (r.ok ? 'var(--gw-success,#27ae60)' : 'var(--gw-danger,#e74c3c)') + '">' + okText + '</td>' +
@@ -832,13 +903,18 @@ window.refreshAudit = async function() {
 };
 
 /* ── Toast ────────────────────────────────────────────────────────────────── */
-function showToast(msg, type) {
+function messageHtml(msg, userValues) {
+  var html=escapeHtml(msg);
+  (userValues || []).filter(Boolean).sort(function(a,b){return String(b).length-String(a).length;}).forEach(function(value){html=html.split(escapeHtml(value)).join(userText(value));});
+  return html;
+}
+function showToast(msg, type, userValues) {
   type = type || 'info';
   var icons = { success: '✓', error: '✕', warning: '⚠', info: 'ℹ' };
   var container = document.getElementById('toastContainer');
   var toast = document.createElement('div');
   toast.className = 'gw-toast ' + type;
-  toast.innerHTML = '<span>' + escapeHtml(icons[type] || '') + '</span><span>' + escapeHtml(msg) + '</span>';
+  toast.innerHTML = '<span>' + escapeHtml(icons[type] || '') + '</span><span>' + messageHtml(msg, userValues) + '</span>';
   container.appendChild(toast);
   // 最多显示3条
   var all = container.children;
@@ -849,28 +925,28 @@ function showToast(msg, type) {
 }
 
 /* ── 确认 Toast（替代 window.confirm）──────────────────────────────────────── */
-function showConfirmToast(msg, onConfirm) {
+var confirmationCallbacks = new WeakMap();
+function showConfirmToast(msg, onConfirm, userValues) {
   var container = document.getElementById('toastContainer');
   var toast = document.createElement('div');
   toast.className = 'gw-toast warning';
   toast.style.cssText = 'min-width:260px;display:flex;flex-direction:column;gap:8px';
-  toast.innerHTML =
-    '<span>' + escapeHtml(msg) + '</span>' +
+  toast.innerHTML = '<span>' + messageHtml(msg, userValues) + '</span>' +
     '<div style="display:flex;gap:8px;justify-content:flex-end">' +
-      '<button class="gw-btn gw-btn-sm" style="background:var(--gw-danger);color:#fff;border-color:var(--gw-danger);padding:2px 10px" ' +
-        'onclick="this.closest(\'.gw-toast\').remove();(__cb__)()">确认删除</button>' +
-      '<button class="gw-btn gw-btn-outline gw-btn-sm" style="padding:2px 10px" ' +
-        'onclick="this.closest(\'.gw-toast\').remove()">取消</button>' +
-    '</div>';
-  // 将回调临时挂在 window 上再注入（避免 innerHTML 中闭包问题）
-  var cbKey = '__confirmCb_' + Date.now() + '_' + Math.random().toString(36).slice(2);
-  window[cbKey] = function() { delete window[cbKey]; onConfirm(); };
-  toast.innerHTML = toast.innerHTML.replace('(__cb__)', cbKey);
+    '<button class="gw-btn gw-btn-sm" data-action="confirm-toast">确认删除</button>' +
+    '<button class="gw-btn gw-btn-outline gw-btn-sm" data-action="cancel-toast">取消</button></div>';
+  confirmationCallbacks.set(toast, onConfirm);
   container.appendChild(toast);
-  // 10s 后自动关闭（未操作则视为取消）
-  setTimeout(function() { if (toast.parentNode) toast.remove(); }, 10000);
+  setTimeout(function() { confirmationCallbacks.delete(toast); if (toast.parentNode) toast.remove(); }, 10000);
 }
-
+function resolveConfirmToast(button, confirmed) {
+  var toast = button.closest('.gw-toast');
+  var callback = toast && confirmationCallbacks.get(toast);
+  if (!toast) return;
+  confirmationCallbacks.delete(toast);
+  toast.remove();
+  if (confirmed && callback) Promise.resolve().then(callback).catch(function(error) { showToast(error.message, 'error'); });
+}
 /* ── ESC 关闭弹窗 ─────────────────────────────────────────────────────────── */
 document.addEventListener('keydown', function(e) {
   if (e.key === 'Escape') {
@@ -887,6 +963,8 @@ function initEventDelegation() {
     if (!target) return;
     var action = target.dataset.action;
     switch (action) {
+      case 'confirm-toast': resolveConfirmToast(target, true); break;
+      case 'cancel-toast': resolveConfirmToast(target, false); break;
       case 'switch-tab':       switchTab(target.dataset.tab); break;
       case 'toggle-theme':     toggleTheme(); break;
       case 'load-cdp':         loadCdpFile(); break;
@@ -938,27 +1016,29 @@ function initEventDelegation() {
 }
 
 /* ── 主题切换 ─────────────────────────────────────────────────────────────── */
+var gatewaySystemTheme = window.matchMedia('(prefers-color-scheme: light)');
 function applyTheme(theme) {
-  document.body.classList.toggle('light-theme', theme === 'light');
-  var btn = document.getElementById('btnTheme');
-  if (btn) btn.textContent = theme === 'light' ? '🌙' : '☀️';
+  if (['dark','light','system'].indexOf(theme)<0) theme='system';
+  var light=theme==='light' || (theme==='system' && gatewaySystemTheme.matches);
+  document.body.classList.toggle('light-theme',light);
+  document.documentElement.style.colorScheme=light?'light':'dark';
+  var select=document.getElementById('gwTheme'); if(select) select.value=theme;
 }
-
 window.toggleTheme = function() {
-  var isLight = document.body.classList.contains('light-theme');
-  var next = isLight ? 'dark' : 'light';
-  applyTheme(next);
-  localStorage.setItem('gw_theme', next);
+  var select=document.getElementById('gwTheme');
+  var next=select?select.value:'system';
+  localStorage.setItem('gw_theme',next);applyTheme(next);
 };
-
+gatewaySystemTheme.addEventListener('change',function(){if((localStorage.getItem('gw_theme')||'system')==='system')applyTheme('system');});
 /* ── 初始化 ───────────────────────────────────────────────────────────────── */
 document.addEventListener('DOMContentLoaded', async function() {
   // 初始化集中式事件委托（需在 DOM ready 后立即注册）
   initEventDelegation();
 
   // 恢复主题偏好
-  var savedTheme = localStorage.getItem('gw_theme') || 'dark';
+  var savedTheme = localStorage.getItem('gw_theme') || 'system';
   applyTheme(savedTheme);
+  document.getElementById('gwTheme').addEventListener('change',window.toggleTheme);
 
   // 加载供应商预设列表（填充下拉选项 + 渲染快速添加网格）
   await loadPresets();

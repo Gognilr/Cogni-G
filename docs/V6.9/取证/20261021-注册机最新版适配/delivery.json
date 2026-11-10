@@ -1,0 +1,45 @@
+{
+  "file": "E:/GitHub/Cogni-G/scripts/license-tool.exe",
+  "bytes": 37675874,
+  "sha256": "52ea64370e47e6c4daeafc53279262a054533d6ecca4e3d236d82a65d2d5d2fb",
+  "signature": "NotSigned",
+  "sourceHashes": [
+    {
+      "file": "scripts/license-tool.js",
+      "sha256": "29cab6f7da5f765d1769b13508eb0f57a72d560f648c681c07062afce997e107"
+    },
+    {
+      "file": "scripts/license-issuer.js",
+      "sha256": "9d868ac4bff64248abc8860c0f1b7c4c9657e8d1879e5e4a7e695198b347c2cf"
+    },
+    {
+      "file": "scripts/build-license-tool.js",
+      "sha256": "299de2f62643d9c07df2b02db99d41b7f9cfc921e774c92827e075109cf15fc2"
+    },
+    {
+      "file": "test/v69-license-issuer.js",
+      "sha256": "a30ee7683ffc41c8533ad4c616e2d44c1d60b02fb2d726fbbefa1c400670bd27"
+    },
+    {
+      "file": "package.json",
+      "sha256": "e2e9dce7dbf56f00359911a3601a4b77afaac009133e9949f545c00a718ebe1c"
+    }
+  ],
+  "buildExit": 0,
+  "npmBuildExit": 0,
+  "targetedTests": "12/12 exit0",
+  "binaryChecks": "3/3 exit0",
+  "mutationChildren": "3 children exit1, parent exit0",
+  "mainRegression": {
+    "passed": 1175,
+    "failed": 0,
+    "skipped": 37,
+    "total": 1212
+  },
+  "fullVerifyExit": 1,
+  "fullVerifyFailure": "PG census R5: 14 edge-label background padding assertions",
+  "policyApproved": "保留标准/企业原权限，旗舰补齐12项；默认客户机器绑定，显式确认可不绑定",
+  "productionPrivateKeyRead": false,
+  "productionKeysChanged": false,
+  "realCustomerLicenseIssued": false
+}

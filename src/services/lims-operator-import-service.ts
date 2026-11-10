@@ -12,6 +12,7 @@
  * 写库复用 LimsImportService（逐值 LAB_RESULT 血缘、重复文件 / 同字段同时刻冲突守卫原样生效）。
  */
 import * as path from 'path';
+import { duplicateImportPreview, type DuplicateImportPreview } from './duplicate-import-preview';
 import type Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
@@ -33,6 +34,7 @@ import {
 import { SourceProfileService, type SourceProfileActor, type SourceProfileAuditEvent } from './source-profile-service';
 
 export interface LimsOperatorPreview {
+  duplicate?: DuplicateImportPreview;
   fileName: string;
   fileSha256: string;
   adapterKind: 'lims';
@@ -159,6 +161,8 @@ export class LimsOperatorImportService {
     };
     const code = String(processCode ?? '').trim();
     if (!code) return blocked(base, '请选择本次文件所属工艺', 'AUTOMAP_PREVIEW_UNSAFE');
+    const duplicate = duplicateImportPreview(db, parsed.sha256, code);
+    if (duplicate) return { ...base, duplicate, automaticMapping: { status: 'READY', layout:'table', plan:null, blockReason:null, errorCode:null } };
     if (!validation.ok || !probe) return blocked(base, validation.errors.join('；'), 'LIMS_SCHEMA_INVALID');
     // V6.9 R40：无效 / 信息不全的记录不再整份阻断，预览里如实告知「这些不会导入」，其余照常确认与导入。
     if (probe.badRows > 0 || probe.incompleteRecords > 0) {
@@ -241,6 +245,9 @@ export class LimsOperatorImportService {
     sourceDeclaredAt?: string | null;
   }, db: Database.Database = getDatabase()): Promise<LimsImportResult> {
     const preview = await this.preview(input.filePath, input.processCode, db);
+    if (preview.duplicate) throw Object.assign(new LimsImportError('LIMS_FILE_ALREADY_IMPORTED', '该化验文件已导入过'), {
+      duplicateBatchId:preview.duplicate.batchId, duplicateImportedAt:preview.duplicate.importedAt,
+    });
     const automatic = preview.automaticMapping;
     const plan = automatic.plan;
     if (!plan || automatic.status !== 'READY') {

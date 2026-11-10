@@ -205,7 +205,7 @@ async function renderFeedbackCenter() {
           '<td><span class="tag ' + statusTag + '">' + escapeHtml(statusLabel) + '</span></td>' +
           '<td>' + (window.routingModeTagHtml ? window.routingModeTagHtml(t) : '—') + '</td>' +
           '<td>' + escapeHtml(t.creator_name || '') + '</td>' +
-          '<td class="mono text-xs">' + formatDate(t.updated_at || t.created_at) + '</td>' +
+          '<td class="mono text-xs">' + formatUtcDate(t.updated_at || t.created_at) + '</td>' +
           '<td style="white-space:nowrap">' +
             (primary ? primary + ' ' : '') +
             '<div class="task-action-menu">' +

@@ -328,7 +328,7 @@ function _econSnapshotsHtml(rows, currency) {
   var body = rows.map(function (row) {
     return '<tr>' +
       '<td class="mono">#' + row.id + '</td>' +
-      '<td class="mono text-xs">' + escapeHtml(formatDate(row.created_at)) + '</td>' +
+      '<td class="mono text-xs">' + escapeHtml(formatUtcDate(row.created_at)) + '</td>' +
       '<td class="mono-num" style="text-align:right">' + _econMoney(row.product_revenue, currency) + '</td>' +
       '<td class="mono-num" style="text-align:right">' + _econMoney(row.raw_cost + row.energy_cost, currency) + '</td>' +
       '<td class="mono-num" style="text-align:right">' + _econMoney(row.gross_margin, currency) + '</td>' +
@@ -701,7 +701,7 @@ async function _econRenderBatchAccounting() {
     var missing = (snap.missing_declarations || []).length;
     return '<tr><td><span class="gw-tag ' + (r.calculation_type === 'ACTUAL' ? 'tag-success' : (r.calculation_type === 'SCENARIO' ? 'tag-warning' : 'tag-draft')) + '">' + escapeHtml(r.calculation_type) + '</span></td>' +
       '<td>' + escapeHtml(r.status === 'COMPLETE' ? t('最小科目齐全') : t('缺项已声明')) + '</td>' +
-      '<td class="mono-num" style="text-align:right">' + _econMoney(r.raw_cost, 'CNY') + '</td><td class="mono-num" style="text-align:right">' + _econMoney(r.energy_cost, 'CNY') + '</td><td class="mono-num" style="text-align:right">' + _econMoney(r.product_revenue, 'CNY') + '</td><td class="mono-num" style="text-align:right">' + _econMoney(r.contribution_margin, 'CNY') + '</td><td>' + escapeHtml(missing ? t('{n} 项缺项', { n: missing }) : t('无')) + '</td><td class="text-xs">' + escapeHtml(r.created_at || '') + '</td><td><button class="gw-btn sm" ' + gwAction('econ.openBatchRunTrace', r.id) + '>' + escapeHtml(t('逐行追溯')) + '</button></td></tr>';
+      '<td class="mono-num" style="text-align:right">' + _econMoney(r.raw_cost, 'CNY') + '</td><td class="mono-num" style="text-align:right">' + _econMoney(r.energy_cost, 'CNY') + '</td><td class="mono-num" style="text-align:right">' + _econMoney(r.product_revenue, 'CNY') + '</td><td class="mono-num" style="text-align:right">' + _econMoney(r.contribution_margin, 'CNY') + '</td><td>' + escapeHtml(missing ? t('{n} 项缺项', { n: missing }) : t('无')) + '</td><td class="text-xs">' + escapeHtml(formatUtcDate(r.created_at)) + '</td><td><button class="gw-btn sm" ' + gwAction('econ.openBatchRunTrace', r.id) + '>' + escapeHtml(t('逐行追溯')) + '</button></td></tr>';
   }).join('') || '<tr><td colspan="9" class="gw-table-empty">' + escapeHtml(t('尚未生成批次三账')) + '</td></tr>';
   host.innerHTML = '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">' + picker +
     '<button class="gw-btn primary" ' + gwAction('econ.createBatchRun', 'ACTUAL') + '>' + icon('receipt', { size: 13 }) + ' ' + escapeHtml(t('生成 ACTUAL 账')) + '</button>' +

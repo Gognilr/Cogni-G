@@ -1,0 +1,27 @@
+{
+  "result": "PASS",
+  "userData": "E:\\CogniG-scratch\\v69-t7-activation-f3W3y8\\userData",
+  "variant": "E:/CogniG-scratch/v69-t7-main-forensic-Iw7zjF",
+  "mode": "PRODUCTION",
+  "packaged": true,
+  "licenseValid": false,
+  "machineCodeMatchesService": true,
+  "layouts": [
+    {
+      "width": 1440,
+      "clientWidth": 1440,
+      "scrollWidth": 1440
+    },
+    {
+      "width": 1280,
+      "clientWidth": 1280,
+      "scrollWidth": 1280
+    }
+  ],
+  "pageErrors": [],
+  "consoleErrors": [
+    "The Content Security Policy directive 'frame-ancestors' is ignored when delivered via a <meta> element."
+  ],
+  "unexpectedConsoleErrors": [],
+  "note": "仅隔离取证变体建合成管理员，未导入许可、模型或真实API密钥。正式包首启另以原生界面验证。已有meta frame-ancestors警告完整保留，与10月20日打包态收据相同，不宣称控制台零消息。"
+}

@@ -26,13 +26,13 @@ export class TaskStateAuditError extends Error {
   }
 }
 
-export type ModelCallTerminalOutcome = 'succeeded' | 'failed';
+export type ModelCallTerminalOutcome = 'succeeded' | 'failed' | 'cancelled';
 
 export class TaskStateMachine {
   private transitions: Map<TaskStatus, TaskStatus[]> = new Map([
     [TaskStatus.DRAFT, [TaskStatus.READY_FOR_REVIEW]],
     [TaskStatus.READY_FOR_REVIEW, [TaskStatus.CALLING_MODEL, TaskStatus.AWAITING_OFFLINE_RESULT, TaskStatus.DRAFT]],
-    [TaskStatus.CALLING_MODEL, [TaskStatus.RESULT_GENERATED, TaskStatus.ANALYSIS_FAILED]],
+    [TaskStatus.CALLING_MODEL, [TaskStatus.RESULT_GENERATED, TaskStatus.ANALYSIS_FAILED, TaskStatus.READY_FOR_REVIEW]],
     [TaskStatus.AWAITING_OFFLINE_RESULT, [TaskStatus.AWAITING_EXPERT_DECISION, TaskStatus.READY_FOR_REVIEW]],
     [TaskStatus.ANALYSIS_FAILED, [TaskStatus.CALLING_MODEL, TaskStatus.READY_FOR_REVIEW]],
     [TaskStatus.RESULT_GENERATED, [TaskStatus.AWAITING_EXPERT_DECISION]],
@@ -147,6 +147,14 @@ export class TaskStateMachine {
       const current = taskRepository.getTaskById(taskId);
       if (!current) throw new TaskStateConflictError('任务不存在或已被删除');
 
+      if (outcome === 'cancelled') {
+        if(current.task_status===TaskStatus.READY_FOR_REVIEW) return {changed:false,status:TaskStatus.READY_FOR_REVIEW};
+        if(current.task_status!==TaskStatus.CALLING_MODEL || !taskRepository.compareAndSetTaskStatus(taskId,TaskStatus.CALLING_MODEL,TaskStatus.READY_FOR_REVIEW))
+          throw new TaskStateConflictError('取消分析时状态冲突');
+        auditRepository.writeAuditLog({action_code:'MODEL_CALL_CANCELLED',action_target_type:'analysis_task',action_target_id:taskId,operator_name:operatorName,
+          detail_json:JSON.stringify({reason_code:'OUTBOUND_PREVIEW_NOT_CONFIRMED',from_status:TaskStatus.CALLING_MODEL,to_status:TaskStatus.READY_FOR_REVIEW})});
+        return {changed:true,status:TaskStatus.READY_FOR_REVIEW};
+      }
       if (outcome === 'succeeded') {
         if (current.task_status === TaskStatus.AWAITING_EXPERT_DECISION) {
           return { changed: false, status: TaskStatus.AWAITING_EXPERT_DECISION };

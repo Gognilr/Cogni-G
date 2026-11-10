@@ -202,7 +202,7 @@ function renderPromptTemplateDetail() {
         '<div class="version-info" style="flex:1;min-width:0">' +
           '<span class="version-no">v' + escapeHtml(v.version_no) + '</span>' +
           (v.is_system_seed ? '<span class="seed-badge">' + window.t('出厂') + '</span>' : '') +
-          '<div class="version-meta">' + escapeHtml(v.version_note || window.t('无备注')) + ' · ' + formatDate(v.created_at) + '</div>' +
+          '<div class="version-meta">' + escapeHtml(v.version_note || window.t('无备注')) + ' · ' + formatUtcDate(v.created_at) + '</div>' +
           (winRateHtml ? '<div style="margin-top:2px">' + winRateHtml + '</div>' : '') +
         '</div>' +
         '<div class="version-actions">' +
@@ -266,7 +266,7 @@ window.viewPromptVersionDetail = async function(templateCode, versionNo) {
     var body = '<div class="detail-grid" style="margin-bottom:16px">' +
       '<div class="detail-item"><div class="label">' + t('版本号') + '</div><div class="value">v' + escapeHtml(v.version_no) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('创建者') + '</div><div class="value">' + escapeHtml(v.created_by) + '</div></div>' +
-      '<div class="detail-item"><div class="label">' + t('创建时间') + '</div><div class="value">' + formatDate(v.created_at) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('创建时间') + '</div><div class="value">' + formatUtcDate(v.created_at) + '</div></div>' +
       (v.is_system_seed ? '<div class="detail-item"><div class="label">' + t('类型') + '</div><div class="value"><span class="seed-badge">' + t('种子版本') + '</span></div></div>' : '') +
     '</div>';
     var sections = [

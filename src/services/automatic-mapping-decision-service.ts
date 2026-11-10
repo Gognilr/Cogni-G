@@ -413,6 +413,7 @@ export class AutomaticMappingDecisionService {
     const ignored = decisions.filter(decision => decision.disposition === 'IGNORED').length;
     return {
       local_only: true,
+      tag_list_active: tagList.size > 0,
       header_fingerprint_sha256: headerFingerprint,
       source_profile: selectedProfile ? this.profileRef(selectedProfile) : null,
       source_profile_candidates: profileMatch.candidates.map(candidate => ({

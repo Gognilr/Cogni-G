@@ -59,6 +59,7 @@ function createContext(extra = {}) {
     showToast() {},
     requestCapabilityToken: async () => null,
     formatDate: String,
+    formatUtcDate: String,
     ...extra,
   };
   ctx.window = ctx;

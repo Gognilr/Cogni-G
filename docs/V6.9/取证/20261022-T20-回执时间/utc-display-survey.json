@@ -1,0 +1,87 @@
+[
+  {
+    "file": "src/renderer/pages/page-audit-center.js",
+    "line": 1136,
+    "previous": "formatDate(a.created_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-audit-center.js",
+    "line": 1221,
+    "previous": "formatDate(a.created_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-audit-center.js",
+    "line": 1258,
+    "previous": "formatDate(a.created_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-audit-center.js",
+    "line": 2097,
+    "previous": "formatDate(e.created_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-audit-center.js",
+    "line": 2224,
+    "previous": "formatDate(e.created_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-backup.js",
+    "line": 480,
+    "previous": "formatDate(r.created_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-backup.js",
+    "line": 581,
+    "previous": "formatDate(r.created_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-economics-center.js",
+    "line": 331,
+    "previous": "formatDate(row.created_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-experience-center.js",
+    "line": 96,
+    "previous": "formatDate(e.created_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-feedback-center.js",
+    "line": 208,
+    "previous": "formatDate(t.updated_at || t.created_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-prompt-center.js",
+    "line": 205,
+    "previous": "formatDate(v.created_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-prompt-center.js",
+    "line": 269,
+    "previous": "formatDate(v.created_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-recycle-bin.js",
+    "line": 83,
+    "previous": "formatDate(t.archived_at || t.updated_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-task-center.js",
+    "line": 164,
+    "previous": "formatDate(t.created_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-task-center.js",
+    "line": 777,
+    "previous": "formatDate(t.created_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-task-center.js",
+    "line": 778,
+    "previous": "formatDate(t.updated_at)"
+  },
+  {
+    "file": "src/renderer/pages/page-task-center.js",
+    "line": 965,
+    "previous": "formatDate(snap.created_at)"
+  }
+]

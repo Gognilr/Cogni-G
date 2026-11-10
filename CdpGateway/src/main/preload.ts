@@ -1,6 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('api', {
+  locale: {
+    dictionary: () => ipcRenderer.invoke('locale:dictionary'),
+    setLanguage: (language: string) => ipcRenderer.invoke('locale:setLanguage', language),
+  },
   // CDP 文件操作
   cdp: {
     openFile: () => ipcRenderer.invoke('cdp:openFile'),
@@ -19,11 +23,12 @@ contextBridge.exposeInMainWorld('api', {
   },
   // 发送分析
   gateway: {
+    prepare: (cdpPayload: unknown, models: unknown[]) => ipcRenderer.invoke('gateway:prepare', cdpPayload, models),
     // 提示词不再由网关传：它已经在 .cdp 的 request.messages 里，由主程序生成。
-    send: (cdpPayload: unknown, config: unknown) =>
-      ipcRenderer.invoke('gateway:send', cdpPayload, config),
-    sendMulti: (cdpPayload: unknown, models: unknown[]) =>
-      ipcRenderer.invoke('gateway:sendMulti', cdpPayload, models),
+    send: (cdpPayload: unknown, config: unknown, approval: unknown) =>
+      ipcRenderer.invoke('gateway:send', cdpPayload, config, approval),
+    sendMulti: (cdpPayload: unknown, models: unknown[], approval: unknown) =>
+      ipcRenderer.invoke('gateway:sendMulti', cdpPayload, models, approval),
     abort: () => ipcRenderer.invoke('gateway:abort'),
     onProgress: (cb: (msg: string) => void) => {
       ipcRenderer.removeAllListeners('gateway:progress');

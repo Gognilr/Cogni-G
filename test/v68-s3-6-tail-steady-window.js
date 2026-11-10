@@ -57,21 +57,21 @@ async function main() {
     const keys = ['k1', 'k2'];
 
     // ── ① 选窗纯函数 ───────────────────────────────────────────────────────
-    await test('① 末段稳态 → 选中最长一档（8 小时），起止落在所选时段', () => {
+    await test('① 末段稳态 → 选中最短可用档（4 小时），起止落在所选时段', () => {
       const s = { k1: series(12, h => (h < 4 ? 100 : 120), 1), k2: series(12, h => (h < 4 ? 50 : 55), 2), x: series(12, h => h, 3) };
       const sel = win.selectEvidenceWindow(s, keys);
       assert.deepStrictEqual({ kind: sel.kind, reason: sel.reason, hours: sel.hours, start: sel.start, end: sel.end },
-        { kind: 'tail_steady', reason: 'TAIL_STEADY', hours: 8, start: iso(T0 + 4 * HOUR), end: iso(T0 + 12 * HOUR) });
+        { kind: 'tail_steady', reason: 'TAIL_STEADY', hours: 4, start: iso(T0 + 8 * HOUR), end: iso(T0 + 12 * HOUR) });
       assert.deepStrictEqual(sel.key_fields, keys);
       assert.ok(sel.hint.includes('末段'), '提示必须说明取的是末段稳态时段');
     });
-    await test('① 8 小时档含台阶时退到能判稳的最长一档（6 小时）', () => {
-      // 种子 40：种子 4 的纯噪声段会让 PELT 报 1 个假变点（判稳器自身的误报，非选窗问题），此处只验「取最长一档」
+    await test('① 台阶结束后选择最短可用档（4 小时）', () => {
+      // 种子 40：种子 4 的纯噪声段会让 PELT 报 1 个假变点（判稳器自身的误报，非选窗问题），此处验证新方案「取最短可用档」
       const s = { k1: series(12, h => (h < 6 ? 100 : 120), 40), k2: series(12, () => 50, 41) };
       const sel = win.selectEvidenceWindow(s, keys);
       assert.strictEqual(sel.kind, 'tail_steady');
-      assert.strictEqual(sel.hours, 6);
-      assert.strictEqual(sel.start, iso(T0 + 6 * HOUR));
+      assert.strictEqual(sel.hours, 4);
+      assert.strictEqual(sel.start, iso(T0 + 8 * HOUR));
     });
     await test('① 末段漂移 → 整份文件，原因 NO_TAIL_STEADY', () => {
       const sel = win.selectEvidenceWindow({ k1: series(12, h => 100 + 2 * h, 6), k2: series(12, () => 50, 7) }, keys);
@@ -109,7 +109,7 @@ async function main() {
       assert.ok(total > 200_000, `夹具点数不足：${total}`);
       const sel = win.selectEvidenceWindow(s, keys);
       assert.strictEqual(sel.kind, 'tail_steady');
-      assert.strictEqual(sel.hours, 8);
+      assert.strictEqual(sel.hours, 4);
     });
     await test('① 密集采样（10 个关键字段 × 1 秒一点 × 12 小时）选窗不得阻塞主进程：< 5 秒且仍选出末段稳态（独立复核 F1）', () => {
       const s = {};
@@ -128,7 +128,7 @@ async function main() {
       const elapsed = Date.now() - started;
       assert.ok(elapsed < 5000, `选窗耗时 ${elapsed} ms（修复前实测约 32 秒）`);
       assert.strictEqual(sel.kind, 'tail_steady');
-      assert.strictEqual(sel.hours, 8);
+      assert.strictEqual(sel.hours, 4);
     });
     await test('① 降采样后末段台阶仍被识别（1 秒一点、最后 3 小时跳变 → 退回整份文件）', () => {
       const r1 = noise(300);
@@ -214,7 +214,7 @@ async function main() {
       [f.x]: series(12, h => 10 + h, 23),
     });
     const tail = tailData();
-    const inTail = list => list.filter(p => p.t >= T0 + 4 * HOUR && p.t <= T0 + 12 * HOUR);
+    const inTail = list => list.filter(p => p.t >= T0 + 8 * HOUR && p.t <= T0 + 12 * HOUR);
     const valueOf = (taskId, code) => db.prepare(`SELECT AVG(actual_value) AS v FROM task_process_metric_values
       WHERE task_id=? AND field_code=?`).get(taskId, code).v;
     const windowOf = taskId => db.prepare(`SELECT evidence_window_start AS start,evidence_window_end AS end,
@@ -235,12 +235,12 @@ async function main() {
         assert.ok(Math.abs(valueOf(created.task_id, code) - mean(tail[code])) > 1, `${code} 不得是整份文件的均值`);
       }
       assert.deepStrictEqual(windowOf(created.task_id),
-        { start: iso(AB + 4 * HOUR), end: iso(AB + 12 * HOUR), source: 'file_import_range' });
+        { start: iso(AB + 8 * HOUR), end: iso(AB + 12 * HOUR), source: 'file_import_range' });
       const payload = JSON.parse(db.prepare('SELECT payload_json FROM task_file_evidence_snapshots WHERE task_id=?').get(created.task_id).payload_json);
-      assert.deepStrictEqual(payload.evidence_window, { start: iso(AB + 4 * HOUR), end: iso(AB + 12 * HOUR) });
+      assert.deepStrictEqual(payload.evidence_window, { start: iso(AB + 8 * HOUR), end: iso(AB + 12 * HOUR) });
       for (const fact of payload.facts) {
         assert.strictEqual(fact.locator.range_kind, 'file_import_range');
-        assert.strictEqual(fact.locator.window_start, iso(AB + 4 * HOUR));
+        assert.strictEqual(fact.locator.window_start, iso(AB + 8 * HOUR));
         assert.strictEqual(fact.locator.sample_count, inTail(tail[fact.field_code]).length, '逐值定位的样本数必须是所选时段内的点数');
       }
       const audit = JSON.parse(db.prepare(`SELECT detail_json FROM audit_logs WHERE action_code='TASK_IMPORT_RECEIPT_LINKED'
@@ -248,7 +248,7 @@ async function main() {
       assert.strictEqual(audit.evidence_window.reason, 'TAIL_STEADY', '审计必须记下证据时段是怎么选的');
       // 独立复核：任务备注会进大模型提示词（专家经验），不得把所选时段说成「完整文件时间范围」
       const note = db.prepare('SELECT expert_note FROM analysis_tasks WHERE id=?').get(created.task_id).expert_note || '';
-      assert.ok(!note.includes('完整文件') && note.includes(iso(AB + 4 * HOUR)), `任务备注必须如实写所选证据时段：${note}`);
+      assert.ok(!note.includes('完整文件') && note.includes(iso(AB + 8 * HOUR)), `任务备注必须如实写所选证据时段：${note}`);
     });
     await test('② whole_file：任务值 = 整份文件均值，证据窗 = 整份文件', () => {
       const { batchId, base } = createReceipt('tail-whole', tailData());
@@ -319,7 +319,7 @@ async function main() {
       const auto = handoffService.previewEvidenceWindow(previewBatch, processCode, undefined, actor.user_id);
       const whole = handoffService.previewEvidenceWindow(previewBatch, processCode, 'whole_file', actor.user_id);
       assert.strictEqual(db.prepare('SELECT total_changes() AS n').get().n, before, '预览不得写库');
-      assert.deepStrictEqual({ kind: auto.selection.kind, start: auto.selection.start }, { kind: 'tail_steady', start: iso(PB + 4 * HOUR) });
+      assert.deepStrictEqual({ kind: auto.selection.kind, start: auto.selection.start }, { kind: 'tail_steady', start: iso(PB + 8 * HOUR) });
       assert.strictEqual(whole.selection.reason, 'USER_WHOLE_FILE');
       assert.strictEqual(auto.trend.field_code, [f.k1, f.k2].sort()[0], '趋势条取第一个关键字段');
       assert.ok(auto.trend.points.length > 10 && auto.trend.points.length <= 60);

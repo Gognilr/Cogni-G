@@ -34,6 +34,13 @@ async function test(name, run) {
   catch (error) { failed++; console.error('  ✗ ' + name + '\n    ' + (error && error.stack || error)); }
 }
 const decimalForms = v => [...new Set([String(v), v.toFixed(1), v.toFixed(2), v.toFixed(3), v.toFixed(4)])].filter(t => t.includes('.'));
+// Match complete numeric tokens. A random affine result such as -27.4912 is
+// not the source value 7.4; substring matching made this gate nondeterministic.
+const hasNumericToken = (text, form) => new RegExp('(?<![0-9.])' + form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![0-9.])').test(text);
+assert.ok(hasNumericToken('"value":7.4,','7.4'),'S4_RAW_NUMERIC_TOKEN_DETECTED');
+assert.ok(hasNumericToken('"value":88.2125}','88.2125'),'S4_FULL_RAW_NUMERIC_TOKEN_DETECTED');
+assert.ok(!hasNumericToken('"value":-27.4912,','7.4'),'S4_AFFINE_VALUE_SUBSTRING_IS_NOT_RAW_TOKEN');
+assert.ok(!hasNumericToken('"value":188.254,','88.2'),'S4_LARGER_AFFINE_VALUE_IS_NOT_RAW_TOKEN');
 
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v68-s4-2p-'));
@@ -277,8 +284,8 @@ async function main() {
       if (process.env.S4_DEBUG) { const at = body.lastIndexOf('scaleup_context'); console.log(body.slice(Math.max(0, at - 200), at + 1800)); }
       const lower = body.toLowerCase();
       for (const id of ids.all) assert.ok(!lower.includes(id.toLowerCase()), `发出的正文里不应有起始级标识「${id}」`);
-      for (const v of Object.values(w.BASE_VALUES)) for (const f of decimalForms(v)) assert.ok(!body.includes(f), `基准值原值「${f}」不得出现在正文`);
-      for (const n of [w.BASIS.from, w.BASIS.to]) for (const f of decimalForms(n)) assert.ok(!body.includes(f), `绝对放大依据「${f}」不得出现在正文`);
+      for (const v of Object.values(w.BASE_VALUES)) for (const f of decimalForms(v)) assert.ok(!hasNumericToken(body,f), `基准值原值「${f}」不得出现在正文`);
+      for (const n of [w.BASIS.from, w.BASIS.to]) for (const f of decimalForms(n)) assert.ok(!hasNumericToken(body,f), `绝对放大依据「${f}」不得出现在正文`);
       assert.deepStrictEqual(projection.scanOutboundIdentityLeaks(taskId, body), []);
       assert.deepStrictEqual(coverage.inspectOutboundPolicyCoverage(taskId, body), []);
       assert.ok(body.includes('scaleup_context'), '出境块在正文里');

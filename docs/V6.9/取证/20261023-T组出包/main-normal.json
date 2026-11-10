@@ -1,0 +1,13 @@
+{
+  "name": "main",
+  "mode": "normal",
+  "exe": "E:\\GitHub\\Cogni-G\\release\\V6.9-20261026-N1-T-group-complete\\win-unpacked\\CogniG.exe",
+  "pid": 10948,
+  "scratch": "E:/CogniG-scratch/v69-t7-main-normal-HDlLHH",
+  "marker": "E:\\GitHub\\Cogni-G\\docs\\V6.9\\取证\\20261023-T组出包\\main-normal-10948-uia.json",
+  "startedAt": "2026-10-28T08:59:38.079Z",
+  "exit": 1,
+  "normalStartup": true,
+  "port9333Listening": false,
+  "cleanup": "Owned process tree stopped after native startup observation; no graceful-quit assertion"
+}

@@ -34,7 +34,8 @@
         <button class="gw-tab" data-tab="prompt" data-action="switch-tab">📝 Prompt 模板</button>
         <button class="gw-tab" data-tab="audit" data-action="switch-tab">📜 出网台账</button>
       </div>
-      <button class="gw-theme-toggle" id="btnTheme" data-action="toggle-theme" title="切换明暗主题">☀️</button>
+      <label class="gw-theme-toggle" for="gwLanguage">语言 <select id="gwLanguage" aria-label="语言"><option value="zh">中文</option><option value="en">English</option></select></label>
+      <label class="gw-theme-toggle" for="gwTheme">主题 <select id="gwTheme" aria-label="主题"><option value="system">跟随系统</option><option value="dark">深色</option><option value="light">浅色</option></select></label>
     </div>
 
     <!-- 主内容区 -->
@@ -46,8 +47,8 @@
           <div class="gw-card-title">1️⃣ 步骤一：加载脱敏数据包 (.cdp)</div>
           <div id="dropZone" class="gw-dropzone" data-action="load-cdp">
             <div class="gw-dropzone-icon">📂</div>
-            <div class="gw-dropzone-text">拖放 .cdp 文件到此处，触发【赛博解密动效】</div>
-            <div class="gw-dropzone-hint">由工智策主程序导出的 AES-256 加密数据包</div>
+            <div class="gw-dropzone-text">点击选择 .cdp 文件</div>
+            <div class="gw-dropzone-hint">由工智策主程序导出的 .cdp 数据包（已脱敏、带完整性校验，文件本身不加密）</div>
           </div>
           <div id="fileInfo" style="display:none"></div>
         </div>
@@ -164,7 +165,7 @@
 
           <div class="gw-form-two-col">
             <div class="gw-form-row">
-              <label class="gw-label">超时时间（秒）</label>
+              <label class="gw-label">无输出超时（秒，连续这么久收不到任何输出才中止）</label>
               <input class="gw-input" id="cfgTimeout" type="number" value="120" min="10" max="600">
             </div>
             <div class="gw-form-row" style="align-self:flex-end">
@@ -224,7 +225,7 @@
         <button class="gw-modal-close" data-action="close-raw">✕</button>
       </div>
       <div class="gw-modal-body">
-        <pre id="rawContent" style="font-size:11px;white-space:pre-wrap;word-break:break-all;max-height:500px;overflow:auto"></pre>
+        <pre id="rawContent" data-gw-user style="font-size:11px;white-space:pre-wrap;word-break:break-all;max-height:500px;overflow:auto"></pre>
       </div>
     </div>
   </div>
@@ -232,6 +233,7 @@
   <!-- Toast -->
   <div id="toastContainer" style="position:fixed;bottom:20px;right:20px;z-index:9999;display:flex;flex-direction:column;gap:8px"></div>
 
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -1,0 +1,15 @@
+{
+  "file": "E:/GitHub/Cogni-G/scripts/license-tool.exe",
+  "bytes": 37669984,
+  "sha256": "e621653d77add7416e8c28a8d2b463a207b814a2edaab4d914f5d96918e8a6ec",
+  "source": "scripts/license-tool.js",
+  "sourceSha256": "1f28ebd3f89f0a5a3fa031001146b9d8dc9d972ae8409fcf8fd15646784a8ba7",
+  "builder": "pkg@5.8.1",
+  "target": "node18-win-x64",
+  "buildExit": 0,
+  "smokeExit": 0,
+  "signature": "NotSigned",
+  "privateKeyRead": false,
+  "keyGenerationRun": false,
+  "realLicenseIssued": false
+}

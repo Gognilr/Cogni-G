@@ -55,6 +55,8 @@ async function main() {
       });
     };
     window.__toasts = [];
+    // Isolated panel host: time formatting is covered by the T20 formatter gate.
+    window.formatUtcDate = function (value) { return String(value == null ? '' : value); };
     window.showToast = function (msg, kind) { window.__toasts.push({ msg: String(msg), kind: kind }); };
     window.currentUserInfo = { role: 'admin' };
     window.requestCapabilityToken = function () { return Promise.resolve('test-token'); };

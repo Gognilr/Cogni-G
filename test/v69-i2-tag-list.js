@@ -49,7 +49,7 @@ function loadPanel() {
   vm.runInContext('var _esc=escapeHtml,_t=t;' + ui.slice(start, end), e.context);
   let source = fs.readFileSync(path.join(root, 'src/renderer/pages/data-gateway/operator-import-panel.js'), 'utf8');
   const anchor = '  window.GwOperatorImport = {';
-  source = source.replace(anchor, '  window.__probe={seed:_seedDefaultChoices,ready:_operatorChoicesReady,blockers:_confirmBlockersHtml,html:_operatorConfirmationHtml,'
+  source = source.replace(anchor, '  window.__probe={seed:_seedDefaultChoices,ready:_operatorChoicesReady,blockers:_confirmBlockersHtml,html:_operatorConfirmationHtml,summary:_tsSummaryHtml,'
     + 'set:function(p){_mode="TIMESERIES";_tsPreview=p;_tsChoices=Object.create(null);_tsDeferred=Object.create(null);},choices:function(){return _tsChoices;}};\n' + anchor);
   vm.runInContext(source, e.context);
   return e.window.__probe;
@@ -172,6 +172,7 @@ app.whenReady().then(async () => {
       const panel = loadPanel();
       panel.set(pv);
       panel.seed();
+      assert.match(panel.summary(), /已按位号表预填 29 列/, 'T21_PREFILLED_COLUMNS_DISTINGUISHED');
       assert.strictEqual(panel.ready(decisions), true, '预选后应可直接确认');
       assert.strictEqual(panel.blockers(pv, decisions), '', '不应有任何还差的项');
       const choices = panel.choices();
@@ -194,6 +195,14 @@ app.whenReady().then(async () => {
       const pending = second.automaticMapping.plan.decisions.filter(d => d.disposition === 'NEEDS_CONFIRMATION').map(d => d.raw_tag).sort();
       assert.deepStrictEqual(pending, ['FI-9902', 'TI-9901'], '同格式第二份只剩以后再说的两列');
       assert.strictEqual(second.automaticMapping.plan.summary.auto_apply, 29);
+      const repeated = await preview(reportFile);
+      assert.ok(repeated.duplicate, 'T12_DUPLICATE_DETECTED_DURING_PREVIEW');
+      assert.equal(repeated.automaticMapping, undefined, 'T12_DUPLICATE_NO_COLUMN_QUESTIONS');
+      assert.equal(repeated.duplicate.unmappedTagCount, 2, 'T12_DUPLICATE_ORIGINAL_UNMAPPED_COUNT');
+      assert.equal(second.automaticMapping.plan.tag_list_active, true, 'T11_BACKEND_TAG_LIST_ACTIVE_ON_SECOND_FILE');
+      const secondPanel=loadPanel(); secondPanel.set(second); secondPanel.seed();
+      assert.equal(secondPanel.ready(second.automaticMapping.plan.decisions.filter(d=>d.disposition==='NEEDS_CONFIRMATION')),true,'T11_SECOND_FILE_ZERO_REQUIRED_CHOICES');
+      assert.ok(!secondPanel.summary().includes('先导入位号表'),'T11_SECOND_FILE_NO_TAG_LIST_PROMPT');
     });
 
     // ── ⑤ 冲突停下列出 ──────────────────────────────────────────────────────

@@ -671,6 +671,14 @@ window._executePrompt = function() {
   if (cb) cb(val);
 };
 
+function formatUtcDate(dateStr) {
+  if (!dateStr) return '-';
+  var raw = String(dateStr).trim();
+  // SQLite datetime('now') 也是 UTC，但没有 Z；只在已知 UTC 元数据出口补齐。
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(raw)) raw = raw.replace(' ', 'T') + 'Z';
+  return formatDate(raw);
+}
+
 function formatDate(dateStr) {
   if (!dateStr) return '-';
   var d = new Date(dateStr);
@@ -1969,7 +1977,7 @@ window.refreshStatusBar = function() {
   var policy = (typeof currentRoutingPolicy !== 'undefined' && currentRoutingPolicy) ? currentRoutingPolicy : null;
   // P2（V3）：运行模式同步进常驻状态栏（与侧栏页脚同源），状态点为中性信息态
   var modeEl = document.getElementById('statusMode');
-  if (modeEl) window.setSbItem(modeEl, t('模式: ') + (policy ? (labels[policy] || policy) : t('加载中…')), 'idle');
+  if (modeEl) window.setSbItem(modeEl, window._sandboxActive ? t('模式: 沙箱 · 仅本地') : t('模式: ') + (policy ? (labels[policy] || policy) : t('加载中…')), 'idle');
   // 问题#2/#3：刷新外部模型配置状态 + ML 服务状态（语言切换/登录都会经此重渲染文案）
   window.refreshRuntimeStatus();
 };
@@ -1992,6 +2000,30 @@ window.setSbItem = function(el, text, level) {
 
 // 问题#2：外部模型状态 —— 读取实际激活的 Provider 配置，区分「已配置 / 待配置」
 // 问题#3：ML 服务状态 —— 探测 ml:health，离线/异常时红点报警
+window.showMlStatusPanel = async function() {
+  try {
+    var values=await Promise.all([window.api.ml.health(),window.api.ml.getStatus()]);
+    var health=values[0] || {}, status=values[1] || {};
+    var admin=typeof currentUserInfo!=='undefined' && currentUserInfo && currentUserInfo.role==='admin';
+    showModal(t('ML 服务状态'), '<p>'+escapeHtml(health.readiness_message || t('暂无法读取服务状态'))+'</p>' +
+      '<p>'+escapeHtml(t('自动重启次数：{n}',{n:status.restartCount || 0}))+'</p>' +
+      (status.maxRestartsHit ? '<p>'+escapeHtml(t('自动重启已达上限，可由管理员手动重启。'))+'</p>' : ''),
+      '<button class="gw-btn" '+gwAction('app.closeModal')+'>'+escapeHtml(t('关闭'))+'</button>' +
+      (admin ? '<button class="gw-btn primary" '+gwAction('app.restartMl')+'>'+escapeHtml(t('重启服务'))+'</button>' : '<span>'+escapeHtml(t('重启服务需要管理员权限'))+'</span>'));
+  } catch(error) { showToast(t('暂无法读取服务状态'),'error'); }
+};
+window.restartMlFromStatus = async function() {
+  if (window._mlManualRestarting) return;
+  window._mlManualRestarting=true;
+  try {
+    var result=await window.api.ml.restart();
+    showToast(result && result.message || gwApiErr(result,t('重启服务失败')), result && result.ok ? 'success':'error');
+    window.refreshRuntimeStatus();
+    await window.showMlStatusPanel();
+  } catch(error) { showToast(gwApiErr(error,t('重启服务失败')),'error'); }
+  finally { window._mlManualRestarting=false; }
+};
+
 window.refreshRuntimeStatus = function() {
   (async function() {
     var el = document.getElementById('statusModel');
@@ -2016,6 +2048,8 @@ window.refreshRuntimeStatus = function() {
       var h = await window.api.ml.health();
       if (h && (h.state === 'alive' || h.state === 'warming')) {
         window.setSbItem(el, t('ML服务: 初始化中'), 'warn');
+      } else if (h && h.state === 'degraded' && h.readiness_code === 'MODEL_NOT_LOADED') {
+        window.setSbItem(el, t('ML服务: 可用（尚无本厂模型）'), 'idle');
       } else if (h && h.state === 'degraded') {
         window.setSbItem(el, t('ML服务: 降级'), 'warn');
       } else if (h && h.healthy) {
@@ -2236,6 +2270,7 @@ window.applySandboxBanner = async function() {
     var r = await window.api.sandbox.getStatus();
     var active = !!(r && r.ok && r.data && r.data.active);
     window._sandboxActive = active;
+    if (typeof window.refreshStatusBar === 'function') window.refreshStatusBar();
     if (active) document.body.classList.add('sandbox-active');
     else document.body.classList.remove('sandbox-active');
     // 沙盘培训左侧入口只在沙箱模式显示；同时重新计算分组标题可见性。
@@ -3600,6 +3635,8 @@ window.showQueueStatus = async function() {
     gwRegisterActions({
       // 抽屉 / 模态骨架
       'app.closeDrawer': function () { closeDrawer(); },
+      'app.showMlStatus': function () { window.showMlStatusPanel(); },
+      'app.restartMl': function () { window.restartMlFromStatus(); },
       'app.closeModal': function () { closeModal(); },
       'app.openSandboxSettings': function () {
         closeModal();

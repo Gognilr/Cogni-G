@@ -1,0 +1,23 @@
+{
+  "file": "E:/GitHub/Cogni-G/release/V6.9-20261020-activation-7a16546c/工智策 Setup 1.1.5.exe",
+  "bytes": 351473217,
+  "sha256": "7a16546c0db2afcdd5a271949131c2e10511c92b7263bdef8a35235304758190",
+  "appAsarSha256": "1089ee94580b4227bb5060938edd53f560467468f32a5f21721085c637d76812",
+  "sourceChecks": [
+    {
+      "file": "src/renderer/pages/onboarding-wizard.js",
+      "sha256": "c4ece333dd9ef68856e61bb1a8cb0bc422315f2e0cf079196268c821ae5bd0a2"
+    },
+    {
+      "file": "src/renderer/locales/en.js",
+      "sha256": "a8d2296218b3daa54e52b98c8cf2f58322c6c716eddd9fda1e91c6c97b18aec8"
+    },
+    {
+      "file": "src/renderer/pages/page-process-graph.js",
+      "sha256": "71e27bb357e2e8447495cf8604673cc9cc54f885d0b3f3b1165a264c1ff808d4"
+    }
+  ],
+  "previousWizardSha256": "e812b10b34e7e2894b8e9df003f17a146656f488f45197c660d0f66257b241ba",
+  "checks": 4,
+  "exit": 0
+}

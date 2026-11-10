@@ -664,7 +664,7 @@ window.scaleupDedLoadBasis = async function() {
     _scaleupDed.base = '';
   } else {
     sel.innerHTML = tasks.map(function(tsk) {
-      var dateStr = String(tsk.created_at || '').slice(0, 10);
+      var dateStr = formatUtcDate(tsk.created_at).replace(/\s+\d{2}:\d{2}$/, '');
       var label = (tsk.task_name || ('#' + tsk.id)) + (dateStr ? ' · ' + dateStr : '') + ' · ' + t(taskStatusLabels[tsk.task_status] || tsk.task_status);
       return '<option value="' + escapeHtml(String(tsk.id)) + '">' + escapeHtml(label) + '</option>';
     }).join('');
@@ -1057,7 +1057,7 @@ window.scaleupLoadBasisTasks = async function(fromLevel) {
       return;
     }
     sel.innerHTML = tasks.map(function(tsk) {
-      var dateStr = String(tsk.created_at || '').slice(0, 10);
+      var dateStr = formatUtcDate(tsk.created_at).replace(/\s+\d{2}:\d{2}$/, '');
       var name = tsk.task_name || tsk.task_code || ('#' + tsk.id);
       var label = name + (dateStr ? ' · ' + dateStr : '');
       return '<option value="' + escapeHtml(String(tsk.id)) + '">' + escapeHtml(label) + '</option>';
@@ -1212,7 +1212,7 @@ window.scaleupRenderRunsBox = async function(projectId) {
         '<b>#' + run.id + '</b><span class="gw-tag">' + escapeHtml(run.from_level + ' → ' + run.to_level) + '</span>' +
         (run.ood ? '<span class="gw-tag tag-danger">' + t('超训练域，仅供参考') + '</span>' : '<span class="gw-tag tag-success">' + t('训练域内') + '</span>') +
         basisTaskTag + modelVerTag + verifiedTag + familyTagTag +
-        '<span style="flex:1"></span><span class="mono-num text-gray-500">' + escapeHtml(run.created_at || '') + '</span>' + familyTagBtn + actualsBtn + exportReportBtn +
+        '<span style="flex:1"></span><span class="mono-num text-gray-500">' + escapeHtml(formatUtcDate(run.created_at)) + '</span>' + familyTagBtn + actualsBtn + exportReportBtn +
       '</div>' +
       ciExtraLine +
       '<div class="detail-grid" style="margin-top:10px">' + (cards || '<div class="text-gray-500">' + t('无预测目标') + '</div>') + '</div>' +
@@ -1731,7 +1731,7 @@ window.scaleupRenderRiskBox = async function(projectId, canManage) {
   try { predForRelay = selectedRun.predict_json ? JSON.parse(selectedRun.predict_json) : {}; } catch (e) { predForRelay = {}; }
 
   var runOptions = runs.map(function(r) {
-    var text = '#' + r.id + ' · ' + r.from_level + ' → ' + r.to_level + ' · ' + (r.created_at || '');
+    var text = '#' + r.id + ' · ' + r.from_level + ' → ' + r.to_level + ' · ' + formatUtcDate(r.created_at);
     return '<option value="' + r.id + '"' + (String(r.id) === String(selectedRun.id) ? ' selected' : '') + '>' + escapeHtml(text) + '</option>';
   }).join('');
 
@@ -2041,7 +2041,7 @@ window.scaleupRenderEconomyBox = async function(projectId, canManage) {
   var econ = null;
   try { econ = selectedRun.econ_json ? JSON.parse(selectedRun.econ_json) : null; } catch (e) { econ = null; }
   var runOptions = runs.map(function(r) {
-    var text = '#' + r.id + ' · ' + r.from_level + ' → ' + r.to_level + ' · ' + (r.created_at || '');
+    var text = '#' + r.id + ' · ' + r.from_level + ' → ' + r.to_level + ' · ' + formatUtcDate(r.created_at);
     return '<option value="' + r.id + '"' + (String(r.id) === String(selectedRun.id) ? ' selected' : '') + '>' + escapeHtml(text) + '</option>';
   }).join('');
   var bookOptions = '<option value="">' + t('当前激活账套') + '</option>' + books.map(function(b) {

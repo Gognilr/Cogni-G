@@ -36,6 +36,9 @@ export interface V2SelfCheck {
 }
 
 export interface V2ResponsePayload {
+  truncated?: boolean;
+  salvaged_count?: number;
+  finish_reason?: string | null;
   schema_version: string;
   request_id: string;
   result_summary: string;
@@ -291,6 +294,9 @@ export class V2ProtocolAdapter {
     // P3-2：解析顶层 self_check 块（容错）
     const selfCheck = this.parseSelfCheck(raw.self_check);
     return {
+      truncated: raw.truncated === true ? true : undefined,
+      salvaged_count: typeof raw.salvaged_count === 'number' ? raw.salvaged_count : undefined,
+      finish_reason: typeof raw.finish_reason === 'string' ? raw.finish_reason : undefined,
       schema_version: (raw.schema_version as string) || 'v2',
       request_id: (raw.request_id as string) || '',
       result_summary: (raw.result_summary as string) || '',
@@ -523,7 +529,10 @@ export class V2ProtocolAdapter {
     log.warn(`[V2ProtocolAdapter] 检测到模型输出疑似因 max_tokens 配额不足在中途被截断（整体JSON不完整）；已从 recommendations 数组抢救出 ${items.length} 条已完整生成的建议，将作为部分结果保存`);
     return this.validateAndNormalizeResponse({
       recommendations: items,
-      result_summary: `[模型输出被截断，已抢救 ${items.length} 条完整建议；建议在「模型配置中心」适当调高 max_tokens 后重新分析以获取完整结果]\n\n` + text.trim(),
+      truncated: true,
+      salvaged_count: this.filterValidRecommendations(items).length,
+      finish_reason: 'length',
+      result_summary: `本次模型输出被截断，已收到 ${items.length} 条完整建议，结果可能不全。`,
     });
   }
 

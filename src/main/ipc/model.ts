@@ -22,6 +22,8 @@ import { extendOutboundPreviewApproval, pendingOutboundPreviewTask, resolveOutbo
 import { parseIpcInput } from '../ipc-policy';
 import { z } from 'zod';
 import { getDatabase } from '../database';
+import { taskStateMachine } from '../../services/task-state-machine';
+import { TaskStatus } from '../../shared/enums';
 
 export function registerModelHandlers(ctx: IpcContext): void {
   setOutboundPreviewWindowProvider(() => ctx.getMainWindow());
@@ -314,8 +316,18 @@ export function registerModelHandlers(ctx: IpcContext): void {
         filters: [{ name: 'CDP 离线数据包', extensions: ['cdp'] }],
       });
       if (canceled || !filePath) return { canceled: true };
-      const result = await cdpExportService.exportTaskToPath(taskId, filePath, options || {}, ctx.currentUser().display_name || ctx.currentUser().username || '未知');
-      return { ok: true, filePath: result.filePath, fileHash: result.fileHash };
+      const operator=ctx.currentUser().display_name || ctx.currentUser().username || '未知';
+      const current=taskRepository.getTaskById(taskId);
+      if(current?.task_status==='analysis_failed' && !taskStateMachine.transition(taskId,TaskStatus.READY_FOR_REVIEW,operator)) throw new Error('无法将失败任务退回待分析');
+      if(taskRepository.getTaskById(taskId)?.task_status!==TaskStatus.READY_FOR_REVIEW || !taskStateMachine.transition(taskId,TaskStatus.AWAITING_OFFLINE_RESULT,operator))
+        throw new Error('任务状态不允许离线导出，请刷新后重试');
+      try {
+        const result = await cdpExportService.exportTaskToPath(taskId, filePath, options || {}, operator);
+        return { ok: true, filePath: result.filePath, fileHash: result.fileHash };
+      } catch(error) {
+        taskStateMachine.transition(taskId,TaskStatus.READY_FOR_REVIEW,operator);
+        throw error;
+      }
     } catch (e: any) {
       return { ok: false, error: (e as Error).message || '导出失败' };
     }

@@ -86,6 +86,32 @@ async function main() {
   const cloud = promptRenderingService.renderTemplate(version, makeTask(), undefined, { layer1_static: [] }, cloudCtx);
   const local = promptRenderingService.renderTemplate(version, makeTask());
 
+  check('T4_EXPERIENCE_AUTHOR_ABSENT_FROM_OUTBOUND_BODY', () => {
+    assert.ok(cloud.user_text.includes('TC64P3_HIT_ACTION'), '经验必须实际进入外发渲染，避免空夹具假绿');
+    const body = JSON.stringify({ messages: [{ role: 'system', content: cloud.system_text }, { role: 'user', content: cloud.user_text }] });
+    assert.ok(!body.includes('夹具专家'), '外发正文不得含经验作者姓名');
+    assert.equal(db.prepare("SELECT owner_expert_name FROM expert_experiences WHERE experience_code='TC64P3-HIT'").get().owner_expert_name, '夹具专家', '本地作者信息保留');
+  });
+  const previewService = require('../dist/main/outbound-preview-approval');
+  const messages = require('../dist/services/outbound/outbound-request-builder').assembleOutboundMessages({
+    taskId: makeTask().task.id, task: makeTask().task, taskDetail: makeTask(), isLocalProvider: false,
+    renderedPrompt: cloud, contextJson: '{}', analysisHints: '', mlBlock: '', resampleBlock: '', localEvidenceBlock: '', systemPrefix: '', c5ResponseInstruction: '',
+  }).apiMessages;
+  const outboundBody = JSON.stringify({model: 'synthetic', messages});
+  let displayed;
+  previewService.setOutboundPreviewWindowProvider(() => ({
+    isDestroyed:()=>false, isMinimized:()=>false, show(){}, focus(){},
+    webContents: { isDestroyed:()=>false, send(_channel, request) { displayed=request; previewService.resolveOutboundPreviewApproval(request.preview_id, request.task_id, request.request_sha256); } },
+  }));
+  const approval = await previewService.requestOutboundPreviewApproval({ task_id:900004, call_stage:'final_solution', request_id:'T4', policy_version:'T4',
+    content_sha256:previewService.outboundBodySha256(outboundBody), request_sha256:'synthetic-hash', destination_url:'https://example.com', header_summary:[], local_context_json:'{}',
+    outbound_body:outboundBody, identity_mappings:[], field_mappings:[], new_identity_mapping_indexes:[], new_field_mapping_indexes:[], binding_reason:'initial', previously_confirmed:false, can_send:true, coverage_issues:[] });
+  check('T4_C2_PREVIEW_BODY_AUTHOR_ABSENT', () => {
+    assert.equal(approval,'synthetic-hash');
+    assert.ok(displayed.outbound_body.includes('TC64P3_HIT_ACTION'));
+    assert.ok(!displayed.outbound_body.includes('夹具专家'), 'C2 完整预览正文不得含经验作者姓名');
+  });
+
   // ── ①E 云端渲染产物不得残留任何真实标识 ────────────────────────────────
   check('①E 云端 user_text 不含任何启用位号（按库里全部位号取反例，不是只钉 C-101）', () => {
     const leaked = nodes.map(n => n.node_code).filter(c => cloud.user_text.includes(c));

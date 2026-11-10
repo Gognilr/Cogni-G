@@ -118,6 +118,19 @@ const DDL = `
     process_code TEXT,
     enabled INTEGER NOT NULL DEFAULT 1
   );
+  CREATE TABLE historian_import_batches (
+    batch_id INTEGER PRIMARY KEY,
+    file_sha256 TEXT NOT NULL,
+    process_code TEXT NOT NULL,
+    imported_at TEXT NOT NULL
+  );
+  CREATE TABLE audit_logs (
+    id INTEGER PRIMARY KEY,
+    action_target_id INTEGER,
+    action_target_type TEXT,
+    action_code TEXT,
+    detail_json TEXT
+  );
 `;
 
 function createDatabase() {
@@ -249,6 +262,20 @@ async function main() {
       widePlan.source_profile.profile_id,
       '11111111-1111-4111-8111-000000000101',
     );
+
+    // Duplicate lookup uses the same explicit database as mapping preview.
+    // The application-global database is deliberately not initialized here.
+    wideDb.prepare('INSERT INTO historian_import_batches VALUES (73,?,?,?)')
+      .run(controlledPreview.fileSha256,'PROC-A','2026-07-29 01:02:03');
+    wideDb.prepare('INSERT INTO audit_logs VALUES (1,73,?,?,?)')
+      .run('historian_batch','HISTORIAN_IMPORT',JSON.stringify({inserted:17,unmapped_tags:2}));
+    const duplicatePreview=await wideService.previewFile(wideFile,{automaticMapping:mappingContext('wide')});
+    assert.deepStrictEqual(duplicatePreview.duplicate,{batchId:73,importedAt:'2026-07-29 01:02:03',insertedSamples:17,unmappedTagCount:2},'T12_PREVIEW_USES_INJECTED_DATABASE_RECEIPT');
+    assert.strictEqual(duplicatePreview.automaticMapping,undefined,'T12_DUPLICATE_SKIPS_MAPPING');
+    const isolatedDb=createDatabase();databases.push(isolatedDb);
+    const isolatedPreview=await new HistorianImportService(()=>isolatedDb).previewFile(wideFile,{automaticMapping:mappingContext('wide')});
+    assert.strictEqual(isolatedPreview.duplicate,undefined,'T12_PREVIEW_DOES_NOT_LEAK_OTHER_DATABASE_RECEIPT');
+    console.log('PASS T12_PREVIEW_USES_INJECTED_DATABASE_RECEIPT; T12_PREVIEW_DOES_NOT_LEAK_OTHER_DATABASE_RECEIPT');
 
     // enabled 旧模板没有 approved/profile/version 治理证据，不能成为自动应用来源。
     const legacyTemplateFile = path.join(tempDir, 'DCS_LEGACY.csv');

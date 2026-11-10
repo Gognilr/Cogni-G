@@ -268,7 +268,7 @@
         '<td class="mono">v' + escapeHtml(String(p.version)) + '</td>' +
         '<td><span style="color:' + _statusColor(p.status) + '">' + escapeHtml(_statusLabel(p.status)) + '</span></td>' +
         '<td class="mono">' + escapeHtml(String(p.current_mapping_revision)) + '</td>' +
-        '<td class="mono" style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(p.updated_at || '-') + '</td>' +
+        '<td class="mono" style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(formatUtcDate(p.updated_at)) + '</td>' +
         '<td>' + actions + '</td>' +
       '</tr>';
     }).join('');
@@ -1035,7 +1035,7 @@
         '<td>' + escapeHtml(governance ? governance.change_summary : t('历史兼容版本')) +
           (statusText ? '<div style="margin-top:4px;color:var(--warning,var(--color-legacy-d97706));font-size:calc(11px*var(--font-scale))">' + escapeHtml(statusText) + '</div>' : '') + '</td>' +
         '<td>' + escapeHtml(item.approved_by_name || '-') + '</td>' +
-        '<td class="mono">' + escapeHtml(item.approved_at || item.created_at || '-') + '</td>' +
+        '<td class="mono">' + escapeHtml(formatUtcDate(item.approved_at || item.created_at)) + '</td>' +
         '<td>' + action + '</td>' +
       '</tr>';
     }).join('');

@@ -14,7 +14,9 @@
  *      没有密钥输入框）；装配完工艺包直接进入「导入第一份数据」；
  *      该挡的仍挡：开工清单仍列「配置大模型」，没有已启用模型时「选择发送方式」的在线直发仍不可选并给配置入口；
  *   ⑦ 第三步「打开数据导入」直达数据接入的三步导入视图；
- *   ⑧ 开工清单：五项按库状态打勾；读不到的按未完成；全部完成后整张卡隐藏；操作员不显示。
+ *   ⑧ 开工清单：五项按库状态打勾；读不到的按未完成；全部完成后整张卡隐藏；操作员不显示；
+ *   ⑨ V6.9 U9：第一步改为「激活软件」——同页给出本机机器码与复制、申请说明、选文件即激活（粘贴为辅）；
+ *      读不到机器码如实提示；机器不符给出重新签发的下一步；该挡的仍挡（页脚无越过按钮、不可点遮罩关闭）。
  */
 const assert = require('assert');
 const { loadRenderer } = require('./helpers/renderer-vm');
@@ -29,7 +31,7 @@ async function test(name, run) {
 function boot(over) {
   over = over || {};
   const view = { title: '', body: '', footer: '', opts: null };
-  const log = { imports: [], saves: [], tests: [], lists: 0, pages: [], opened: 0 };
+  const log = { imports: [], saves: [], tests: [], lists: 0, pages: [], opened: 0, copied: [], fingerprintReads: 0 };
   const keyBox = { value: 'sk-secret-123' };
   const licenseBox = { value: over.licenseText === undefined ? '{"lic":1}' : over.licenseText };
   const env = loadRenderer(['src/renderer/pages/onboarding-wizard.js'], {
@@ -43,8 +45,17 @@ function boot(over) {
     chooseProcessConflictResolution: async () => ({ action: 'skip' }),
     document: {
       getElementById: (id) => (id === 'owApiKey' ? keyBox : id === 'owLicenseText' ? licenseBox : null),
-      createElement: () => ({}), body: { appendChild() {}, removeChild() {} },
+      createElement: () => {
+        const el = { style: {}, files: [{ name: 'x.lic' }], listeners: {}, addEventListener(ev, fn) { el.listeners[ev] = fn; }, click() { if (el.listeners.change) el.listeners.change(); } };
+        return el;
+      },
+      body: { appendChild() {}, removeChild() {} },
     },
+    FileReader: function () {
+      const r = this;
+      r.readAsText = () => { setImmediate(() => r.onload({ target: { result: over.fileText === undefined ? '{}' : over.fileText } })); };
+    },
+    navigator: { clipboard: { writeText: async (txt) => { log.copied.push(txt); } } },
     window: {
       _appPackaged: over.packaged, _runtimeMode: over.mode || 'PRODUCTION',
       icon: () => '<i></i>',
@@ -52,10 +63,15 @@ function boot(over) {
       api: {
         license: {
           getStatus: async () => ({ valid: !!over.licenseValid }),
+          getMachineFingerprint: async () => {
+            log.fingerprintReads++;
+            if (over.fingerprintThrows) throw new Error('wmi failed');
+            return { fingerprint: over.fingerprint === undefined ? 'FP-TEST-123' : over.fingerprint };
+          },
           import: async (text) => { log.imports.push(text); return over.importResult || { ok: true, status: { valid: true } }; },
         },
         pack: {
-          listBundled: async () => ({ ok: true, data: [{ file: 'fcc.cgpack', imported: !!over.packImported, manifest: { process_code: 'fcc', pack_name: '催化裂化' } }] }),
+          listBundled: async () => ({ ok: true, data: over.packs || [{ file: 'fcc.cgpack', imported: !!over.packImported, manifest: { process_code: 'fcc', pack_name: '催化裂化' } }] }),
           importBundled: async () => ({ ok: true, data: { manifest: { process_code: 'fcc', pack_name: '催化裂化' } } }),
         },
         model: {
@@ -77,7 +93,7 @@ function boot(over) {
   await test('① 管理员四步条（含可跳过的导入位号表），且不再有「安装演示数据」「配置大模型」两步', async () => {
     const t = boot({ licenseValid: true, packImported: true });
     await t.open();
-    for (const label of ['导入许可证', '选择工艺包', '导入位号表', '导入第一份数据']) assert.ok(t.view.body.includes(label), `缺少步骤：${label}`);
+    for (const label of ['激活软件', '选择工艺包', '导入位号表', '导入第一份数据']) assert.ok(t.view.body.includes(label), `缺少步骤：${label}`);
     assert.ok(!/演示/.test(t.view.body + t.view.footer), '不得再出现演示数据的说法');
     assert.ok(!t.view.body.includes('配置大模型'), '首启向导不得再有配置大模型一步（R27）');
     assert.ok(!t.view.body.includes('flow-step-no">5<'), '步骤条只有四步');
@@ -86,7 +102,7 @@ function boot(over) {
   await test('② 打包版正式模式无许可证：不可跳过；非打包版可跳过', async () => {
     const req = boot({ packaged: true, mode: 'PRODUCTION', licenseValid: false });
     await req.open();
-    assert.ok(req.view.footer.includes('验证并导入') && !req.view.footer.includes('暂时跳过') && !req.view.footer.includes('跳过本向导'));
+    assert.ok(req.view.body.includes('验证并导入') && !req.view.footer.includes('下一步') && !req.view.footer.includes('暂时跳过') && !req.view.footer.includes('跳过本向导'));
     assert.strictEqual(req.view.opts && req.view.opts.dismissible, false, '弹窗不得可点遮罩关闭');
     const dev = boot({ packaged: false, mode: 'DEVELOPMENT', licenseValid: false });
     await dev.open();
@@ -98,7 +114,7 @@ function boot(over) {
     const a = boot({ packaged: true, licenseValid: false, seen: true, hasTasks: true });
     await a.env.window.onboardingMaybeAutoShow();
     await new Promise((r) => setImmediate(r));
-    assert.ok(a.view.body.includes('导入许可证'), '应自动打开向导');
+    assert.ok(a.view.body.includes('激活软件'), '应自动打开向导');
     const b = boot({ packaged: true, licenseValid: true, seen: true, hasTasks: true });
     await b.env.window.onboardingMaybeAutoShow();
     assert.strictEqual(b.view.body, '', '许可证有效且已展示过，不应再打开');
@@ -113,7 +129,7 @@ function boot(over) {
     const bad = boot({ packaged: true, licenseValid: false, importResult: { ok: false, error: '签名无效' } });
     await bad.open();
     await bad.env.window._owDoImportLicense();
-    assert.ok(bad.view.body.includes('许可证验证失败：签名无效') && bad.view.body.includes('导入许可证'), '失败应停在许可证一步并给出原因');
+    assert.ok(bad.view.body.includes('许可证验证失败：签名无效') && bad.view.body.includes('激活软件'), '失败应停在许可证一步并给出原因');
     const ok = boot({ packaged: true, licenseValid: false });
     await ok.open();
     await ok.env.window._owDoImportLicense();
@@ -129,7 +145,7 @@ function boot(over) {
     const t = boot({ packaged: true, licenseValid: false });
     await t.open();
     t.env.window._owGoStep(3);
-    assert.ok(t.view.body.includes('owLicenseText') && t.view.footer.includes('验证并导入'), '仍应停在许可证一步（有许可证输入框和「验证并导入」）');
+    assert.ok(t.view.body.includes('owLicenseText') && t.view.body.includes('验证并导入'), '仍应停在激活一步（有许可证输入框和「验证并导入」）');
     assert.ok(!t.view.body.includes('选择随包工艺包') && !t.view.body.includes('owProviderSelect'), '不得越到工艺包 / 大模型一步');
     const dev = boot({ packaged: false, mode: 'DEVELOPMENT', licenseValid: false });
     await dev.open();
@@ -188,6 +204,72 @@ function boot(over) {
     assert.ok(/去配置/.test(card({ license: true, processes: true }, false)), '每个未完成项有直达按钮');
   });
 
+  await test('⑨ V6.9 U9：未激活时同页给出机器码 → 申请说明 → 选文件即激活；读不到机器码如实提示；机器不符给下一步', async () => {
+    // 必需环境：机器码、复制、申请说明、可关闭稍后再来、选文件入口都在第一页；页脚不给「下一步 / 暂时跳过」
+    const a = boot({ packaged: true, licenseValid: false });
+    await a.open();
+    assert.ok(a.view.body.includes('激活软件') && a.view.body.includes('FP-TEST-123'), '未激活时必须显示本机机器码');
+    for (const s of ['复制机器码', '向授权人员申请本机许可证', '下次打开会回到这一页', '选择许可证文件并激活', 'owLicenseText']) {
+      assert.ok(a.view.body.includes(s), `激活页缺少：${s}`);
+    }
+    assert.ok(!/下一步|暂时跳过/.test(a.view.footer), '必需环境未激活时页脚不得给出越过激活的按钮');
+    assert.strictEqual(a.view.opts && a.view.opts.dismissible, false, '必需环境未激活时弹窗不可点遮罩关闭');
+    a.env.window._owCopyMachineCode();
+    await new Promise((r) => setImmediate(r));
+    assert.deepStrictEqual(a.log.copied, ['FP-TEST-123'], '复制的必须是本机机器码');
+
+    // 读不到机器码（服务返回 unknown / 接口抛错）：不显示空码，如实提示
+    for (const over of [{ fingerprint: 'unknown' }, { fingerprintThrows: true }]) {
+      const b = boot(Object.assign({ packaged: true, licenseValid: false }, over));
+      await b.open();
+      assert.ok(b.view.body.includes('暂时读不到本机机器码') && !b.view.body.includes('owMachineCode'), '读不到机器码必须如实提示：' + JSON.stringify(over));
+      b.env.window._owCopyMachineCode();
+      assert.deepStrictEqual(b.log.copied, [], '没有机器码时不得复制任何内容');
+    }
+
+    // 选择文件即验证导入：不需要再点一次「验证并导入」
+    const c = boot({ packaged: true, licenseValid: false, fileText: '  {"payload":"p","signature":"s"}\n' });
+    await c.open();
+    c.env.window._owPickLicenseFile();
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    assert.deepStrictEqual(c.log.imports, ['{"payload":"p","signature":"s"}'], '选中文件后应直接用文件内容验证导入');
+    assert.ok(c.view.body.includes('选择随包工艺包'), '文件验证通过后应进入工艺包');
+    const empty = boot({ packaged: true, licenseValid: false, fileText: '   ' });
+    await empty.open();
+    empty.env.window._owPickLicenseFile();
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(empty.log.imports.length, 0, '空文件不得调用导入');
+    assert.ok(empty.view.body.includes('所选文件是空的'), '空文件应如实提示');
+
+    // 机器不符：保留服务端原因，并指明拿本页机器码重新签发；仍停在激活页
+    const d = boot({ packaged: true, licenseValid: false, importResult: { ok: false, error: '许可证绑定的机器指纹不匹配：此许可证不适用于当前计算机' } });
+    await d.open();
+    await d.env.window._owDoImportLicense();
+    assert.ok(d.view.body.includes('机器指纹不匹配') && d.view.body.includes('请把本页的机器码发给授权人员重新签发'), '机器不符应给出重新签发的下一步');
+    assert.ok(d.view.body.includes('FP-TEST-123') && !d.view.body.includes('选择随包工艺包'), '机器不符应停在激活页');
+
+    // 已激活：不再读取机器码
+    const e = boot({ packaged: true, licenseValid: true });
+    await e.open();
+    assert.strictEqual(e.log.fingerprintReads, 0, '已激活时不需要读取机器码');
+  });
+
+  await test('T22_REOPEN_IMPORTED_PACK_SELECTS_MOST_RECENT', async () => {
+    const x = boot({ licenseValid:true, packImported:true });
+    await x.open();
+    await x.env.window._owGoStep(2);
+    assert.match(x.view.footer,/下一步/);
+    assert.ok(!/先选择.*工艺/.test(x.view.footer));
+    await x.env.window._owGoStep(3);
+    assert.ok(!/请先选择工艺/.test(x.view.body));
+    const y=boot({licenseValid:true,packs:[
+      {file:'older.cgpack',imported:true,imported_order:2,manifest:{process_code:'old',pack_name:'较早工艺'}},
+      {file:'newer.cgpack',imported:true,imported_order:8,manifest:{process_code:'new',pack_name:'最近工艺'}}
+    ]});
+    await y.open(); await y.env.window._owGoStep(2);
+    assert.match(y.view.body,/<option[^>]*value="newer.cgpack"[^>]*selected/);
+  });
   console.log(`[V68-S1-ONBOARDING-STEPS] ${passed}/${passed + failed} 通过`);
   process.exit(failed ? 1 : 0);
 })().catch((error) => { console.error(error); process.exit(1); });

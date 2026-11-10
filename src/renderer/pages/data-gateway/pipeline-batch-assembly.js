@@ -458,8 +458,8 @@
     return _sectionHtml(t('来源与审计证据'),
       _row(t('来源系统'), b.source_system) +
       _row(t('来源记录ID'), b.source_record_id) +
-      _row(t('创建时间'), b.created_at) +
-      _row(t('最近更新'), b.updated_at) +
+      _row(t('创建时间'), formatUtcDate(b.created_at)) +
+      _row(t('最近更新'), formatUtcDate(b.updated_at)) +
       _row(t('锁定时间'), b.locked_at) +
       _row(t('锁定人'), b.locked_by));
   }

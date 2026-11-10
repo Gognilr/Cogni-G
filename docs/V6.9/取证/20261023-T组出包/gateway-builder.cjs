@@ -1,0 +1,1 @@
+const base=require("E:\\GitHub\\Cogni-G\\CdpGateway\\package.json").build;module.exports={...base,...{"electronDist":"E:\\GitHub\\Cogni-G\\node_modules\\electron\\dist"},directories:{...base.directories,output:"E:\\GitHub\\Cogni-G\\release\\CdpGateway-V6.9-20261023-N1-T-group"}};

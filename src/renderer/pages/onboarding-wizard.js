@@ -1,7 +1,8 @@
 // ─────────────────────────────────────────────────────────────────────
 // onboarding-wizard.js — 首启向导（V5.1 U1；V6.8 S1-6 / R19 / R20；R27 去掉大模型一步，改为三步）
 //
-// 管理员三步：①导入许可证（打包版正式模式下必需、不可跳过；开发/测试环境可跳过，避免 UI 冒烟被卡）
+// 管理员四步：①激活软件（V6.9 U9：同页给出本机机器码 → 向授权人员申请本机许可证 → 选择许可证文件导入，粘贴为辅；
+//   打包版正式模式下必需、不可跳过，等待签发期间可关闭软件、下次启动回到此页；开发/测试环境可跳过，避免 UI 冒烟被卡）
 // ②从随包清单选择并载入工艺包（pack.listBundled/importBundled）③导入第一份数据（直接打开数据接入的三步导入）。
 // 首次安装不需要设置大模型接口（R27）：到开始分析时再按需配置——「选择发送方式」里没有已启用模型时
 // 直接给「前往模型配置」入口，也可以离线导出；驾驶舱开工清单保留「配置大模型」一项。
@@ -24,6 +25,7 @@
     opts = opts || {};
     return {
       step: 1, licenseValid: false, licenseChecked: false, licenseError: '', licenseBusy: false,
+      fingerprint: '', fingerprintFailed: false,
       packs: [], packListFailed: false, packFile: null, packName: '', processCode: '',
       importedPackFile: null, packImported: false,
       sourcePage: typeof opts.sourcePage === 'string' ? opts.sourcePage : null,
@@ -116,6 +118,16 @@
       _ow.licenseValid = !!(ls && ls.valid);
     } catch (e) { _ow.licenseValid = false; }
     _ow.licenseChecked = true;
+    // 未激活：激活页要先给出本机机器码，用户凭它向授权人员申请本机许可证（V6.9 U9）
+    if (!_ow.licenseValid && !_ow.fingerprint) {
+      try {
+        var fp = (window.api && window.api.license && window.api.license.getMachineFingerprint)
+          ? await window.api.license.getMachineFingerprint() : null;
+        var fpText = typeof fp === 'string' ? fp : (fp && typeof fp.fingerprint === 'string' ? fp.fingerprint : '');
+        _ow.fingerprint = (fpText && fpText !== 'unknown') ? fpText : '';
+      } catch (e) { _ow.fingerprint = ''; }
+      _ow.fingerprintFailed = !_ow.fingerprint;
+    }
     try {
       var pr = await window.api.pack.listBundled();
       if (pr && pr.ok && Array.isArray(pr.data)) {
@@ -125,6 +137,11 @@
             typeof pack.manifest.process_code === 'string' && pack.manifest.process_code.trim());
         });
         var selected = _owSelectedPack();
+        if (!selected && !_ow.packFile) {
+          selected = _ow.packs.filter(function(pack) { return pack.imported; })
+            .sort(function(a, b) { return (b.imported_order || 0) - (a.imported_order || 0); })[0] || null;
+          if (selected) _ow.packFile = selected.file;
+        }
         if (!selected && _ow.packFile) {
           _ow.packFile = null; _ow.packName = ''; _ow.processCode = ''; _ow.packImported = false;
         } else if (selected) {
@@ -144,7 +161,7 @@
 
   function _owStepperHtml() {
     var steps = [
-      { key: 1, label: '导入许可证' },
+      { key: 1, label: '激活软件' },
       { key: 2, label: '选择工艺包' },
       { key: 3, label: '导入位号表' },
       { key: 4, label: '导入第一份数据' }
@@ -165,21 +182,41 @@
       '<div style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale));line-height:1.6">' + escapeHtml(t(desc)) + '</div></div></div>';
   }
 
-  // ── ① 许可证 ──
+  // ── ① 激活软件（V6.9 U9：机器码 → 向授权人员申请 → 导入本机许可证）──
+  function _owActStep(no, title, inner) {
+    return '<div style="display:flex;gap:10px;margin-top:12px">' +
+      '<span class="flow-step-no" style="flex-shrink:0">' + no + '</span>' +
+      '<div style="flex:1;min-width:0"><div style="font-weight:600;margin-bottom:6px">' + escapeHtml(t(title)) + '</div>' + inner + '</div></div>';
+  }
+
   function _owLicenseBody() {
     var required = _owLicenseRequired();
+    var small = 'color:var(--text-secondary);font-size:calc(12px * var(--font-scale));line-height:1.6';
     if (_ow.licenseValid) {
-      return _owLead('key', '许可证已就绪', '本机已有有效许可证，可以继续。') +
+      return _owLead('key', '软件已激活', '本机已有有效许可证，可以继续。') +
         '<div style="display:flex;align-items:center;gap:6px;color:var(--success)">' + window.icon('check', { size: 14 }) + escapeHtml(t('许可证有效')) + '</div>';
     }
-    return _owLead('key', '导入许可证',
+    var codeBlock = _ow.fingerprint
+      ? '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+          '<code id="owMachineCode" style="font-family:var(--font-mono);font-size:calc(11px * var(--font-scale));background:var(--bg-tertiary);padding:5px 10px;border-radius:6px;user-select:all;flex:1;min-width:0;word-break:break-all">' +
+          escapeHtml(_ow.fingerprint) + '</code>' +
+          gwButton({ label: '复制机器码', variant: 'outline', onclick: '_owCopyMachineCode()' }) + '</div>'
+      : '<div role="alert" style="color:var(--warning);font-size:calc(12px * var(--font-scale));line-height:1.6">' +
+          escapeHtml(t('暂时读不到本机机器码。请关闭软件后重新打开再试；仍读不到时，请把这一情况告诉授权人员。')) + '</div>';
+    return _owLead('key', '激活软件',
       required
-        ? '许可证是使用本软件的前提：请粘贴或选择许可证文件，验证通过后才能继续。'
-        : '请粘贴或选择许可证文件并验证导入；当前环境不强制，也可暂时跳过，稍后到「系统设置 → 许可证」导入。') +
-      '<textarea id="owLicenseText" rows="6" class="gw-input" style="width:100%;box-sizing:border-box;font-family:var(--font-mono);font-size:calc(11px * var(--font-scale))" ' +
-        'placeholder="' + escapeHtml(t('在此粘贴许可证内容…')) + '"></textarea>' +
-      '<div style="margin-top:6px">' + gwButton({ label: '选择许可证文件', variant: 'outline', onclick: '_owPickLicenseFile()' }) + '</div>' +
-      (_ow.licenseError ? '<div role="alert" style="margin-top:8px;color:var(--danger);font-size:calc(12px * var(--font-scale))">' + escapeHtml(_ow.licenseError) + '</div>' : '');
+        ? '本软件需要激活后才能使用。许可证与这台电脑绑定：请先把本机机器码交给授权人员，拿到本机许可证后在这里导入。'
+        : '本软件按电脑授权：把本机机器码交给授权人员，拿到本机许可证后在这里导入。当前环境不强制，也可暂时跳过，稍后到「系统设置 → 许可证」激活。') +
+      _owActStep(1, '复制本机机器码', codeBlock) +
+      _owActStep(2, '向授权人员申请本机许可证',
+        '<div style="' + small + '">' + escapeHtml(t('把机器码发给为你开通软件的授权人员，他们会签发一份只适用于这台电脑的许可证文件。等待期间可以直接关闭软件，下次打开会回到这一页继续。')) + '</div>') +
+      _owActStep(3, '导入收到的许可证文件',
+        '<div>' + gwButton({ label: '选择许可证文件并激活', variant: 'primary', onclick: '_owPickLicenseFile()', disabled: _ow.licenseBusy }) + '</div>' +
+        '<div style="' + small + ';margin:10px 0 4px">' + escapeHtml(t('收到的是一段文字而不是文件时，粘贴到下面再验证：')) + '</div>' +
+        '<textarea id="owLicenseText" rows="3" class="gw-input" style="width:100%;box-sizing:border-box;font-family:var(--font-mono);font-size:calc(11px * var(--font-scale))" ' +
+          'placeholder="' + escapeHtml(t('在此粘贴许可证内容…')) + '"></textarea>' +
+        '<div style="margin-top:6px">' + gwButton({ label: '验证并导入', variant: 'outline', onclick: '_owDoImportLicense()', disabled: _ow.licenseBusy }) + '</div>') +
+      (_ow.licenseError ? '<div role="alert" style="margin-top:10px;color:var(--danger);font-size:calc(12px * var(--font-scale))">' + escapeHtml(_ow.licenseError) + '</div>' : '');
   }
 
   // ── ② 工艺包 ──
@@ -243,10 +280,9 @@
         gwButton({ label: '跳过', variant: 'outline', onclick: '_owSkip()' });
     } else if (_ow.step === 1) {
       body = _owStepperHtml() + _owLicenseBody();
-      footer = gwButton({
-        label: _ow.licenseValid ? '下一步' : '验证并导入', variant: 'primary',
-        onclick: _ow.licenseValid ? '_owGoStep(2)' : '_owDoImportLicense()', disabled: _ow.licenseBusy
-      }) + (_ow.licenseValid || required ? '' : gwButton({ label: '暂时跳过', variant: 'outline', onclick: '_owGoStep(2)' }));
+      // 未激活时的导入动作都在正文第 ③ 步里（选文件为主、粘贴为辅）；页脚只放「下一步」或非强制环境的「暂时跳过」
+      footer = (_ow.licenseValid ? gwButton({ label: '下一步', variant: 'primary', onclick: '_owGoStep(2)' }) : '') +
+        (_ow.licenseValid || required ? '' : gwButton({ label: '暂时跳过', variant: 'outline', onclick: '_owGoStep(2)' }));
     } else if (_ow.step === 2) {
       body = _owStepperHtml() + _owPackBody();
       footer = gwButton({
@@ -276,7 +312,18 @@
     _ow.step = n; _owRender();
   };
 
-  // ── ① 导入许可证：粘贴内容 / 选择文件 → 既有 license.import（验证签名、机器绑定、有效期）──
+  // ── ① 激活软件：复制机器码；选择文件即验证导入 / 粘贴内容 → 既有 license.import（验证签名、机器绑定、有效期）──
+  window._owCopyMachineCode = function () {
+    var code = _ow.fingerprint;
+    if (!code) return;
+    var done = function () { showToast(t('机器码已复制，请发给授权人员'), 'success'); };
+    var fail = function () { showToast(t('复制失败，请手动选中机器码复制'), 'error'); };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(done, fail);
+      else fail();
+    } catch (e) { fail(); }
+  };
+
   window._owPickLicenseFile = function () {
     var fileInput = document.createElement('input');
     fileInput.type = 'file';
@@ -288,9 +335,8 @@
       if (!file) { document.body.removeChild(fileInput); return; }
       var reader = new FileReader();
       reader.onload = function (e) {
-        var box = document.getElementById('owLicenseText');
-        if (box) box.value = String(e.target.result || '');
         document.body.removeChild(fileInput);
+        _owImportLicenseText(String(e.target.result || '').trim(), t('所选文件是空的，请确认收到的许可证文件'));
       };
       reader.onerror = function () {
         document.body.removeChild(fileInput);
@@ -301,11 +347,16 @@
     fileInput.click();
   };
 
-  window._owDoImportLicense = async function () {
+  window._owDoImportLicense = function () {
     var box = document.getElementById('owLicenseText');
     var text = box ? String(box.value || '').trim() : '';
+    return _owImportLicenseText(text, t('请先粘贴许可证内容，或点「选择许可证文件并激活」'));
+  };
+
+  async function _owImportLicenseText(text, emptyMessage) {
+    if (_ow.licenseBusy) return;
     if (!text) {
-      _ow.licenseError = t('请先粘贴或选择许可证内容');
+      _ow.licenseError = emptyMessage;
       _owRender();
       return;
     }
@@ -323,9 +374,12 @@
       _owRender();
       return;
     }
-    _ow.licenseError = t('许可证验证失败：') + ((res && res.error) ? String(res.error) : t('未知错误'));
+    var reason = (res && res.error) ? String(res.error) : t('未知错误');
+    // 机器绑定不符是新机器最常见的失败：直接告诉用户下一步，而不是只给技术原因
+    if (/机器指纹不匹配/.test(reason)) reason += t('。这份许可证是为另一台电脑签发的，请把本页的机器码发给授权人员重新签发。');
+    _ow.licenseError = t('许可证验证失败：') + reason;
     _owRender();
-  };
+  }
 
   // ── ② 载入工艺包 ──
   window._owDoImportPack = async function () {

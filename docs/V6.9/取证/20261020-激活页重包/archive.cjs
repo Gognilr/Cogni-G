@@ -1,0 +1,14 @@
+const fs=require('fs'),path=require('path'),crypto=require('crypto');
+const root='E:/GitHub/Cogni-G',d='E:/CogniG-scratch/v69-activation-repack-20261020';
+const report=JSON.parse(fs.readFileSync(d+'/delivery.json','utf8'));
+const ev=root+'/docs/V6.9/取证/20261020-激活页重包';fs.mkdirSync(ev,{recursive:false});
+for(const name of fs.readdirSync(d))if(/\.(?:log|exit|json|cjs|js)$/.test(name)&&fs.statSync(d+'/'+name).isFile())fs.copyFileSync(d+'/'+name,ev+'/'+name);
+const ui=JSON.parse(fs.readFileSync(d+'/activation-ui.json','utf8'));fs.copyFileSync(ui.screenshot,ev+'/激活页.png');
+const first=JSON.parse(fs.readFileSync(d+'/'+fs.readdirSync(d).find(n=>/^n3-package-verification-.*json$/.test(n)),'utf8'));
+const runRoot=path.dirname(first.paths.userData);fs.copyFileSync(runRoot+'/n3-first-run-empty-userdata.png',ev+'/空库首启.png');
+const body=`# 激活页重包（2026-10-20）\n\n负责人说明Claude已改完U9并要求出包。来源main 10baa12加未提交U9与图谱说明宽度修改；本轮未改产品代码、未提交推送，保留其它差异。\n\n安装包：[工智策 Setup 1.1.5.exe](../../../../release/${path.basename(path.dirname(report.file))}/工智策%20Setup%201.1.5.exe)\n\n大小：${report.bytes}字节；SHA-256：${report.sha256}。Authenticode：NotSigned，功能测试包。旧包保留，未执行NSIS安装。\n\n冷构建、激活专项9/9、i18n、design lint、test:ui、解包构建、NSIS构建、包一致性与隔离首启均exit0。test:ui耗时164.1秒、失败0、警告1；原脚本未落盘警告原文。另行打包态激活页探针捕获CSP警告：frame-ancestors在meta元素中被忽略；页面异常0，不声称原冒烟警告已精确归因。本轮未重跑完整verify，不替代U9统一完整门及正式独立复核。\n\n包内1216个运行文件、86个渲染文件、6396个侧车文件与当前来源一致；无随包数据库/模型/许可证。新向导、英文词典与图谱源码SHA均入包，向导与上一包不同；出包期间四份相关源码/测试快照未变。\n\n两次独立scratch验证：一是空库首启持久PRODUCTION、人工0/系统1/业务0；二是另建隔离库初始化测试管理员，真实打包态PRODUCTION无证自动出现激活页，显示实际机器码并与服务值一致，申请说明/选文件激活入口可见，pageErrors为空，截图人工检查。第二次未导入许可证、模型或API密钥，不能冒领许可证激活成功后的业务旅程。\n\n真实机器NSIS安装、许可导入后业务、现场I5和发布批准仍待证。\n`;
+fs.writeFileSync(ev+'/README.md',body);
+const baseline=root+'/docs/CURRENT_BASELINE.md';let text=fs.readFileSync(baseline,'utf8');const start=text.indexOf('## 最新功能测试包：');const end=text.indexOf('\n## ',start+4);if(start<0||end<0)throw Error('BASELINE_ANCHOR');
+text=text.slice(0,start)+`## 最新功能测试包：首启激活页（2026-10-20）\n\n- 来源main **10baa12**加未提交U9激活页与图谱说明宽度改动。冷构建、激活专项9/9、i18n/design、test:ui、解包/NSIS、包一致性/隔离首启及真实打包态激活页探针均exit0。UI为164.1秒、失败0/警告1；未重跑完整verify，U9统一完整门与正式独立复核仍待。\n- 安装包：${report.file}；**${report.bytes}B**，SHA-256 **${report.sha256}**，NotSigned。旧包保留。\n- 1216运行文件、86渲染文件和6396侧车文件一致，无随包DB/模型/许可证；PRODUCTION空库首启人工0/系统1/业务0。另一个隔离库初始化测试管理员后自动显示激活页，机器码与服务值相符、页面异常0、截图人工检查；未导入许可证。CSP meta的frame-ancestors警告记录在收据中。未NSIS安装，现场/I5及发布边界不变。收据：[本次重包](V6.9/取证/20261020-激活页重包/README.md)。\n`+text.slice(end);fs.writeFileSync(baseline,text);
+fs.appendFileSync(root+'/docs/V6.9/list.md',`\nN3激活页重包完成（2026-10-20，主Codex）：保留Claude的U9与图谱小改，未改产品代码；冷构建、激活专项9/9、i18n/design、UI冒烟、解包/NSIS、包一致性/隔离首启及真实打包态激活页均exit0。UI 164.1秒/失败0/警告1，另打包态探针捕获CSP meta frame-ancestors警告，未把原冒烟警告冒称已精确归因。新包身份见动态基线与[本轮收据](取证/20261020-激活页重包/README.md)，旧包保留。空库首启人工0/系统1/业务0；另隔离库初始化测试管理员后，无证PRODUCTION真实自动出现机器码/申请说明/文件激活入口，截图人工检查。未导入许可证、未NSIS安装、不提交推送，不升级U9完整门/正式复核、I5现场与发布状态。\n`);
+console.log(ev);

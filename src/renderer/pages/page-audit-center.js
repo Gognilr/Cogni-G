@@ -1133,7 +1133,7 @@ function renderExternalAuditList(data, PAGE_SIZE) {
       a.call_status === 'timeout' ? '<span class="tag tag-calling">' + t('超时') + '</span>' :
       '<span class="tag tag-draft">' + escapeHtml(a.call_status || '') + '</span>';
     html += '<tr>' +
-      '<td style="font-size:calc(11px * var(--font-scale));white-space:nowrap">' + formatDate(a.created_at) + '</td>' +
+      '<td style="font-size:calc(11px * var(--font-scale));white-space:nowrap">' + formatUtcDate(a.created_at) + '</td>' +
       '<td class="mono" style="text-align:left">' + escapeHtml(a.task_code || (a.task_id ? '#' + a.task_id : '-')) + '</td>' +
       '<td style="font-size:calc(11px * var(--font-scale));max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escapeHtml(a.endpoint_name || '-') + '</td>' +
       '<td>' + statusTag + '</td>' +
@@ -1218,7 +1218,7 @@ function _initOpLogVirtualList() {
       var detail   = _humanizeAuditDetail(a.detail_json);
       return '<table style="width:100%;table-layout:fixed;font-size:calc(12px * var(--font-scale));border-collapse:collapse">' +
         '<tr style="height:38px;border-bottom:1px solid rgba(255,255,255,0.06)">' +
-          '<td style="width:130px;font-size:calc(11px * var(--font-scale));white-space:nowrap;padding:0 8px">' + formatDate(a.created_at) + '</td>' +
+          '<td style="width:130px;font-size:calc(11px * var(--font-scale));white-space:nowrap;padding:0 8px">' + formatUtcDate(a.created_at) + '</td>' +
           '<td style="width:140px;padding:0 8px;overflow:hidden"><span class="tag ' + escapeHtml(tagClass) + '" style="font-size:calc(10px * var(--font-scale));display:inline-block;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle" title="' + escapeHtml(label) + '">' + escapeHtml(label) + '</span></td>' +
           '<td style="width:120px;font-size:calc(11px * var(--font-scale));padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="' + escapeHtml(a.action_target_type || '') + '">' + escapeHtml(window.t((_auditTargetTypeLabels[a.action_target_type] || a.action_target_type) || '')) + '</td>' +
           '<td style="width:60px;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + escapeHtml(String(a.action_target_id || '-')) + '</td>' +
@@ -1255,7 +1255,7 @@ window.showExternalAuditDetail = async function(auditId) {
       '<div class="detail-item"><div class="label">' + t('状态') + '</div><div class="value">' + escapeHtml(a.call_status || '') + '</div></div>' +
       '<div class="detail-item"><div class="label">HTTP</div><div class="value">' + (a.http_status || '-') + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('耗时') + '</div><div class="value">' + (a.duration_ms ? a.duration_ms + ' ms' : '-') + '</div></div>' +
-      '<div class="detail-item"><div class="label">' + t('时间') + '</div><div class="value">' + formatDate(a.created_at) + '</div></div>' +
+      '<div class="detail-item"><div class="label">' + t('时间') + '</div><div class="value">' + formatUtcDate(a.created_at) + '</div></div>' +
     '</div>' +
     (a.error_message ? '<div style="padding:8px 12px;background:rgba(220,38,38,0.08);border-left:3px solid var(--danger);border-radius:4px;font-size:calc(12px * var(--font-scale));margin-bottom:10px">' + escapeHtml(gwApiErr({ ok: false, errorMsg: a.error_message }, t('未知错误'))) + '</div>' : '') +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:4px">' + t('请求预览') + '</div>' +
@@ -2094,7 +2094,7 @@ async function _loadCorpusStats() {
         '<td style="text-align:center">' + (e.cloud_cot ? '✓' : '—') + '</td>' +
         '<td style="text-align:center">' + (e.validated ? '<span style="color:var(--success)">✓</span>' : '<span style="color:var(--text-muted)">—</span>') + '</td>' +
         '<td style="text-align:center;font-weight:600">' + (e.quality_score != null ? escapeHtml(String(e.quality_score)) : '—') + '</td>' +
-        '<td>' + formatDate(e.created_at) + '</td>' +
+        '<td>' + formatUtcDate(e.created_at) + '</td>' +
         '<td style="white-space:nowrap">' +
           '<button class="btn btn-outline btn-sm" style="font-size:calc(10px * var(--font-scale));padding:2px 8px;margin-right:4px" ' + gwAction('audit.showCorpusDetail', e.corpus_uuid) + '>' + t('详情') + '</button>' +
           (e.validated ? '<span style="font-size:calc(11px * var(--font-scale));color:var(--success)">' + t('已验证') + '</span>' : '') +
@@ -2221,7 +2221,7 @@ window.showCorpusDetail = function(corpusUuid) {
       '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('质量分：') + '<strong>' + (e.quality_score != null ? e.quality_score.toFixed(2) : '—') + '</strong></span>' +
       (e.validated ? '<span style="display:inline-flex;align-items:center;gap:3px;font-size:calc(11px * var(--font-scale));color:var(--success);font-weight:600">' + icon('check', { size: 12, color: 'var(--success)' }) + t('已验证') + '</span>' : '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('未验证') + '</span>') +
       (e.contains_raw_check > 0 ? '<span style="display:inline-flex;align-items:center;gap:3px;font-size:calc(11px * var(--font-scale));color:var(--danger);font-weight:600">' + icon('alert', { size: 12, color: 'var(--danger)' }) + t('含疑似原始数据（请人工复核）') + '</span>' : '') +
-      '<span style="margin-left:auto;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + formatDate(e.created_at) + '</span>' +
+      '<span style="margin-left:auto;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + formatUtcDate(e.created_at) + '</span>' +
     '</div>' +
     '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:12px">' +
       usage.map(function(u) { return '<span class="tag tag-done" style="font-size:calc(10px * var(--font-scale))">' + u + '</span>'; }).join('') +

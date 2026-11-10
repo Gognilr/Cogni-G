@@ -145,6 +145,8 @@ export interface AutomaticMappingProfileCandidate {
 
 export interface AutomaticMappingPlan {
   local_only: true;
+  /** 服务端当前已批准位号表事实，独立于本次是否仍有列走 TAG_LIST_EXACT。 */
+  tag_list_active?: boolean;
   header_fingerprint_sha256: string;
   source_profile: AutomaticMappingSourceProfileRef | null;
   source_profile_candidates: AutomaticMappingProfileCandidate[];

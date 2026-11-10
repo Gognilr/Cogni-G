@@ -1,3 +1,4 @@
+import { PairingReadBudget } from './pairing-read-budget';
 import { historianReadingKey } from './historian-reading-identity';
 import { createAuthorizedHistorianReader } from './authorized-historian-reader';
 import { collectLongTableEvidence } from './file-adapters/long-table-evidence';
@@ -35,6 +36,7 @@ import { WINDOW_FEATURE_SCHEMA_CURRENT_HASH, WINDOW_FEATURE_SCHEMA_VERSION } fro
 import { splitTrainingSchemaColumns } from './training-schema-columns';
 import { SteadyWindowSampleIndex, type LabelFeatureAggregation } from './label-window-feature-service';
 import { makeLogger } from '../main/logger';
+import { duplicateImportPreview, type DuplicateImportPreview } from './duplicate-import-preview';
 import { mlBridgeService } from './ml-bridge-service';
 import { graphRepository } from '../repositories/graph-repository';
 import { batchTraceService } from './batch-trace-service';
@@ -115,7 +117,7 @@ import {
 } from './mapping-revision-service';
 import type { MappingReceiptFreezeActor, MappingRevisionAuditSink } from '../shared/types/mapping-revision';
 import { auditRepository } from '../repositories/audit-repository';
-import { resolveImportDataGroup, type ImportDataGroup } from './import-data-group-service';
+import { resolveImportDataGroup, resolveImportDataGroupCooperatively, type ImportDataGroup } from './import-data-group-service';
 import {
   streamHistorianFile,
   type HistorianStreamMetadata,
@@ -235,6 +237,7 @@ export interface PreviewResult {
   fileSha256?: string;                    // 文件指纹（预览即可见，与导入回执同源）
   /** V6.1 B7：仅在调用方提供受控 process/source 选择上下文时返回。 */
   automaticMapping?: HistorianAutomaticMappingPreviewResult;
+  duplicate?: DuplicateImportPreview;
   /**
    * V6.7 J15：本次实际采用的文本编码；`null` 表示非文本适配器（xlsx 自带编码）。
    * 必须一路透到界面——换了编码不告诉人，和悄悄改了个单位是同一类危险。
@@ -776,6 +779,13 @@ export class HistorianImportService {
       encoding: parsed.encoding ?? null,
       encodingLossy: parsed.encodingLossy ?? false,
     };
+    if (processCode && parsed.sha256) {
+      const duplicate = duplicateImportPreview(this.databaseProvider(), parsed.sha256, processCode);
+      if (duplicate) {
+        result.duplicate = duplicate;
+        return result;
+      }
+    }
     if (opts?.automaticMapping) {
       result.automaticMapping = await this.buildAutomaticMappingPreview(
         adapter,
@@ -2516,6 +2526,8 @@ export class HistorianImportService {
     demoPackId?: string;
   }): Promise<LabelPairingResult> {
     const db = getDatabase();
+    const readBudget = new PairingReadBudget(db);
+    const receiptGroups = new Map<number, ImportDataGroup | null>();
     const demoPackId = opts?.demoPackId;
     if (demoPackId !== undefined) {
       if (typeof demoPackId !== 'string' || !demoPackId.trim()) throw new Error('DEMO_LABEL_PACK_REQUIRED');
@@ -2605,6 +2617,7 @@ export class HistorianImportService {
             label_verification_status:roots.length?roots.map(row=>row.verification_status).sort().at(-1)??null:null});
         }
         cursor=page.hasMore?page.nextCursor??undefined:undefined;
+        await readBudget.checkpoint();
       }while(cursor);
     }
     labSamples.sort((a,b)=>a.sampled_at.localeCompare(b.sampled_at)||a.field_code.localeCompare(b.field_code));
@@ -2677,6 +2690,7 @@ export class HistorianImportService {
     const commitRecords: { field_code: string; sampled_at: string; window_id: number; data_origin: string }[] = [];
 
     for (const s of labSamples) {
+      await readBudget.checkpoint();
       if (already.has(s.field_code + '|' + s.sampled_at)) { alreadyCount++; continue; }
       const lf = labelFields.get(s.field_code)!;
       const labelProc = s.process_code;
@@ -2752,8 +2766,12 @@ export class HistorianImportService {
       }
       // 默认必须锚定唯一生产批次。引擎显式声明的回执分组是独立文件数据归属，
       // 不能冒充生产批次；多生产批次仍拒绝，缺批次时保留既有时间验证降级与资格闸。
-      const receiptGroup = opts?.allowImportReceiptGroups && Number(w.production_batch_count) === 0
-        ? resolveImportDataGroup(db, w) : null;
+      let receiptGroup: ImportDataGroup | null = null;
+      if (opts?.allowImportReceiptGroups && Number(w.production_batch_count) === 0) {
+        if (!receiptGroups.has(w.window_id)) receiptGroups.set(w.window_id,
+          await resolveImportDataGroupCooperatively(db, w, () => readBudget.checkpoint()));
+        receiptGroup = receiptGroups.get(w.window_id) ?? null;
+      }
       const recordedGroup = parseWindowStats(w.stats_json).importDataGroup;
       const admittedReceiptGroup = receiptGroup && recordedGroup?.id === receiptGroup.id;
       if ((Number(w.production_batch_count) !== 1 || !w.production_batch_id) && !admittedReceiptGroup) {
@@ -2840,7 +2858,7 @@ export class HistorianImportService {
           // 不再让 label_pairings / candidate / run 各自按默认值落成 LEGACY_EXISTING。
           _data_origin: mergeTrainingDataOrigins([w.data_origin, s.data_origin]),
           _production_batch_id: w.production_batch_id || null,
-          _data_group_id: admittedReceiptGroup ? receiptGroup.id : null,
+          _data_group_id: admittedReceiptGroup ? receiptGroup!.id : null,
           _data_group_kind: admittedReceiptGroup ? 'IMPORT_RECEIPT' : null,
           _import_receipt_id: w.batch_id ?? null,
           _label_import_receipt_id: s.batch_id ?? null,
@@ -2887,6 +2905,7 @@ export class HistorianImportService {
       }
     }
 
+    readBudget.assertCurrent();
     let committed = 0, mlTotal: number | undefined;
     const trainingRuns: NonNullable<LabelPairingResult['training_runs']> = [];
     if (opts?.commit && commitRecords.length > 0) {

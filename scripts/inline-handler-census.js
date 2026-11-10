@@ -66,7 +66,7 @@ function listFiles(dir) {
 
 const counts = {};
 let inlineScripts = 0;
-for (const file of listFiles(RENDERER)) {
+for (const file of [...listFiles(RENDERER), ...listFiles(path.join(ROOT, 'CdpGateway', 'src', 'renderer'))]) {
   const rel = path.relative(ROOT, file).split(path.sep).join('/');
   const src = stripComments(fs.readFileSync(file, 'utf8'));
   const m = src.match(RE_INLINE_HANDLER);

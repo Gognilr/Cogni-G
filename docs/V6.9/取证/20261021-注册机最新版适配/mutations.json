@@ -1,0 +1,17 @@
+[
+  {
+    "name": "flagship",
+    "exit": 1,
+    "expected": "FLAGSHIP_CURRENT_FEATURES"
+  },
+  {
+    "name": "binding",
+    "exit": 1,
+    "expected": "ISSUER_CUSTOMER_MACHINE_AND_PACK_SCOPE"
+  },
+  {
+    "name": "key",
+    "exit": 1,
+    "expected": "ISSUER_SIGNS_CURRENT_FORMAT_AND_REJECTS_WRONG_KEY"
+  }
+]

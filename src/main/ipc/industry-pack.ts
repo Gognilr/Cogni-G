@@ -248,7 +248,7 @@ export function registerIndustryPackHandlers(ctx: IpcContext): void {
       const dir = bundledPacksDir();
       if (!fs.existsSync(dir)) return ipcOk([]);
       const files = fs.readdirSync(dir).filter(f => f.toLowerCase().endsWith('.cgpack'));
-      const out: Array<{ file: string; manifest: unknown; sections: Record<string, number>; imported: boolean }> = [];
+      const out: Array<{ file: string; manifest: unknown; sections: Record<string, number>; imported: boolean; imported_order: number }> = [];
       const db = getDatabase();
       for (const f of files) {
         try {
@@ -259,7 +259,10 @@ export function registerIndustryPackHandlers(ctx: IpcContext): void {
           if (parsed.manifest.process_code) {
             imported = !!db.prepare('SELECT 1 FROM process_defs WHERE process_code = ?').get(parsed.manifest.process_code);
           }
-          out.push({ file: f, manifest: parsed.manifest, sections: countSections(parsed.payload), imported });
+          const lastImport = db.prepare(`SELECT id FROM audit_logs WHERE action_code='INDUSTRY_PACK_IMPORTED'
+            AND json_valid(detail_json) AND json_extract(detail_json,'$.process_code')=?
+            ORDER BY id DESC LIMIT 1`).get(parsed.manifest.process_code) as { id: number } | undefined;
+          out.push({ file: f, manifest: parsed.manifest, sections: countSections(parsed.payload), imported, imported_order: lastImport?.id ?? 0 });
         } catch { /* 单个包损坏不影响其余 */ }
       }
       return ipcOk(out);

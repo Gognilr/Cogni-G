@@ -1,3 +1,4 @@
+import './packaged-debug-guard';
 import { app, BrowserWindow, ipcMain, dialog, safeStorage } from 'electron';
 import path from 'path';
 import fs from 'fs';
@@ -12,6 +13,10 @@ import {
   type ProviderCompletion,
   runGatewayPipeline,
 } from './cdp-core';
+import { buildChatRequestBody, requestChatCompletionStream } from './chat-stream';
+import { GatewayOutboundConfirmations, bodySha256, sendConfirmedBody } from './outbound-confirmation';
+import { gatewayDictionary, gatewayText, setGatewayLanguage } from './gateway-locale';
+const outboundConfirmations = new GatewayOutboundConfirmations();
 
 // ── 加密配置存储（JSON + safeStorage 加密 API Key） ──────────────────────────
 const CONFIG_FILE = path.join(app.getPath('userData'), 'gateway-config.json');
@@ -19,7 +24,6 @@ const ENC_PREFIX = 'ENC:';
 
 // 最大并行模型数，防止 DoS
 const MAX_CONCURRENT_MODELS = 10;
-const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 function encryptApiKey(plaintext: string): string {
   if (!plaintext) return '';
@@ -80,6 +84,9 @@ const AUDIT_FILE = path.join(app.getPath('userData'), 'outbound-audit.jsonl');
 const MAX_AUDIT_BYTES = 8 * 1024 * 1024;
 
 interface OutboundAuditEntry {
+  event?: 'confirmed';
+  confirmed_at?: string;
+  request_body_sha256?: string;
   ts: string;
   target: string;
   model: string;
@@ -94,7 +101,7 @@ interface OutboundAuditEntry {
   error: string | null;
 }
 
-function appendOutboundAudit(entry: OutboundAuditEntry): void {
+function appendOutboundAudit(entry: OutboundAuditEntry, required = false): void {
   try {
     // 追加式：台账记的是"已经发生的事"，任何形式的改写都是篡改。
     // 超过上限时滚存一份 .1，不静默丢——丢了就查不到当初发生过什么。
@@ -103,6 +110,7 @@ function appendOutboundAudit(entry: OutboundAuditEntry): void {
     }
     fs.appendFileSync(AUDIT_FILE, JSON.stringify(entry) + '\n', 'utf-8');
   } catch (e) {
+    if (required) throw e;
     // 审计写失败不能掩盖外发本身，但必须留下痕迹
     console.error('[outbound-audit] 写入失败：' + (e as Error).message);
   }
@@ -154,7 +162,7 @@ let lastHttpStatus: number | null = null;
 
 async function callOpenAICompatible(
   messages: OutboundMessage[],
-  config: { baseUrl: string; apiKey: string; model: string; timeout?: number; temperature?: number; maxTokens?: number },
+  config: { baseUrl: string; apiKey: string; model: string; timeout?: number; temperature?: number; maxTokens?: number; approvedBodySha256?: string; connectionTest?: boolean },
   onProgress: (msg: string) => void,
   controllerRegistry?: AbortController[]   // 多模型并行时由调用方提供，用于外部 abort
 ): Promise<ProviderCompletion> {
@@ -164,86 +172,37 @@ async function callOpenAICompatible(
   abortController = localController;   // 单模型 abort 兼容
   if (controllerRegistry) controllerRegistry.push(localController);
   lastHttpStatus = null;
-  const timeout = (config.timeout || 120) * 1000;
-  const timeoutId = setTimeout(() => localController.abort(), timeout);
 
-  // messages / temperature / max_tokens 全部由主程序在包里给定，网关不改一个字。
-  // ⚠ max_tokens 必须带上：不带的话，推理型模型会把输出预算全烧在思维链上，
-  //    正文回空、finish_reason=length，而现象看起来像"模型没话说"（J50 的形态）。
-  const body = JSON.stringify({
-    model: config.model,
-    messages,
-    temperature: typeof config.temperature === 'number' ? config.temperature : 0.3,
-    ...(typeof config.maxTokens === 'number' && config.maxTokens > 0 ? { max_tokens: config.maxTokens } : {}),
-    stream: false,
+  // V6.9 G12：改流式接收并汇总（为什么见 chat-stream.ts 文件头）。
+  // 「超时」配置改为空闲超时：连续这么久没有任何字节才判卡死；真实分析常要几分钟，
+  // 按总时长算会把正常的长回答掐断。总时长另有 30 分钟上限。
+  const body = buildChatRequestBody(messages, {
+    model: config.model, temperature: config.temperature, maxTokens: config.maxTokens,
   });
 
   onProgress('正在连接 AI 服务...');
-
   try {
-    const isHttps = true;
-    const lib = https;
-
-    return await new Promise<ProviderCompletion>((resolve, reject) => {
-      const req = lib.request(
-        {
-          hostname: url.hostname,
-          port: url.port || String(isHttps ? 443 : 80),
-          path: url.pathname + url.search,
-          method: 'POST',
-          lookup: publicOnlyLookup as any,
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${config.apiKey}`,
-            'Content-Length': Buffer.byteLength(body),
-          },
+    return await sendConfirmedBody(body, config.connectionTest === true ? bodySha256(body) : config.approvedBodySha256 || '', () => requestChatCompletionStream({
+      request: https.request,
+      requestOptions: {
+        hostname: url.hostname,
+        port: url.port || '443',
+        path: url.pathname + url.search,
+        method: 'POST',
+        lookup: publicOnlyLookup as any,
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'text/event-stream',
+          'Authorization': `Bearer ${config.apiKey}`,
+          'Content-Length': Buffer.byteLength(body),
         },
-        (res) => {
-          onProgress(`已连接，等待响应... (HTTP ${res.statusCode})`);
-          lastHttpStatus = res.statusCode ?? null;
-          if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
-            res.resume();
-            clearTimeout(timeoutId);
-            reject(new Error(`模型服务返回 HTTP ${res.statusCode}；已拒绝重定向和非成功响应`));
-            return;
-          }
-          let data = '';
-          let received = 0;
-          res.on('data', (chunk: Buffer) => {
-            received += chunk.length;
-            if (received > MAX_RESPONSE_BYTES) { req.destroy(new Error('模型响应超过 2 MiB 限制')); return; }
-            data += chunk.toString('utf8');
-          });
-          res.on('end', () => {
-            clearTimeout(timeoutId);
-            try {
-              const json = JSON.parse(data);
-              if (json.error) { reject(new Error(json.error.message || '模型返回错误')); return; }
-              const choice = json.choices?.[0];
-              const content = choice?.message?.content;
-              // ⚠ 正文为空**不在这里判死**：finish_reason / usage 是判"预算被思维链吃光"
-              //   还是"真的没输出"的唯一证据，掐在传输层就永远查不出来了。
-              resolve({
-                text: typeof content === 'string' ? content : '',
-                finishReason: typeof choice?.finish_reason === 'string' ? choice.finish_reason : null,
-                usage: json.usage && typeof json.usage === 'object' ? json.usage : null,
-              });
-            } catch (e: any) {
-              reject(new Error('响应解析失败: ' + e.message));
-            }
-          });
-        }
-      );
-      req.on('error', (e: Error) => { clearTimeout(timeoutId); reject(e); });
-      localController.signal.addEventListener('abort', () => {
-        clearTimeout(timeoutId);
-        req.destroy();
-        reject(new Error('请求已中止'));
-      });
-      req.write(body);
-      req.end();
-      onProgress('已发送请求，等待模型响应...');
-    });
+      },
+      body,
+      idleTimeoutMs: (config.timeout || 120) * 1000,
+      signal: localController.signal,
+      onStatus: (status) => { lastHttpStatus = status; },
+      onProgress,
+    }));
   } finally {
     abortController = null;
   }
@@ -309,6 +268,11 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
 // ── IPC 注册 ──────────────────────────────────────────────────────────────────
 
 const cdpFileTokens = new CdpFileTokenStore();
+ipcMain.handle('locale:dictionary', () => gatewayDictionary());
+ipcMain.handle('locale:setLanguage', (event,language:unknown) => {
+  if(!mainWindow || event.sender.id!==mainWindow.webContents.id) return {ok:false};
+  setGatewayLanguage(language);mainWindow.setTitle(gatewayText('工智策 · 外发网关'));return {ok:true};
+});
 
 ipcMain.handle('cdp:openFile', async () => {
   if (!mainWindow) return { ok: false };
@@ -322,7 +286,7 @@ ipcMain.handle('cdp:openFile', async () => {
     const filePath = result.filePaths[0];
     return { ok: true, token: cdpFileTokens.issue(filePath), fileName: path.basename(filePath) };
   } catch (e: any) {
-    return { ok: false, error: e.message };
+    return { ok: false, error: gatewayText(e.message) };
   }
 });
 
@@ -331,7 +295,7 @@ ipcMain.handle('cdp:loadSelectedFile', (_ev, token: unknown) => {
     const snapshot = cdpFileTokens.consume(token);
     return { ok: true, fileName: snapshot.fileName, payload: parseCdpBuffer(snapshot.content) };
   } catch (e: any) {
-    return { ok: false, error: e.message };
+    return { ok: false, error: gatewayText(e.message) };
   }
 });
 
@@ -352,7 +316,7 @@ ipcMain.handle('cdp:exportResult', async (_ev, result: Record<string, unknown>) 
 ipcMain.handle('config:getAll', () => loadConfig());
 
 ipcMain.handle('config:save', (_ev, data: Record<string, unknown>) => {
-  try { saveConfig(data); return { ok: true }; } catch (e: any) { return { ok: false, error: e.message }; }
+  try { saveConfig(data); return { ok: true }; } catch (e: any) { return { ok: false, error: gatewayText(e.message) }; }
 });
 
 // 多模型列表存取（存入 config 的 models 字段）
@@ -367,7 +331,7 @@ ipcMain.handle('config:saveModels', (_ev, models: unknown[]) => {
     cfg.models = models;
     saveConfig(cfg);
     return { ok: true };
-  } catch (e: any) { return { ok: false, error: e.message }; }
+  } catch (e: any) { return { ok: false, error: gatewayText(e.message) }; }
 });
 
 ipcMain.handle('config:listPresets', () => PROVIDER_PRESETS);
@@ -384,21 +348,47 @@ ipcMain.handle('config:testConnection', async (_ev, data: Record<string, unknown
         apiKey: String(data.apiKey),
         model: String(data.model),
         timeout: 15,
+        connectionTest: true,
       },
       () => {}
     );
     return { ok: true, message: '连接成功，模型已响应：' + (result.text || '（正文为空，finish_reason=' + (result.finishReason || '未知') + '）').substring(0, 50) };
   } catch (e: any) {
-    return { ok: false, error: e.message };
+    return { ok: false, error: gatewayText(e.message) };
   }
 });
 
-// 单模型发送（保留向后兼容）
-ipcMain.handle('gateway:send', async (event, cdpPayload: Record<string, unknown>, config: Record<string, unknown>) => {
+function consumeGatewayApproval(sender: number, payload: Record<string, unknown>, models: Record<string, unknown>[], approval: {token?:unknown; hashes?:unknown} | undefined) {
+  if (!mainWindow || mainWindow.webContents.id !== sender) throw new Error('非法窗口来源');
+  const confirmed = outboundConfirmations.consume(sender, approval?.token, {payload,models}, approval?.hashes);
+  confirmed.requests.forEach((request, index) => appendOutboundAudit({ ...auditContext(payload, models[index], request.model),
+    ts:confirmed.confirmedAt, confirmed_at:confirmed.confirmedAt, request_body_sha256:request.bodySha256,
+    event:'confirmed', duration_ms:0, ok:true, http_status:null, finish_reason:null, response_chars:null, error:null }, true));
+  return confirmed;
+}
+
+ipcMain.handle('gateway:prepare', (event, payload: Record<string, unknown>, models: Record<string, unknown>[]) => {
+  try {
+    if (!mainWindow || mainWindow.webContents.id !== event.sender.id) throw new Error('非法窗口来源');
+    if (!Array.isArray(models) || !models.length || models.length>MAX_CONCURRENT_MODELS) throw new Error('请选择有效的模型数量');
+    const messages=extractOutboundMessages(payload);
+    const requests=models.map(config => {
+      const target = new URL(String(config.baseUrl));
+      if (target.protocol !== 'https:' || target.username || target.password) throw new Error('只允许不含凭据的 HTTPS 地址');
+      const body=buildChatRequestBody(messages,{model:String(config.model),temperature:readRequestNumber(payload,'temperature'),maxTokens:readRequestNumber(payload,'max_tokens')});
+      return {label:String(config.label || config.model),target:target.href,model:String(config.model),body,bodySha256:bodySha256(body)};
+    });
+    return {ok:true,...outboundConfirmations.prepare(event.sender.id,{payload,models},requests)};
+  } catch(e) { return {ok:false,error:gatewayText((e as Error).message)}; }
+});
+
+// 单模型发送同样必须经过完整内容确认。
+ipcMain.handle('gateway:send', async (event, cdpPayload: Record<string, unknown>, config: Record<string, unknown>, approval?: {token?:unknown;hashes?:unknown}) => {
   const onProgress = (msg: string) => event.sender.send('gateway:progress', msg);
   const auditStarted = Date.now();
   const auditBase = auditContext(cdpPayload, config, String(config.model || ''));
   try {
+    const approved=consumeGatewayApproval(event.sender.id,cdpPayload,[config],approval);
     const { result, rawResponse } = await runGatewayPipeline({
       cdpPayload,
 
@@ -409,6 +399,7 @@ ipcMain.handle('gateway:send', async (event, cdpPayload: Record<string, unknown>
           timeout: Number(config.timeout) || 120,
           temperature: readRequestNumber(cdpPayload, 'temperature'),
           maxTokens: readRequestNumber(cdpPayload, 'max_tokens'),
+          approvedBodySha256:approved.requests[0].bodySha256,
         },
         progress
       ),
@@ -423,7 +414,7 @@ ipcMain.handle('gateway:send', async (event, cdpPayload: Record<string, unknown>
   } catch (e: any) {
     appendOutboundAudit({ ...auditBase, ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
       ok: false, http_status: lastHttpStatus, finish_reason: null, response_chars: null, error: String(e.message || e) });
-    return { ok: false, error: e.message };
+    return { ok: false, error: gatewayText(e.message) };
   }
 });
 
@@ -431,20 +422,23 @@ ipcMain.handle('gateway:send', async (event, cdpPayload: Record<string, unknown>
 // 用局部数组跟踪每个模型的 AbortController，供 gateway:abort 正确中止全部
 const activeMultiControllers: AbortController[] = [];
 
-ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unknown>, models: Record<string, unknown>[]) => {
+ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unknown>, models: Record<string, unknown>[], approval?: {token?:unknown;hashes?:unknown}) => {
   if (!Array.isArray(models) || models.length === 0) {
-    return { ok: false, error: '请至少选择一个模型' };
+    return { ok: false, error: gatewayText('请至少选择一个模型') };
   }
   if (models.length > MAX_CONCURRENT_MODELS) {
-    return { ok: false, error: `最多同时发送 ${MAX_CONCURRENT_MODELS} 个模型，当前选择了 ${models.length} 个` };
+    return { ok: false, error: gatewayText(`最多同时发送 ${MAX_CONCURRENT_MODELS} 个模型，当前选择了 ${models.length} 个`) };
   }
 
   // 包内消息只取一次，多个模型共用同一份——"同一份内容发给 N 个模型"是这里的语义，
   // 各模型自己再拼一份会让它们收到的东西悄悄不同。
   let sharedMessages: OutboundMessage[];
   try { sharedMessages = extractOutboundMessages(cdpPayload); }
-  catch (e: any) { return { ok: false, error: e.message }; }
+  catch (e: any) { return { ok: false, error: gatewayText(e.message) }; }
   const total = models.length;
+  let approved: ReturnType<typeof consumeGatewayApproval>;
+  try { approved=consumeGatewayApproval(event.sender.id,cdpPayload,models,approval); }
+  catch(e) { return {ok:false,error:gatewayText((e as Error).message),results:[]}; }
 
   // 清空并注册本次调用的所有 controller
   activeMultiControllers.length = 0;
@@ -470,6 +464,7 @@ ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unk
             timeout: Number(cfg.timeout) || 120,
             temperature: readRequestNumber(cdpPayload, 'temperature'),
             maxTokens: readRequestNumber(cdpPayload, 'max_tokens'),
+            approvedBodySha256:approved.requests[idx].bodySha256,
           },
           progress,
           activeMultiControllers   // 传入共享数组，函数内部 push 自己的 controller
@@ -486,7 +481,7 @@ ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unk
     } catch (e: any) {
       appendOutboundAudit({ ...auditBase, ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
         ok: false, http_status: null, finish_reason: null, response_chars: null, error: String((e as Error).message || e) });
-      return { ok: false as const, label, error: (e as Error).message };
+      return { ok: false as const, label, error: gatewayText((e as Error).message) };
     }
   });
 
@@ -502,7 +497,7 @@ ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unk
 
 // 批量导出多个结果文件（每个模型一个文件）
 ipcMain.handle('cdp:exportMultiResults', async (_ev, results: Record<string, unknown>[]) => {
-  if (!mainWindow) return { ok: false, error: '窗口不存在' };
+  if (!mainWindow) return { ok: false, error: gatewayText('窗口不存在') };
   const dir = await dialog.showOpenDialog(mainWindow, {
     title: '选择导出目录（将生成多个结果文件）',
     properties: ['openDirectory'],

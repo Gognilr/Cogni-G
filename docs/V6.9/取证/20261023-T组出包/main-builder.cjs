@@ -1,0 +1,1 @@
+const base=require("E:\\GitHub\\Cogni-G\\scripts\\electron-builder-fieldtest.cjs");module.exports={...base,...{"electronDist":"E:\\GitHub\\Cogni-G\\node_modules\\electron\\dist"},directories:{...base.directories,output:"E:\\GitHub\\Cogni-G\\release\\V6.9-20261023-N1-T-group"}};

@@ -1,0 +1,78 @@
+[
+  {
+    "name": "main",
+    "formal": "E:\\GitHub\\Cogni-G\\release\\V6.9-20261026-N1-T-group-complete\\win-unpacked",
+    "forensic": "E:/CogniG-scratch/v69-t7-main-forensic-Iw7zjF",
+    "executable": "CogniG.exe",
+    "formalFuses": {
+      "0": 48,
+      "1": 48,
+      "2": 48,
+      "3": 48,
+      "4": 48,
+      "5": 48,
+      "6": 48,
+      "7": 49,
+      "8": 49,
+      "version": "1"
+    },
+    "forensicFuses": {
+      "0": 48,
+      "1": 48,
+      "2": 48,
+      "3": 49,
+      "4": 48,
+      "5": 48,
+      "6": 48,
+      "7": 49,
+      "8": 49,
+      "version": "1"
+    },
+    "executableDifferingBytes": 1,
+    "asarDifferences": [
+      "dist/main/packaged-debug-policy.js"
+    ],
+    "physicalDifferences": [
+      "CogniG.exe",
+      "resources/app.asar"
+    ]
+  },
+  {
+    "name": "gateway",
+    "formal": "E:\\GitHub\\Cogni-G\\release\\CdpGateway-V6.9-20261023-N1-T-group\\win-unpacked",
+    "forensic": "E:/CogniG-scratch/v69-t7-gateway-forensic-u38P6M",
+    "executable": "工智策·外发网关.exe",
+    "formalFuses": {
+      "0": 48,
+      "1": 48,
+      "2": 48,
+      "3": 48,
+      "4": 48,
+      "5": 48,
+      "6": 48,
+      "7": 49,
+      "8": 49,
+      "version": "1"
+    },
+    "forensicFuses": {
+      "0": 48,
+      "1": 48,
+      "2": 48,
+      "3": 49,
+      "4": 48,
+      "5": 48,
+      "6": 48,
+      "7": 49,
+      "8": 49,
+      "version": "1"
+    },
+    "executableDifferingBytes": 1,
+    "asarDifferences": [
+      "dist/main/packaged-debug-policy.js"
+    ],
+    "physicalDifferences": [
+      "resources/app.asar",
+      "工智策·外发网关.exe"
+    ]
+  }
+]

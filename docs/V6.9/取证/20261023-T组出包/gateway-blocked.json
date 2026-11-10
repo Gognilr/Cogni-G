@@ -1,0 +1,11 @@
+{
+  "name": "gateway",
+  "mode": "blocked",
+  "exe": "E:\\GitHub\\Cogni-G\\release\\CdpGateway-V6.9-20261023-N1-T-group\\win-unpacked\\工智策·外发网关.exe",
+  "pid": 46488,
+  "scratch": "E:/CogniG-scratch/v69-t7-gateway-blocked-6lpUAs",
+  "marker": "E:\\GitHub\\Cogni-G\\docs\\V6.9\\取证\\20261023-T组出包\\gateway-blocked-46488-uia.json",
+  "startedAt": "2026-10-26T08:45:09.623Z",
+  "exit": 1,
+  "port9333Listening": false
+}

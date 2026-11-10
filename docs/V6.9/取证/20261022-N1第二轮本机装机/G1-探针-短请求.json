@@ -1,0 +1,41 @@
+[
+ {
+  "keyShape": {
+   "len": 35,
+   "sk": true
+  }
+ },
+ {
+  "name": "short_nonstream",
+  "ok": true,
+  "status": 200,
+  "ms": 2230,
+  "firstByte": 2230,
+  "chunks": 1,
+  "whitespaceChunks": 0,
+  "bytes": 456,
+  "finish": "stop"
+ },
+ {
+  "name": "long_nonstream",
+  "ok": true,
+  "status": 200,
+  "ms": 8220,
+  "firstByte": 8220,
+  "chunks": 1,
+  "whitespaceChunks": 0,
+  "bytes": 5418,
+  "finish": "stop"
+ },
+ {
+  "name": "long_stream",
+  "ok": true,
+  "status": 200,
+  "ms": 9566,
+  "firstByte": 351,
+  "chunks": 570,
+  "whitespaceChunks": 0,
+  "bytes": 359441,
+  "finish": "stop"
+ }
+]

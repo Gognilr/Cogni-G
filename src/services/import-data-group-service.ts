@@ -8,7 +8,7 @@ import { createProcessHistorianReader } from './authorized-historian-reader';
 
 export interface ImportDataGroup { id: string; kind: 'IMPORT_RECEIPT'; importReceiptId: number; processCode: string }
 
-export function resolveImportDataGroup(db: Database.Database, window: SteadyWindow): ImportDataGroup | null {
+function processFieldsForGroup(db: Database.Database, window: SteadyWindow): Set<string> | null {
   if (isCorrectedWindow(db, window.window_id)) return null;
   if (!window.process_code || !Number.isSafeInteger(window.batch_id) || Number(window.batch_id) <= 0) return null;
   try {
@@ -29,29 +29,48 @@ export function resolveImportDataGroup(db: Database.Database, window: SteadyWind
   const processFields = new Set((db.prepare(`SELECT field_code FROM field_dictionary
     WHERE process_code=? AND field_category='process'`).all(window.process_code) as Array<{ field_code: string }>).map(row => row.field_code));
   if (!processFields.size) return null;
-  const span = db.transaction(() => {
-    // The concrete window ID was checked above. Fresh candidates need current facts
-    // to be reconfirmed; a stale window remains rejected by its immutable marker.
-    const reader = createProcessHistorianReader(db, { processCode: window.process_code!, purpose: 'receipt' });
-    let cursor: string | undefined;
-    let start: string | null = null;
-    let end: string | null = null;
-    let count = 0;
-    do {
-      const page = reader.readReceiptContribution({ batchId: Number(window.batch_id), pageSize: 500, ...(cursor ? { cursor } : {}) });
-      for (const point of page.points) {
-        if (!processFields.has(point.fieldCode) || !point.sources.some(source => source.receiptId === Number(window.batch_id))) continue;
-        if (!start || point.sampledAt < start) start = point.sampledAt;
-        if (!end || point.sampledAt > end) end = point.sampledAt;
-        count += 1;
-      }
-      cursor = page.hasMore ? page.nextCursor ?? undefined : undefined;
-    } while (cursor);
-    return { start, end, count };
+  return processFields;
+}
+
+function* spanPages(db: Database.Database, window: SteadyWindow, processFields: Set<string>, pageSize: number) {
+  const reader = createProcessHistorianReader(db, {processCode:window.process_code!,purpose:'receipt'});
+  let cursor:string|undefined, start:string|null=null, end:string|null=null, count=0;
+  do {
+    const page=reader.readReceiptContribution({batchId:Number(window.batch_id),pageSize,...(cursor?{cursor}:{})});
+    for(const point of page.points){
+      if(!processFields.has(point.fieldCode) || !point.sources.some(source=>source.receiptId===Number(window.batch_id)))continue;
+      if(!start || point.sampledAt<start)start=point.sampledAt;
+      if(!end || point.sampledAt>end)end=point.sampledAt;
+      count++;
+    }
+    if(page.hasMore && !page.nextCursor)throw new Error('IMPORT_GROUP_CURSOR_MISSING');
+    cursor=page.hasMore?page.nextCursor??undefined:undefined;
+    yield {start,end,count};
+  }while(cursor);
+}
+
+export function resolveImportDataGroup(db: Database.Database, window: SteadyWindow): ImportDataGroup | null {
+  const fields=processFieldsForGroup(db,window);if(!fields)return null;
+  return db.transaction(()=>{
+    let span:{start:string|null;end:string|null;count:number}={start:null,end:null,count:0};
+    for(const page of spanPages(db,window,fields,500))span=page;
+    return groupFromSpan(window,span);
   })();
+}
+
+/** Caller must verify source version after each yield and before committing assembled evidence. */
+export async function resolveImportDataGroupCooperatively(db: Database.Database, window: SteadyWindow,
+  checkpoint:()=>Promise<void>): Promise<ImportDataGroup|null> {
+  const fields=processFieldsForGroup(db,window);if(!fields)return null;
+  let span:{start:string|null;end:string|null;count:number}={start:null,end:null,count:0};
+  for(const page of spanPages(db,window,fields,100)){span=page;await checkpoint();}
+  return groupFromSpan(window,span);
+}
+
+function groupFromSpan(window: SteadyWindow, span: {start:string|null;end:string|null;count:number}): ImportDataGroup | null {
   const start = Date.parse(window.win_start), end = Date.parse(window.win_end);
   if (!span.count || !span.start || !span.end || !Number.isFinite(start) || !Number.isFinite(end)
     || start < Date.parse(span.start) || end > Date.parse(span.end)) return null;
   return { id: `import-receipt:${window.batch_id}:${window.process_code}`, kind: 'IMPORT_RECEIPT',
-    importReceiptId: Number(window.batch_id), processCode: window.process_code };
+    importReceiptId: Number(window.batch_id), processCode: window.process_code! };
 }

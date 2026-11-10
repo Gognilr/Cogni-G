@@ -1,0 +1,184 @@
+{
+  "variant": "fixed",
+  "pairingResults": [
+    {
+      "commit": false,
+      "paired": 1239,
+      "unpaired": 21,
+      "already": 360,
+      "sha256": "7d00602e452056d3b24cd5e9309847574a2e4cbd883b9314769fd5a816fc89c6"
+    }
+  ],
+  "scratch": "E:/CogniG-scratch/v69-t24-measure-3qBEi3",
+  "input": "FCC-历史数据-批次4-劣质原料.csv",
+  "input_bytes": 23989,
+  "input_sha256": "abbbcadbfa1469bef274e92fb6f3055ae37d437f1632fd312b670ca1d3b6def8",
+  "inserted": 0,
+  "duplicate_samples": 3478,
+  "measurement_setup": "Archived N1 DB copy; original report cells unchanged, one trailing blank line added for a distinct file receipt",
+  "import_ms": 310.29060000000004,
+  "longest_event_loop_delay_ms": 246.65419999999995,
+  "sample_interval_ms": 10,
+  "engine_outcomes": [
+    {
+      "coalesced": false,
+      "run_id": 9,
+      "status": "FAILED",
+      "stage": "TRAIN",
+      "reason_code": "ML_ENGINE_TRAINING_BLOCKED",
+      "reason_text": "样本准入或训练被拦：数据等级 D 不可通过批准放行正式训练（仅 B 级可批准；C/D 与未评估须先修复数据或改走研发训练）"
+    }
+  ],
+  "hot_functions": [
+    {
+      "function": "(idle)",
+      "url": "",
+      "line": 0,
+      "self_ms": 3219.316
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 226.767
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 135.173
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 109.212
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 104.844
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 100.155
+    },
+    {
+      "function": "(program)",
+      "url": "",
+      "line": 0,
+      "self_ms": 99.294
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 92.726
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 83.922
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 82.876
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 79.991
+    },
+    {
+      "function": "parseWindowStats",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-import-service.js",
+      "line": 235,
+      "self_ms": 73.544
+    },
+    {
+      "function": "(garbage collector)",
+      "url": "",
+      "line": 0,
+      "self_ms": 67.643
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 61.361
+    },
+    {
+      "function": "read",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-service.js",
+      "line": 154,
+      "self_ms": 60.823
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 60.017
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 54.697
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 47.887
+    },
+    {
+      "function": "pairLabelsWithFeatures",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-import-service.js",
+      "line": 2140,
+      "self_ms": 47.016
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 42.474
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 41.364
+    },
+    {
+      "function": "read",
+      "url": "file:///E:/GitHub/Cogni-G/dist/services/historian-field-read-service.js",
+      "line": 154,
+      "self_ms": 40.994
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 39.624
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 38.623
+    },
+    {
+      "function": "(anonymous)",
+      "url": "",
+      "line": 0,
+      "self_ms": 38.246
+    }
+  ]
+}

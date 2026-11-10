@@ -103,6 +103,7 @@ async function renderAudit(subTab, extra) {
     auditOpLogPage: 1,
     document: { ...DOM_STUB, getElementById: (id) => (id === 'auditConfigChangeHost' ? host : null) },
     formatDate: (v) => String(v),
+    formatUtcDate: (v) => String(v),
     window: { api: universalApi(extra) },
   });
   await r.context.renderAuditCenter();
