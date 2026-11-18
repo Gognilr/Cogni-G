@@ -4,7 +4,7 @@
 >
 > **共同工程契约（开工必读）**：[docs/AI_ENGINEERING_CONTRACT.md](docs/AI_ENGINEERING_CONTRACT.md)
 >
-> **当前活跃战线**：V6.9，唯一任务状态源为 [docs/V6.9/list.md](docs/V6.9/list.md)（新机器全新装机测试与导入格式兼容；V6.8 已归档，仍开着的行按 V6.9 list 第 5 节承接；现场与发布边界仍独立待证）
+> **当前活跃战线**：V7.0，唯一任务状态源为 [docs/V7.0/list.md](docs/V7.0/list.md)（全仓审计清零、专业引擎后台复活与装机收口；V6.9 已归档，仍开着的行按 V7.0 list 第 5 节承接；现场与发布边界仍独立待证）
 
 ## 强制阅读顺序
 
@@ -13,7 +13,7 @@
 1. 本文件。
 2. [AI 共同工程契约](docs/AI_ENGINEERING_CONTRACT.md)。
 3. [当前动态基线](docs/CURRENT_BASELINE.md)。
-4. [V6.9 唯一任务状态源](docs/V6.9/list.md)及本任务直接规格（V6.8 裁定 R1–R29 仍有效：[业务调整决策与解决方案](docs/V6.8/业务调整决策与解决方案.md)）。
+4. [V7.0 唯一任务状态源](docs/V7.0/list.md)及本任务直接规格（V6.8 裁定 R1–R29、V6.9 裁定 R30–R47 仍有效：[业务调整决策与解决方案](docs/V6.8/业务调整决策与解决方案.md)、[V6.9 归档清单](docs/V6.9/list.md)）。
 5. 涉及陌生模块时，再按需阅读[仓库导览](docs/reference/AGENT_REPO_GUIDE.md)。
 
 共同契约保存本项目长期积累的工程纪律；本文件只保留 Claude Code 入口和模型调度规则。发生冲突时按共同契约的“事实来源优先级”裁定，不得用旧交接信息覆盖当前源码和动态基线。
@@ -38,8 +38,9 @@
 
 ## 当前工作路由
 
-- V6.9 实现与状态：[docs/V6.9/list.md](docs/V6.9/list.md)
-- V6.9 导入格式兼容底账：[docs/V6.8/DCS导出格式兼容性核查-20261015.md](docs/V6.8/DCS导出格式兼容性核查-20261015.md)
+- V7.0 实现与唯一任务状态源：[docs/V7.0/list.md](docs/V7.0/list.md)
+- 全仓十三轮问题台账与三方对账规划：[audit_reports/04_问题台账.md](audit_reports/04_问题台账.md)、[audit_reports/06_对账汇总与修复规划.md](audit_reports/06_对账汇总与修复规划.md)
+- V6.9 已归档（历史实现与装机待证边界；R30–R47 裁定仍有效）：[docs/V6.9/list.md](docs/V6.9/list.md)、[docs/V6.8/DCS导出格式兼容性核查-20261015.md](docs/V6.8/DCS导出格式兼容性核查-20261015.md)
 - V6.8 已归档（历史实现与外部待证边界；R1–R29 裁定仍有效）：[docs/V6.8/list.md](docs/V6.8/list.md)、[docs/V6.8/业务调整决策与解决方案.md](docs/V6.8/业务调整决策与解决方案.md)
 - V6.7 已归档（历史实现、首客验收收据与外部待证边界）：[docs/V6.7/list.md](docs/V6.7/list.md)
 - V6.7 问题底账（逐条根因）与全局普查：[docs/V6.7/问题汇总20260912-源码核查底账.md](docs/V6.7/问题汇总20260912-源码核查底账.md)、[docs/V6.7/全局共性缺陷普查-20260912.md](docs/V6.7/全局共性缺陷普查-20260912.md)
