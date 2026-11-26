@@ -4,9 +4,9 @@
  * V5.7 W2 renderer -> preload -> ipcRenderer.invoke -> ipcMain.handle contract gate.
  *
  * The project intentionally has backend-only maintenance channels and preload APIs
- * that are not yet rendered. Backend-only channels require an owned, dated
- * exception. Exposed-but-unused APIs are reported; only explicitly critical user
- * flows fail when they have no renderer consumer.
+ * that are not yet rendered. Backend-only channels require an owner and either a
+ * review date or a specific regression test reference. Exposed-but-unused APIs
+ * are reported; only explicitly critical user flows fail without a renderer consumer.
  */
 const fs = require('fs');
 const path = require('path');
@@ -14,319 +14,362 @@ const ts = require('typescript');
 
 const ROOT = path.resolve(__dirname, '..');
 
-// R2 已移出 preload、但本批仍被直接主进程/专项兼容测试调用的 handler。
-// 这些不是 renderer 暴露；在 owning cleanup lane 删除 handler 前保留有期限例外。
-const RETIRED_PRELOAD_HANDLER_CHANNELS = Object.freeze([
-  'ml:updateBbn',
-  'audit:getActiveTemplateForTaskType', 'batchLineage:confirm', 'batchLineage:bindQualityEvents',
-  'cycle:getTimeCoordinate', 'cycle:update', 'diag:sessions', 'econ:listLegacyFieldLinks',
-  'graph:getNode', 'graph:getEdge', 'graph:getSubgraph', 'graph:extractSubgraph', 'graph:batchUpdatePositions',
-  'pack:exportDemoPack', 'labReport:parseFile', 'modelRegistry:rollback', 'modelRegistry:getCard', 'modelRegistry:releaseGate',
-  'model:getConfig', 'model:getProvider', 'model:getActiveConfig', 'cdp:import', 'cdp:verify',
-  'dpo:listPairs', 'finetune:getProviderInfo', 'rag:distillRule', 'rag:retrieve', 'fewShot:retrieve', 'fewShot:validate',
-  'local:clearHealthCache', 'plantCalendar:coordinate',
-  'process:saveDeviceAreas', 'process:saveProcessStages', 'process:saveProcessUnits', 'process:saveMetricValues',
-  'process:saveStageResultValues', 'process:saveProductResultValues', 'process:listFieldTemplates',
-  'process:checkFieldDesensitization', 'process:saveEvent', 'process:listEvents', 'process:deleteEvent',
-  'process:listLagConfigs', 'process:saveLagConfig', 'process:updateLagConfig', 'process:deleteLagConfig',
-  'process:getHistoricalParamStats', 'process:updateCatalogMetric', 'productionEvidence:assess', 'prop:lookup',
-  'reconciliation:listModels', 'reconciliation:saveModel', 'reconciliation:run', 'reconciliation:listRuns',
-  'scaleup:completeProject', 'scaleup:archiveProject', 'sop:update', 'task:getByCode',
-  'task:listArchived', 'trace:impact', 'trace:deleteEdge',
-  'audit:updateStrategyTemplate', 'audit:listTaskFieldMappings', 'field:listRestoreAuditLogs',
-  'cycle:recordHealthEvidence', 'graph:compileConstraints', 'graph:listCausalAssertions',
-  'graph:getCausalAssertionHistory', 'graph:appendCausalAssertion', 'dict:getField',
-  'desensitization:process', 'desensitization:restore', 'desensitization:getMappings', 'desensitization:pipelineRestore',
-  'recommendation:getDetail', 'recommendation:buildActionPackage', 'recommendation:getActionPackage',
-  'prompt:rollbackVersion', 'prompt:getActiveTemplate', 'prompt:getUsageByTask', 'prompt:renderPreview',
-  'prompt:renderTemplate', 'prompt:isSeedVersion', 'prompt:canDeleteVersion', 'prompt:deleteVersion',
-  'model:setConfig', 'model:callExternalModel', 'backup:create', 'backup:verify', 'fieldMapping:resolveExact',
-  'ml:predict', 'ml:admitCandidates', 'reconciliation:approveModel', 'cdp:listExports',
-  'settingsControl:setDpBudgetLimit', 'settingsControl:migrateSecrets', 'settingsControl:rotateSecrets',
-  'econ:recordResultLayer', 'econ:listResultLayers', 'econ:marginalImpactDistribution',
-  'modelQualification:latest', 'modelChampion:evaluate',
-  'modelChampion:promote', 'modelChampion:rollback', 'modelChampion:autoRollback',
-  'productionEvidence:snapshot',
-  // V6.7 J41：recordPrediction / recordActual 重新桥回 renderer（模型门的预测台账在用），
-  // 不再属于"已从 preload 退役"的后端专用通道。
-  'predictionObservation:get', 'causalAttribution:attribute', 'causalAttribution:list',
-  'manifest:get', 'manifest:compare', 'integrity:scanOrphans', 'integrity:refreshRepairMode',
-  'runtime:listProfiles', 'runtime:switchMode', 'provenance:record', 'provenance:recordTransformation',
-  'provenance:recordConsumption', 'localReport:generate', 'goldenBatch:isGolden', 'event:update',
-  'trace:addEdge', 'trace:listEvents', 'trace:appendEvent',
-]);
+// These direct main-process registrations have a current automated contract.
+// Removing a referenced test or its channel assertion fails the contract gate.
+const BACKEND_REGRESSION_TESTS = Object.freeze({
+  "test/domains/c1-provenance.js": [
+    "provenance:record",
+    "provenance:recordTransformation",
+    "provenance:recordConsumption",
+  ],
+  "test/domains/d1-variable-semantics.js": [
+    "dict:getField",
+  ],
+  "test/domains/runtime-mode-a1.js": [
+    "runtime:listProfiles",
+    "runtime:switchMode",
+  ],
+  "test/domains/service-authorization-ipc.js": [
+    "prompt:rollbackVersion",
+    "prompt:getActiveTemplate",
+    "prompt:renderPreview",
+    "prompt:isSeedVersion",
+    "prompt:canDeleteVersion",
+    "prompt:deleteVersion",
+    "model:setConfig",
+  ],
+  "test/p2-p3-boundaries.js": [
+    "process:getHistoricalParamStats",
+  ],
+  "test/v57-s2a-audit-access.js": [
+    "desensitization:preview",
+    "audit:listTaskFieldMappings",
+    "desensitization:process",
+    "desensitization:restore",
+    "desensitization:getMappings",
+    "desensitization:pipelineRestore",
+  ],
+  "test/v57-s2a-model-access.js": [
+    "model:callExternalModel",
+    "cdp:listExports",
+  ],
+  "test/v57-s2a-rule-access.js": [
+    "recommendation:saveFeedback",
+    "recommendation:getDetail",
+  ],
+  "test/v57-s2b-ml-access.js": [
+    "ml:predict",
+  ],
+  "test/v57-s2b-phase8-access.js": [
+    "localReport:generate",
+  ],
+  "test/v57-s2b-prompt-access.js": [
+    "prompt:getUsageByTask",
+    "prompt:renderTemplate",
+  ],
+  "test/v57-s2c-manifest-access.js": [
+    "manifest:get",
+    "manifest:compare",
+  ],
+  "test/v57-s2d1-econ-access.js": [
+    "econ:marginalImpactDistribution",
+  ],
+  "test/v57-s2d1-golden-graph-access.js": [
+    "goldenBatch:isGolden",
+  ],
+  "test/v57-s2d2-events-trace-access.js": [
+    "event:update",
+    "trace:addEdge",
+    "trace:listEvents",
+    "trace:appendEvent",
+  ],
+  "test/v57-s4-audit-disclosure.js": [
+    "field:listRestoreAuditLogs",
+  ],
+  "test/v57-t3-fault-injection.js": [
+    "backup:verify",
+  ],
+  "test/v57-w6-integrity-repair.js": [
+    "backup:create",
+    "integrity:refreshRepairMode",
+  ],
+  "test/v60-external-review-b2.js": [
+    "productionEvidence:snapshot",
+    "predictionObservation:get",
+    "causalAttribution:attribute",
+    "causalAttribution:list",
+  ],
+  "test/v61-b6-source-profile.js": [
+    "fieldMapping:resolveExact",
+  ],
+  "test/v61-q1-recovery.js": [
+    "batchLineage:confirm",
+  ],
+  "test/v62-h4-causal.js": [
+    "graph:listCausalAssertions",
+    "graph:getCausalAssertionHistory",
+    "graph:appendCausalAssertion",
+  ],
+  "test/v62-h6-champion.js": [
+    "modelChampion:evaluate",
+    "modelChampion:promote",
+    "modelChampion:rollback",
+    "modelChampion:autoRollback",
+  ],
+  "test/v62-i6-health.js": [
+    "cycle:recordHealthEvidence",
+  ],
+  "test/v62-i7-action.js": [
+    "recommendation:buildActionPackage",
+    "recommendation:getActionPackage",
+    "econ:recordResultLayer",
+    "econ:listResultLayers",
+  ],
+  "test/v62-o1-constraints.js": [
+    "graph:compileConstraints",
+  ],
+  "test/v63-s1-settings-control.js": [
+    "settingsControl:setDpBudgetLimit",
+    "settingsControl:migrateSecrets",
+    "settingsControl:rotateSecrets",
+  ],
+  "test/v63-s3-candidate-governance.js": [
+    "ml:admitCandidates",
+  ],
+  "test/v67-k1-security-profile.js": [
+    "task:delete",
+  ],
+});
 
 const BACKEND_ONLY_ALLOWLIST = Object.freeze([
   {
-    channel: 'graph:getStats',
-    reason: 'V6.8 S5-1 (R-C): dashboard data fetch removed from the renderer; preload exposure retired per the R-C rule. Handler and service stay backend-only.',
-    owner: 'V6.8-S5-1',
-    reviewDate: '2026-12-31',
+    channel: "graph:getStats",
+    reason: "V6.8 S5-1 (R-C): dashboard data fetch removed from the renderer; preload exposure retired per the R-C rule. Handler and service stay backend-only.",
+    owner: "V6.8-S5-1",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:driftStatus',
-    reason: 'V6.8 S5-1 (R-C): dashboard data fetch removed from the renderer; preload exposure retired per the R-C rule. Handler and service stay backend-only.',
-    owner: 'V6.8-S5-1',
-    reviewDate: '2026-12-31',
+    channel: "ml:driftStatus",
+    reason: "V6.8 S5-1 (R-C): dashboard data fetch removed from the renderer; preload exposure retired per the R-C rule. Handler and service stay backend-only.",
+    owner: "V6.8-S5-1",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'lineage:getModeStats',
-    reason: 'V6.8 S5-1 (R-C): dashboard data fetch removed from the renderer; preload exposure retired per the R-C rule. Handler and service stay backend-only.',
-    owner: 'V6.8-S5-1',
-    reviewDate: '2026-12-31',
+    channel: "lineage:getModeStats",
+    reason: "V6.8 S5-1 (R-C): dashboard data fetch removed from the renderer; preload exposure retired per the R-C rule. Handler and service stay backend-only.",
+    owner: "V6.8-S5-1",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'dpo:judgeAndStore',
-    reason: 'V6.8 S5-3 (R-C): decision-page DPO judge button removed from the renderer; preload exposure retired per the R-C rule. Handler and service stay backend-only.',
-    owner: 'V6.8-S5-3',
-    reviewDate: '2026-12-31',
+    channel: "dpo:judgeAndStore",
+    reason: "V6.8 S5-3 (R-C): decision-page DPO judge button removed from the renderer; preload exposure retired per the R-C rule. Handler and service stay backend-only.",
+    owner: "V6.8-S5-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:modelCardEvidence',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:modelCardEvidence",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:setSchema',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:setSchema",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:reverseInferSubmit',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:reverseInferSubmit",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:reverseInferCancel',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:reverseInferCancel",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:getPerformanceReport',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:getPerformanceReport",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:getTrustScoreCalibrationReport',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:getTrustScoreCalibrationReport",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:suggestSampling',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:suggestSampling",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:exportExperimentPlanCsv',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:exportExperimentPlanCsv",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:discoverCorrelations',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:discoverCorrelations",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:dataPoolColumns',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:dataPoolColumns",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:handleDiscoveredFormula',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:handleDiscoveredFormula",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:clusterInfo',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:clusterInfo",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:getFeatureLineage',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:getFeatureLineage",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:dagStatus',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:dagStatus",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:dagAnalysis',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:dagAnalysis",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:getCausalEdges',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:getCausalEdges",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:computeGainMatrix',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:computeGainMatrix",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:whatIfSweep',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:whatIfSweep",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:whatIfPoint',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:whatIfPoint",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:getBiasState',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:getBiasState",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:clearBiasState',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "ml:clearBiasState",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'settingsControl:getDagFusionEnabled',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "settingsControl:getDagFusionEnabled",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'settingsControl:setDagFusionEnabled',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "settingsControl:setDagFusionEnabled",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'diag:symptoms',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "diag:symptoms",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'diag:run',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "diag:run",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'diag:alignmentSuggestions',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "diag:alignmentSuggestions",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'rag:rebuild',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "rag:rebuild",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'rag:status',
-    reason: 'V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.',
-    owner: 'V6.8-S2-3',
-    reviewDate: '2026-12-31',
+    channel: "rag:status",
+    reason: "V6.8 S2-3 (R18): research tabs removed from the renderer on 2026-09-30 (owner rejected deferring the cleanup to S3-4); preload exposure retired per the R-C rule. Handler and service stay backend-only for the S3 data-engine orchestrator.",
+    owner: "V6.8-S2-3",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'task:delete',
-    reason: 'R2 retired the legacy preload bridge; the handler remains temporarily for direct main-process compatibility tests until the owning cleanup lane removes it.',
-    owner: 'R2-preload-retirement',
-    reviewDate: '2026-10-31',
+    channel: "econ:registerConversionFormula",
+    reason: "R50 preserves the dormant, opt-in economics conversion registration surface.",
+    owner: "V6.5-E1/R50",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'desensitization:preview',
-    reason: 'R2 retired the legacy preload bridge in favor of previewFull; the handler remains temporarily for direct compatibility tests until the owning cleanup lane removes it.',
-    owner: 'R2-preload-retirement',
-    reviewDate: '2026-10-31',
+    channel: "econ:approveConversionFormula",
+    reason: "R50 preserves the dormant, opt-in economics conversion approval surface.",
+    owner: "V6.5-E1/R50",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'recommendation:saveFeedback',
-    reason: 'R2 retired the legacy preload bridge in favor of workflow.submitExecutionFeedback; the handler remains temporarily for direct compatibility tests.',
-    owner: 'R2-preload-retirement',
-    reviewDate: '2026-10-31',
+    channel: "econ:evaluateConversionFormula",
+    reason: "R50 preserves the dormant, opt-in economics conversion evaluation surface.",
+    owner: "V6.5-E1/R50",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'ml:reverseInfer',
-    reason: 'R2 retired the synchronous legacy preload bridge in favor of reverseInferSubmit/status; the handler remains temporarily for direct compatibility tests.',
-    owner: 'R2-preload-retirement',
-    reviewDate: '2026-10-31',
+    channel: "econ:listLegacyFieldLinks",
+    reason: "R50 preserves opt-in economics compatibility with historical field relationships.",
+    owner: "V6.5-E1/R50",
+    reviewDate: "2027-06-30",
   },
   {
-    channel: 'modelRegistry:recordIndustrialValidation',
-    reason: 'R2 retired the legacy preload bridge in favor of modelValidation.record; the handler remains temporarily for direct compatibility until cleanup.',
-    owner: 'R2-preload-retirement',
-    reviewDate: '2026-10-31',
+    channel: "reconciliation:approveModel",
+    reason: "W3-4 will connect the guarded approval endpoint to the data engine workflow.",
+    owner: "V7.0-W3-4",
+    reviewDate: "2027-06-30",
   },
-  {
-    channel: 'orchestrator:applyDecision',
-    reason: 'R2 retired the legacy parallel decision preload bridge; the handler remains temporarily for direct compatibility until DecisionPipeline cleanup.',
-    owner: 'R2-preload-retirement',
-    reviewDate: '2026-10-31',
-  },
-  {
-    channel: 'plantCalendar:get',
-    reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',
-    owner: 'R-C-preload-governance',
-    reviewDate: '2026-10-28',
-  },
-  {
-    channel: 'reconciliation:getModel',
-    reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',
-    owner: 'R-C-preload-governance',
-    reviewDate: '2026-10-28',
-  },
-  {
-    channel: 'econ:registerConversionFormula',
-    reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',
-    owner: 'R-C-preload-governance',
-    reviewDate: '2026-10-28',
-  },
-  {
-    channel: 'econ:approveConversionFormula',
-    reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',
-    owner: 'R-C-preload-governance',
-    reviewDate: '2026-10-28',
-  },
-  {
-    channel: 'econ:evaluateConversionFormula',
-    reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',
-    owner: 'R-C-preload-governance',
-    reviewDate: '2026-10-28',
-  },
-  {
-    channel: 'provenance:get',
-    reason: 'No renderer, test, tooling, or documented external consumer exists; the handler remains backend-only pending its owning module cleanup.',
-    owner: 'R-C-preload-governance',
-    reviewDate: '2026-10-28',
-  },
-  ...RETIRED_PRELOAD_HANDLER_CHANNELS.map(channel => ({
+  ...Object.entries(BACKEND_REGRESSION_TESTS).flatMap(([verifiedBy, channels]) => channels.map(channel => ({
     channel,
-    reason: 'R2 retired this preload bridge; the handler remains temporarily for direct main-process or compatibility tests until the owning cleanup lane removes it.',
-    owner: 'R2-preload-retirement',
-    reviewDate: '2026-10-31',
-  })),
+    reason: "Used by a direct main-process regression contract with a maintained test reference.",
+    owner: "V7.0-W1-1",
+    verifiedBy,
+  }))),
 ]);
 
 const CHANNEL_ALIAS_ALLOWLIST = Object.freeze([
@@ -334,22 +377,22 @@ const CHANNEL_ALIAS_ALLOWLIST = Object.freeze([
     channel: 'report:exportPdf',
     reason: 'Ordinary report export and registered-record export both remain live. The ordinary preload method inserts undefined in the registration slot; the registered method passes its registration there, and both must reach the same handler without shifting language.',
     owner: 'A1-ipc-dto',
-    lastReviewed: '2026-10-16',
-    reviewDate: '2026-12-16',
+    lastReviewed: '2026-11-18',
+    reviewDate: '2027-06-30',
   },
   {
     channel: 'report:exportDoc',
     reason: 'Ordinary report export and registered-record export both remain live. The ordinary preload method inserts undefined in the registration slot; the registered method passes its registration there, and both must reach the same handler without shifting language.',
     owner: 'A1-ipc-dto',
-    lastReviewed: '2026-10-16',
-    reviewDate: '2026-12-16',
+    lastReviewed: '2026-11-18',
+    reviewDate: '2027-06-30',
   },
   {
     channel: 'graph:listAll',
     reason: 'graph.listAll(processCode) and graph.list() remain used by separate renderer modules. Both invoke this handler; the former forwards processCode for filtering while the latter requests the unfiltered graph.',
     owner: 'A2-renderer-split',
-    lastReviewed: '2026-10-16',
-    reviewDate: '2026-12-16',
+    lastReviewed: '2026-11-18',
+    reviewDate: '2027-06-30',
   },
 ]);
 
@@ -607,12 +650,40 @@ function issue(code, message, details = {}) {
   return { code, message, ...details };
 }
 
-function validateException(entry, today) {
+function validateBoundary(entry) {
   if (!entry || typeof entry.channel !== 'string' || !entry.channel) return 'channel is required';
   if (typeof entry.reason !== 'string' || entry.reason.trim().length < 24) return 'reason must explain the boundary (at least 24 characters)';
   if (typeof entry.owner !== 'string' || entry.owner.trim().length < 3) return 'owner is required';
+  return null;
+}
+
+function validateException(entry, today) {
+  const boundaryError = validateBoundary(entry);
+  if (boundaryError) return boundaryError;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.reviewDate || '')) return 'reviewDate must be YYYY-MM-DD';
   if (entry.reviewDate < today) return `reviewDate ${entry.reviewDate} has expired`;
+  return null;
+}
+
+function validateBackendException(entry, today, testSources, testLiterals) {
+  if (entry?.verifiedBy === undefined) return validateException(entry, today);
+  const boundaryError = validateBoundary(entry);
+  if (boundaryError) return boundaryError;
+  if (entry.reviewDate !== undefined) return 'verifiedBy and reviewDate are mutually exclusive';
+  const file = entry.verifiedBy;
+  if (testSources.has(file) && !testLiterals.has(file)) {
+    const source = ts.createSourceFile(file, testSources.get(file), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    const literals = new Set();
+    visit(source, node => { if (ts.isStringLiteralLike(node)) literals.add(node.text); });
+    testLiterals.set(file, literals);
+  }
+  const literals = testLiterals.get(file);
+  const names = [entry.channel, entry.channel.replace(':', '.')];
+  const referenced = literals && names.some(name => literals.has(name)
+    || [...literals].some(text => ["'", '"', '`'].some(quote => text.includes(quote + name + quote))));
+  if (!referenced) {
+    return `verifiedBy ${entry.verifiedBy} must name the channel in an existing test`;
+  }
   return null;
 }
 
@@ -670,9 +741,13 @@ function analyzeProject(options = {}) {
   const rendererByApi = groupBy(rendererCalls, 'api');
   const allowByChannel = new Map();
   const aliasByChannel = new Map();
+  const testSources = new Map(referenceSources
+    .filter(entry => entry.classification === 'test_contract' && entry.file.endsWith('.js'))
+    .map(entry => [entry.file, entry.source]));
+  const testLiterals = new Map();
 
   for (const entry of backendOnlyAllowlist) {
-    const validationError = validateException(entry, today);
+    const validationError = validateBackendException(entry, today, testSources, testLiterals);
     if (validationError) errors.push(issue('INVALID_BACKEND_EXCEPTION', `${entry && entry.channel ? entry.channel : '<unknown>'}: ${validationError}`));
     if (entry && entry.channel) {
       if (allowByChannel.has(entry.channel)) errors.push(issue('DUPLICATE_BACKEND_EXCEPTION', `${entry.channel} appears more than once in the backend-only allowlist`));

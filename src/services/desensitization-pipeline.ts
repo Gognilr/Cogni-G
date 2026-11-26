@@ -1,4 +1,4 @@
-﻿import { makeLogger } from '../main/logger';
+import { makeLogger } from '../main/logger';
 const log = makeLogger('Svc/Desens');
 import { safeStorage } from 'electron';
 import * as crypto from 'crypto';
@@ -11,6 +11,7 @@ import { settingsRepository } from '../repositories/settings-repository';
 import { TargetFieldCategory } from '../shared/enums';
 import { decryptLocalSecret, encryptLocalSecret } from './local-secret-protection';
 import { protectedSettingsSecretService } from './protected-settings-secret-service';
+import { assessReidentification, summarizeReidentificationRisk } from './reidentification-risk-service';
 
 interface AffineParams {
   a: number;
@@ -401,89 +402,9 @@ export class DesensitizationPipeline {
    * 基于外发字段数量和 k-匿名性基线估算重识别概率。
    * riskScore ∈ [0, 1]：0 = 最低风险，1 = 最高风险
    */
-  computeReidentificationRisk(taskId: number, externalFieldCount: number): {
-    available: boolean;
-    risk_score: number;
-    risk_level: 'low' | 'medium' | 'high';
-    quasi_id_count: number;
-    k_anonymity_estimate: number;
-    evidence_event_count: number;
-    independent_batch_count: number;
-    duplicate_event_count: number;
-    time_span_days: number;
-    explanation: string;
-  } {
+  computeReidentificationRisk(taskId: number, _externalFieldCount?: number) {
     const db = require('../main/database').getDatabase();
-    const events = db.prepare(`
-      SELECT
-        t.id AS task_id,
-        t.production_batch_id,
-        COALESCE(m.external_call_id, -t.id) AS evidence_event_id,
-        MAX(m.created_at) AS event_time
-      FROM task_field_mappings m
-      INNER JOIN analysis_tasks t ON t.id = m.task_id
-      WHERE m.strategy_type != 'P0_BLOCK'
-      GROUP BY t.id, t.production_batch_id, COALESCE(m.external_call_id, -t.id)
-      ORDER BY event_time
-    `).all() as Array<{
-      task_id: number;
-      production_batch_id: string | null;
-      evidence_event_id: number;
-      event_time: string | null;
-    }>;
-    const independentBatches = new Set(
-      events.map(event => event.production_batch_id).filter(Boolean),
-    );
-    const eventTimes = events
-      .map(event => event.event_time ? Date.parse(event.event_time) : NaN)
-      .filter(Number.isFinite)
-      .sort((a, b) => a - b);
-    const timeSpanDays = eventTimes.length < 2
-      ? 0
-      : Number(((eventTimes[eventTimes.length - 1] - eventTimes[0]) / 86_400_000).toFixed(3));
-    const datasetSize = independentBatches.size;
-    const duplicateEventCount = events.filter(event => event.production_batch_id !== null).length
-      - independentBatches.size;
-
-    // 组合重识别风险公式（信息论框架）:
-    //   每个准标识符字段将匿名集合折半（保守估计）
-    //   k = datasetSize / 2^quasi_id_count
-    const n = externalFieldCount;
-    const kEstimate = datasetSize > 0
-      ? Math.max(1, datasetSize / Math.pow(2, n))
-      : 1;
-
-    // risk_score = 1 - min(1, k / 5)：k < 5 = 高风险，k ≥ 5 = 低风险
-    const riskScore = Math.min(1.0, Math.max(0.0, 1 - kEstimate / 5));
-    const riskScoreRounded = Math.round(riskScore * 10000) / 10000;
-
-    let riskLevel: 'low' | 'medium' | 'high';
-    if (kEstimate >= 5) riskLevel = 'low';
-    else if (kEstimate >= 2) riskLevel = 'medium';
-    else riskLevel = 'high';
-
-    const target = db.prepare(
-      'SELECT production_batch_id FROM analysis_tasks WHERE id = ?',
-    ).get(taskId) as { production_batch_id: string | null } | undefined;
-    const available = datasetSize > 0 && Boolean(target?.production_batch_id);
-    const explanation = available
-      ? `外发 ${n} 个字段；${events.length} 个外发证据事件覆盖 ${datasetSize} 个独立生产批次` +
-        `（重复事件 ${Math.max(0, duplicateEventCount)}，跨度 ${timeSpanDays} 天）；` +
-        `估算 k-匿名性 ${kEstimate.toFixed(1)}（目标≥5），风险评分 ${Math.round(riskScoreRounded * 100)}%`
-      : '缺少绑定生产批次的可比外发证据事件，无法证明匿名集合规模，按高风险处理';
-
-    return {
-      available,
-      risk_score: available ? riskScoreRounded : 1,
-      risk_level: available ? riskLevel : 'high',
-      quasi_id_count: n,
-      k_anonymity_estimate: Math.round(kEstimate * 100) / 100,
-      evidence_event_count: events.length,
-      independent_batch_count: datasetSize,
-      duplicate_event_count: Math.max(0, duplicateEventCount),
-      time_span_days: timeSpanDays,
-      explanation,
-    };
+    return summarizeReidentificationRisk(assessReidentification(db, taskId));
   }
 
   desensitize(taskId: number, contextPkg: TaskContextPackage, options?: { externalCallId?: number; templateId?: number }): TaskContextPackage {
@@ -2671,32 +2592,9 @@ export class DesensitizationPipeline {
     }
   }
 
-  // #13: k-匿名性度量 — 计算当前任务脱敏映射表的 k 值
-  // k = 最小分组大小（相同 desensitized_value 的记录数），k < 2 表示存在唯一可识别记录
-  computeKAnonymity(taskId: number): { k: number; vulnerable_fields: string[]; total_fields: number } {
-    const mappings = auditRepository.listTaskFieldMappings(taskId);
-    if (!mappings.length) return { k: 0, vulnerable_fields: [], total_fields: 0 };
-
-    // 按 desensitized_value 分组，统计每个脱敏值出现次数
-    const valueCounts = new Map<string, string[]>();
-    for (const m of mappings) {
-      const key = `${m.strategy_type}:${m.desensitized_value}`;
-      if (!valueCounts.has(key)) valueCounts.set(key, []);
-      valueCounts.get(key)!.push(m.original_field_code);
-    }
-
-    let minK = Infinity;
-    const vulnerable: string[] = [];
-    for (const [, fields] of valueCounts) {
-      if (fields.length < minK) minK = fields.length;
-      if (fields.length === 1) vulnerable.push(...fields);
-    }
-
-    return {
-      k: minK === Infinity ? 0 : minK,
-      vulnerable_fields: [...new Set(vulnerable)],
-      total_fields: mappings.length,
-    };
+  computeKAnonymity(taskId: number) {
+    const db = require('../main/database').getDatabase();
+    return assessReidentification(db, taskId);
   }
 
   // #8: 化工行业二次脱敏词典（内置，可被 settings 覆盖）

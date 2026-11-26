@@ -25,7 +25,7 @@
 
 | 状态轴 | 含义 | 可用证据 | 不可替代它的证据 | 当前全局状态 |
 |---|---|---|---|---|
-| 仓库实现/测试 | 源码、迁移、测试、文档门通过 | exit 0、源码 diff、测试收据 | 方案文字、service 存在、夹具字段名 | 逐项推进（待负责人确认清单后开工） |
+| 仓库实现/测试 | 源码、迁移、测试、文档门通过 | exit 0、源码 diff、测试收据 | 方案文字、service 存在、夹具字段名 | 逐项推进（负责人 2026-11-26 授权复核并续做） |
 | 运行时可达 | Electron 真实编排且页面可完成旅程 | 安装态真机取证、`pageerror=[]` | 静态扫描、源码推导 | 逐项推进 |
 | 现场验收 | 真实生产环境、真实批次、独立签字 | 现场证据、负责人签字 | `SYNTHETIC_DEMO`/`TEST_SEED` | `NO_FIELD_CONCLUSION` |
 | 发布批准 | 签名产物、SBOM/provenance、完整发布门 | release evidence、Authenticode | 本地 build、未签名包 | No-Go |
@@ -54,9 +54,9 @@ V6.8 的 R1–R29（见 [`../V6.8/业务调整决策与解决方案.md`](../V6.8
 
 ---
 
-## 4. 任务总表（Wave 1 ～ Wave 6，共 25 个实施单元）
+## 4. 任务总表（Wave 1 ～ Wave 6，共 23 个实施单元）
 
-> **开工纪律**：当前全部任务处于 `⬜` 待领状态，**须经负责人查看本清单并确认后方可占位（`⬜→🔄`）修改产品源码**。严守四组连环锁顺序：
+> **开工纪律**：负责人 2026-11-26 授权复核现有工作并续做。实施先占位，依赖项按完成门交接。严守四组连环锁顺序：
 > - **连环锁 A（模型上岗链）**：必须先完成 `W4-2`（特征契约、校准、原始空间新颖度、小样本适用域），再执行 `W4-3` 解封 `Q-209` 上岗门，随后在 `W4-4` 接通依赖合格模型的后台专业引擎；
 > - **连环锁 B（决策比选链）**：`W5-3` 须将 `Q-159` 快照绑定与 `Q-051~053, Q-066, Q-067, Q-091` 一次性整串同修；
 > - **连环锁 C（图谱就绪链）**：`W3-3` 须将 `Q-144, Q-157, Q-158, Q-205` 同批闭环；
@@ -66,10 +66,10 @@ V6.8 的 R1–R29（见 [`../V6.8/业务调整决策与解决方案.md`](../V6.8
 
 | ID | 状态 | 优先级 | 任务内容与绑定台账 | 文件所有权边界 | 依赖 | 完成门与回退反例 |
 |---|---|---|---|---|---|---|
-| W1-1 | ⬜ | P0 | **发版源码包、IPC 契约治理与构建编排提速**（`Q-231, Q-236, Q-237, Q-240` + `S-06③`）：清退 Git 跟踪的 `scripts/license-tool.exe` 与根目录杂物，处理 `build/installer.nsh` 使真实仓库 `source:package` 通过；对改为纯主进程后台内部调用而无需 IPC 外壳的旧通道收口清理、核销 136 条过期豁免并移除 `test/v57-w1-w2-ipc-contract.js` 的 `'2026-07-14'` 冻结日期；调整 `release-windows.yml` 先对 `ml_server.exe` 签名再生成 `ml-artifact-manifest.json`、超时调至 180 分钟，补齐 `package-lock.json` `integrity`；将 `verify:body` 改为单次构建 Node 编排器，清理确认无引用的死文件与 `AGENT_REPO_GUIDE.md` 漂移，移除 `v64-o64-4` 反激励断言 | `scripts/create-source-package.js`, `scripts/ipc-contract-check.js`, `.github/workflows/release-windows.yml`, `package.json`, `package-lock.json`, `test/p1-source-package.js`, `test/v57-w1-w2-ipc-contract.js`, `test/v64-o64-4-page-split.js`, `docs/reference/AGENT_REPO_GUIDE.md` | — | 真实仓库 `ROOT` 执行 `source:package` exit 0；无冻结日期下 `npm run ipc:contract` exit 0；升级门禁反例转红 |
-| W1-2 | ⬜ | P1 | **许可证三档特性履约与首启激活向导收口**（`Q-230, Q-235`）：抽取注册机与主程序共享的三档 `TIER_FEATURES` 常量，补齐企业版缺失的 `cognigraph.edit / dxf.import / causal.dag / graphrag.inference` 4 键；修复硬过期状态卡仍显示绿勾「已激活」及 16 个行业包英文编码直接上屏；首启向导改为完成或显式跳过时才写完成标记，Windows 机器码改读注册表 `MachineGuid` 且 `'unknown'` 禁入持久缓存 | `scripts/license-issuer.js`, `src/services/license-service.ts`, `src/services/machine-id-service.ts`, `src/renderer/pages/page-license-center.js`, `src/renderer/modules/onboarding-wizard.js` | — | 三档签发与前端特性集逐键相等；硬过期显示红色已过期；首启中途关闭重开仍进向导 |
-| W1-3 | ⬜ | P1 | **Windows 在线迁盘、NSIS 中文卸载、清库真备份与存量迁移对齐**（`Q-160, Q-161, Q-232, Q-238`）：`logger.ts` 增加 `closeLogStream()` 修复 Windows 在线迁移数据目录 `EBUSY`；NSIS `installer.nsh` 卸载提示文件改用带 BOM 的 `UTF-16LE` + `FileReadUTF16LE` 并加 `chemical-decision.db` 特征文件护栏；一键清库接入真实无弹窗加密快照与动态外键拓扑，为 `task-cascade-policy.ts` 补齐 4 张软外键引用表；新增迁移补齐存量库缺失的 `idx_op_cycles_node` 索引并加固 `v049` `try/finally` | `src/main/logger.ts`, `src/main/ipc/data-location.ts`, `src/main/ipc/system.ts`, `src/services/task-cascade-policy.ts`, `src/main/db-migrations.ts`, `src/main/migrations/*`, `build/installer.nsh`, `test/v66-r66-uninstall-wipe.js` | — | 在线迁盘流关闭重开无 `EBUSY`；中文目录卸载护栏单测通过（反例退回 ANSI 转红）；迁移新库/升级/回滚/反向脚本门通过 |
-| W1-4 | ⬜ | P1 | **异机备份密钥环恢复、离线协作包完整度与 90 天双库审计自愈**（`Q-165, Q-166, Q-167, Q-172, Q-229, Q-234`）：备份三件套附带受备份主密码保护的密钥环信封，解决异机/重装恢复后 `protectedSettingsSecretService` 死锁与备份验证失败；补齐 `.cgxpack` 的 `binding_form/binding_json` 列与前端验签状态提示；为 `archive.db` 增加 `audit_archive_anchors` 启动对账自愈与跨 90 天联合查询；修复重识别风险去重算式、审计页 200 条上限与配置变更集回退文案 | `src/services/backup-service.ts`, `src/services/protected-settings-secret-service.ts`, `src/services/archive-maintenance-service.ts`, `src/repositories/audit-repository.ts`, `src/services/collab-pack-service.ts`, `src/renderer/pages/page-audit-center.js`, `src/renderer/pages/page-config-changeset.js` | W1-3 | 模拟清空 DPAPI 密钥环后用备份主密码恢复成功；半归档崩溃自愈与锚点防删库断言通过（撤回信封或自愈逻辑转红） |
+| W1-1 | ⏸（专项已通过，等待负责人提交本批变更后执行真实仓库源码包门） | P0 | **发版源码包、IPC 契约治理与构建编排提速**（`Q-231, Q-236, Q-237, Q-240` + `S-06③`）：清退 Git 跟踪的 `scripts/license-tool.exe` 与根目录杂物，处理 `build/installer.nsh` 使真实仓库 `source:package` 通过；对改为纯主进程后台内部调用而无需 IPC 外壳的旧通道收口清理、核销 136 条过期豁免并移除 `test/v57-w1-w2-ipc-contract.js` 的 `'2026-07-14'` 冻结日期；调整 `release-windows.yml` 先对 `ml_server.exe` 签名再生成 `ml-artifact-manifest.json`、超时调至 180 分钟，补齐 `package-lock.json` `integrity`；将 `verify:body` 改为单次构建 Node 编排器，清理确认无引用的死文件与 `AGENT_REPO_GUIDE.md` 漂移，移除 `v64-o64-4` 反激励断言 | `scripts/create-source-package.js`, `scripts/ipc-contract-check.js`, `.github/workflows/release-windows.yml`, `package.json`, `package-lock.json`, `test/p1-source-package.js`, `test/v57-w1-w2-ipc-contract.js`, `test/v64-o64-4-page-split.js`, `docs/reference/AGENT_REPO_GUIDE.md` | — | 真实仓库 `ROOT` 执行 `source:package` exit 0；无冻结日期下 `npm run ipc:contract` exit 0；升级门禁反例转红 |
+| W1-2 | 🔄（Codex / GPT-6 接手，推理强度未显示；文件所有权见右列及现有许可证、首启回归） | P1 | **许可证三档特性履约与首启激活向导收口**（`Q-230, Q-235`）：抽取注册机与主程序共享的三档 `TIER_FEATURES` 常量，补齐企业版缺失的 `cognigraph.edit / dxf.import / causal.dag / graphrag.inference` 4 键；修复硬过期状态卡仍显示绿勾「已激活」及 16 个行业包英文编码直接上屏；首启向导改为完成或显式跳过时才写完成标记，Windows 机器码改读注册表 `MachineGuid` 且 `'unknown'` 禁入持久缓存 | `scripts/license-issuer.js`, `src/services/license-service.ts`, `src/shared/license-tier-features.json`, `src/renderer/pages/page-license-center.js`, `src/renderer/pages/onboarding-wizard.js` 与关联授权 IPC、导入页 | — | 三档签发与前端特性集逐键相等；硬过期显示红色已过期；首启中途关闭重开仍进向导 |
+| W1-3 | 🔄（Codex / GPT-6 子代理，推理强度未显示；文件所有权见右列及迁盘、备份与迁移回归） | P1 | **Windows 在线迁盘、NSIS 中文卸载、清库真备份与存量迁移对齐**（`Q-160, Q-161, Q-232, Q-238`）：`logger.ts` 增加 `closeLogStream()` 修复 Windows 在线迁移数据目录 `EBUSY`；NSIS `installer.nsh` 卸载提示文件改用带 BOM 的 `UTF-16LE` + `FileReadUTF16LE` 并加 `chemical-decision.db` 特征文件护栏；一键清库接入真实无弹窗加密快照与动态外键拓扑，为 `task-cascade-policy.ts` 补齐 4 张软外键引用表；新增迁移补齐存量库缺失的 `idx_op_cycles_node` 索引并加固 `v049` `try/finally` | `src/main/logger.ts`, `src/main/ipc/data-location.ts`, `src/main/ipc/system.ts`, `src/services/task-cascade-policy.ts`, `src/main/db-migrations.ts`, `src/main/migrations/*`, `build/installer.nsh`, `test/v66-r66-uninstall-wipe.js` | — | 在线迁盘流关闭重开无 `EBUSY`；中文目录卸载护栏单测通过（反例退回 ANSI 转红）；迁移新库/升级/回滚/反向脚本门通过 |
+| W1-4 | 🔄（Codex / GPT-6 及子代理，推理强度未显示；文件所有权见右列及双库、备份、协作包回归） | P1 | **异机备份密钥环恢复、离线协作包完整度与 90 天双库审计自愈**（`Q-165, Q-166, Q-167, Q-172, Q-229, Q-234`）：备份三件套附带受备份主密码保护的密钥环信封，解决异机/重装恢复后 `protectedSettingsSecretService` 死锁与备份验证失败；补齐 `.cgxpack` 的 `binding_form/binding_json` 列与前端验签状态提示；为 `archive.db` 增加 `audit_archive_anchors` 启动对账自愈与跨 90 天联合查询；修复重识别风险去重算式、审计页 200 条上限与配置变更集回退文案 | `src/services/backup-service.ts`, `src/services/protected-settings-secret-service.ts`, `src/services/archive-maintenance-service.ts`, `src/repositories/audit-repository.ts`, `src/services/collab-pack-service.ts`, `src/renderer/pages/page-audit-center.js`, `src/renderer/pages/page-config-changeset.js` | W1-3 | 模拟清空 DPAPI 密钥环后用备份主密码恢复成功；半归档崩溃自愈与锚点防删库断言通过（撤回信封或自愈逻辑转红） |
 
 ### 4.2 Wave 2 · 外发脱敏保密红线、逆向还原算术与离线双机同源收口（13 条 `Q` + `S-01, S-04`）
 
@@ -231,4 +231,13 @@ V6.9 中处于 `🔄 待独立复核 / 待统一完整门` 的代码实现项（
 
 ## 7. 完成记录
 
-（本轮清单刚建立，待负责人查看确认后按 Wave 1 → Wave 6 顺序领项实施。）
+- 2026-11-26 · Codex 接手续做。原工作区将 W1-1 标为完成，尚无可复核的完整收据；正式源码包仍受暂存树与 HEAD 不一致阻断，W1-1 重新打开复核。W1-2 原有占位尚无产品代码差异。
+- 2026-11-26 · **W1-1 复核**。隔离 Git 全树快照通过生产源码包脚本，NSIS 脚本原字节入包，过程文件与注册机二进制未出包。修复侧车签名命令失败日志泄露证书密码、已封签侧车被重复签名、正式产物中侧车缺失时验签仍通过、Windows 证据脚本不能直接启动 npm.cmd。核销四条无调用方壳，模板编辑通道恢复为受控前端入口。IPC 契约专项通过，剩余后台专用例外仍需逐条核销。正式源码包须由已提交 HEAD 生成，正式证书签名须在发布环境验证。
+- 2026-11-26 · **W1-2、W1-3 实现与专项**。签发与许可证中心共用三档特性表，首启按已完成步骤恢复，受绑定旧证可继续使用旧主板指纹或网卡指纹。吊销校验一次性令牌并留审计。迁盘先关闭日志和读库句柄，中文卸载提示及清库前加密三件套已补齐，v120 新库、升级、反向和失败回滚专项均通过。
+- 2026-11-26 · **W1-4 实现与专项**。归档冲突时保护主库记录，读取合并两库，归档全清后续接哈希链。新备份加密载荷兼容历史密钥版本并在隔离恢复库重封。协作包复制工艺时同步改码锚点，显示验签结论。重识别度量按同工艺、同脱敏策略、独立批次统计留存字段组合，样本不足时不展示评分。审计中心补模板编辑删除、日期与操作者筛选及 CSV 导出，批量分级写入配置版本。旧备份跨机的历史凭据与映射密文仍须实际判读，工作区保留原密文。
+- 2026-11-26 · **W1-1 复核续做**。原 136 条到期 IPC 登记中，66 条无现行调用方的主进程壳已删除，1 条恢复为受控编辑入口，64 条挂接到现行回归文件。四条经济休眠端点按 R50 保留，物料衡算核准端点由 W3-4 接线，均分别登记边界与复核时间。契约门校验回归文件中的实际代码引用，缺文件、无通道引用、过期和无豁免的反例均转红。全仓契约为 695 个主进程处理器、101 个后台专用登记、0 个悬空 preload；原台账列作无引用的精度基准兼容模块仍由现行基准服务导入。
+- 2026-11-26 · **W1-3 复核续做**。只读 SQLite Worker 逐个派发，超时仅拒绝正在执行的请求，后续队列在新 Worker 上继续，迁盘等待旧 Worker 退出。现有专项加入两请求并发反例。
+- 2026-11-26 · **门禁收据**。第三轮完整门禁跑完测试子链，外层因网关 UI 回归覆写三张 V6.9 历史取证截图以 `exit 74` 拒绝通过。同轮 `test:ui` 落盘 `exit 0`，0 失败、0 警告。截图改入隔离目录，这次产生的三张截图另存并恢复档案原字节。修正后重跑网关测试与工作树比对，以及构建、IPC 契约和反例、鉴权、运行模式、可维护性、只读线程专项均取得 `exit 0`。真实仓库 `source:package` 复跑仍为 `exit 1`，原因是暂存树与已提交 `HEAD` 不一致。证据位置为 `E:/CogniG-scratch/v70-wave1-20261126-135213`。
+- 2026-11-26 · **第四轮完整门禁**落盘 `exit 1`，在批次恢复专项发现按行为断言引用的旧批次确认入口。复核同期源级回归，恢复批次确认与历史统计两个入口，并把回归断言绑定到各自通道。批次恢复、线程边界、IPC 契约、作用域、放大鉴权与模型治理专项回读 `exit 0`。证据位于同一目录下 `final` 和 `post-ipc-retention`。
+- 2026-11-26 · **第五轮完整门禁**落盘 `exit 1`，停在 V5.7 核查包对已退役 `modelRegistry:releaseGate` 的实时 IPC 断言。历史核查包现核对模型卡服务的 `releaseGate` 方法及原有 M6 回归，文档真实性和链接门已通过。整门证据位于 `verified-wave1`。
+- 2026-11-26 · **验证节奏与交接**。按负责人要求，停止重复启动的完整门禁，进程登记中无存活子进程。该轮在工艺图谱普查期间主动中断，无完整门通过收据。后续按改动验证直接受影响的专项，完整门在批次收口时集中执行。W1-2、W1-3、W1-4 已落实清单内的代码和专项，待批次收口。W1-1 暂挂，负责人提交本批改动后在真实仓库重跑 `source:package`，取得 `exit 0` 后按依赖推进 W2-1、W3-1、W3-3。

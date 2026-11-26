@@ -10,7 +10,7 @@ const log = makeLogger('Svc/Archive');
  */
 
 import fs from 'fs';
-import { getDatabase, getDatabasePath, getArchiveDatabase, getArchiveDatabasePath } from '../main/database';
+import { getDatabase, getDatabasePath, getArchiveDatabase, getArchiveDatabasePath, latestAuditArchiveAnchor } from '../main/database';
 import { isIdle } from '../main/activity-monitor';
 
 type AuditLogRow = {
@@ -32,7 +32,7 @@ export class ArchiveMaintenanceService {
 
   /**
    * 归档 90 天前的审计日志到 archive.db。
-   * 归档策略：INSERT OR IGNORE（主键冲突时跳过），然后从主库删除。
+   * 先持久化归档副本与锚点，再从主库删除。中断后只接受逐列一致的已有副本。
    * 每次最多处理 5000 条，避免单次事务过大。
    *
    * ⚠ 归档会把审计行**从主库删除**。任何"业务状态只写审计表、只读主库"的模块都会在
@@ -45,6 +45,14 @@ export class ArchiveMaintenanceService {
   archiveOldAuditLogs(): { archived: number } {
     const mainDb = getDatabase();
     const archDb = getArchiveDatabase();
+    const latest = latestAuditArchiveAnchor(mainDb);
+    if (latest) {
+      const tail = archDb.prepare('SELECT entry_hash FROM archived_audit_logs WHERE id=?')
+        .get(latest.archive_last_id) as { entry_hash: string | null } | undefined;
+      if (!tail || tail.entry_hash !== latest.archive_last_hash) {
+        throw new Error('归档库与主库归档锚点不一致，已保留主库审计记录');
+      }
+    }
 
     const cutoffDate = new Date();
     cutoffDate.setDate(cutoffDate.getDate() - 90);
@@ -63,30 +71,49 @@ export class ArchiveMaintenanceService {
 
     const now = new Date().toISOString();
 
-    // ── 写入归档库（事务，INSERT OR IGNORE 避免重复） ──
+    const first = oldLogs[0];
+    const last = oldLogs[oldLogs.length - 1];
+    const archivedById = archDb.prepare('SELECT id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash FROM archived_audit_logs WHERE id=?');
+    const next = mainDb.prepare('SELECT id, prev_hash FROM audit_logs WHERE id > ? ORDER BY id ASC LIMIT 1')
+      .get(last.id) as { id: number; prev_hash: string | null } | undefined;
+    if (last.entry_hash && next?.prev_hash && next.prev_hash !== last.entry_hash) {
+      throw new Error('待归档审计记录与主库下一条记录的链哈希不一致');
+    }
+    // ── 写入归档库（事务，逐行判断上次是否已落盘） ──
     const insertStmt = archDb.prepare(`
-      INSERT OR IGNORE INTO archived_audit_logs
+      INSERT INTO archived_audit_logs
         (id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash, archived_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertMany = archDb.transaction((rows: AuditLogRow[]) => {
       for (const row of rows) {
+        const archived = archivedById.get(row.id) as AuditLogRow | undefined;
+        if (archived) {
+          if ((Object.keys(archived) as Array<keyof AuditLogRow>).some(key => archived[key] !== row[key])) {
+            throw new Error('归档重叠记录内容不一致，已保留主库审计记录');
+          }
+          continue;
+        }
         insertStmt.run(
           row.id, row.action_code, row.action_target_type, row.action_target_id, row.action_target_uuid,
           row.operator_name, row.detail_json, row.created_at, row.prev_hash, row.entry_hash, now,
         );
       }
+      archDb.prepare('INSERT OR IGNORE INTO audit_archive_anchors (archive_first_id, archive_last_id, archive_last_hash) VALUES (?, ?, ?)')
+        .run(first.id, last.id, last.entry_hash);
+      const mirror = archDb.prepare('SELECT archive_first_id, archive_last_hash FROM audit_archive_anchors WHERE archive_last_id=?')
+        .get(last.id) as { archive_first_id: number; archive_last_hash: string | null };
+      if (mirror.archive_first_id !== first.id || mirror.archive_last_hash !== last.entry_hash) {
+        throw new Error('两库待交接的审计锚点不一致');
+      }
     });
     insertMany(oldLogs);
 
     // 写入跨库锚点后才删除主库行；锚点写失败时主库保持不动。
-    const maxId = oldLogs[oldLogs.length - 1].id;
-    const first = oldLogs[0]; const last = oldLogs[oldLogs.length - 1];
     mainDb.transaction(() => {
-      const next = mainDb.prepare('SELECT id, prev_hash FROM audit_logs WHERE id > ? ORDER BY id ASC LIMIT 1').get(maxId) as { id: number; prev_hash: string | null } | undefined;
       mainDb.prepare(`INSERT INTO audit_archive_anchors (archive_first_id, archive_last_id, archive_last_hash, main_first_id, main_first_prev_hash)
         VALUES (?, ?, ?, ?, ?)`).run(first.id, last.id, last.entry_hash, next?.id ?? null, next?.prev_hash ?? null);
-      mainDb.prepare(`DELETE FROM audit_logs WHERE id <= ?`).run(maxId);
+      mainDb.prepare('DELETE FROM audit_logs WHERE id <= ?').run(last.id);
     })();
 
     return { archived: oldLogs.length };

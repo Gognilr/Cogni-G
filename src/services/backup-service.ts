@@ -21,6 +21,7 @@ import { canonicalJson } from '../shared/contracts/canonical-hash';
 import { decryptLocalSecret, encryptLocalSecret } from './local-secret-protection';
 import { getMlModelsDir as getMlModelsDirPath } from '../main/ml-paths';
 import { ReasonedError, classifyFailure } from '../main/ipc-failure-reason';
+import { protectedSettingsSecretService, type BackupKeyring } from './protected-settings-secret-service';
 
 const BACKUP_PASSWORD_SETTING_KEY = 'backup_password_enc';
 const ALGORITHM = 'aes-256-gcm';
@@ -348,6 +349,12 @@ interface MlBackupContext {
   checksum: string;
 }
 
+interface BackupLocalSettings {
+  version: 1;
+  keyrings: BackupKeyring[];
+  backupPassword: string | null;
+}
+
 export class BackupService {
   private deriveKey(password: string, salt: Buffer): Buffer {
     return crypto.pbkdf2Sync(password, salt, PBKDF2_ITERATIONS, KEY_LENGTH, PBKDF2_DIGEST);
@@ -359,17 +366,32 @@ export class BackupService {
     return version;
   }
 
-  private async snapshotDatabase(): Promise<DatabaseSnapshot> {
+  private async snapshotDatabase(): Promise<DatabaseSnapshot & { localSettings: BackupLocalSettings }> {
     const dbPath = getDatabasePath();
     const fileName = path.basename(dbPath);
     const migrationVersion = this.migrationVersion(getDatabase());
     const tmpPath = path.join(app.getPath('temp'), `cdb-snapshot-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.db`);
     try {
       await getDatabase().backup(tmpPath);
+      const snapshot = new Database(tmpPath, { readonly: true, fileMustExist: true });
+      let localSettings: BackupLocalSettings;
+      try {
+        const password = snapshot.prepare('SELECT setting_value FROM app_settings WHERE setting_key=?')
+          .get(BACKUP_PASSWORD_SETTING_KEY) as { setting_value: string } | undefined;
+        const stored = password?.setting_value;
+        localSettings = {
+          version: 1,
+          keyrings: protectedSettingsSecretService.exportBackupKeyrings(snapshot),
+          backupPassword: !stored ? null : stored.startsWith('plain:')
+            ? stored.slice('plain:'.length) : decryptLocalSecret(stored, 'backup-password'),
+        };
+      } finally {
+        snapshot.close();
+      }
       const buffer = fs.readFileSync(tmpPath);
-      return { fileName, size: buffer.length, checksum: sha256(buffer), buffer, migrationVersion };
+      return { fileName, size: buffer.length, checksum: sha256(buffer), buffer, migrationVersion, localSettings };
     } finally {
-      try { fs.unlinkSync(tmpPath); } catch { /* 临时快照清理失败不阻断 */ }
+      removePathAndSidecars(tmpPath, false);
     }
   }
 
@@ -439,11 +461,12 @@ export class BackupService {
     });
   }
 
-  private buildMlPayload(backupId: string, files: MlFileSnapshot[]): Buffer {
+  private buildMlPayload(backupId: string, files: MlFileSnapshot[], localSettings?: BackupLocalSettings): Buffer {
     const payloadManifest = {
       schema: 'cognig.ml.payload.v2',
       version: 2,
       backup_id: backupId,
+      ...(localSettings ? { local_settings: localSettings } : {}),
       files: files.map(({ relPath, size, sha256: digest, artifactType }) => ({
         rel_path: relPath,
         size,
@@ -452,6 +475,8 @@ export class BackupService {
       })),
     };
     const manifestBuffer = Buffer.from(canonicalJson(payloadManifest), 'utf8');
+    const lengthBytes = 4 + manifestBuffer.length + files.reduce((sum, file) => sum + file.size, 0);
+    if (lengthBytes > MAX_ASSET_PAYLOAD_SIZE) throw new Error('备份 ML 与密钥环载荷总体积超过上限');
     const length = Buffer.alloc(4);
     length.writeUInt32BE(manifestBuffer.length, 0);
     return Buffer.concat([length, manifestBuffer, ...files.map((file) => file.buffer)]);
@@ -601,7 +626,7 @@ export class BackupService {
     const mlFiles = this.readMlSnapshot();
     const backupId = crypto.randomUUID();
     const createdAt = new Date().toISOString();
-    const mlPayload = this.buildMlPayload(backupId, mlFiles);
+    const mlPayload = this.buildMlPayload(backupId, mlFiles, main.localSettings);
     const manifestContext = this.createManifestContext(
       backupId,
       createdAt,
@@ -703,6 +728,23 @@ export class BackupService {
 
   hasStoredPassword(): boolean {
     return !!settingsRepository.get(BACKUP_PASSWORD_SETTING_KEY);
+  }
+
+  /** 清库前的加密三件套独立于定时备份轮换。 */
+  async createPreClearBackup(actorName: string): Promise<{ success: boolean; filePath?: string; error?: string }> {
+    try {
+      const password = this.getStoredPassword();
+      if (!password) return { success: false, error: '请先设置可用的统一备份密码' };
+      const directory = (settingsRepository.get('backup_path') || '').trim()
+        || path.join(app.getPath('desktop'), 'chemical-decision-backups');
+      fs.mkdirSync(directory, { recursive: true });
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const filePath = path.join(directory, `pre-clear-backup-${timestamp}-${crypto.randomUUID()}${BACKUP_FILE_EXTENSION}`);
+      await this.writeEncryptedBackup(filePath, password, actorName);
+      return { success: true, filePath };
+    } catch (error) {
+      return { success: false, error: (error as Error).message };
+    }
   }
 
   async createAutoBackup(actorName = '系统(自动备份)'): Promise<{ success: boolean; skipped?: boolean; filePath?: string; error?: string }> {
@@ -1037,7 +1079,7 @@ export class BackupService {
     }
   }
 
-  private parseMlPayload(payload: Buffer): { backupId: string; files: MlFileMeta[]; dataOffset: number } {
+  private parseMlPayload(payload: Buffer): { backupId: string; files: MlFileMeta[]; dataOffset: number; localSettings?: unknown } {
     if (payload.length < 4) throw new Error('ML 资产备份内容不完整');
     const manifestLength = payload.readUInt32BE(0);
     if (manifestLength <= 0 || 4 + manifestLength > payload.length) throw new Error('ML 资产 manifest 长度非法');
@@ -1058,10 +1100,10 @@ export class BackupService {
       seen.add(relPath);
       files.push({ relPath, size: item.size, sha256: item.sha256, artifactType: item.artifact_type });
     }
-    return { backupId: parsed.backup_id, files, dataOffset: 4 + manifestLength };
+    return { backupId: parsed.backup_id, files, dataOffset: 4 + manifestLength, localSettings: parsed.local_settings };
   }
 
-  private prepareMlAssets(stageDir: string, backupPath: string, password: string, expected: BackupManifest, mainHeader: BackupHeader): number {
+  private prepareMlAssets(stageDir: string, backupPath: string, password: string, expected: BackupManifest, mainHeader: BackupHeader): { count: number; localSettings?: unknown } {
     const mlbakPath = this.backupSetPaths(backupPath).ml;
     if (!fs.existsSync(mlbakPath)) throw new Error('未找到对应的 ML 资产备份文件（.mlbak）；为避免部分恢复已拒绝执行');
     const ml = this.decryptBackupFile(mlbakPath, password);
@@ -1092,7 +1134,33 @@ export class BackupService {
     }
     if (offset !== ml.buffer.length) throw new Error('ML 资产内容长度与 manifest 不一致');
     this.writeMlTrustManifests(stageDir, expected.mlFiles, expected.backupId, mainHeader.trust.manifestHash);
-    return payloadManifest.files.length;
+    return { count: payloadManifest.files.length, localSettings: payloadManifest.localSettings };
+  }
+
+  private rewrapStagedLocalSettings(mainStage: string, raw: unknown): void {
+    if (raw === undefined) return; // 旧版三件套没有可移植信封，继续沿用原备份内容。
+    const settings = raw as Partial<BackupLocalSettings> | null;
+    if (!settings || settings.version !== 1 || !Array.isArray(settings.keyrings) ||
+      !(settings.backupPassword === null || (typeof settings.backupPassword === 'string' && settings.backupPassword.length))) {
+      throw new Error('备份的本机设置密钥环格式无效');
+    }
+    const stage = new Database(mainStage, { fileMustExist: true });
+    try {
+      stage.pragma('journal_mode = DELETE');
+      stage.transaction(() => {
+        protectedSettingsSecretService.restoreBackupKeyrings(stage, settings.keyrings);
+        if (typeof settings.backupPassword === 'string') {
+          const updated = stage.prepare('UPDATE app_settings SET setting_value=? WHERE setting_key=?')
+            .run(encryptLocalSecret(settings.backupPassword, 'backup-password').value, BACKUP_PASSWORD_SETTING_KEY);
+          if (updated.changes !== 1) throw new Error('备份的统一备份密码与主库快照不匹配');
+        } else if (stage.prepare('SELECT 1 FROM app_settings WHERE setting_key=? AND setting_value<>?')
+          .get(BACKUP_PASSWORD_SETTING_KEY, '')) {
+          throw new Error('备份缺少主库快照对应的统一备份密码');
+        }
+      })();
+    } finally {
+      stage.close();
+    }
   }
 
   private validateMlDryRun(stageDir: string, files: MlFileMeta[]): void {
@@ -1193,8 +1261,9 @@ export class BackupService {
         this.validateStagedSqlite(archiveStage, '归档库 quarantine', manifest.migration.archiveVersion, ['archived_audit_logs']);
         assets.archive.prepared = true; assets.archive.phase = 'QUARANTINED';
 
-        this.prepareMlAssets(mlStage, backupPath, password, manifest, main.header);
+        const { localSettings } = this.prepareMlAssets(mlStage, backupPath, password, manifest, main.header);
         this.validateMlDryRun(mlStage, manifest.mlFiles);
+        this.rewrapStagedLocalSettings(mainStage, localSettings);
         assets.ml_assets.prepared = true; assets.ml_assets.phase = 'QUARANTINED';
         state = 'VALIDATED';
         for (const key of Object.keys(assets) as RestoreAssetKey[]) assets[key].phase = 'VALIDATED';

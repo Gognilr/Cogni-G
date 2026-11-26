@@ -8,14 +8,11 @@ const {
 
 const ROOT = path.resolve(__dirname, '..');
 const removed = new Map([
-  ['plantCalendar.get', 'plantCalendar:get'],
-  ['reconciliation.getModel', 'reconciliation:getModel'],
   // batchLineage.card 已于 V6.1 P4 接线：生产批次组装面板真实消费批次卡（来源证据/置信度/
   // 阻断项），因此它不再是 backend-only 豁免项，已从 BACKEND_ONLY_ALLOWLIST 摘除。
   ['econ.registerConversionFormula', 'econ:registerConversionFormula'],
   ['econ.approveConversionFormula', 'econ:approveConversionFormula'],
   ['econ.evaluateConversionFormula', 'econ:evaluateConversionFormula'],
-  ['provenance.get', 'provenance:get'],
   // V6.8 S2-3（R18）：研究页签渲染代码于 2026-09-30 删除，这些出口失去唯一消费者，摘除并保留 handler 为 backend-only 例外（供 S3 数据引擎调用）
   ['ml.modelCardEvidence', 'ml:modelCardEvidence'],
   ['ml.setSchema', 'ml:setSchema'],
@@ -52,9 +49,13 @@ const deleted = new Map([
   ['graph.getRetirementStatus', 'graph:getRetirementStatus'],
   ['graph.retireOldTables', 'graph:retireOldTables'],
   ['demo.install', 'demo:install'],
+  ['plantCalendar.get', 'plantCalendar:get'],
+  ['plantCalendar.coordinate', 'plantCalendar:coordinate'],
+  ['provenance.get', 'provenance:get'],
+  ['reconciliation.getModel', 'reconciliation:getModel'],
 ]);
 
-const current = analyzeProject({ root: ROOT, today: '2026-07-28' });
+const current = analyzeProject({ root: ROOT });
 assert.strictEqual(current.ok, true, JSON.stringify(current.errors, null, 2));
 // 123：2026-08-01 I2/C1 保留主进程批准入口后的当前事实。此前基线为 122，变化如下，保留以备后续追溯：
 //  · B2 的 handoverTemplate.previewFacts / commitFacts 后端先行落地时曾把该数抬到 130；
@@ -114,7 +115,6 @@ const preload = fs.readFileSync(preloadPath, 'utf8').replace(
 );
 const drift = analyzeProject({
   root: ROOT,
-  today: '2026-07-28',
   sourceOverrides: { 'src/main/preload.ts': preload },
 });
 assert(drift.errors.some(error =>

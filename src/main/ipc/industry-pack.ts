@@ -21,7 +21,7 @@ import { auditRepository } from '../../repositories/audit-repository';
 import { licenseService } from '../../services/license-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 import {
-  exportPack, exportDemoPack, importPack, serializePack, parsePackFile,
+  exportPack, importPack, serializePack, parsePackFile,
   processExists, cloneWithProcessPrefix,
   type ConflictStrategy, type PackPayload, type IndustryPack,
 } from '../../services/industry-pack-service';
@@ -145,33 +145,6 @@ export function registerIndustryPackHandlers(ctx: IpcContext): void {
     }
   });
 
-  // ── O6：导出针状焦演示工艺包为 .cgpack（管理员）──────────────────────────────
-  // 含 D2 economics/scaleup 段、结构性排除价格账套（红线）。供分发/首启向导「载入演示工艺包」的源。
-  ipcMain.handle('pack:exportDemoPack', async () => {
-    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
-    try {
-      const db = getDatabase();
-      const pack = exportDemoPack(db);
-      const text = serializePack(pack);
-      const { canceled, filePath } = await dialog.showSaveDialog({
-        title: '导出针状焦演示工艺包（不含价格，可分发）',
-        defaultPath: path.join(os.homedir(), 'Desktop', 'needle-coke-demo.cgpack'),
-        filters: [{ name: 'CogniGraph 行业包', extensions: ['cgpack', 'json'] }],
-      });
-      if (canceled || !filePath) return ipcOk({ canceled: true });
-      fs.writeFileSync(filePath, text, 'utf-8');
-      auditRepository.writeAuditLog({
-        action_code: 'INDUSTRY_PACK_EXPORTED',
-        action_target_type: 'industry_pack',
-        action_target_id: 0,
-        operator_name: operator(),
-        detail_json: JSON.stringify({ pack_id: pack.manifest.pack_id, demo: true, sections: countSections(pack.payload) }),
-      });
-      return ipcOk({ filePath, manifest: pack.manifest, sections: countSections(pack.payload) });
-    } catch (e) {
-      return ipcErr('EXPORT_FAILED', (e as Error).message);
-    }
-  });
 
   // ── 选择 .cgpack 文件并预览（管理员，读操作，不写库）─────────────────────────
   ipcMain.handle('pack:selectAndPreview', async () => {

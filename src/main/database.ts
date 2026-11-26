@@ -63,7 +63,8 @@ export function getArchiveDatabase(): Database.Database {
   archiveDb = new Database(archivePath);
   archiveDb.pragma('journal_mode = WAL');
   archiveDb.pragma('cache_size = -16000');   // G1: 16 MB 缓存（归档库读多写少）
-  archiveDb.pragma('synchronous = NORMAL');
+  // 审计归档必须先持久化归档副本，再删除另一数据库里的主库行。
+  archiveDb.pragma('synchronous = FULL');
   archiveDb.exec(`
     CREATE TABLE IF NOT EXISTS archived_audit_logs (
       id INTEGER PRIMARY KEY,
@@ -81,6 +82,11 @@ export function getArchiveDatabase(): Database.Database {
     CREATE INDEX IF NOT EXISTS idx_arch_audit_action ON archived_audit_logs(action_code);
     CREATE INDEX IF NOT EXISTS idx_arch_audit_created ON archived_audit_logs(created_at);
     CREATE INDEX IF NOT EXISTS idx_arch_audit_archived ON archived_audit_logs(archived_at);
+    CREATE TABLE IF NOT EXISTS audit_archive_anchors (
+      archive_first_id INTEGER NOT NULL,
+      archive_last_id INTEGER PRIMARY KEY,
+      archive_last_hash TEXT
+    );
 
     -- Phase 5.5：六层 JSON 上下文快照归档表
     CREATE TABLE IF NOT EXISTS archived_context_snapshots (
@@ -1259,7 +1265,7 @@ export function backfillAuditChain(database: Database.Database): AuditChainBackf
   const prevRow = database.prepare(
     'SELECT entry_hash FROM audit_logs WHERE entry_hash IS NOT NULL AND id < ? ORDER BY id DESC LIMIT 1'
   ).get(firstUnfilled) as { entry_hash: string } | undefined;
-  let prevHash = prevRow ? prevRow.entry_hash : AUDIT_CHAIN_GENESIS;
+  let prevHash = prevRow?.entry_hash ?? latestAuditArchiveAnchor(database)?.archive_last_hash ?? AUDIT_CHAIN_GENESIS;
 
   const update = database.prepare(
     'UPDATE audit_logs SET prev_hash = ?, entry_hash = ? WHERE id = ?'
@@ -1324,7 +1330,7 @@ export function appendChainedAuditRow(
           + '链已断裂的事实由 verifyChain 如实报出，此处不静默也不阻断业务。');
       }
     }
-    const prevHash = tail?.entry_hash ?? AUDIT_CHAIN_GENESIS;
+    const prevHash = tail?.entry_hash ?? latestAuditArchiveAnchor(database)?.archive_last_hash ?? AUDIT_CHAIN_GENESIS;
     const ins = database.prepare(`
       INSERT INTO audit_logs
         (action_code, action_target_type, action_target_id, action_target_uuid,
@@ -1341,4 +1347,9 @@ export function appendChainedAuditRow(
     return { id: newId, entry_hash: entryHash, prev_hash: prevHash };
   });
   return write();
+}
+export function latestAuditArchiveAnchor(database: Database.Database): { archive_last_id: number; archive_last_hash: string | null } | undefined {
+  if (!database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_archive_anchors'").get()) return;
+  return database.prepare('SELECT archive_last_id, archive_last_hash FROM audit_archive_anchors ORDER BY archive_last_id DESC LIMIT 1')
+    .get() as { archive_last_id: number; archive_last_hash: string | null } | undefined;
 }

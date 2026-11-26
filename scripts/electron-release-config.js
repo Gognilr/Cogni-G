@@ -48,8 +48,23 @@ function createReleaseConfig(options) {
     releaseConfigError('release 配置不得携带随包演示语料库（seed-db）——它只属于功能测试包');
   }
 
+  const verifyPackaged = context => {
+    verifySource();
+    const packaged = path.join(path.resolve(context.appOutDir), 'resources', 'cognig-ml-release');
+    verifyArtifactManifest({ root, staging: packaged, manifest: path.join(packaged, 'ml-artifact.manifest.json') });
+  };
+
   return {
     ...baseBuild,
+    win: {
+      ...baseBuild.win,
+      // electron-builder decides whether to sign an extra resource using its source path.
+      // The sidecar has already been signed and sealed in staging.
+      signExts: [
+        ...(baseBuild.win?.signExts || []),
+        `!${path.join(staging, 'ml_server', 'ml_server.exe')}`
+      ],
+    },
     extraResources: [
       {
         from: staging,
@@ -58,18 +73,9 @@ function createReleaseConfig(options) {
       },
       ...retainedResources
     ],
-    beforePack: () => {
-      verifySource();
-    },
-    afterPack: context => {
-      verifySource();
-      const packaged = path.join(path.resolve(context.appOutDir), 'resources', 'cognig-ml-release');
-      verifyArtifactManifest({
-        root,
-        staging: packaged,
-        manifest: path.join(packaged, 'ml-artifact.manifest.json')
-      });
-    }
+    beforePack: verifySource,
+    afterPack: verifyPackaged,
+    afterSign: verifyPackaged,
   };
 }
 

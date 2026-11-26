@@ -19,7 +19,8 @@
 (function () {
   'use strict';
 
-  var LS_SHOWN_KEY = '__onboarding_shown_v1';
+  // v1 在弹窗打开时就写标记，无法区分中断与完成。
+  var LS_COMPLETED_KEY = '__onboarding_completed_v2';
 
   function _owFreshState(opts) {
     opts = opts || {};
@@ -27,7 +28,7 @@
       step: 1, licenseValid: false, licenseChecked: false, licenseError: '', licenseBusy: false,
       fingerprint: '', fingerprintFailed: false,
       packs: [], packListFailed: false, packFile: null, packName: '', processCode: '',
-      importedPackFile: null, packImported: false,
+      importedPackFile: null, packImported: false, tagListDone: false,
       sourcePage: typeof opts.sourcePage === 'string' ? opts.sourcePage : null,
       intent: typeof opts.intent === 'string' ? opts.intent : null
     };
@@ -39,8 +40,8 @@
     return window._appPackaged === true && window._runtimeMode === 'PRODUCTION';
   }
 
-  // ── 首启自动触发：admin + 库内无用户任务 + 本机从未展示过一次 ──
-  // 例外（R20）：打包版正式模式下没有有效许可证时，无论是否展示过，都要把向导（许可证一步）打开——
+  // ── 首启自动触发：admin + 库内无用户任务 + 本机尚未完成或跳过向导 ──
+  // 例外（R20）：打包版正式模式下没有有效许可证时，始终打开激活向导——
   // 没有许可证，图谱编辑等功能都不可用，不能让使用者自己去找入口。
   window.onboardingMaybeAutoShow = async function () {
     try {
@@ -56,26 +57,26 @@
       if (_owLicenseRequired() && window.api && window.api.license) {
         var ls = null;
         try { ls = await window.api.license.getStatus(); } catch (e) { ls = null; }
-        if (!(ls && ls.valid)) { window.onboardingOpen(); return; }
+        if (!(ls && ls.valid)) { await window.onboardingOpen(); return; }
       }
       var seen = false;
-      try { seen = localStorage.getItem(LS_SHOWN_KEY) === '1'; } catch (e) { /* 隐私模式等：视为未见过 */ }
+      try { seen = localStorage.getItem(LS_COMPLETED_KEY) === '1'; } catch (e) { /* 隐私模式等：下次仍可引导 */ }
       if (seen) return;
       var tasksRes = await window.api.task.list({ limit: 1, offset: 0 });
       var tasks = (tasksRes && tasksRes.tasks) ? tasksRes.tasks : (Array.isArray(tasksRes) ? tasksRes : []);
-      if (tasks.length > 0) { try { localStorage.setItem(LS_SHOWN_KEY, '1'); } catch (e) {} return; }
-      window.onboardingOpen();
+      if (tasks.length > 0) return;
+      await window.onboardingOpen();
     } catch (e) { /* 向导只是引导，探测失败静默跳过，不阻断登录 */ }
   };
 
   // ── 手动重新打开（设置页重开入口 / 空状态引导按钮 / 驾驶舱开工清单 均调此函数）──
   window.onboardingOpen = async function (opts) {
     opts = opts && typeof opts === 'object' ? opts : {};
-    try { localStorage.setItem(LS_SHOWN_KEY, '1'); } catch (e) {}
     _ow = _owFreshState(opts);
+    var state = _ow;
     if (!currentUserInfo || currentUserInfo.role !== 'admin') _ow.step = 3;
     await _owRefreshStatus();
-    _owRender();
+    if (_ow === state) _owRender();
   };
   window.onboardingOpenFromEmpty = function (sourcePage, intent) {
     return window.onboardingOpen({ sourcePage: sourcePage || null, intent: intent || null });
@@ -88,7 +89,7 @@
     return null;
   }
 
-  window._owSelectPack = function (file) {
+  window._owSelectPack = async function (file) {
     var selected = null;
     for (var i = 0; i < _ow.packs.length; i++) {
       if (_ow.packs[i] && _ow.packs[i].file === file) { selected = _ow.packs[i]; break; }
@@ -104,6 +105,7 @@
     if (_ow.importedPackFile !== selected.file) _ow.processCode = manifest.process_code || '';
     _ow.packImported = !!selected.imported || _ow.importedPackFile === selected.file;
     _owRender();
+    await _owRefreshTagList(_ow);
   };
 
   gwRegisterActions({
@@ -112,17 +114,20 @@
 
   async function _owRefreshStatus() {
     if (!currentUserInfo || currentUserInfo.role !== 'admin') return;
+    var state = _ow;
     // 许可证：读不到状态（接口不存在/失败）时按「未导入」处理，由 _owLicenseRequired 决定能不能跳过
     try {
       var ls = (window.api && window.api.license) ? await window.api.license.getStatus() : null;
-      _ow.licenseValid = !!(ls && ls.valid);
-    } catch (e) { _ow.licenseValid = false; }
+      state.licenseValid = !!(ls && ls.valid);
+    } catch (e) { state.licenseValid = false; }
+    if (_ow !== state) return;
     _ow.licenseChecked = true;
     // 未激活：激活页要先给出本机机器码，用户凭它向授权人员申请本机许可证（V6.9 U9）
     if (!_ow.licenseValid && !_ow.fingerprint) {
       try {
         var fp = (window.api && window.api.license && window.api.license.getMachineFingerprint)
           ? await window.api.license.getMachineFingerprint() : null;
+        if (_ow !== state) return;
         var fpText = typeof fp === 'string' ? fp : (fp && typeof fp.fingerprint === 'string' ? fp.fingerprint : '');
         _ow.fingerprint = (fpText && fpText !== 'unknown') ? fpText : '';
       } catch (e) { _ow.fingerprint = ''; }
@@ -130,6 +135,7 @@
     }
     try {
       var pr = await window.api.pack.listBundled();
+      if (_ow !== state) return;
       if (pr && pr.ok && Array.isArray(pr.data)) {
         _ow.packListFailed = false;
         _ow.packs = pr.data.filter(function (pack) {
@@ -153,10 +159,31 @@
         _ow.packListFailed = true;
         _ow.packs = [];
       }
-    } catch (e) { _ow.packListFailed = true; _ow.packs = []; }
-    // 已完成的步骤自动跳过：许可证有效 → 工艺包；工艺包已载入 → 第一份数据
+    } catch (e) { state.packListFailed = true; state.packs = []; }
+    if (_ow !== state) return;
+    await _owRefreshTagList(state);
+    if (_ow !== state) return;
+    // 根据数据库里的实际进度继续上一次未完成的步骤。
     if (_ow.step === 1 && _ow.licenseValid) _ow.step = 2;
     if (_ow.step === 2 && _ow.packImported) _ow.step = 3;
+    if (_ow.step === 3 && _ow.tagListDone) _ow.step = 4;
+  }
+
+  async function _owRefreshTagList(state) {
+    var code = state.processCode;
+    state.tagListDone = false;
+    if (!code || !state.packImported || !window.api.sourceProfile) return;
+    try {
+      var result = await window.api.sourceProfile.list({
+        process_code: code,
+        status: 'approved',
+        source_system_code: 'PLANT_TAG_LIST',
+      });
+      if (_ow !== state || state.processCode !== code) return;
+      state.tagListDone = !!(result && result.ok && Array.isArray(result.data) &&
+        result.data.some(function (profile) { return profile.current_mapping_revision > 0; }));
+      if (state.step === 3 && state.tagListDone) _owRender();
+    } catch (e) { /* 档案读取失败时保留导入入口 */ }
   }
 
   function _owStepperHtml() {
@@ -423,14 +450,21 @@
 
   // ── ④ 打开数据接入的三步导入 ──
   window._owOpenImport = function () {
+    _owMarkCompleted();
     closeModal();
-    window._dgPipelineView = 'operator';
+    window._dgOnboardingImport = { processCode: _ow.processCode };
     switchPage('page-data-gateway');
   };
 
-  window._owSkip = function () { closeModal(); };
+  function _owMarkCompleted() {
+    if (!currentUserInfo || currentUserInfo.role !== 'admin') return;
+    try { localStorage.setItem(LS_COMPLETED_KEY, '1'); } catch (e) { /* 隐私模式等 */ }
+  }
+
+  window._owSkip = function () { _owMarkCompleted(); closeModal(); };
 
   window._owFinish = function () {
+    _owMarkCompleted();
     closeModal();
     var destination = _ow.sourcePage || 'page-task-center';
     switchPage(destination);

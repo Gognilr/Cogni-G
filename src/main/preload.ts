@@ -171,6 +171,8 @@ contextBridge.exposeInMainWorld('api', {
     deleteDesensitizationRule: (id: number, capabilityToken?: string) => ipcRenderer.invoke('audit:deleteDesensitizationRule', id, capabilityToken),
     listStrategyTemplates: () => ipcRenderer.invoke('audit:listStrategyTemplates'),
     createStrategyTemplate: (data: unknown) => ipcRenderer.invoke('audit:createStrategyTemplate', data),
+    updateStrategyTemplate: (id: number, data: unknown, token: string) => ipcRenderer.invoke('audit:updateStrategyTemplate', id, data, token),
+    deleteStrategyTemplate: (id: number, token: string) => ipcRenderer.invoke('audit:deleteStrategyTemplate', id, token),
     // F6：策略模板按任务类型激活映射
     listTemplateActivations: () => ipcRenderer.invoke('audit:listTemplateActivations'),
     activateTemplateForTaskType: (taskType: string, templateId: number, operator: string) => ipcRenderer.invoke('audit:activateTemplateForTaskType', taskType, templateId, operator),
@@ -664,7 +666,7 @@ contextBridge.exposeInMainWorld('api', {
   license: {
     getStatus: () => ipcRenderer.invoke('auth:getLicenseStatus'),
     import: (licenseJson: string) => ipcRenderer.invoke('auth:importLicense', licenseJson),
-    revoke: () => ipcRenderer.invoke('auth:revokeLicense'),
+    revoke: (token: string) => ipcRenderer.invoke('auth:revokeLicense', token),
     getMachineFingerprint: () => ipcRenderer.invoke('auth:getMachineFingerprint'),
   },
   // H7：系统体检

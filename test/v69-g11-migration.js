@@ -69,7 +69,7 @@ app.whenReady().then(async () => {
     // Fresh production initialization must finish at the registered compact v119 schema.
     let db = database.initDatabase(path.join(scratch, 'fresh.db'));
     check('G11_MIGRATION_FRESH_DATABASE_HAS_V117_SCHEMA', () => {
-      assert.strictEqual(db.pragma('user_version', { simple: true }), 119);
+      assert.strictEqual(db.pragma('user_version', { simple: true }), migrations.LATEST_MIGRATION_VERSION);
       require(path.join(root,'dist/main/migrations/v119')).verifyV119CompactHistorian(db);
       assert.deepStrictEqual(db.prepare('PRAGMA table_info(historian_observation_contributions)').all().map(c=>c.name),
         ['field_id','sampled_second','batch_id','candidate_value']);

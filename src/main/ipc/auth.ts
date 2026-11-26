@@ -10,6 +10,7 @@ import { settingsRepository } from '../../repositories/settings-repository';
 import { auditRepository } from '../../repositories/audit-repository';
 import { capabilityManager } from '../ipc-capabilities';
 import { licenseService } from '../../services/license-service';
+import tierFeatures from '../../shared/license-tier-features.json';
 import { isSandboxActive } from '../sandbox-mode';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
@@ -28,6 +29,8 @@ const ADMIN_ONLY_CAPABILITY_OPS = new Set([
   'graph.edit', 'graph.reset', 'pack.import', 'collab.import', 'demo.manage', 'model.qualification.assess',
   'model.champion.evaluate', 'model.champion.promote', 'model.champion.rollback',
   'setting.setSuperDevPassword', 'setting.clearDatabase', 'datadir.change',
+  'license.revoke',
+  'audit:manageStrategyTemplate',
   'settings.control.admin',
   'backup:create', 'backup:createWithStored', 'backup:setPassword', 'backup:restore',
   'rule.expression.edit', 'rule:deleteConstraintRule', 'rule:confirmDraftRule',
@@ -401,7 +404,7 @@ export function registerAuthHandlers(ctx: IpcContext): void {
 
   // P3-T1: 许可证管理 IPC
   ipcMain.handle('auth:getLicenseStatus', () => {
-    return licenseService.getLicenseStatus();
+    return { ...licenseService.getLicenseStatus(), tier_features: tierFeatures };
   });
 
   ipcMain.handle('auth:importLicense', (_event, licenseJson: string) => {
@@ -438,19 +441,29 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('auth:revokeLicense', () => {
+  ipcMain.handle('auth:revokeLicense', (_event, token?: string) => {
     try { ctx.requireAdmin(); } catch (e) { return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, (e as Error).message); }
     if (isSandboxActive()) {
       return { ok: false, error: '沙箱模式下禁止许可证写操作' };
     }
-    // V6.7 J5：撤销许可证同样改变能力边界——与导入一样必须留痕。
+    try { capabilityManager.consume(token || '', 'license.revoke'); }
+    catch (error) {
+      const result = error as { errorCode?: string; message: string };
+      return ipcErr(result.errorCode || IPC_ERROR_CODES.CAPABILITY_REQUIRED, result.message);
+    }
     const before = licenseService.getLicenseStatus();
-    licenseService.revokeLicense();
-    auditRepository.writeAuditLog({
-      action_code: 'LICENSE_REVOKED', action_target_type: 'license', operator_name: ctx.actor().name,
-      detail_json: JSON.stringify({ revoked_tier: before.tier ?? null, revoked_licensee: before.licensee ?? null }),
-    });
-    return { ok: true };
+    try {
+      getDatabase().transaction(() => {
+        licenseService.revokeLicense();
+        writeAuthAudit({
+          action_code: 'LICENSE_REVOKED', action_target_type: 'license', operator_name: ctx.actor().name,
+          detail_json: JSON.stringify({ revoked_tier: before.tier ?? null, revoked_licensee: before.licensee ?? null }),
+        });
+      })();
+      return { ok: true };
+    } catch (error) {
+      return authCommitError(error);
+    }
   });
 
   ipcMain.handle('auth:getMachineFingerprint', () => {

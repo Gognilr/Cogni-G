@@ -19,17 +19,10 @@ const CalendarInputSchema = z.object({
   effective_to: z.string().trim().min(1).max(64).nullable().optional(),
   status: z.enum(['active', 'inactive']).optional(),
 });
-const CoordinateSchema = z.object({
-  processCode: z.string().trim().min(1).max(64),
-  at: z.string().trim().min(1).max(64),
-  cycle: z.object({ started_at: z.string().trim().min(1).max(64), ended_at: z.string().trim().min(1).max(64).nullable() }).optional(),
-});
-
 export function registerPlantCalendarHandlers(ctx: IpcContext): void {
   const operator = () => { try { return ctx.currentUser().username; } catch { return '系统'; } };
   const requireEdit = (token?: string): IpcResult<never> | null => { try { capabilityManager.verify(token || '', 'graph.edit', { reusable: true }); return null; } catch (e) { return ipcErr('CAPABILITY_REQUIRED', (e as Error).message); } };
   ipcMain.handle('plantCalendar:list', async (_e, input?: unknown) => { const parsed = parseIpcInput(z.string().trim().min(1).max(64).optional(), input); if (!parsed.ok) return parsed.result; try { return ipcOk(plantCalendarService.list(parsed.data)); } catch (e) { return ipcErr('QUERY_FAILED', (e as Error).message); } });
-  ipcMain.handle('plantCalendar:get', async (_e, input: unknown) => { const parsed = parseIpcInput(z.string().trim().min(1).max(128), input); if (!parsed.ok) return parsed.result; const x = plantCalendarService.get(parsed.data); return x ? ipcOk(x) : ipcErr('NOT_FOUND', '工厂日历不存在'); });
   ipcMain.handle('plantCalendar:upsert', async (_e, id: unknown, input: unknown, token?: string) => {
     const parsedId = parseIpcInput(z.string().trim().min(1).max(128).nullable(), id); if (!parsedId.ok) return parsedId.result;
     const parsedInput = parseIpcInput(CalendarInputSchema, input); if (!parsedInput.ok) return parsedInput.result;
@@ -38,5 +31,4 @@ export function registerPlantCalendarHandlers(ctx: IpcContext): void {
     try { const saved = plantCalendarService.upsert(parsedId.data, parsedInput.data as PlantCalendarInput); auditRepository.writeAuditLog({ action_code: 'PLANT_CALENDAR_UPSERTED', action_target_type: 'plant_calendar', action_target_uuid: saved.id, operator_name: operator(), detail_json: JSON.stringify({ process_code: saved.process_code, name: saved.name }) }); return ipcOk(saved); }
     catch (e) { return ipcErr('VALIDATION_FAILED', (e as Error).message); }
   });
-  ipcMain.handle('plantCalendar:coordinate', async (_e, processCode: unknown, at: unknown, cycle?: unknown) => { const parsed = parseIpcInput(CoordinateSchema, { processCode, at, cycle }); if (!parsed.ok) return parsed.result; try { return ipcOk(plantCalendarService.coordinate(plantCalendarService.resolve(parsed.data.processCode, parsed.data.at), parsed.data.at, parsed.data.cycle)); } catch (e) { return ipcErr('COORDINATE_FAILED', (e as Error).message); } });
 }

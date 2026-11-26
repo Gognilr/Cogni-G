@@ -15,6 +15,8 @@
 
 import crypto from 'crypto';
 import os from 'os';
+import { execFileSync } from 'child_process';
+import { readFileSync } from 'fs';
 import { settingsRepository } from '../repositories/settings-repository';
 
 /**
@@ -148,12 +150,10 @@ export class LicenseService {
   private _cache: LicenseCache | null = null;
   private _cacheTime = 0;
   private readonly CACHE_TTL = 60_000; // 1 分钟缓存
-  // 问题#4：机器指纹/UUID 在进程生命周期内恒定不变，但其底层 _getMachineUuid 会
-  // execSync 同步拉起 PowerShell（冷启动数百毫秒~数秒）阻塞主进程事件循环，造成
-  // 许可证页加载慢 + 全局卡顿。这里做进程级 memoize，昂贵的系统调用最多只发生一次。
-  private _machineUuidCache: string | null = null;
+  // 只缓存成功读到的指纹。临时系统错误允许下一次请求恢复。
   private _fingerprintCache: string | null = null;
   private _fingerprintLegacyCache: string | null = null;
+  private _fingerprintLegacyWindowsUuidCache: string | null = null;
 
   /**
    * 从设置库加载已导入许可证并返回状态。
@@ -256,23 +256,15 @@ export class LicenseService {
     }
   }
 
-  /**
-   * 获取当前机器的指纹（CPU型号 + 主板/系统 UUID 的 MD5）。
-   *
-   * 改用稳定的主板/系统 UUID（Windows: Win32_ComputerSystemProduct.UUID；
-   * Linux: /etc/machine-id；macOS: IOPlatformUUID），不再依赖网卡 MAC——
-   * 避免工控机插拔 USB 网卡或运行 Docker（虚拟网卡）时正版授权被误判失效。
-   * UUID 不可得时回退到 MAC（与旧逻辑一致）。
-   */
+  /** Windows 新签发使用 MachineGuid；其他平台沿用系统标识与旧网卡回退。 */
   getMachineFingerprint(): string {
     if (this._fingerprintCache !== null) return this._fingerprintCache;
     try {
-      const cpuModel = os.cpus()[0]?.model || 'unknown';
-      let stableId = this._getMachineUuid();
-      if (!stableId || stableId === 'unknown') {
-        stableId = this._getFirstMac();
+      const stableId = this._readMachineId();
+      if (!stableId) {
+        return process.platform === 'win32' ? 'unknown' : this.getMachineFingerprintLegacy();
       }
-      this._fingerprintCache = crypto.createHash('md5').update(`${cpuModel}|${stableId}`).digest('hex');
+      this._fingerprintCache = this._hashMachineId(stableId);
       return this._fingerprintCache;
     } catch {
       return 'unknown';
@@ -286,8 +278,9 @@ export class LicenseService {
   getMachineFingerprintLegacy(): string {
     if (this._fingerprintLegacyCache !== null) return this._fingerprintLegacyCache;
     try {
-      const cpuModel = os.cpus()[0]?.model || 'unknown';
-      this._fingerprintLegacyCache = crypto.createHash('md5').update(`${cpuModel}|${this._getFirstMac()}`).digest('hex');
+      const mac = this._getFirstMac();
+      if (!mac) return 'unknown';
+      this._fingerprintLegacyCache = this._hashMachineId(mac);
       return this._fingerprintLegacyCache;
     } catch {
       return 'unknown';
@@ -295,54 +288,60 @@ export class LicenseService {
   }
 
   /** 首块非内部、非全零网卡 MAC（旧指纹用） */
-  private _getFirstMac(): string {
+  private _getFirstMac(): string | undefined {
     const nets = os.networkInterfaces();
     return Object.values(nets)
       .flat()
-      .find(n => n && !n.internal && n.mac !== '00:00:00:00:00:00')?.mac || 'unknown';
+      .find(n => n && !n.internal && n.mac && n.mac !== '00:00:00:00:00:00')?.mac;
   }
 
-  /** 读取主板/系统稳定 UUID（跨平台），失败返回 'unknown'。结果进程级缓存（问题#4）。 */
-  private _getMachineUuid(): string {
-    if (this._machineUuidCache !== null) return this._machineUuidCache;
-    this._machineUuidCache = this._computeMachineUuid();
-    return this._machineUuidCache;
+  private _hashMachineId(id: string): string {
+    const cpuModel = os.cpus()[0]?.model || 'unknown';
+    return crypto.createHash('md5').update(`${cpuModel}|${id}`).digest('hex');
   }
 
-  private _computeMachineUuid(): string {
+  private _readMachineId(): string | undefined {
+    const opts = { timeout: 4000, windowsHide: true, encoding: 'utf-8' as const };
     try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const { execSync } = require('child_process') as typeof import('child_process');
-      const opts = { timeout: 4000, windowsHide: true, encoding: 'utf-8' as const };
       if (process.platform === 'win32') {
-        // 优先 PowerShell（wmic 在新版 Windows 已弃用），失败回退 wmic
-        try {
-          const out = execSync('powershell -NoProfile -Command "(Get-CimInstance -ClassName Win32_ComputerSystemProduct).UUID"', opts).toString().trim();
-          if (out && out.toLowerCase() !== 'ffffffff-ffff-ffff-ffff-ffffffffffff') return out;
-        } catch { /* 回退 wmic */ }
-        try {
-          const out = execSync('wmic csproduct get uuid', opts).toString();
-          const line = out.split(/\r?\n/).map(s => s.trim()).filter(s => s && s.toLowerCase() !== 'uuid')[0];
-          if (line && line.toLowerCase() !== 'ffffffff-ffff-ffff-ffff-ffffffffffff') return line;
-        } catch { /* 忽略 */ }
-      } else if (process.platform === 'darwin') {
-        const out = execSync('ioreg -rd1 -c IOPlatformExpertDevice', opts).toString();
-        const m = out.match(/"IOPlatformUUID"\s*=\s*"([^"]+)"/);
-        if (m) return m[1];
-      } else {
-        // Linux: machine-id（稳定、无需 root）
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const fs = require('fs') as typeof import('fs');
-        for (const p of ['/etc/machine-id', '/var/lib/dbus/machine-id']) {
-          try {
-            if (fs.existsSync(p)) {
-              const id = fs.readFileSync(p, 'utf-8').trim();
-              if (id) return id;
-            }
-          } catch { /* 下一个 */ }
-        }
+        const out = execFileSync('reg.exe', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography',
+          '/v', 'MachineGuid', '/reg:64'], opts);
+        const id = out.match(/^\s*MachineGuid[ \t]+REG_SZ[ \t]+([a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})[ \t]*\r?$/mi)?.[1].toLowerCase();
+        if (id && !/^(?:0{32}|f{32})$/.test(id.replace(/-/g, ''))) return id;
+        return undefined;
       }
-    } catch { /* ignore */ }
+      if (process.platform === 'darwin') {
+        const out = execFileSync('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'], opts);
+        return out.match(/"IOPlatformUUID"\s*=\s*"([^"]+)"/)?.[1];
+      }
+      for (const file of ['/etc/machine-id', '/var/lib/dbus/machine-id']) {
+        try {
+          const id = readFileSync(file, 'utf-8').trim();
+          if (id) return id;
+        } catch { /* 尝试下一个系统标识文件 */ }
+      }
+    } catch { /* 读取失败时允许下次重试 */ }
+    return undefined;
+  }
+
+  /** 升级兼容已有 Windows 主板 UUID 授权，只有新码和旧网卡码均不匹配才查询。 */
+  private _getLegacyWindowsUuidFingerprint(): string {
+    if (process.platform !== 'win32') return 'unknown';
+    if (this._fingerprintLegacyWindowsUuidCache !== null) return this._fingerprintLegacyWindowsUuidCache;
+    const opts = { timeout: 4000, windowsHide: true, encoding: 'utf-8' as const };
+    for (const [command, args] of [
+      ['powershell.exe', ['-NoProfile', '-Command', '(Get-CimInstance -ClassName Win32_ComputerSystemProduct).UUID']],
+      ['wmic.exe', ['csproduct', 'get', 'uuid']],
+    ] as const) {
+      try {
+        const output = execFileSync(command, args, opts);
+        const uuid = output.match(/^\s*([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\s*$/mi)?.[1];
+        if (uuid && uuid.toLowerCase() !== 'ffffffff-ffff-ffff-ffff-ffffffffffff') {
+          this._fingerprintLegacyWindowsUuidCache = this._hashMachineId(uuid);
+          return this._fingerprintLegacyWindowsUuidCache;
+        }
+      } catch { /* 尝试另一个旧系统读取入口 */ }
+    }
     return 'unknown';
   }
 
@@ -433,12 +432,17 @@ export class LicenseService {
     }
 
     // ── 4. 机器指纹校验（可选绑定） ──
-    // 新指纹（主板 UUID）与旧指纹（MAC）任一匹配即通过，保证升级后存量许可证不被误判失效。
     if (payload.machine_fingerprint) {
       const currentFp = this.getMachineFingerprint();
-      const legacyFp = this.getMachineFingerprintLegacy();
-      const matches = currentFp === payload.machine_fingerprint || legacyFp === payload.machine_fingerprint;
-      if (currentFp !== 'unknown' && !matches) {
+      const fingerprints = [currentFp];
+      if (currentFp === 'unknown' || currentFp !== payload.machine_fingerprint) {
+        fingerprints.push(this.getMachineFingerprintLegacy());
+      }
+      if (!fingerprints.includes(payload.machine_fingerprint)) {
+        fingerprints.push(this._getLegacyWindowsUuidFingerprint());
+      }
+      if (payload.machine_fingerprint === 'unknown' || !fingerprints.includes(payload.machine_fingerprint)) {
+        if (currentFp === 'unknown') throw new Error('暂时读不到本机机器码，无法验证绑定许可证，请重试');
         throw new Error('许可证绑定的机器指纹不匹配：此许可证不适用于当前计算机');
       }
     }

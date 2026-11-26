@@ -166,6 +166,17 @@ window.dgIntroGo = function(button) {
 async function renderDataGateway() {
   var el = getPageContentEl();
   if (!el) return;
+  var onboardingImport = window._dgOnboardingImport;
+  if (onboardingImport) {
+    delete window._dgOnboardingImport;
+    _dgActiveTab = 'pipeline';
+    _dgPipelineView = 'operator';
+    _dgProcess = onboardingImport.processCode || '';
+    _dgProcessList = null;
+    _dgDictFields = [];
+    _dgPairResult = null;
+    _dgPairSel = null;
+  }
   var isAdmin = _dgIsAdmin();
   if (!isAdmin) {
     _dgAdvancedMode = false;

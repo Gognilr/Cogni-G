@@ -21,6 +21,11 @@ var CCS_DOMAIN_LABELS = {
   RULE: '表达式约束',
   CONSTRAINT_RULE: '约束规则',
   ECONOMIC_PRICE_BOOK: '账套价格',
+  GRAPH_REVISION: '图谱修订',
+  FIELD_SEMANTIC: '字段语义',
+  MECHANISM_ASSERTION: '机理依据',
+  CAUSAL_ASSERTION: '因果依据',
+  MODEL_QUALIFICATION: '模型资格',
 };
 
 // 修改明细里常见列的中文名；未登记的列按原列名显示
@@ -30,6 +35,7 @@ var CCS_FIELD_LABELS = {
   restore_whitelist: '恢复白名单', notes: '备注', note: '备注', name: '名称', severity: '严重级',
   process_code: '工艺', expr_json: '表达式', coeff_type: '系数类型', value: '数值', currency: '币种',
   rule_code: '规则编码', rule_name: '规则名称', description: '说明',
+  physical_constraints_json: '物理约束', design_params_json: '设计参数',
 };
 
 function _ccsUnwrap(r) { return (r && r.ok && r.data !== undefined) ? r.data : (r && r.ok === undefined ? r : null); }
@@ -42,6 +48,9 @@ function _ccsTime(iso) {
 
 function _ccsCellText(v) {
   if (v === null || v === undefined || v === '') return '—';
+  if (typeof v === 'string' && /^\s*[\[{]/.test(v)) {
+    try { v = JSON.parse(v); } catch (e) { /* 普通文本照常展示 */ }
+  }
   if (typeof v === 'object') {
     // 表达式等结构化值只给摘要，不把原文 JSON 甩给用户
     return t('（结构化内容）');

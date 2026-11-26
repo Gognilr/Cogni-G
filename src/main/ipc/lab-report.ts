@@ -88,18 +88,6 @@ export function registerLabReportHandlers(ctx: IpcContext): void {
     }
   });
 
-  // ── 解析 + 映射预览（读操作，免 token）────────────────────────────────────
-
-  ipcMain.handle('labReport:parseFile', async (_event, filePath: string) => {
-    if (!filePath || typeof filePath !== 'string') {
-      return ipcErr('INVALID_PARAM', 'filePath 不能为空');
-    }
-    try {
-      return ipcOk(await labReportService.parseLabFile(filePath));
-    } catch (e) {
-      return ipcErr('PARSE_FAILED', (e as Error).message);
-    }
-  });
 
   ipcMain.handle('labReport:applyAndPreview', async (_event, params: {
     file_path: string;

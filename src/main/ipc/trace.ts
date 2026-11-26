@@ -36,10 +36,6 @@ export function registerTraceHandlers(ctx: IpcContext): void {
     try { return ipcOk(batchTraceService.listBatchCodes(parsed.data)); }
     catch (e) { return ipcErr('TRACE_LIST_CODES_FAILED', (e as Error).message); }
   });
-  ipcMain.handle('trace:impact', (_event, kind: string, code: string) => {
-    try { return ipcOk(batchTraceService.impactSet(kind, code)); }
-    catch (e) { return ipcErr('TRACE_IMPACT_FAILED', (e as Error).message); }
-  });
   ipcMain.handle('trace:addEdge', (_event, params: any, token?: string) => {
     const taskId = params && params.task_id != null ? Number(params.task_id) : null;
     if (taskId !== null) {
@@ -50,12 +46,6 @@ export function registerTraceHandlers(ctx: IpcContext): void {
     if (authErr) return authErr;
     try { return ipcOk(batchTraceService.addEdge(params)); }
     catch (e) { return ipcErr('TRACE_ADD_FAILED', (e as Error).message); }
-  });
-  ipcMain.handle('trace:deleteEdge', (_event, id: number, token?: string) => {
-    const authErr = requireTraceToken(token);
-    if (authErr) return authErr;
-    try { return ipcOk(batchTraceService.deleteEdge(id)); }
-    catch (e) { return ipcErr('TRACE_DELETE_FAILED', (e as Error).message); }
   });
   ipcMain.handle('trace:seedAll', (_event, token?: string) => {
     const authErr = requireTraceToken(token);

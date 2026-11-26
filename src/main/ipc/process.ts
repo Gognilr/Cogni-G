@@ -2,8 +2,6 @@ import { ipcMain } from 'electron';
 import { IpcContext } from '../ipc-context';
 import { processRepository } from '../../repositories/process-repository';
 import { dbReadWorkerService, resolveWorkerDatabasePath } from '../db-read-worker-service';
-import { auditRepository } from '../../repositories/audit-repository';
-import { settingsRepository } from '../../repositories/settings-repository';
 import { getDatabase } from '../../main/database';
 import { propLookupFromCorrelationsOnly } from '../../services/prop-correlation-service';
 import { mlBridgeService } from '../../services/ml-bridge-service';
@@ -70,109 +68,16 @@ export function registerProcessHandlers(ctx: IpcContext): void {
     return true;
   });
 
-  ipcMain.handle('process:saveDeviceAreas', (_event, taskId: number, areas: any[]) => {
-    ctx.assertTaskAccess(taskId); // P0
-    processRepository.saveTaskDeviceAreas(taskId, areas);
-    return true;
-  });
 
-  ipcMain.handle('process:saveProcessStages', (_event, taskId: number, deviceAreaId: number, stages: any[]) => {
-    ctx.assertTaskAccess(taskId); // P0
-    processRepository.saveTaskProcessStages(taskId, deviceAreaId, stages);
-    return true;
-  });
 
-  ipcMain.handle('process:saveProcessUnits', (_event, taskId: number, stageId: number, units: any[]) => {
-    ctx.assertTaskAccess(taskId); // P0
-    processRepository.saveTaskProcessUnits(taskId, stageId, units);
-    return true;
-  });
 
-  ipcMain.handle('process:saveMetricValues', (_event, taskId: number, stageId: number, unitId: number, metrics: any[]) => {
-    ctx.assertPositiveInt(taskId, 'taskId');
-    ctx.assertTaskAccess(taskId); // P0
-    ctx.assertPositiveInt(stageId, 'stageId');
-    ctx.assertPositiveInt(unitId, 'unitId');
-    if (!Array.isArray(metrics)) throw new Error('metrics 必须是数组');
-    processRepository.saveTaskProcessMetricValues(taskId, stageId, unitId, metrics);
-    return true;
-  });
 
-  ipcMain.handle('process:saveStageResultValues', (_event, taskId: number, stageId: number, results: any[]) => {
-    ctx.assertTaskAccess(taskId); // P0
-    processRepository.saveTaskStageResultValues(taskId, stageId, results);
-    return true;
-  });
 
-  ipcMain.handle('process:saveProductResultValues', (_event, taskId: number, products: any[]) => {
-    ctx.assertTaskAccess(taskId); // P0
-    processRepository.saveTaskProductResultValues(taskId, products);
-    return true;
-  });
 
-  // 2026-07-19 清理：process:saveTaskDataAtomic 已删除（渲染层三年零调用，且语义劣于
-  // process:importSubgraph 的幂等事务路径）。理由详见 process-repository.ts 同日注释。
 
-  // Phase 5 clean-cut：四层模板 IPC handler 已删除
-  // (process:listDeviceAreaTemplates / createDeviceAreaTemplate / list/createProcessStageTemplate /
-  //  list/createProcessUnitTemplate / list/createMetricDefinition / list/createStageResultDefinition /
-  //  list/create/delete/updateProductMetricDefinition / listAllProcessMetricDefinitions /
-  //  update*Template / updateMetricDefinition / updateStageResultDefinition)
-  // 对应 preload.ts 条目同步清理。
 
-  // 标准字段模板库（standard_field_templates，未删，工艺图谱属性栏快速填充用）
-  ipcMain.handle('process:listFieldTemplates', () => {
-    return processRepository.listFieldTemplates();
-  });
 
-  // 字段保存后查询脱敏规则命中状态（供前端弹出命中提示；命中检查失败不阻塞主流程）
-  ipcMain.handle('process:checkFieldDesensitization', (_event, params: {
-    category?: string; field_code?: string; standard_field_type?: string | null; sensitivity_level?: string | null;
-  }) => {
-    try {
-      const activeIdStr = settingsRepository.get('active_strategy_template_id');
-      if (!activeIdStr || activeIdStr.trim() === '') {
-        return { templateActive: false };
-      }
-      const templates = auditRepository.listStrategyTemplates() as Array<{ id: number; template_name: string }>;
-      const tpl = templates.find(t => String(t.id) === String(activeIdStr));
-      if (!tpl) return { templateActive: false };
 
-      const fieldCode = params?.field_code ?? '';
-      const category = params?.category ?? '';
-      const rules = auditRepository.listDesensitizationRules() as Array<{
-        rule_code: string; target_field_code: string; target_field_category: string; strategy_type: string; enabled?: boolean | number;
-      }>;
-      const matched = rules.find(r =>
-        r.target_field_code === fieldCode &&
-        (!r.target_field_category || !category || r.target_field_category === category)
-      );
-      return {
-        templateActive: true,
-        templateName: tpl.template_name,
-        rule: matched ? { rule_code: matched.rule_code, strategy_type: matched.strategy_type } : null,
-        matchLevel: matched ? '字段级精确匹配' : null,
-      };
-    } catch {
-      return { templateActive: false };
-    }
-  });
-
-  ipcMain.handle('process:saveEvent', (_event, taskId: number, event: any) => {
-    ctx.assertTaskAccess(taskId); // P0
-    return processRepository.saveProcessEvent(taskId, event);
-  });
-
-  ipcMain.handle('process:listEvents', (_event, taskId: number) => {
-    ctx.assertTaskAccess(taskId); // P0
-    return processRepository.listProcessEvents(taskId);
-  });
-
-  ipcMain.handle('process:deleteEvent', (_event, id: number) => {
-    assertOwnsSubRecord('task_process_events', id); // P0-#1
-    processRepository.deleteProcessEvent(id);
-    return true;
-  });
 
   ipcMain.handle('process:saveDataQualityFlag', (_event, taskId: number, flag: any) => {
     ctx.assertTaskAccess(taskId); // P0
@@ -184,23 +89,10 @@ export function registerProcessHandlers(ctx: IpcContext): void {
     return processRepository.listDataQualityFlags(taskId);
   });
 
-  ipcMain.handle('process:listLagConfigs', () => {
-    return processRepository.listLagConfigs();
-  });
 
-  ipcMain.handle('process:saveLagConfig', (_event, config: any) => {
-    return processRepository.saveLagConfig(config);
-  });
 
-  ipcMain.handle('process:updateLagConfig', (_event, id: number, data: any) => {
-    processRepository.updateLagConfig(id, data);
-    return true;
-  });
 
-  ipcMain.handle('process:deleteLagConfig', (_event, id: number) => {
-    processRepository.deleteLagConfig(id);
-    return true;
-  });
+
 
   ipcMain.handle('process:getHistoricalParamStats', (_event, fieldCode: string) => {
     ctx.assertNonEmptyString(fieldCode, 'fieldCode');
@@ -289,10 +181,6 @@ export function registerProcessHandlers(ctx: IpcContext): void {
     return true;
   });
 
-  // F10②：更新原料目录字段定义（启用/禁用等）
-  ipcMain.handle('process:updateCatalogMetric', (_event, id: number, data: any) => {
-    return processRepository.updateCatalogMetric(id, data);
-  });
 
   ipcMain.handle('process:updateStageResultValue', (_event, id: number, data: any) => {
     assertOwnsSubRecord('task_stage_result_values', id); // P0-#1

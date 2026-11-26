@@ -352,6 +352,34 @@ async function main() {
     assert.ok(a2At < a1At, 'A2 必须早于 A1 搬迁：搬迁的目标应当是「实际存数据的地方」');
   });
 
+  const logger = require(path.join(root, 'dist', 'main', 'logger'));
+  try {
+    const from = path.join(sandbox, 'log-source');
+    const to = path.join(sandbox, '新数据位置');
+    fs.mkdirSync(from);
+    fs.writeFileSync(path.join(from, DB), 'isolated DB fixture');
+    app.setPath('userData', from);
+    const log = logger.makeLogger('migration-gate');
+    log.info('before-moving');
+    logger.appendMlLog('sidecar-before-moving');
+    await logger.closeLogStream();
+    log.info('while-moving');
+    logger.appendMlLog('sidecar-while-moving');
+    const moved = loc.changeDataDir(from, from, to);
+    logger.resumeLogStream(moved.movedTo);
+    await logger.closeLogStream();
+    assert.match(fs.readFileSync(path.join(to, 'logs', 'app.log'), 'utf8'), /before-moving[\s\S]*while-moving/);
+    assert.match(fs.readFileSync(path.join(to, 'logs', 'ml.log'), 'utf8'), /sidecar-before-moving[\s\S]*sidecar-while-moving/);
+    assert.ok(!fs.existsSync(path.join(from, 'logs')), '在线迁移后旧目录不应被日志重新创建');
+    passed.push('W1-3 两条日志流释放后迁盘，并在新位置接续');
+  } catch (error) {
+    failed.push(`W1-3 日志迁移：${error.message}`);
+  } finally {
+    await logger.closeLogStream();
+    restore();
+    logger.resumeLogStream();
+  }
+
   fs.rmSync(sandbox, { recursive: true, force: true });
 
   console.log(`\n通过 ${passed.length} 项：`);

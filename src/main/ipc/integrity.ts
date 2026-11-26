@@ -5,10 +5,6 @@ import { referentialIntegrityService } from '../../services/referential-integrit
 
 /** G1：引用完整性只读治理接口。无写通道、无 token，仍受全局登录门保护。 */
 export function registerIntegrityHandlers(_ctx: IpcContext): void {
-  ipcMain.handle('integrity:scanOrphans', (_event, maxRowsPerRelation?: unknown) => {
-    try { return ipcOk(referentialIntegrityService.refreshRepairMode(maxRowsPerRelation)); }
-    catch (e) { return ipcErr('INTEGRITY_SCAN_FAILED', (e as Error).message); }
-  });
   ipcMain.handle('integrity:orphanReport', (_event, maxRowsPerRelation?: unknown) => {
     try {
       const report = referentialIntegrityService.refreshRepairMode(maxRowsPerRelation);

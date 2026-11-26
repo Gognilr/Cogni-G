@@ -414,53 +414,6 @@ export function registerMlHandlers(ctx: IpcContext): void {
     }
   });
 
-  // DR-8：BBN 条件概率增量更新
-  // 调用 Python 计算新的 Laplace 平滑值，然后写入本地 causal_edges 表
-  ipcMain.handle('ml:updateBbn', async (_event, parent: string, child: string, rejectionType: string, fieldCode?: string) => {
-    if (!parent || typeof parent !== 'string') return ipcErr('INVALID_PARAM', 'parent 不能为空');
-    if (!child  || typeof child  !== 'string') return ipcErr('INVALID_PARAM', 'child 不能为空');
-
-    const db = getDatabase();
-    // 读取当前 causal_edges 记录（首次为 null，使用先验 0.5 / count=0）
-    const existing = db.prepare(
-      'SELECT p_value, sample_count FROM causal_edges WHERE parent = ? AND child = ?'
-    ).get(parent, child) as { p_value: number; sample_count: number } | undefined;
-
-    const currentP   = existing?.p_value     ?? 0.5;
-    const currentCnt = existing?.sample_count ?? 0;
-
-    try {
-      const mlResult = await mlBridgeService.updateBbn(parent, child, rejectionType, currentP, currentCnt);
-      if (!mlResult.ok) {
-        return ipcErr('ML_SERVICE_ERROR', mlResult.error ?? 'BBN 更新失败');
-      }
-
-      const newP   = mlResult.new_p_value     ?? currentP;
-      const newCnt = mlResult.new_sample_count ?? currentCnt + 1;
-
-      // 写入 / 更新 causal_edges（upsert 语义）
-      db.prepare(`
-        INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type, field_code, updated_at)
-        VALUES (?, ?, ?, ?, 'inferred', ?, datetime('now'))
-        ON CONFLICT(parent, child) DO UPDATE SET
-          p_value      = excluded.p_value,
-          sample_count = excluded.sample_count,
-          field_code   = COALESCE(excluded.field_code, causal_edges.field_code),
-          updated_at   = excluded.updated_at
-      `).run(parent, child, newP, newCnt, typeof fieldCode === 'string' && fieldCode.trim() ? fieldCode.trim() : null);
-
-      return ipcOk({
-        parent,
-        child,
-        field_code: typeof fieldCode === 'string' && fieldCode.trim() ? fieldCode.trim() : null,
-        new_p_value: newP,
-        new_sample_count: newCnt,
-        delta_p: mlResult.delta_p ?? 0,
-      });
-    } catch (e) {
-      return ipcErr('ML_SERVICE_ERROR', (e as Error).message);
-    }
-  });
 
   // P6-10: 训练数据哨兵 — 只读扫描，无需鉴权，供前端在弹窗前预检
   ipcMain.handle('ml:trainSentinelCheck', async (_event) => {
@@ -575,24 +528,6 @@ export function registerMlHandlers(ctx: IpcContext): void {
     `).all();
   });
 
-  ipcMain.handle('ml:reverseInfer', async (_event, payload: Record<string, unknown>) => {
-    // DR-4：令牌桶限流（反推计算较重，防止并发滥用）
-    if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(1)) {
-      auditRepository.writeAuditLog({ action_code: 'IPC_RATE_LIMIT_HIT', action_target_type: 'system', action_target_id: 0, operator_name: '未知', detail_json: JSON.stringify({ op: 'ml:reverseInfer' }) });
-      return { ok: false, errorCode: 'IPC_RATE_LIMIT_EXCEEDED', error: '调用过于频繁，请稍后再试（每分钟最多 30 次）' };
-    }
-    // P1-01：process_code 缺失时不得下发——ML 端缺省会回退默认工艺（ml/server.py:117），
-    //   拿针状焦模型给别的工艺反算，结果看似正常实则整体错误。此前这里是一句盲 `as` 强转，
-    //   类型里也没有 process_code，等于两头都没人把关（2026-07-19 修）。
-    const revProcessCode = payload['process_code'];
-    if (typeof revProcessCode !== 'string' || !revProcessCode.trim()) {
-      return { ok: false, errorCode: 'ML_REVERSE_NO_PROCESS', error: '未指定所属工艺（process_code），拒绝反算以避免落入默认工艺模型' };
-    }
-    return mlBridgeService.reverseInfer({
-      ...payload,
-      process_code: revProcessCode.trim(),
-    } as Parameters<typeof mlBridgeService.reverseInfer>[0]);
-  });
 
   // #24 异步反算：提交（受限流，发起一次后台优化）
   ipcMain.handle('ml:reverseInferSubmit', async (_event, payload: Record<string, unknown>) => {

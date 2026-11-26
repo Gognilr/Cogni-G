@@ -109,10 +109,17 @@ async function main() {
     fs.mkdirSync(path.join(repo, 'src', 'main'), { recursive: true });
     fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({
       private: true,
-      scripts: { 'verify:body': 'node body.js' },
+      scripts: { build: 'node build.js', 'verify:body': 'npm run build && node body.js' },
     }, null, 2));
+    fs.writeFileSync(path.join(repo, 'build.js'), [
+      "const assert = require('assert');",
+      "assert.strictEqual(process.env.COGNIG_VERIFY_ALREADY_BUILT, undefined);",
+      '',
+    ].join('\n'));
     fs.writeFileSync(path.join(repo, 'body.js'), [
       "'use strict';",
+      "const assert = require('assert');",
+      "assert.strictEqual(process.env.COGNIG_VERIFY_ALREADY_BUILT, '1');",
       "const fs = require('fs');",
       "const { spawn } = require('child_process');",
       "const mode = process.env.P1_VERIFY_TEST_MODE || 'success';",
@@ -145,10 +152,11 @@ async function main() {
 
     const gitInit = spawnSync('git', ['init', '--quiet'], { cwd: repo, encoding: 'utf8', windowsHide: true });
     assert.strictEqual(gitInit.status, 0, `git init 失败：${gitInit.stderr || ''}`);
-    spawnSync('git', ['add', 'package.json', 'body.js', 'descendant.js'], { cwd: repo, windowsHide: true });
+    spawnSync('git', ['add', 'package.json', 'build.js', 'body.js', 'descendant.js'], { cwd: repo, windowsHide: true });
     assertSentinelPreserved(repo, sentinel, sentinelBody);
 
     const success = runRunnerSync(repo, {
+      COGNIG_VERIFY_ALREADY_BUILT: '1',
       P1_VERIFY_TEST_MODE: 'success',
       P1_VERIFY_TEMP_RECORD: tempRecord,
     });

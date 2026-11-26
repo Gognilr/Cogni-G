@@ -4,7 +4,6 @@
  * - prop:listCorrelations  — 免 token，读
  * - prop:upsertCorrelation — 需 graph.edit Capability Token（reusable 8h）
  * - prop:deleteCorrelation — 需 graph.edit Capability Token
- * - prop:lookup            — 免 token，先调 ML /prop_lookup（CoolProp），回退 DB 关联式
  */
 import { ipcMain } from 'electron';
 import { IpcContext } from '../ipc-context';
@@ -14,10 +13,8 @@ import {
   listCorrelations,
   upsertCorrelation,
   deleteCorrelation,
-  propLookupFromCorrelationsOnly,
   UpsertCorrelationParams,
 } from '../../services/prop-correlation-service';
-import { mlBridgeService } from '../../services/ml-bridge-service';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function registerPropertyHandlers(_ctx: IpcContext): void {
@@ -80,32 +77,4 @@ export function registerPropertyHandlers(_ctx: IpcContext): void {
     }
   });
 
-  /**
-   * G6 物性查询：先调 ML /prop_lookup（CoolProp），source='none' 时回退 DB 关联式。
-   * 免 token（只读，不外发数据）。
-   */
-  ipcMain.handle('prop:lookup', async (_event, params: unknown) => {
-    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
-    const p = params as { fluid?: string; T_C?: unknown; P_MPa?: unknown };
-
-    if (!p.fluid?.trim()) return ipcErr('INVALID_PARAM', '流体名不能为空');
-    const T_C = parseFloat(String(p.T_C));
-    const P_MPa = parseFloat(String(p.P_MPa));
-    if (!isFinite(T_C)) return ipcErr('INVALID_PARAM', 'T_C 必须是有效数字');
-    if (!isFinite(P_MPa)) return ipcErr('INVALID_PARAM', 'P_MPa 必须是有效数字');
-
-    try {
-      // 1. 先尝试 CoolProp（ML 服务）
-      const mlResult = await mlBridgeService.propLookup(p.fluid.trim(), T_C, P_MPa);
-      if (mlResult.ok && mlResult.source !== 'none') {
-        return ipcOk(mlResult);
-      }
-
-      // 2. CoolProp 不可用，回退 DB 关联式
-      const corrResult = propLookupFromCorrelationsOnly(p.fluid.trim(), T_C, P_MPa);
-      return ipcOk(corrResult);
-    } catch (e) {
-      return ipcErr('LOOKUP_FAILED', (e as Error).message);
-    }
-  });
 }

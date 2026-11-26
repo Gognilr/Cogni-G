@@ -931,7 +931,7 @@ window.viewTaskDetail = async function(taskId) {
     // ── k-匿名性隐私度量（自动计算，无需手动输入 ID）──
     try {
       var kaRes = _prefetchedKa;
-      if (kaRes && kaRes.total_fields > 0) {
+      if (kaRes && kaRes.available !== false && kaRes.total_fields > 0) {
         var k = kaRes.k;
         var kColor = k >= 5 ? 'var(--success)' : (k >= 2 ? 'var(--warning)' : 'var(--danger)');
         var kLabel = k >= 5 ? window.t('达标（高隐私）') : (k >= 2 ? window.t('可接受') : window.t('风险'));
@@ -2573,7 +2573,7 @@ function _buildReportEvidenceHtml(evidence) {
   }
 
   var ka = evidence.kAnonymity;
-  if (ka && ka.total_fields > 0) {
+  if (ka && ka.available !== false && ka.total_fields > 0) {
     var vulnerable = Array.isArray(ka.vulnerable_fields) ? ka.vulnerable_fields : [];
     html += '<div class="report-block"><h3>' + escapeHtml(t('脱敏隐私度量（k-匿名性）')) + '</h3>' +
       '<table><tbody><tr><th>' + escapeHtml(t('k 值')) + '</th><td>' + escapeHtml(_reportText(ka.k)) + '</td>' +

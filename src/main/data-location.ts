@@ -187,10 +187,11 @@ export interface ChangeDataDirResult {
  * 调用方负责：管理员鉴权、关闭数据库连接、以及成功后要求重启（进程内已解析的路径不会回溯生效）。
  */
 export function changeDataDir(currentDataDir: string, defaultDir: string, rawTarget: string): ChangeDataDirResult {
-  const target = path.resolve(rawTarget.trim());
-  if (!path.isAbsolute(target)) {
+  const input = rawTarget.trim();
+  if (!path.isAbsolute(input)) {
     throw new DataLocationError('数据目录必须是绝对路径。');
   }
+  const target = path.resolve(input);
   if (path.resolve(currentDataDir) === target) {
     throw new DataLocationError('新数据目录与当前数据目录相同，无需变更。');
   }
@@ -202,6 +203,9 @@ export function changeDataDir(currentDataDir: string, defaultDir: string, rawTar
 
   // 目标所在盘必须已挂载。盘不在时 mkdir 会失败，但报错信息对现场没有指导性。
   const root = path.parse(target).root;
+  if (!path.relative(root, target) || (process.env.USERPROFILE && !path.relative(process.env.USERPROFILE, target))) {
+    throw new DataLocationError('不能将磁盘根目录或用户主目录作为数据目录，请选择专用子目录。');
+  }
   if (root && !fs.existsSync(root)) {
     throw new DataLocationError(`目标盘不存在或未挂载：${root}。请先接好该盘再配置。`);
   }
@@ -270,7 +274,7 @@ export const UNINSTALL_DATA_DIR_HINT_FILE = 'uninstall-data-dir.txt';
 export function writeUninstallDataDirHint(defaultDir: string, dataDir: string): void {
   try {
     fs.mkdirSync(defaultDir, { recursive: true });
-    fs.writeFileSync(path.join(defaultDir, UNINSTALL_DATA_DIR_HINT_FILE), path.resolve(dataDir), { encoding: 'utf-8' });
+    fs.writeFileSync(path.join(defaultDir, UNINSTALL_DATA_DIR_HINT_FILE), '\uFEFF' + path.resolve(dataDir), { encoding: 'utf16le' });
   } catch { /* 卸载体验降级为"只删默认目录"，不影响启动 */ }
 }
 

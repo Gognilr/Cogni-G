@@ -1841,9 +1841,7 @@ window.submitSuperDevPassword = async function() {
   } catch (e) { errEl.textContent = String(e); errEl.style.display = 'block'; }
 };
 
-window.openClearDatabaseModal = async function() {
-  var token = await requestCapabilityToken('setting.clearDatabase');
-  if (!token) return;
+window.openClearDatabaseModal = function() {
   var sectionsHtml = _CLEAR_SECTIONS.map(function(s) {
     return '<label style="display:flex;align-items:flex-start;gap:8px;padding:6px 0;cursor:pointer;font-size:calc(12px * var(--font-scale))">' +
       '<input type="checkbox" class="clear-section-cb" value="' + s.key + '" style="margin-top:2px;accent-color:var(--danger)"> ' +
@@ -1859,38 +1857,50 @@ window.openClearDatabaseModal = async function() {
       t('全选') + '</label>' +
       '<div style="max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:8px 12px">' + sectionsHtml + '</div>' +
     '</div>' +
+    '<div><label class="form-label" for="clearLoginPwd">' + t('当前登录密码') + '</label>' +
+      '<input type="password" id="clearLoginPwd" class="form-input" autocomplete="current-password"></div>' +
     '<div><label class="form-label" style="color:var(--danger)">' + t('超级密码') + '</label>' +
       '<input type="password" id="clearSuperPwd" class="form-input" placeholder="' + t('输入超级密码确认操作') + '" style="width:100%;border-color:var(--danger)"></div>' +
     '<div id="clearErr" style="color:var(--danger);font-size:calc(12px * var(--font-scale));display:none"></div>' +
     '</div>';
 
   // ⚠ footer 必须是 HTML 字符串（同 openSetSuperDevPasswordModal 的说明）
-  window._clearDbToken = token;
   var footer =
     '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('取消') + '</button>' +
-    '<button class="btn btn-danger" style="margin-left:8px" ' + gwAction('settings.submitClearDatabase') + '>' + t('确认清除（不可恢复）') + '</button>';
+    '<button class="btn btn-danger" id="clearDbSubmitBtn" style="margin-left:8px" ' + gwAction('settings.submitClearDatabase') + '>' + t('确认清除（不可恢复）') + '</button>';
   showModal(t('一键清库'), body, footer);
 };
 
 // 执行清库（原内联 onClick，改为委托 handler；行为逐行保留）
 window.submitClearDatabase = async function() {
-  var token = window._clearDbToken;
   var sections = Array.from(document.querySelectorAll('.clear-section-cb:checked')).map(function(c) { return c.value; });
+  var loginPwd = document.getElementById('clearLoginPwd').value;
   var pwd = document.getElementById('clearSuperPwd').value;
   var errEl = document.getElementById('clearErr');
+  var submitBtn = document.getElementById('clearDbSubmitBtn');
+  if (submitBtn.disabled) return;
   if (sections.length === 0) { errEl.textContent = t('请至少勾选一个清除项'); errEl.style.display = 'block'; return; }
+  if (!loginPwd) { errEl.textContent = t('请填写所有字段'); errEl.style.display = 'block'; return; }
   if (!pwd) { errEl.textContent = t('请输入超级密码'); errEl.style.display = 'block'; return; }
+  submitBtn.disabled = true;
+  errEl.style.display = 'none';
   try {
-    var r = await window.api.setting.clearDatabase({ superPassword: pwd, sections: sections, capabilityToken: token });
+    var grant = await window.api.auth.requestCapability(loginPwd, 'setting.clearDatabase');
+    if (!grant || !grant.ok || !grant.data || !grant.data.token) {
+      errEl.textContent = gwApiErr(grant, t('密码错误，请重试'));
+      errEl.style.display = 'block';
+      return;
+    }
+    var r = await window.api.setting.clearDatabase({ superPassword: pwd, sections: sections, capabilityToken: grant.data.token });
     if (!r || r.ok === false) { errEl.textContent = gwApiErr(r, t('清除失败')); errEl.style.display = 'block'; return; }
-    closeModal();
-    window._clearDbToken = null;
-    showToast(t('数据清除完成，已自动备份'), 'success');
+    if (submitBtn.isConnected) closeModal();
+    showToast(t('数据清除完成，已自动备份') + (r.backupFilePath ? '\n' + r.backupFilePath : ''), 'success');
     // P1-02：ML 训练文件池清理为旁路（依赖 ML 服务在线），离线时单独告警提示用户重试
     if (r.mlPoolWarning) { showToast(r.mlPoolWarning, 'warning'); }
     // QW1：审计链仅追加，清除范围与用户勾选可能不完全一致，如实回告（主进程已给出中文说明）
     if (r.auditChainNotice) { showToast(r.auditChainNotice, 'info'); }
   } catch (e) { errEl.textContent = String(e); errEl.style.display = 'block'; }
+  finally { submitBtn.disabled = false; }
 };
 
 // B4: 状态记忆

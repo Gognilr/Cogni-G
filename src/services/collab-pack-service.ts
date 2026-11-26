@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { getDatabase } from '../main/database';
 import { protectedSettingsSecretService } from './protected-settings-secret-service';
+import { bindingFields, canonicalBindingJson, parseBinding, type RuleBinding } from './constraint-rule-binding';
 
 // ── V5.0 V5-9 · 离线协作包（.cgxpack）─────────────────────────────────────────
 // 内网物理隔离的多台单机之间，用带完整性(sha256)与真实性(可选口令 HMAC)校验的
@@ -35,7 +36,17 @@ export interface CgxManifest {
   machine_public_key_fingerprint?: string;
 }
 
-export interface CgxDictRow {
+const DICT_EXTENSION_KEYS = [
+  'variable_type', 'variable_role', 'is_manipulable', 'can_ml_input', 'can_econ_input',
+  'normal_range_min', 'normal_range_max', 'max_step_change', 'is_steady_required',
+  'quantity_kind', 'canonical_unit', 'value_semantics', 'instrument_role', 'decision_role',
+  'medium', 'phase', 'basis_mass_or_molar', 'basis_dry_or_wet', 'basis_actual_or_standard',
+  'basis_ref_temperature_c', 'basis_ref_pressure_kpa', 'sampling_period_s',
+  'expected_lag_min_s', 'expected_lag_max_s', 'control_relation',
+  'instrument_range_min', 'instrument_range_max', 'repeatability_r', 'repeatability_note',
+] as const;
+
+export interface CgxDictRow extends Partial<Record<typeof DICT_EXTENSION_KEYS[number], string | number | null>> {
   field_code: string; field_name: string; unit: string | null; data_type: string;
   field_category: string | null; standard_field_type: string | null;
   sensitivity_level: string; masking_required: number;
@@ -52,6 +63,8 @@ export interface CgxRuleRow {
   lower_bound: number | null; upper_bound: number | null;
   priority_level: string; hit_action: string; rule_description: string | null;
   enabled: number;
+  binding_form?: string | null;
+  binding_json?: string | null;
 }
 
 export interface CgxCaseRow {
@@ -77,12 +90,16 @@ export interface CgxGraphEdge {
   linked_flow_field_code: string | null;
 }
 export interface CgxGraphMetric { node_id: string; field_code: string; sort_order: number; is_external_send: number; }
+interface CgxArea { area_code: string; area_name: string; area_segment: number; sort_order: number }
+interface CgxStage { stage_code: string; stage_name: string; area_code: string | null; sort_order: number }
 export interface CgxGraphSection {
   process_code: string;
   process_name: string;
   nodes: CgxGraphNode[];
   edges: CgxGraphEdge[];
   metrics: CgxGraphMetric[];
+  area_defs?: CgxArea[];
+  stage_defs?: CgxStage[];
 }
 
 export interface CgxPayload {
@@ -204,6 +221,20 @@ function rowsEqual(a: Record<string, unknown>, b: Record<string, unknown>, keys:
   return true;
 }
 
+function ruleBinding(row: CgxRuleRow): RuleBinding | null {
+  if (row.binding_form == null && row.binding_json == null) return null;
+  const result = parseBinding(row.binding_form, row.binding_json);
+  if (!result.ok || row.target_scope_type === 'global') {
+    throw new CollabError('INVALID_RULE_BINDING', '协作包中的结构化约束内容无效');
+  }
+  return result.binding;
+}
+
+function ruleCompareKeys(row: CgxRuleRow): string[] {
+  return row.binding_form !== undefined || row.binding_json !== undefined
+    ? [...RULE_COMPARE_KEYS, 'binding_form', 'binding_json'] : RULE_COMPARE_KEYS;
+}
+
 const DICT_COMPARE_KEYS = [
   'field_name', 'unit', 'data_type', 'field_category', 'standard_field_type',
   'sensitivity_level', 'masking_required', 'safe_range_min', 'safe_range_max',
@@ -243,9 +274,14 @@ export class CollabPackService {
       payload.rules = db.prepare(
         `SELECT rule_code, rule_name, rule_type, target_scope_type, target_scope_code,
                 trigger_expression, lower_bound, upper_bound, priority_level, hit_action,
-                rule_description, enabled
+                rule_description, enabled, binding_form, binding_json
          FROM constraint_rules ORDER BY rule_code`
       ).all() as CgxRuleRow[];
+      payload.rules = payload.rules.filter(row => {
+        if (blocked.has(row.target_scope_code)) return false;
+        const binding = ruleBinding(row);
+        return !binding || bindingFields(binding).every(code => !blocked.has(code));
+      });
     }
     if (kinds.includes('cases')) {
       payload.cases = db.prepare(
@@ -306,7 +342,7 @@ export class CollabPackService {
       `SELECT field_code, field_name, unit, data_type, field_category, standard_field_type,
               sensitivity_level, masking_required, safe_range_min, safe_range_max,
               constraint_type, description, is_steady_key, precision_abs, test_method,
-              aliases_json, monotonic_json, lag_minutes, process_code
+              aliases_json, monotonic_json, lag_minutes, process_code, ${DICT_EXTENSION_KEYS.join(', ')}
        FROM field_dictionary ${where} ORDER BY field_code`
     ).all(...args) as CgxDictRow[];
     // 敏感剔除：external_send_allowed=0 的字段整行不入包
@@ -341,10 +377,16 @@ export class CollabPackService {
       `SELECT node_id, field_code, sort_order, is_external_send FROM cp_graph_node_metrics ORDER BY node_id, field_code`
     ).all() as CgxGraphMetric[];
     const metrics = allMetrics.filter(m => nodeIds.has(m.node_id) && !blocked.has(m.field_code));
+    const areaDefs = db.prepare(
+      'SELECT area_code, area_name, area_segment, sort_order FROM cp_graph_area_defs WHERE process_code = ? ORDER BY area_code'
+    ).all(processCode) as CgxArea[];
+    const stageDefs = db.prepare(
+      'SELECT stage_code, stage_name, area_code, sort_order FROM cp_graph_stage_defs WHERE process_code = ? ORDER BY stage_code'
+    ).all(processCode) as CgxStage[];
     return {
       process_code: processCode,
       process_name: procRow ? procRow.process_name : processCode,
-      nodes, edges, metrics,
+      nodes, edges, metrics, area_defs: areaDefs, stage_defs: stageDefs,
     };
   }
 
@@ -431,7 +473,8 @@ export class CollabPackService {
         if (!row || typeof row.field_code !== 'string' || !row.field_code) continue;
         const local = db.prepare('SELECT * FROM field_dictionary WHERE field_code = ?').get(row.field_code) as Record<string, unknown> | undefined;
         if (!local) { newCount++; continue; }
-        if (rowsEqual(row as unknown as Record<string, unknown>, local, DICT_COMPARE_KEYS)) { dupCount++; continue; }
+        const keys = DICT_EXTENSION_KEYS.filter(key => row[key] !== undefined);
+        if (rowsEqual(row as unknown as Record<string, unknown>, local, [...DICT_COMPARE_KEYS, ...keys])) { dupCount++; continue; }
         conflicts.push({ field_code: row.field_code, incoming_name: row.field_name, local_name: String(local.field_name ?? '') });
       }
       preview.dictionary = { total: p.dictionary.length, newCount, dupCount, conflicts };
@@ -444,7 +487,7 @@ export class CollabPackService {
         if (!row || typeof row.rule_code !== 'string' || !row.rule_code) continue;
         const local = db.prepare('SELECT * FROM constraint_rules WHERE rule_code = ?').get(row.rule_code) as Record<string, unknown> | undefined;
         if (!local) { newCount++; continue; }
-        if (rowsEqual(row as unknown as Record<string, unknown>, local, RULE_COMPARE_KEYS)) { dupCount++; continue; }
+        if (rowsEqual(row as unknown as Record<string, unknown>, local, ruleCompareKeys(row))) { dupCount++; continue; }
         conflicts.push({ rule_code: row.rule_code, incoming_name: row.rule_name, local_name: String(local.rule_name ?? '') });
       }
       preview.rules = { total: p.rules.length, newCount, dupCount, conflicts };
@@ -524,12 +567,43 @@ export class CollabPackService {
     const ruleOverwrite = new Set(resolutions.rulesOverwrite || []);
 
     const tx = db.transaction(() => {
+      const graph = p.graph && Array.isArray(p.graph.nodes) ? p.graph : null;
+      const graphExists = !!graph && !!db.prepare('SELECT 1 FROM process_defs WHERE process_code = ?').get(graph.process_code);
+      const isCopy = graphExists && resolutions.graph === 'new_process';
+      const newProcess = isCopy && graph ? (resolutions.newProcessCode || '').trim() ||
+        graph.process_code + '_import_' + new Date().toISOString().slice(0, 10).replace(/-/g, '') : null;
+      if (newProcess && !/^[A-Za-z0-9_]+$/.test(newProcess)) {
+        throw new CollabError('INVALID_PARAM', '新工艺标识仅允许字母、数字、下划线');
+      }
+      if (newProcess && db.prepare('SELECT 1 FROM process_defs WHERE process_code = ?').get(newProcess)) {
+        throw new CollabError('PROCESS_EXISTS', '所填的新工艺标识已存在，导入已阻断');
+      }
+      const prefix = (code: string) => newProcess + '__' + code;
+      const copiedFields = new Map<string, string>();
+      if (newProcess && graph) {
+        const graphFields = new Set([
+          ...(graph.metrics || []).map(m => m.field_code),
+          ...graph.nodes.map(n => n.linked_field_code),
+          ...(graph.edges || []).map(e => e.linked_flow_field_code),
+        ]);
+        for (const row of p.dictionary || []) {
+          if (row?.field_code && (row.process_code === graph.process_code || (!row.process_code && graphFields.has(row.field_code)))) {
+            copiedFields.set(row.field_code, prefix(row.field_code));
+          }
+        }
+      }
       // —— dictionary（键 field_code；冲突默认跳过、勾选覆盖；绝不自动改码）——————
       if (Array.isArray(p.dictionary)) {
         const s = stat('dictionary');
-        for (const row of p.dictionary) {
+        for (const original of p.dictionary) {
+          const mappedCode = original && copiedFields.get(original.field_code);
+          const row = mappedCode ? { ...original, field_code: mappedCode, process_code: newProcess } : original;
           if (!row || typeof row.field_code !== 'string' || !row.field_code) { s.skipped++; continue; }
           const local = db.prepare('SELECT * FROM field_dictionary WHERE field_code = ?').get(row.field_code) as Record<string, unknown> | undefined;
+          if (mappedCode && local) {
+            throw new CollabError('FIELD_CODE_EXISTS', '新工艺的字段编码与已有字段冲突，导入已阻断');
+          }
+          const extraKeys = DICT_EXTENSION_KEYS.filter(key => row[key] !== undefined);
           const vals = [
             row.field_name, row.unit ?? null, row.data_type || 'number', row.field_category ?? null,
             row.standard_field_type ?? null, row.sensitivity_level || 'medium', row.masking_required ?? 0,
@@ -538,7 +612,7 @@ export class CollabPackService {
             row.aliases_json ?? null, row.monotonic_json ?? null, row.lag_minutes ?? 0, row.process_code ?? null,
           ];
           if (local) {
-            if (rowsEqual(row as unknown as Record<string, unknown>, local, DICT_COMPARE_KEYS)) { s.skipped++; continue; }
+            if (rowsEqual(row as unknown as Record<string, unknown>, local, [...DICT_COMPARE_KEYS, ...extraKeys])) { s.skipped++; continue; }
             if (!dictOverwrite.has(row.field_code)) { s.skipped++; continue; }
             db.prepare(
               `UPDATE field_dictionary SET field_name=?, unit=?, data_type=?, field_category=?, standard_field_type=?,
@@ -558,15 +632,55 @@ export class CollabPackService {
             ).run(...vals, row.field_code);
             s.inserted++;
           }
+          if (extraKeys.length) {
+            db.prepare('UPDATE field_dictionary SET ' + extraKeys.map(key => key + '=?').join(', ') + ' WHERE field_code=?')
+              .run(...extraKeys.map(key => row[key]), row.field_code);
+          }
         }
       }
 
       // —— rules（键 rule_code；跳过/覆盖逐条）—————————————————————————————
       if (Array.isArray(p.rules)) {
         const s = stat('rules');
-        for (const row of p.rules) {
-          if (!row || typeof row.rule_code !== 'string' || !row.rule_code) { s.skipped++; continue; }
+        for (const original of p.rules) {
+          if (!original || typeof original.rule_code !== 'string' || !original.rule_code) { s.skipped++; continue; }
+          let row = original;
+          let binding = ruleBinding(row);
+          if (newProcess && graph) {
+            const scope = row.target_scope_code;
+            const scopeCode = row.target_scope_type === 'process' && scope === graph.process_code ? newProcess :
+              ['field', 'metric'].includes(row.target_scope_type) ? copiedFields.get(scope) :
+              row.target_scope_type === 'area' && (graph.area_defs || []).some(area => area.area_code === scope) ? prefix(scope) :
+              row.target_scope_type === 'stage' && (graph.stage_defs || []).some(stage => stage.stage_code === scope) ? prefix(scope) :
+              row.target_scope_type === 'unit' && graph.nodes.some(n => n.node_code === scope) ? prefix(scope) : undefined;
+            const affectsCopy = !!scopeCode || !!binding && bindingFields(binding).some(code => copiedFields.has(code));
+            if (affectsCopy) {
+              if (!scopeCode || binding && bindingFields(binding).some(code => !copiedFields.has(code))) {
+                throw new CollabError('RULE_SCOPE_NOT_COPIED', '结构化约束依赖未随包复制的工艺范围或参数，导入已阻断');
+              }
+              if (binding) {
+                const fields = bindingFields(binding).map(code => copiedFields.get(code)!);
+                binding = binding.form === 'deviation'
+                  ? { ...binding, field_a: fields[0], field_b: fields[1] } : { ...binding, fields };
+              }
+              row = { ...row, rule_code: prefix(row.rule_code), target_scope_code: scopeCode };
+            }
+          }
+          const hasBinding = row.binding_form !== undefined || row.binding_json !== undefined;
+          const bindingJson = binding ? canonicalBindingJson(binding) : null;
           const local = db.prepare('SELECT * FROM constraint_rules WHERE rule_code = ?').get(row.rule_code) as Record<string, unknown> | undefined;
+          if (local) {
+            if (row !== original) throw new CollabError('RULE_CODE_EXISTS', '新工艺的规则编码与已有规则冲突，导入已阻断');
+            if (rowsEqual(row as unknown as Record<string, unknown>, local, ruleCompareKeys(row)) ||
+              !ruleOverwrite.has(row.rule_code)) { s.skipped++; continue; }
+          }
+          if (binding) {
+            for (const field of bindingFields(binding)) {
+              if (!db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=?').get(field)) {
+                throw new CollabError('RULE_FIELD_MISSING', '协作包中的结构化约束缺少对应的字典参数，导入已阻断');
+              }
+            }
+          }
           const vals = [
             row.rule_name, row.rule_type, row.target_scope_type, row.target_scope_code,
             row.trigger_expression, row.lower_bound ?? null, row.upper_bound ?? null,
@@ -574,58 +688,53 @@ export class CollabPackService {
             row.enabled ?? 1,
           ];
           if (local) {
-            if (rowsEqual(row as unknown as Record<string, unknown>, local, RULE_COMPARE_KEYS)) { s.skipped++; continue; }
-            if (!ruleOverwrite.has(row.rule_code)) { s.skipped++; continue; }
             db.prepare(
               `UPDATE constraint_rules SET rule_name=?, rule_type=?, target_scope_type=?, target_scope_code=?,
                  trigger_expression=?, lower_bound=?, upper_bound=?, priority_level=?, hit_action=?,
-                 rule_description=?, enabled=? WHERE rule_code=?`
-            ).run(...vals, row.rule_code);
+                 rule_description=?, enabled=?, binding_form=?, binding_json=? WHERE rule_code=?`
+            ).run(...vals, hasBinding ? binding?.form ?? null : local.binding_form,
+              hasBinding ? bindingJson : local.binding_json, row.rule_code);
             s.overwritten++;
           } else {
             db.prepare(
               `INSERT INTO constraint_rules (rule_name, rule_type, target_scope_type, target_scope_code,
                  trigger_expression, lower_bound, upper_bound, priority_level, hit_action,
-                 rule_description, enabled, rule_code)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
-            ).run(...vals, row.rule_code);
+                 rule_description, enabled, rule_code, binding_form, binding_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+            ).run(...vals, row.rule_code, binding?.form ?? null, bindingJson);
             s.inserted++;
           }
         }
       }
 
       // —— graph（键 process_code；整段 跳过 / 存为新 process）————————————————
-      if (p.graph && typeof p.graph === 'object' && Array.isArray(p.graph.nodes)) {
+      if (graph) {
         const s = stat('graph');
-        const g = p.graph;
-        const exists = !!db.prepare('SELECT 1 FROM process_defs WHERE process_code = ?').get(g.process_code);
-        if (exists && resolutions.graph !== 'new_process') {
+        const g = graph;
+        if (graphExists && !newProcess) {
           // 默认（含显式 skip）：整段跳过，保守不写
           s.skipped += (g.nodes || []).length;
         } else {
-          let targetPc = g.process_code;
-          let targetName = g.process_name || g.process_code;
-          let remapIds = false;
-          if (exists) {
-            // 存为新 process：新码撞码即阻断（铁律 #8 兜底口径），节点/边全部换新 ID
-            const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-            targetPc = (resolutions.newProcessCode || '').trim() || `${g.process_code}_import_${stamp}`;
-            if (!/^[A-Za-z0-9_]+$/.test(targetPc)) {
-              throw new CollabError('INVALID_PARAM', '新工艺标识仅允许字母、数字、下划线');
-            }
-            if (db.prepare('SELECT 1 FROM process_defs WHERE process_code = ?').get(targetPc)) {
-              throw new CollabError('PROCESS_EXISTS', `工艺标识「${targetPc}」已存在，导入已阻断`);
-            }
-            targetName = `${targetName}(${targetPc})`;
-            remapIds = true;
-          }
+          const targetPc = newProcess || g.process_code;
+          const originalName = g.process_name || g.process_code;
+          const targetName = newProcess ? originalName + '(' + newProcess + ')' : originalName;
           graphProcessCode = targetPc;
           db.prepare(
             `INSERT INTO process_defs (process_code, process_name, is_builtin, sort_order) VALUES (?, ?, 0, 0)`
           ).run(targetPc, targetName);
+          const mapCode = (code: string | null | undefined) => newProcess && code ? prefix(code) : code ?? null;
+          const mapField = (code: string | null | undefined) => newProcess && code ? copiedFields.get(code) ?? null : code ?? null;
+          for (const area of g.area_defs || []) {
+            db.prepare('INSERT INTO cp_graph_area_defs (area_code, area_name, area_segment, sort_order, process_code) VALUES (?, ?, ?, ?, ?)')
+              .run(mapCode(area.area_code), area.area_name, area.area_segment ?? 1, area.sort_order ?? 0, targetPc);
+          }
+          for (const stage of g.stage_defs || []) {
+            db.prepare('INSERT INTO cp_graph_stage_defs (stage_code, stage_name, area_code, sort_order, process_code) VALUES (?, ?, ?, ?, ?)')
+              .run(mapCode(stage.stage_code), stage.stage_name, mapCode(stage.area_code), stage.sort_order ?? 0, targetPc);
+          }
           const idMap = new Map<string, string>();
           const mapId = (oldId: string): string => {
-            if (!remapIds) return oldId;
+            if (!newProcess) return oldId;
             let v = idMap.get(oldId);
             if (!v) { v = crypto.randomUUID(); idMap.set(oldId, v); }
             return v;
@@ -637,10 +746,10 @@ export class CollabPackService {
                  equipment_class, class_attrs_json, process_code, is_active)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`
             ).run(
-              mapId(n.node_id), n.node_type || 'unit', n.display_name, n.node_code ?? null,
-              n.parent_area_code ?? null, n.parent_stage_code ?? null,
+              mapId(n.node_id), n.node_type || 'unit', n.display_name, mapCode(n.node_code),
+              mapCode(n.parent_area_code), mapCode(n.parent_stage_code),
               n.x ?? 0, n.y ?? 0, n.z ?? 0,
-              n.physical_constraints_json ?? null, n.unit ?? null, n.linked_field_code ?? null,
+              n.physical_constraints_json ?? null, n.unit ?? null, mapField(n.linked_field_code),
               n.equipment_class ?? null, n.class_attrs_json ?? null, targetPc,
             );
             s.inserted++;
@@ -652,28 +761,30 @@ export class CollabPackService {
                  from_port, to_port, linked_flow_field_code, is_active)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`
             ).run(
-              remapIds ? crypto.randomUUID() : e.edge_id,
+              newProcess ? crypto.randomUUID() : e.edge_id,
               mapId(e.from_node), mapId(e.to_node), e.edge_type || 'material',
               e.flow_quantity ?? null, e.flow_unit ?? null, e.design_params_json ?? null,
               e.medium ?? null, e.design_pressure ?? null, e.design_temperature ?? null,
               e.is_feedback_loop ?? 0, e.from_port ?? null, e.to_port ?? null,
-              e.linked_flow_field_code ?? null,
+              mapField(e.linked_flow_field_code),
             );
           }
           // 测点绑定：走正常 field 绑定校验——铁律 #8：field_code 已绑定到任一节点 → 阻断
           for (const m of g.metrics || []) {
             if (!m || typeof m.field_code !== 'string' || !m.field_code) continue;
-            const bound = db.prepare('SELECT node_id FROM cp_graph_node_metrics WHERE field_code = ?').get(m.field_code);
+            const fieldCode = mapField(m.field_code);
+            if (!fieldCode) { s.skipped++; continue; }
+            const bound = db.prepare('SELECT node_id FROM cp_graph_node_metrics WHERE field_code = ?').get(fieldCode);
             if (bound) {
               throw new CollabError('FIELD_BOUND',
                 `字段「${m.field_code}」已绑定到本机其他节点（field_code 全局唯一），导入已阻断，未写入任何数据`);
             }
-            const inDict = db.prepare('SELECT 1 FROM field_dictionary WHERE field_code = ?').get(m.field_code);
+            const inDict = db.prepare('SELECT 1 FROM field_dictionary WHERE field_code = ?').get(fieldCode);
             if (!inDict) { s.skipped++; continue; } // 字典缺字段：跳过该绑定（不隐式建字段）
             db.prepare(
               `INSERT INTO cp_graph_node_metrics (node_id, field_code, sort_order, is_external_send)
                VALUES (?,?,?,?)`
-            ).run(mapId(m.node_id), m.field_code, m.sort_order ?? 0, m.is_external_send ?? 1);
+            ).run(mapId(m.node_id), fieldCode, m.sort_order ?? 0, m.is_external_send ?? 1);
           }
         }
       }

@@ -104,7 +104,7 @@ FunctionEnd
       ClearErrors
       FileOpen $R1 "$APPDATA\${PRODUCT_NAME}\uninstall-data-dir.txt" r
       ${ifnot} ${errors}
-        FileRead $R1 $R0
+        FileReadUTF16LE $R1 $R0
         FileClose $R1
         ; 去掉尾部 CR/LF。**不能用 ${un.TrimNewLines}**：那是 TextFunc.nsh 的宏，
         ; 而 electron-builder 的模板没有 !include TextFunc.nsh，用了直接编译不过。
@@ -118,12 +118,24 @@ FunctionEnd
       ${endif}
     ${endif}
 
-    ; ② 删掉重定向到别处的数据目录。空字符串或等于默认目录时跳过，避免误删。
+    ; ② 只删除已规范化且含工智策主库的目录，拒绝根目录和用户主目录。
     ${if} $R0 != ""
     ${andif} $R0 != "$APPDATA\${PRODUCT_NAME}"
-      ${if} ${FileExists} "$R0\*.*"
-        DetailPrint "删除已重定向的数据目录：$R0"
-        RMDir /r "$R0"
+      ClearErrors
+      GetFullPathName $R2 "$R0"
+      ${ifnot} ${errors}
+      ${andif} $R2 == $R0
+        ${GetRoot} "$R0" $R3
+        ReadEnvStr $R4 "USERPROFILE"
+        ${if} $R3 != ""
+        ${andif} $R0 != "$R3"
+        ${andif} $R0 != "$R3\"
+        ${andif} $R0 != "$R4"
+        ${andif} $R0 != "$R4\"
+        ${andif} ${FileExists} "$R0\chemical-decision.db"
+          DetailPrint "删除已重定向的数据目录：$R0"
+          RMDir /r "$R0"
+        ${endif}
       ${endif}
     ${endif}
 

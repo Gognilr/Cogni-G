@@ -292,6 +292,14 @@ window.collabParse = async function() {
       } else {
         banner.innerHTML = _collabBanner('warning', t('未验证来源：仅通过完整性校验（未提供口令），请确认文件来自可信渠道'));
       }
+      if (data.signatureVerified === true) {
+        banner.innerHTML += _collabBanner('success', t('机器签名与包内公钥一致，请核对签名指纹') +
+          ' <code>' + escapeHtml(data.machineKeyFingerprint || '') + '</code>');
+      } else if (data.signatureVerified === false) {
+        banner.innerHTML += _collabBanner('warning', t('机器签名验证失败，请与导出方核对后再导入'));
+      } else {
+        banner.innerHTML += _collabBanner('warning', t('此协作包没有可验证的机器签名'));
+      }
     }
     var pv = await window.api.collab.preview(data.filePath);
     if (pv && pv.ok === false) {
@@ -369,7 +377,7 @@ function _collabRenderPreview() {
         '<label style="display:flex;align-items:center;gap:6px;font-size:calc(12px * var(--font-scale));cursor:pointer;margin-top:4px"><input type="radio" name="collabGraphMode" value="new_process"> ' + t('存为新工艺（撞码即阻断）') + '</label>' +
         '<input class="form-input" id="collabNewProcCode" value="' + escapeHtml(defCode) + '" style="margin-top:6px;font-family:var(--font-mono)">';
     }
-    if (p.graph.boundFieldConflicts && p.graph.boundFieldConflicts.length) {
+    if (!p.graph.processExists && p.graph.boundFieldConflicts && p.graph.boundFieldConflicts.length) {
       html += '<div style="color:var(--danger);font-size:calc(12px * var(--font-scale));margin-top:6px">' +
         window.icon('alert', { size: 13 }) + ' ' +
         t('以下字段已绑定到本机节点（field_code 全局唯一），导入图谱段将被阻断：') +

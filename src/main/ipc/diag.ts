@@ -20,10 +20,6 @@ export function registerDiagHandlers(_ctx: IpcContext): void {
     catch (e) { return ipcErr('DIAGNOSE_FAILED', (e as Error).message); }
   });
 
-  ipcMain.handle('diag:sessions', () => {
-    try { return ipcOk(diagnosisService.listSessions()); }
-    catch (e) { return ipcErr('LIST_FAILED', (e as Error).message); }
-  });
 
   // V5.3 X1：仅提供历史标签与字段字典的对齐候选，不自动写回历史 causal_edges。
   ipcMain.handle('diag:alignmentSuggestions', () => {

@@ -1,14 +1,16 @@
 'use strict';
 const assert = require('assert');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { _electron } = require('playwright');
 const root = path.resolve(__dirname, '..');
-const receipt = path.join(root, 'docs/V6.9/取证/20261022-T5-T6-T15-T16-网关');
-fs.mkdirSync(receipt, { recursive: true });
 const variant = process.argv.find(arg => arg.startsWith('--variant='))?.split('=')[1] || 'green';
 async function main() {
-  const scratch = fs.mkdtempSync('E:/CogniG-scratch/v69-gateway-renderer-');
+  const isolated = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-v69-gateway-renderer-'));
+  const scratch = path.join(isolated, 'user-data');
+  const receipt = path.join(isolated, 'screenshots');
+  fs.mkdirSync(receipt);
   let app;
   const errors = [];
   try {
@@ -127,6 +129,9 @@ async function main() {
     await page.waitForFunction(()=>document.documentElement.lang==='zh-CN' && typeof window.gatewaySetLanguage==='function');
     assert.equal(await page.locator('#gwLanguage').inputValue(),'zh','T18_LANGUAGE_PREFERENCE_PERSISTED');
     console.log('PASS T18_ENGLISH_ALL_TABS_NO_CHINESE; T18_SWITCH_BACK_CHINESE; T18_LANGUAGE_PREFERENCE_PERSISTED');
-  } finally { if(app) await app.close(); }
+  } finally {
+    if (app) await app.close();
+    console.log(`Gateway renderer screenshots: ${receipt}`);
+  }
 }
 main().then(()=>process.exit(0)).catch(error=>{console.error(error);process.exit(1);});

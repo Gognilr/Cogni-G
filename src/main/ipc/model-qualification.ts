@@ -75,12 +75,6 @@ export function registerModelQualificationHandlers(ctx: IpcContext): void {
   const requireAdmin = (): ReturnType<typeof ipcErr> | null => {
     try { ctx.requireAdmin(); return null; } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
   };
-  ipcMain.handle('modelQualification:latest', (_event, raw?: unknown) => {
-    const parsed = parseIpcInput(IdSchema, raw); if (!parsed.ok) return parsed.result;
-    const auth = requireAdmin(); if (auth) return auth;
-    try { return ipcOk(modelQualificationService.latest(parsed.data.modelId)); }
-    catch (e) { return ipcErr('MODEL_QUALIFICATION_READ_FAILED', (e as Error).message); }
-  });
   ipcMain.handle('modelQualification:listLatest', (_event, raw?: unknown) => {
     const parsed = parseIpcInput(LatestListSchema, raw); if (!parsed.ok) return parsed.result;
     const auth = requireAdmin(); if (auth) return auth;

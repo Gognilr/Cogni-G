@@ -110,17 +110,6 @@ export function registerCycleHandlers(ctx: IpcContext): void {
     }
   });
 
-  // G2t：周期不再只是起止时间记录；按其节点工艺的日历派生生产日、班次、检修和相对轴。
-  ipcMain.handle('cycle:getTimeCoordinate', async (_e, cycleId: number, at?: string) => {
-    const parsedCycleId = parseIpcInput(z.number().int().positive(), cycleId); if (!parsedCycleId.ok) return parsedCycleId.result;
-    const parsedAt = parseIpcInput(z.string().trim().min(1).max(64).optional(), at); if (!parsedAt.ok) return parsedAt.result;
-    try {
-      const coordinate = cycleRepository.getTimeCoordinate(parsedCycleId.data, parsedAt.data);
-      return coordinate ? ipcOk(coordinate) : ipcErr('NOT_FOUND', '周期不存在');
-    } catch (e) {
-      return ipcErr('COORDINATE_FAILED', (e as Error).message);
-    }
-  });
 
   // ── 写操作（graph.edit token）─────────────────────────────────────────────
 
@@ -173,22 +162,6 @@ export function registerCycleHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('cycle:update', async (_e, cycleId: number, params: {
-    cycle_type?: string; started_at?: string; ended_at?: string | null; notes?: string | null;
-  }, capabilityToken?: string) => {
-    const authErr = requireEdit(capabilityToken);
-    if (authErr) return authErr;
-    if (typeof cycleId !== 'number') return ipcErr('INVALID_PARAM', 'cycleId 必须是数字');
-    if (params?.cycle_type !== undefined && !validCycleTypeCodes().has(params.cycle_type)) {
-      return ipcErr('INVALID_PARAM', `非法周期类型：${params.cycle_type}`);
-    }
-    try {
-      const ok = cycleRepository.updateCycle(cycleId, params || {});
-      return ok ? ipcOk(true) : ipcErr('NOT_FOUND', '周期不存在或无可更新字段');
-    } catch (e) {
-      return ipcErr('UPDATE_FAILED', (e as Error).message);
-    }
-  });
 
   ipcMain.handle('cycle:delete', async (_e, cycleId: number, capabilityToken?: string) => {
     const authErr = requireEdit(capabilityToken);

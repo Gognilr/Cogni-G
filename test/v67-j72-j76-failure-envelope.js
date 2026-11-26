@@ -539,6 +539,40 @@ function runCascadeBehaviourChecks(tmpDir) {
         `删完之后仍有行指着已删除的任务：${dangling.map((d) => `${d.table}×${d.n}`).join('、')}`);
     });
 
+    check('W1-3 软引用按原业务含义清除或解除，放大派生档案保留至合法删除', () => {
+      const base = mk('AT-GATE-SOFT-BASE');
+      const derived = mk('AT-GATE-SOFT-DERIVED');
+      const other = mk('AT-GATE-SOFT-OTHER');
+      const project = Number(db.prepare("INSERT INTO scaleup_projects (name) VALUES ('W1-3')").run().lastInsertRowid);
+      db.prepare("INSERT INTO scaleup_runs (project_id,from_level,to_level,basis_task_id) VALUES (?,'lab','pilot',?)").run(project, base);
+      db.prepare('INSERT INTO cdp_export_contexts (task_id,input_manifest_sha256) VALUES (?,?)').run(base, 'a'.repeat(64));
+      insertMinimalRow(db, 'historian_rebind_jobs', { job_id: 'w13', reason: 'CHANGE', status: 'DONE' });
+      insertMinimalRow(db, 'task_binding_corrections', {
+        task_id: other, job_id: 'w13', reanalysis_task_id: base,
+      });
+      insertMinimalRow(db, 'scaleup_deduction_tasks', {
+        task_id: derived, project_id: project, from_level: 'lab', to_level: 'pilot',
+        base_task_id: base, scale_ratio: 2, mapping_snapshot_sha256: 'b'.repeat(64), created_by_user_id: 1,
+      });
+      const remove = (id) => db.transaction(() => {
+        policy.executeTaskCascade(db, id);
+        db.prepare('DELETE FROM analysis_tasks WHERE id=?').run(id);
+      })();
+      assert.throws(() => remove(base), /放大推演档案/);
+      assert.strictEqual(db.prepare('SELECT base_task_id FROM scaleup_deduction_tasks WHERE task_id=?').get(derived).base_task_id, base);
+      remove(derived);
+      remove(base);
+      assert.strictEqual(db.prepare('SELECT COUNT(*) c FROM cdp_export_contexts WHERE task_id=?').get(base).c, 0);
+      assert.strictEqual(db.prepare('SELECT basis_task_id FROM scaleup_runs WHERE project_id=?').get(project).basis_task_id, null);
+      assert.strictEqual(db.prepare('SELECT reanalysis_task_id FROM task_binding_corrections WHERE task_id=?').get(other).reanalysis_task_id, null);
+      db.transaction(() => {
+        policy.executeTaskCascade(db);
+        db.prepare('DELETE FROM analysis_tasks').run();
+      })();
+      assert.strictEqual(db.prepare('SELECT COUNT(*) c FROM analysis_tasks').get().c, 0);
+      assert.strictEqual(db.prepare('SELECT COUNT(*) c FROM task_binding_corrections').get().c, 0);
+    });
+
     check('C7 【J76 阻断必须指名真因】挂着不可篡改记录时，报的是人语名 + 条数，不是触发器代号', () => {
       const id = mk('AT-GATE-IMMUTABLE');
       // ⚠ v2 快照的插入契约要求 5 条 artifact_versions 父行同时存在（`C1_SNAPSHOT_V2_CONTRACT_REQUIRED`）。
@@ -576,6 +610,12 @@ function runCascadeBehaviourChecks(tmpDir) {
       catch (e) { rawErr = e; }
       assert.ok(rawErr && /C1_SNAPSHOT_IMMUTABLE/.test(rawErr.message),
         '对照失效：直删证据快照居然没报 C1_SNAPSHOT_IMMUTABLE，那 C7 就是恒真的');
+      assert.throws(() => db.transaction(() => {
+        policy.executeTaskCascade(db);
+        db.prepare('DELETE FROM analysis_tasks').run();
+      })(), /准入证据快照/);
+      assert.strictEqual(db.prepare('SELECT COUNT(*) c FROM analysis_tasks WHERE id=?').get(id).c, 1,
+        '全选清理也不能丢失正式证据对应任务');
     });
   } finally {
     ctx.close();

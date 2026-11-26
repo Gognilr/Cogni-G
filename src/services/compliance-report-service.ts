@@ -1,4 +1,5 @@
 import { getDatabase } from '../main/database';
+import { auditRepository } from '../repositories/audit-repository';
 
 export interface ComplianceStats {
   period: { from: string; to: string };
@@ -84,25 +85,8 @@ export class ComplianceReportService {
       restoreFields = Number(row?.fields || 0);
     }
 
-    let highRiskTotal = 0;
-    const byOp: Record<string, number> = {};
-    if (hasTable('audit_logs')) {
-      const rows = db.prepare(`
-        SELECT action_code, COUNT(*) AS n
-          FROM audit_logs
-         WHERE created_at >= ? AND created_at <= ?
-           AND (action_code LIKE 'capability_%'
-                OR action_code IN ('GRAPH_NODE_ADDED','GRAPH_NODE_DELETED','GRAPH_EDGE_ADDED','GRAPH_EDGE_DELETED',
-                                   'HISTORIAN_IMPORT','HISTORIAN_DELETE','INDUSTRY_PACK_IMPORTED',
-                                   'CONSTRAINT_RULE_DELETED','DESEN_RULE_DELETED','DATABASE_BACKUP_RESTORED',
-                                   'DATABASE_CLEARED','OFFLINE_CDP_EXPORTED'))
-         GROUP BY action_code
-      `).all(from, to) as { action_code: string; n: number }[];
-      for (const r of rows) {
-        byOp[r.action_code] = Number(r.n || 0);
-        highRiskTotal += Number(r.n || 0);
-      }
-    }
+    const byOp = hasTable('audit_logs') ? auditRepository.countHighRiskAuditActions(from, to) : {};
+    const highRiskTotal = Object.values(byOp).reduce((sum, count) => sum + count, 0);
 
     const seedCount = this.canarySeedCount();
     return {

@@ -40,6 +40,7 @@ type SharedUiPreferences = {
 };
 
 let _sandboxActive = false;
+let productionDataDir: string | undefined;
 
 /** 真实（生产）userData 根目录——永不随重定向变化 */
 export function getRealUserDataDir(): string { return REAL_USERDATA; }
@@ -82,6 +83,7 @@ export function setSharedUiPreference(key: keyof SharedUiPreferences, value: str
  *  2) 沙箱模式启动：把 userData 重定向到沙箱目录。
  */
 export function applySandboxRedirectAtStartup(): void {
+  productionDataDir = app.getPath('userData');
   // 1) 生产模式（无沙箱标记）下，若有 wipe-pending，清空沙箱目录。
   try {
     if (fs.existsSync(WIPE_PENDING_FILE) && !fs.existsSync(FLAG_FILE)) {
@@ -164,7 +166,7 @@ export async function cloneProductionToSandbox(): Promise<void> {
     await mainDb.backup(mainTarget);
     await archiveDb.backup(archiveTarget);
 
-    const mlSrc = path.join(REAL_USERDATA, 'ml');
+    const mlSrc = path.join(productionDataDir ?? app.getPath('userData'), 'ml');
     if (fs.existsSync(mlSrc)) fs.cpSync(mlSrc, path.join(stageDir, 'ml'), { recursive: true, errorOnExist: false });
 
     verifyDatabaseSnapshot(mainTarget, mainExpected);

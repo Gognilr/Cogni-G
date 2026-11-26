@@ -230,7 +230,8 @@ app.whenReady().then(async () => {
     const pack = packService.parsePackFile(fs.readFileSync(path.join(ROOT, 'resources/industry-packs/fcc.cgpack'), 'utf8'));
     packService.importPack(db, { manifest: pack.manifest, payload: pack.payload }, { strategy: 'skip', packId: pack.manifest.pack_id });
     scenario('G8_SOURCE_SCALE_USES_MIGRATED_V119_FCC_DATABASE', () => {
-      assert.equal(db.pragma('user_version', { simple: true }), 119);
+      const latestMigration = require(path.join(ROOT, 'dist/main/db-migrations')).LATEST_MIGRATION_VERSION;
+      assert.equal(db.pragma('user_version', { simple: true }), latestMigration);
       assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='historian_samples'").get(), undefined);
       for (const code of FIELD_CODES) assert.ok(db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=? AND process_code=?').get(code, PROCESS_CODE), `${code} must be an actual FCC field`);
     });

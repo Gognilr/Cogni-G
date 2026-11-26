@@ -24,7 +24,7 @@ import { isProductionMode as isEngineProductionMode } from '../services/runtime-
 import { securityProfileForAuthorization as engineSecurityProfile } from './ipc-capabilities';
 import { applySandboxLicenseSeed } from './sandbox-license-seed';
 import { licenseService } from '../services/license-service';
-import { makeLogger } from './logger';
+import { appendMlLog as writeMlLog, makeLogger } from './logger';
 import { referentialIntegrityService } from '../services/referential-integrity-service';
 import { getMlModelsDir } from './ml-paths';
 import { writeBundledModelOrigin } from '../services/bundled-model-provenance';
@@ -251,8 +251,6 @@ const ML_RESTART_BASE_DELAY_MS = 2000; // 首次重启等待 2 秒，指数退�
 let mlUserStopped = false;
 let mlMaxRestartsHit = false;
 let mlHealthFailCount = 0;
-// W4-1：崩溃日志流（延迟初始化，首次写入时创建）
-let mlLogStream: fs.WriteStream | null = null;
 
 export function setMlBuildInProgress(v: boolean): void {
   mlBuildInProgress = v;
@@ -267,25 +265,6 @@ export function setMlUserStopped(v: boolean): void {
 }
 export function getMlStatus(): { running: boolean; userStopped: boolean; restartCount: number; maxRestartsHit: boolean } {
   return { running: mlProcess !== null, userStopped: mlUserStopped, restartCount: mlRestartCount, maxRestartsHit: mlMaxRestartsHit };
-}
-
-// W4-1：崩溃日志写入（超 5MB 自动轮转 → .bak）
-function writeMlLog(line: string): void {
-  try {
-    const logPath = path.join(app.getPath('userData'), 'logs', 'ml.log');
-    // 与 app.log 一致：每次写入前保证目录和文件仍存在，不能假定临时目录永久有效。
-    fs.mkdirSync(path.dirname(logPath), { recursive: true });
-    const fd = fs.openSync(logPath, 'a');
-    fs.closeSync(fd);
-    if (!mlLogStream) {
-      try { const s = fs.statSync(logPath); if (s.size > 5 * 1024 * 1024) fs.renameSync(logPath, logPath + '.bak'); } catch { /* 文件不存在，正常 */ }
-      const nextFd = fs.openSync(logPath, 'a');
-      fs.closeSync(nextFd);
-      mlLogStream = fs.createWriteStream(logPath, { flags: 'a' });
-      mlLogStream.on('error', () => { mlLogStream = null; });
-    }
-    mlLogStream.write(`[${new Date().toISOString()}] ${line}\n`);
-  } catch { /* 日志写入失败不得影响主流程 */ }
 }
 
 /**

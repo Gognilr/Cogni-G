@@ -10,6 +10,7 @@ const { createReleaseConfig } = require('../scripts/electron-release-config');
 const { generateArtifactManifest, verifyArtifactManifest, workingMatchesCommittedBlob } = require('../scripts/ml-artifact-manifest');
 const { generateTrustManifests } = require('../scripts/generate-ml-trust-manifests');
 const { loadReleaseContract } = require('../scripts/ml-supply-chain');
+const { signWindowsExecutableIfConfigured } = require('../scripts/ml-release-build');
 
 const workspaceRoot = path.resolve(__dirname, '..');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-p0-e-ml-artifact-'));
@@ -181,6 +182,55 @@ try {
   fs.mkdirSync(path.join(appOut, 'resources'), { recursive: true });
   fs.cpSync(staging, path.join(appOut, 'resources', 'cognig-ml-release'), { recursive: true });
   config.afterPack({ appOutDir: appOut });
+  // Load the package entry point first so its packagers initialize in dependency order.
+  require('app-builder-lib');
+  const { WinPackager } = require('app-builder-lib/out/winPackager');
+  const transformer = WinPackager.prototype.createTransformerForExtraFiles.call({
+    platformSpecificBuildOptions: config.win,
+    shouldSignFile: WinPackager.prototype.shouldSignFile,
+  }, { appOutDir: appOut });
+  assert.strictEqual(transformer(path.join(staging, 'ml_server', 'ml_server.exe')), null,
+    'electron-builder 复制侧车时不得重复签名');
+  assert(transformer(path.join(staging, 'another-tool.exe')), '其他额外可执行文件仍经过签名');
+  config.afterSign({ appOutDir: appOut });
+  fs.appendFileSync(path.join(appOut, 'resources', 'cognig-ml-release', 'ml_server', 'ml_server.exe'), 're-signed');
+  mustFail(() => config.afterSign({ appOutDir: appOut }), 'electron-builder 签名后包内侧车改字节必须硬失败');
+
+  if (process.platform === 'win32') {
+    const fakePassword = 'unit-fixture-pfx-password-not-a-secret';
+    const sdkRoot = path.join(temp, 'fake-sdk');
+    const fakeSigntool = path.join(sdkRoot, 'Windows Kits', '10', 'bin', '10.0.1.0', 'x64', 'signtool.exe');
+    fs.mkdirSync(path.dirname(fakeSigntool), { recursive: true });
+    fs.writeFileSync(fakeSigntool, 'fixture');
+    const previousEnv = new Map([
+      ['ProgramFiles(x86)', process.env['ProgramFiles(x86)']],
+      ['CSC_LINK', process.env.CSC_LINK],
+      ['CSC_KEY_PASSWORD', process.env.CSC_KEY_PASSWORD],
+    ]);
+    const originalSpawnSync = childProcess.spawnSync;
+    try {
+      process.env['ProgramFiles(x86)'] = sdkRoot;
+      process.env.CSC_LINK = Buffer.from('fixture-certificate').toString('base64');
+      process.env.CSC_KEY_PASSWORD = fakePassword;
+      childProcess.spawnSync = (executable, args) => {
+        assert.strictEqual(executable, fakeSigntool);
+        assert.strictEqual(args[args.indexOf('/p') + 1], fakePassword);
+        return { status: 7, stdout: `fake echo ${fakePassword}`, stderr: '' };
+      };
+      assert.throws(
+        () => signWindowsExecutableIfConfigured(path.join(staging, 'ml_server', 'ml_server.exe'), temp),
+        error => /命令失败（exit 7）/.test(error.message) && !error.message.includes(fakePassword),
+        '签名失败的上层诊断不得带密码或包含密码的原始输出',
+      );
+      assert(!fs.existsSync(path.join(temp, 'csc-signing.pfx')), '签名失败必须清理暂存证书');
+    } finally {
+      childProcess.spawnSync = originalSpawnSync;
+      for (const [key, value] of previousEnv) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  }
 
   fs.appendFileSync(path.join(staging, 'ml_server', 'ml_server.exe'), 'tamper');
   mustFail(() => verifyArtifactManifest({ root: repo, staging, manifest: first.manifestPath }), '篡改工件必须硬失败');

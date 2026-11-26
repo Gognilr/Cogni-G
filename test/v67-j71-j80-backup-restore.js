@@ -64,9 +64,72 @@ app.whenReady().then(async () => {
 
     // ── A 段 · J71：验证链里不得再依赖任何本机状态 ────────────────────────────
     const password = 'CogniGBackup2026!';
+    await checkAsync('W1-3 清库前落盘可解密三件套，未配置统一备份口令时明确失败', async () => {
+      const settings = require(path.join(root, 'dist', 'repositories', 'settings-repository')).settingsRepository;
+      const preClearDir = path.join(dir, '清库快照');
+      settings.set('backup_path', preClearDir);
+      assert.strictEqual((await backupService.createPreClearBackup('W1-3 fixture')).success, false);
+      assert.strictEqual(fs.existsSync(preClearDir), false, '失败时不应创建备份目录或假产物');
+      assert.strictEqual(backupService.setStoredPassword(password, 'W1-3 fixture').success, true);
+      const receipt = await backupService.createPreClearBackup('W1-3 fixture');
+      assert.strictEqual(receipt.success, true, receipt.error);
+      assert.strictEqual(path.dirname(receipt.filePath), preClearDir);
+      for (const file of Object.values(backupService.backupSetPaths(receipt.filePath))) {
+        assert.ok(backupService.decryptBackupFile(file, password).buffer.length > 0, `备份内容不可解密：${file}`);
+      }
+    });
     const mainPath = path.join(dir, 'probe-backup.cdbenc');
     await backupService.writeEncryptedBackup(mainPath, password, 'J71 门');
     const set = backupService.backupSetPaths(mainPath);
+
+    await checkAsync('W1-4 密钥环跟随加密备份，换本机保护器后旧版本和统一密码仍可用', async () => {
+      const secretModule = require(path.join(root, 'dist', 'services', 'local-secret-protection'));
+      const { protectedSettingsSecretService: secrets } = require(path.join(root, 'dist', 'services', 'protected-settings-secret-service'));
+      const { decryptLocalSecret, encryptLocalSecret } = secretModule;
+      let machine = 'fixture-A';
+      secretModule.encryptLocalSecret = (value, purpose) => {
+        const encrypted = encryptLocalSecret(value, purpose + machine);
+        return { ...encrypted, value: machine + ':' + encrypted.value };
+      };
+      secretModule.decryptLocalSecret = (value, purpose) => {
+        if (!value.startsWith(machine + ':')) throw new Error('fixture machine changed');
+        return decryptLocalSecret(value.slice(machine.length + 1), purpose + machine);
+      };
+      try {
+        assert.strictEqual(backupService.setStoredPassword(password, 'Q-229 fixture').success, true);
+        const signing = secrets.getCollabMachineSigningKey();
+        secrets.rotate(['desens_hmac_key'], { name: 'Q-229 fixture', userId: null, role: 'admin' });
+        const before = secrets.getHmacKeyring();
+        assert.ok(before.length >= 2);
+        const portablePath = path.join(dir, 'portable.cdbenc');
+        await backupService.writeEncryptedBackup(portablePath, password, 'Q-229 fixture');
+        const main = backupService.decryptBackupFile(portablePath, password);
+        const staging = path.join(dir, 'portable-stage.db');
+        fs.writeFileSync(staging, main.buffer);
+        machine = 'fixture-B';
+        const mlStage = path.join(dir, 'portable-ml-stage');
+        const { localSettings } = backupService.prepareMlAssets(mlStage, portablePath, password, main.manifest, main.header);
+        assert.ok(localSettings && localSettings.keyrings.length >= 2, '加密载荷必须携带历史密钥环');
+        assert.throws(() => secrets.exportBackupKeyrings(database.getDatabase()), /fixture machine changed/);
+        backupService.rewrapStagedLocalSettings(staging, localSettings);
+        const restored = new (require('better-sqlite3'))(staging, { readonly: true });
+        try {
+          const { keyrings } = localSettings;
+          assert.deepStrictEqual(secrets.exportBackupKeyrings(restored), keyrings);
+          const stored = restored.prepare("SELECT setting_value FROM app_settings WHERE setting_key='backup_password_enc'").get().setting_value;
+          assert.strictEqual(secretModule.decryptLocalSecret(stored, 'backup-password'), password);
+          assert.ok(keyrings.some(ring => ring.versions.some(version => version.material.includes(signing.fingerprint))));
+        } finally {
+          restored.close();
+        }
+      } finally {
+        secretModule.decryptLocalSecret = decryptLocalSecret;
+        secretModule.encryptLocalSecret = encryptLocalSecret;
+        const db = database.getDatabase();
+        db.prepare("DELETE FROM app_settings WHERE setting_key IN ('protected_secret.v1.desens_hmac_key', 'protected_secret.v1.collab_machine_signing_key_v1')").run();
+        backupService.setStoredPassword(password, 'J71 门');
+      }
+    });
 
     check('A0 前置：一次备份确实产出三个文件（缺了这条，后面全是空转）', () => {
       for (const [role, p] of Object.entries(set)) {

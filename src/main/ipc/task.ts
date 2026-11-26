@@ -220,12 +220,6 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     return taskRepository.getTaskById(taskId);
   });
 
-  ipcMain.handle('task:getByCode', (_event, taskCode: string) => {
-    const task = taskRepository.getTaskByCode(taskCode);
-    // P0：operator 仅可读自己的任务（按 code 查到后再校验归属）
-    if (task) ctx.assertTaskAccess(task.id);
-    return task;
-  });
 
   ipcMain.handle('task:update', (_event, taskId: number, updates: Record<string, unknown>) => {
     ctx.assertPositiveInt(taskId, 'taskId');
@@ -324,16 +318,6 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     return true;
   });
 
-  ipcMain.handle('task:listArchived', (_event, params: any) => {
-    // V6.1 R3：operator 可见自己创建、负责或执行的归档任务。
-    const cu = (() => { try { return ctx.currentUser(); } catch { return null; } })();
-    const p = { ...(params || {}) };
-    if (cu && cu.role === 'operator') {
-      p.creator_user_id = undefined;
-      p.access_user_id = cu.id;
-    }
-    return taskRepository.listArchivedTasks(p);
-  });
 
   ipcMain.handle('task:softArchive', (_event, taskId: number) => {
     ctx.assertTaskAccess(taskId); // P0：operator 仅可软归档自己的任务

@@ -10,6 +10,8 @@ const { assertSourceEntriesAllowed, createSourcePackage, crc32, forbiddenSourceR
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-g-p1-05-'));
 const fixture = path.join(temp, 'repository');
+const realRoot = path.resolve(__dirname, '..');
+const installerPath = 'build/installer.nsh';
 
 function hash(content) {
   return crypto.createHash('sha256').update(content).digest('hex');
@@ -52,6 +54,8 @@ function zipFiles(zip) {
 
 function writeFixture() {
   fs.mkdirSync(path.join(fixture, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(fixture, 'build'));
+  fs.copyFileSync(path.join(realRoot, installerPath), path.join(fixture, installerPath));
   fs.writeFileSync(path.join(fixture, 'package.json'), '{"name":"source-fixture","private":true}\n', 'utf8');
   fs.writeFileSync(path.join(fixture, 'src/index.js'), "'use strict';\nconsole.log('fixture');\n", 'utf8');
   childProcess.execFileSync('git', ['init', '--quiet'], { cwd: fixture });
@@ -66,6 +70,8 @@ try {
   writeFixture();
 
   for (const forbiddenPath of [
+    'build/win-unpacked/app.exe',
+    'build/unapproved-macro.nsh',
     'CdpGateway/node_modules/electron/index.js',
     'CdpGateway/dist-build/win-unpacked/resources/app.asar',
     'release/工智策 Setup.exe',
@@ -81,6 +87,23 @@ try {
     );
   }
   assert.strictEqual(forbiddenSourceReason('scripts/create-source-package.js'), null, '真实源码不得被构建产物规则误伤');
+
+  const realTracked = childProcess.execFileSync('git', ['ls-files', '-z'], { cwd: realRoot })
+    .toString('utf8')
+    .split('\0')
+    .filter(Boolean)
+    .map(filePath => ({ path: filePath }));
+  assert(realTracked.length > 100, '真实仓库 Git 索引文件数异常');
+  assertSourceEntriesAllowed(realTracked);
+  for (const stray of [
+    'scripts/license-tool.exe',
+    'desensitization_report.docx',
+    'prediction_report.docx',
+    'i18n-audit-output.txt',
+    '工智策应用图标生成1024x1024.html'
+  ]) {
+    assert(!realTracked.some(entry => entry.path === stray), `真实仓库 Git 索引不得跟踪构建二进制或过程杂物：${stray}`);
+  }
 
   const statusBefore = git(['status', '--porcelain=v1']);
   const insideOutput = path.join(fixture, '.source-package-inside');
@@ -109,6 +132,8 @@ try {
   assert.strictEqual(archive.size, manifest.files.length, 'manifest 与 ZIP 的文件数量必须一致');
   assert.strictEqual(tree.size, manifest.files.length, 'manifest 必须精确对应 HEAD tree');
   assert(!archive.has('untracked.sentinel'), '未跟踪文件绝不能进入源码 ZIP');
+  assert.deepStrictEqual(archive.get(installerPath), fs.readFileSync(path.join(fixture, installerPath)),
+    '源码包必须携带字节完整的 NSIS 安装与卸载宏');
   const paths = manifest.files.map(file => file.path);
   assert.deepStrictEqual(paths, [...paths].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))), 'manifest 路径必须按字节序固定排序');
   for (const file of manifest.files) {

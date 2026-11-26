@@ -70,9 +70,21 @@ app.whenReady().then(async () => {
       '审计不得搬运许可证原文或签名，只记结论性字段。实际：' + failRow.detail_json.slice(0, 200));
     passed += 1;
 
-    // ── ①③ 成功与撤销：本机没有可用私钥时，至少证明"这条路会写审计"这件事不是空谈 ──
-    // 真证签发依赖 scripts/.keys 私钥，CI 上未必在场；因此这里用**源码断言**补足：
-    // 两条成功路径必须各自调用 writeAuditLog，且动作码正确。
+    const { settingsRepository } = require(dist('repositories', 'settings-repository'));
+    const { capabilityManager } = require(dist('main', 'ipc-capabilities'));
+    capabilityManager.bindActorUserIdResolver(() => userId);
+    settingsRepository.set('license_file', 'isolated-license-marker');
+    const revoke = handlers.get('auth:revokeLicense');
+    assert.strictEqual((await revoke({})).errorCode, 'CAPABILITY_REQUIRED');
+    assert.strictEqual(settingsRepository.get('license_file'), 'isolated-license-marker');
+    const token = capabilityManager.issue('license.revoke', userId);
+    assert.strictEqual((await revoke({}, token)).ok, true);
+    assert.strictEqual(settingsRepository.get('license_file'), '');
+    assert.strictEqual(auditCodes().filter(r => r.action_code === 'LICENSE_REVOKED').length, 1);
+    assert.strictEqual((await revoke({}, token)).errorCode, 'CAPABILITY_REQUIRED');
+    passed += 1;
+
+    // 真证签发的验签成功路径由注册机门测试。
     const authSrc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'auth.ts'), 'utf8');
     const importBlock = /ipcMain\.handle\('auth:importLicense'[\s\S]*?\n  \}\);/.exec(authSrc);
     const revokeBlock = /ipcMain\.handle\('auth:revokeLicense'[\s\S]*?\n  \}\);/.exec(authSrc);
@@ -99,7 +111,7 @@ app.whenReady().then(async () => {
 
     assert.strictEqual(before, 0, '夹具前提：起始时不应已有 LICENSE 审计（否则下面的增量判断无意义）');
 
-    console.log('v67-j5-license-audit: ' + passed + '/4 passed');
+    console.log('v67-j5-license-audit: ' + passed + '/5 passed');
   } catch (e) {
     console.error((e && e.stack) || e);
     code = 1;

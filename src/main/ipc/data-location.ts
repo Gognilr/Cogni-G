@@ -25,9 +25,10 @@ import { changeDataDir, clearPointer, defaultUserDataDir, pointerFilePath } from
 import { MAIN_DB_FILE_NAME } from '../user-data-layout';
 import { isSandboxActive } from '../sandbox-mode';
 import { closeDatabase, initDatabase } from '../database';
-import { stopMlService } from '../bootstrap';
+import { getMlStatus, setMlUserStopped, startMlService, stopMlService } from '../bootstrap';
+import { dbReadWorkerService } from '../db-read-worker-service';
 import { auditRepository } from '../../repositories/audit-repository';
-import { makeLogger } from '../logger';
+import { closeLogStream, makeLogger, resumeLogStream } from '../logger';
 
 const log = makeLogger('A2');
 
@@ -36,6 +37,7 @@ export const DATA_DIR_CAPABILITY_OP = 'datadir.change';
 const changeSchema = z.object({ targetDir: z.string().min(1).max(1024) }).strict();
 
 export function registerDataLocationHandlers(ctx: IpcContext): void {
+  let relocationPending = false;
 
   /** 延迟重启：先让本次 IPC 回执刷出，再走优雅退出钩子。与沙箱切换同一范式。 */
   function scheduleRelaunch(): void {
@@ -50,11 +52,12 @@ export function registerDataLocationHandlers(ctx: IpcContext): void {
    * 搬迁前后的公共流程。`move` 只负责"把数据挪到哪、指针怎么写"，其余（鉴权、
    * 放开文件、失败恢复、审计、重启）在这里一次写对。
    */
-  function performRelocation(
+  async function performRelocation(
     actionCode: string,
     operatorName: string,
     move: (currentDir: string, defaultDir: string) => { movedTo: string; skipped: string[] },
   ) {
+    if (relocationPending) return ipcErr('RELOCATION_IN_PROGRESS', '数据目录正在变更，请等待应用重启');
     const currentDir = app.getPath('userData');
     const defaultDir = defaultUserDataDir();
 
@@ -72,24 +75,37 @@ export function registerDataLocationHandlers(ctx: IpcContext): void {
       return ipcErr('AUDIT_UNAVAILABLE', `审计不可用，已阻断数据目录变更：${(e as Error).message}`);
     }
 
-    try { stopMlService(); } catch (e) { log.warn(`停止 ML 服务失败（继续）：${(e as Error).message}`); }
-    try { closeDatabase(); } catch (e) { log.warn(`关闭数据库失败（继续）：${(e as Error).message}`); }
-
+    relocationPending = true;
+    const mlStatus = getMlStatus();
+    let databaseClosed = false;
     let result: { movedTo: string; skipped: string[] };
     try {
+      setMlUserStopped(true);
+      stopMlService();
+      await closeLogStream();
+      await dbReadWorkerService.close();
+      closeDatabase();
+      databaseClosed = true;
       result = move(currentDir, defaultDir);
     } catch (e) {
+      resumeLogStream();
       const message = (e as Error).message;
       log.error(`数据目录变更失败：${message}`);
       // 库已关，界面此刻是连不上库的。数据未动，重开连接即可继续用。
-      try { initDatabase(); } catch (reopen) {
+      try {
+        if (databaseClosed) initDatabase();
+        setMlUserStopped(mlStatus.userStopped);
+        if (mlStatus.running && !mlStatus.userStopped) startMlService();
+      } catch (reopen) {
         log.error(`变更失败后重开数据库也失败，只能重启：${(reopen as Error).message}`);
         scheduleRelaunch();
         return ipcErr('CHANGE_FAILED', `${message}（应用即将重启以恢复；数据仍在 ${currentDir}）`);
       }
+      relocationPending = false;
       return ipcErr('CHANGE_FAILED', message);
     }
 
+    resumeLogStream(result.movedTo);
     log.info(`数据目录已变更：${currentDir} → ${result.movedTo}`
       + (result.skipped.length > 0 ? `（目标已存在同名项，跳过：${result.skipped.join('、')}）` : ''));
     scheduleRelaunch();

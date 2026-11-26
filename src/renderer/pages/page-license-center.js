@@ -14,6 +14,7 @@
 
     var status = null;
     var fingerprint = '';
+    var packNames = new Map();
     try {
       // 并行拉取（原为两次串行 await，机器指纹计算较慢会拖慢整页加载）
       var _res = await Promise.all([
@@ -24,19 +25,35 @@
       var fp = _res[1];
       // IPC 返回 { fingerprint: '...' } 对象，取 .fingerprint 字段
       fingerprint = typeof fp === 'string' ? fp : (fp && fp.fingerprint ? fp.fingerprint : '');
+      if (fingerprint === 'unknown') fingerprint = '';
     } catch (e) {
       container.innerHTML = '<div style="padding:32px;color:var(--danger)">' + t('加载失败：') + escapeHtml(String(e)) + '</div>';
       return;
     }
 
-    container.innerHTML = _buildHtml(status, fingerprint);
+    var codes = status.authorized_packs || [];
+    if (codes.length && !codes.includes('*')) {
+      var catalogs = await Promise.allSettled([
+        Promise.resolve().then(function () { return window.api.pack.listBundled(); }),
+        Promise.resolve().then(function () { return window.api.graph.listProcesses(); }),
+      ]);
+      catalogs.forEach(function (result, index) {
+        if (result.status !== 'fulfilled' || !result.value || !result.value.ok || !Array.isArray(result.value.data)) return;
+        result.value.data.forEach(function (entry) {
+          var item = index === 0 ? entry && entry.manifest : entry;
+          var name = item && (item.pack_name || item.process_name);
+          if (name && item.process_code) packNames.set(item.process_code, name);
+        });
+      });
+    }
+    container.innerHTML = _buildHtml(status, fingerprint, packNames);
   };
 
   // ─────────────────────────────────────────────────────
   // 构建页面 HTML
   // ─────────────────────────────────────────────────────
 
-  function _buildHtml(status, fingerprint) {
+  function _buildHtml(status, fingerprint, packNames) {
     var tierLabel = _tierLabel(status.tier);
     var statusColor = status.valid
       ? (status.in_grace_period ? 'var(--warning, var(--color-legacy-ffd600))' : 'var(--success, var(--color-legacy-00e676))')
@@ -46,7 +63,7 @@
       : (status.tier ? t('已过期') : t('未导入'));
 
     var daysHtml = '';
-    if (status.days_remaining !== null) {
+    if (status.valid && status.days_remaining !== null) {
       var days = status.days_remaining;
       if (days < 0) {
         daysHtml = '<span style="color:var(--warning,var(--color-legacy-ffd600))">' + t('已过期 {n} 天（宽限期内）', { n: Math.abs(days) }) + '</span>';
@@ -72,19 +89,13 @@
       featuresHtml = '<span style="color:var(--text-secondary)">—</span>';
     }
 
-    var _packNames = {
-      'needle_coke': t('针状焦延迟焦化'),
-      'fcc':         t('催化裂化（FCC）'),
-      'ethylene':    t('乙烯裂解'),
-      '*':           t('全部工艺包'),
-    };
     var packsHtml = '';
     var _packs = status.authorized_packs || [];
     if (_packs.length === 0 || _packs.indexOf('*') !== -1) {
       packsHtml = '<span style="color:var(--text-secondary)">' + t('不限（全部工艺包）') + '</span>';
     } else {
       packsHtml = _packs.map(function (pc) {
-        var name = _packNames[pc] || pc;
+        var name = packNames.get(pc) || pc;
         return '<span class="license-feature-badge" title="' + escapeHtml(pc) + '">' + escapeHtml(name) + '</span>';
       }).join('');
     }
@@ -104,35 +115,30 @@
       '    <th style="text-align:center;padding:6px 10px;border-bottom:1px solid var(--border);color:var(--color-legacy-a78bfa)">' + t('旗舰版') + '</th>',
       '  </tr></thead><tbody>',
     ];
-    var featureRows = [
-      [t('本地 ML 训练与预测（XGBoost）'),             true,  true,  true ],
-      [t('CDP 离线数据包导出/导入'),                    true,  true,  true ],
-      [t('多模型并行调度与结果对比'),                   false, true,  true ],
-      [t('贝叶斯 DAG 因果推断引擎'),                    false, true,  true ],
-      [t('CogniGraph 工艺图谱编辑'),                    false, true,  true ],
-      [t('GraphRAG 子图推理增强'),                      false, true,  true ],
-      [t('DXF/P&ID 图纸导入'),                          false, true,  true ],
-      [t('高级时序分析与主动补采样'),                   false, false, true ],
-    ];
-    featureRows.forEach(function(r) {
-      var name=r[0], s=r[1], e=r[2], f=r[3];
-      var active = status.tier;
+    var catalog = status.tier_features || {};
+    var tiers = ['standard', 'enterprise', 'flagship'];
+    var keys = new Set(tiers.flatMap(function (tier) { return catalog[tier] || []; }));
+    if (typeof window.moduleEnabled === 'function' && !window.moduleEnabled('economics')) keys.delete('econ.advanced');
+    keys.forEach(function (key) {
+      var name = window.HumanLabels.enumLabel('licenseFeature', key);
+      var active = status.valid ? status.tier : null;
       var hl = function(tier, yes) {
         var isActive = active === tier;
         var val = yes ? icon('check', { size: 14, color: isActive ? 'var(--success,var(--color-legacy-00e676))' : 'currentColor' }) : '<span style="color:var(--text-muted)">—</span>';
         return '<td style="text-align:center;padding:5px 10px;' + (isActive && yes ? 'color:var(--success,var(--color-legacy-00e676));font-weight:700' : yes ? '' : 'color:var(--text-muted)') + '">' + val + '</td>';
       };
-      tierTable.push('<tr><td style="padding:5px 10px;color:var(--text-primary)">' + escapeHtml(name) + '</td>' + hl('standard', s) + hl('enterprise', e) + hl('flagship', f) + '</tr>');
+      var cells = tiers.map(function (tier) { return hl(tier, (catalog[tier] || []).includes(key)); });
+      tierTable.push('<tr><td style="padding:5px 10px;color:var(--text-primary)">' + escapeHtml(name) + '</td>' + cells.join('') + '</tr>');
     });
     tierTable.push('</tbody></table>');
 
     // ── 激活状态大卡 ──
     var statusCard = status.tier ? [
-      '<div class="data-panel" style="border:2px solid ' + statusColor + ';background:linear-gradient(135deg,rgba(0,230,118,0.06),transparent)">',
+      '<div class="data-panel" style="border:2px solid ' + statusColor + '">',
       '  <div class="data-panel-body" style="display:flex;align-items:center;gap:16px;flex-wrap:wrap">',
-      '    <div style="font-size:calc(26px * var(--font-scale))">' + icon('check', { size: 26, color: 'var(--success,var(--color-legacy-00e676))' }) + '</div>',
+      '    <div style="font-size:calc(26px * var(--font-scale))">' + icon(status.valid && !status.in_grace_period ? 'check' : 'alert', { size: 26, color: statusColor }) + '</div>',
       '    <div style="flex:1;min-width:0">',
-      '      <div style="font-size:calc(17px * var(--font-scale));font-weight:700;color:' + statusColor + '">' + escapeHtml(tierLabel) + ' · ' + t('已激活') + '</div>',
+      '      <div style="font-size:calc(17px * var(--font-scale));font-weight:700;color:' + statusColor + '">' + escapeHtml(tierLabel) + ' · ' + escapeHtml(status.valid && !status.in_grace_period ? t('已激活') : statusText) + '</div>',
       '      <div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-top:2px">' + t('被授权方：') + escapeHtml(status.licensee || '—') + ' &nbsp;|&nbsp; ' + t('到期：') + escapeHtml((status.expires_at || '').slice(0,10)) + (daysHtml ? ' &nbsp;(' + daysHtml + ')' : '') + '</div>',
       '    </div>',
       '    <div style="font-size:calc(13px * var(--font-scale));font-weight:600;color:' + statusColor + ';white-space:nowrap">' + escapeHtml(statusText) + '</div>',
@@ -185,8 +191,8 @@
       // 按 data-panel 规范包一层 data-panel-body
       '  <div class="data-panel-body">',
       '  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">',
-      '    <code id="machineFingerprint" style="font-family:monospace;font-size:calc(11px * var(--font-scale));background:var(--bg-tertiary,var(--color-legacy-2a3340));padding:5px 10px;border-radius:6px;user-select:all;flex:1;min-width:0;word-break:break-all">' + escapeHtml(fingerprint) + '</code>',
-      '    <button class="btn btn-outline btn-sm" ' + gwAction('license.copyFingerprint') + ' style="white-space:nowrap;flex-shrink:0">' + t('复制') + '</button>',
+      '    <code id="machineFingerprint" style="font-family:monospace;font-size:calc(11px * var(--font-scale));background:var(--bg-tertiary,var(--color-legacy-2a3340));padding:5px 10px;border-radius:6px;user-select:all;flex:1;min-width:0;word-break:break-all">' + escapeHtml(fingerprint || t('暂时读不到本机机器码')) + '</code>',
+      '    <button class="btn btn-outline btn-sm" ' + gwAction('license.copyFingerprint') + (fingerprint ? '' : ' disabled') + ' style="white-space:nowrap;flex-shrink:0">' + t('复制') + '</button>',
       '  </div>',
       '  <div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:6px">' + t('提供给许可证颁发方以绑定机器授权') + '</div>',
       '  </div>',
@@ -350,7 +356,14 @@
     window._doRevokeLicense = async function() {
       closeModal();
       try {
-        await window.api.license.revoke();
+        var result = await window.withCapability('license.revoke', t('吊销许可证需要二次验证'), function (token) {
+          return window.api.license.revoke(token);
+        });
+        if (result === null) return;
+        if (!result || !result.ok) {
+          showToast(t('吊销失败：') + gwApiErr(result, t('未知错误')), 'error');
+          return;
+        }
         showToast(t('许可证已吊销'), 'success');
         // H3：吊销后同步刷新缓存 + 显隐 + 状态栏
         if (window._refreshLicenseStatus) window._refreshLicenseStatus();

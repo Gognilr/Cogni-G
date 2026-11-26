@@ -18,6 +18,26 @@ app.whenReady().then(()=>{
     process.env.COGNIG_RUNTIME_MODE='PRODUCTION';
     const database=require(path.join(root,'dist/main/database'));
     const db=database.initDatabase(path.join(dir,'migration.db'));
+    const {V120_REVERSE_SQL} = require(path.join(root, 'dist/main/migrations/v120'));
+    const {finalizeMigrationBaseline} = require(path.join(root, 'dist/main/db-migrations'));
+    const cycleIndexColumns = () => db.prepare('PRAGMA index_info(idx_op_cycles_node)').all().map(row => row.name);
+    assert.deepEqual(cycleIndexColumns(), ['node_id', 'started_at'], 'V120_FRESH_CYCLE_INDEX');
+    db.exec(V120_REVERSE_SQL);
+    db.pragma('user_version = 119');
+    assert.deepEqual(cycleIndexColumns(), [], 'V120_REVERSE_MISSING_INDEX_FIXTURE');
+    finalizeMigrationBaseline(db);
+    assert.equal(db.pragma('user_version', { simple: true }), 120, 'V120_STORED_CYCLE_INDEX_UPGRADE');
+    assert.deepEqual(cycleIndexColumns(), ['node_id', 'started_at'], 'V120_STORED_CYCLE_INDEX_UPGRADE');
+    const invalidCycles = new (require('better-sqlite3'))(':memory:');
+    try {
+      invalidCycles.exec('CREATE TABLE operation_cycles (node_id TEXT); PRAGMA user_version = 119;');
+      assert.throws(() => finalizeMigrationBaseline(invalidCycles), /应用 v120.*已回滚/, 'V120_INDEX_FAILURE_ROLLBACK');
+      assert.equal(invalidCycles.pragma('user_version', { simple: true }), 119, 'V120_INDEX_FAILURE_ROLLBACK');
+      assert.deepEqual(invalidCycles.prepare('PRAGMA index_list(operation_cycles)').all(), [], 'V120_INDEX_FAILURE_ROLLBACK');
+    } finally {
+      invalidCycles.close();
+    }
+    console.log('PASS V120_FRESH_UPGRADE_REVERSE_ROLLBACK');
     const packs=require(path.join(root,'dist/services/industry-pack-service'));
     const pack=packs.parsePackFile(fs.readFileSync(path.join(root,'resources/industry-packs/fcc.cgpack'),'utf8'));
     packs.importPack(db,{manifest:pack.manifest,payload:pack.payload},{strategy:'skip',packId:pack.manifest.pack_id});

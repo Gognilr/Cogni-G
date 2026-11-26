@@ -189,7 +189,8 @@ async function main() {
   database.closeDatabase();
   database.initDatabase(drillPath);
   drill = database.getDatabase();
-  assert.strictEqual(drill.pragma('user_version', { simple: true }), 119, 'TC61-SCALE-010: v119 must reapply after the empty reverse');
+  const latestMigration = require(path.join(root, 'dist', 'main', 'db-migrations')).LATEST_MIGRATION_VERSION;
+  assert.strictEqual(drill.pragma('user_version', { simple: true }), latestMigration, 'TC61-SCALE-010: remigration must reach the current head');
   assert(drill.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_obs_second'").get(),
     'TC61-SCALE-010: remigration must restore the compact time index');
   assert(!drill.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='historian_samples'").get(),

@@ -24,7 +24,6 @@ const RawDims = z.object({
   missingEvidence: z.array(z.string().trim().max(256)).max(64).optional(),
 });
 
-const AssessSchema = z.object({ dims: RawDims });
 const SnapshotSchema = z.object({
   task_id: z.number().int().positive(),
   recommendation_id: z.number().int().positive().nullable().optional(),
@@ -35,18 +34,13 @@ const SnapshotSchema = z.object({
 });
 
 /**
- * N1：生产证据门联判 IPC。assess 纯判定只读；snapshot 落库须 capability（影响正式建议准入）。
+ * N1 正式生产证据快照落库须校验 Capability Token。
  */
 export function registerProductionEvidenceGateHandlers(ctx: IpcContext): void {
   const failure = (error: unknown, fallback: string) => {
     const value = error as { errorCode?: unknown; message?: unknown };
     return ipcErr(typeof value?.errorCode === 'string' ? value.errorCode : fallback, String(value?.message || '生产证据操作失败'));
   };
-  ipcMain.handle('productionEvidence:assess', (_e, raw: unknown) => {
-    const parsed = parseIpcInput(AssessSchema, raw); if (!parsed.ok) return parsed.result;
-    try { return ipcOk(productionEvidenceGateService.assess(parsed.data.dims)); }
-    catch (e) { return ipcErr('PRODUCTION_EVIDENCE_ASSESS_FAILED', (e as Error).message); }
-  });
 
   ipcMain.handle('productionEvidence:snapshot', (_e, raw: unknown) => {
     const parsed = parseIpcInput(SnapshotSchema, raw); if (!parsed.ok) return parsed.result;

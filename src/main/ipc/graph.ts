@@ -123,11 +123,6 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('graph:getNode', (_event, nodeId: string) => {
-    if (!nodeId) return ipcErr('INVALID_PARAM', 'nodeId 不能为空');
-    const node = graphRepository.getNode(nodeId);
-    return node ? ipcOk(node) : ipcErr('NOT_FOUND', `节点 ${nodeId} 不存在`);
-  });
 
   ipcMain.handle('graph:updateNode', (_event, nodeId: string, params: UpdateNodeParams, capabilityToken?: string) => {
     // 【修复】写操作需要鉴权
@@ -221,11 +216,6 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('graph:getEdge', (_event, edgeId: string) => {
-    if (!edgeId) return ipcErr('INVALID_PARAM', 'edgeId 不能为空');
-    const edge = graphRepository.getEdge(edgeId);
-    return edge ? ipcOk(edge) : ipcErr('NOT_FOUND', `边 ${edgeId} 不存在`);
-  });
 
   ipcMain.handle('graph:updateEdge', (_event, edgeId: string, params: UpdateEdgeParams, capabilityToken?: string) => {
     // 【修复】写操作需要鉴权
@@ -284,33 +274,6 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     return ipcOk(graphRepository.listAllEdges());
   });
 
-  // ── 子图查询（GraphRAG 核心 API）──────────────────────────────────────────
-
-  /**
-   * graph:getSubgraph — BFS 双向子图提取
-   * 用于 Phase 5.4 GraphRAG：提取异常节点周围子图，序列化为 YAML 注入 LLM
-   * @param anchorNodeId  异常节点 ID
-   * @param upDepth       上游追溯层数（默认 2）
-   * @param downDepth     下游延伸层数（默认 1）
-   */
-  ipcMain.handle('graph:getSubgraph', (_event, anchorNodeId: string, upDepth?: number, downDepth?: number) => {
-    // LIC-1：GraphRAG 子图推理需要 enterprise 及以上许可证
-    try {
-      const { licenseService: _ls } = require('../../services/license-service') as typeof import('../../services/license-service');
-      _ls.requireFeature('graphrag.inference');
-    } catch (e) {
-      return ipcErr('FEATURE_NOT_LICENSED', (e as Error).message);
-    }
-    if (!anchorNodeId) return ipcErr('INVALID_PARAM', 'anchorNodeId 不能为空');
-    const up   = typeof upDepth   === 'number' ? Math.max(0, Math.min(upDepth,   5)) : 2;
-    const down = typeof downDepth === 'number' ? Math.max(0, Math.min(downDepth, 5)) : 1;
-    try {
-      const subgraph = graphRepository.getSubgraph(anchorNodeId, up, down);
-      return ipcOk(subgraph);
-    } catch (e) {
-      return ipcErr('DB_ERROR', (e as Error).message);
-    }
-  });
 
   // ── 全量列表 + 统计（画布初始化/状态监控用）────────────────────────────
 
@@ -869,22 +832,6 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('graph:extractSubgraph', (_event, anchorNodeId: string, upDepth = 2, downDepth = 1) => {
-    if (!anchorNodeId || typeof anchorNodeId !== 'string') {
-      return ipcErr('INVALID_PARAM', 'anchorNodeId 不能为空');
-    }
-    try {
-      const { graphRagService } = require('../../services/graph-rag-service') as typeof import('../../services/graph-rag-service');
-      const yaml = graphRagService.extractSubgraph(
-        anchorNodeId,
-        Math.min(Math.max(parseInt(String(upDepth), 10) || 2, 0), 5),
-        Math.min(Math.max(parseInt(String(downDepth), 10) || 1, 0), 5),
-      );
-      return ipcOk({ yaml });
-    } catch (err) {
-      return ipcErr('GRAPH_EXTRACT_FAILED', `子图提取失败: ${err}`);
-    }
-  });
 
   // ═══════════════════════════════════════════════════════════════════════════
   // CogniGraph Builder Phase 0 — 字段字典 + 节点-测点绑定 + 批量坐标
@@ -1008,22 +955,5 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     }
   });
 
-  // ── 批量坐标更新 IPC ─────────────────────────────────────────────────────────
-
-  ipcMain.handle('graph:batchUpdatePositions', (_event, updates: import('../../repositories/graph-repository').BatchPositionUpdate[], capabilityToken?: string) => {
-    // 【修复】写操作需要鉴权
-    const authErr = requireGraphEdit(capabilityToken);
-    if (authErr) return authErr;
-
-    if (!Array.isArray(updates) || updates.length === 0) {
-      return ipcErr('INVALID_PARAM', 'updates 不能为空数组');
-    }
-    try {
-      graphRepository.batchUpdatePositions(updates);
-      return ipcOk({ updated: updates.length });
-    } catch (e) {
-      return ipcErr('GRAPH_BATCH_POS_FAILED', (e as Error).message);
-    }
-  });
 
 }

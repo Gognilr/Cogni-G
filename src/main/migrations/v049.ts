@@ -36,7 +36,6 @@ export const migration: VersionedMigration = {
     // 某些历史最小 fixture 带有与本表无关、但已损坏的 audit 触发器；SQLite 默认
     // ALTER RENAME 会全局重解析它们而使无关的批次 FK 升级失败。此表没有 view/trigger
     // 依赖，故仅在本次 rename 期间启用 legacy 行为，避免重写无关审计对象。
-    db.pragma('legacy_alter_table = ON');
     db.exec(`CREATE TABLE _v49_data_quality_events_new (
       id TEXT PRIMARY KEY, assessment_id TEXT, batch_id TEXT, field_code TEXT,
       event_type TEXT NOT NULL, severity TEXT NOT NULL, message TEXT NOT NULL, raw_value_json TEXT,
@@ -48,8 +47,13 @@ export const migration: VersionedMigration = {
     const cols = 'id,assessment_id,batch_id,field_code,event_type,severity,message,raw_value_json,resolved,resolved_by,resolved_at,created_at';
     db.exec(`INSERT INTO _v49_data_quality_events_new (${cols}) SELECT ${cols} FROM data_quality_events`);
     db.exec('DROP TABLE data_quality_events');
-    db.exec('ALTER TABLE _v49_data_quality_events_new RENAME TO data_quality_events');
-    db.pragma('legacy_alter_table = OFF');
+    const legacyAlterTable = db.pragma('legacy_alter_table', { simple: true }) === 1;
+    db.pragma('legacy_alter_table = ON');
+    try {
+      db.exec('ALTER TABLE _v49_data_quality_events_new RENAME TO data_quality_events');
+    } finally {
+      db.pragma(legacyAlterTable ? 'legacy_alter_table = ON' : 'legacy_alter_table = OFF');
+    }
     db.exec('CREATE INDEX IF NOT EXISTS idx_quality_events_batch ON data_quality_events(batch_id)');
     const auditCols = exists('audit_logs') ? new Set((db.prepare('PRAGMA table_info(audit_logs)').all() as Array<{ name: string }>).map(x => x.name)) : new Set<string>();
     if (auditCols.has('entry_hash')) for (const guard of auditGuards) db.exec(guard.sql);

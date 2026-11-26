@@ -126,9 +126,12 @@ function readTree(root, treeId) {
 
 const FORBIDDEN_BINARY_EXTENSIONS = new Set(['.asar', '.exe', '.msi', '.msix', '.pkg', '.pyz', '.zip']);
 const FORBIDDEN_BUILD_DIRECTORIES = new Set(['build', 'dist', 'dist-build', 'node_modules', 'out', 'release']);
+// electron-builder 约定的 NSIS 安装/卸载宏脚本属于受版本控制的纯文本源码资产，非构建输出目录产物。
+const ALLOWED_BUILD_SOURCE_FILES = new Set(['build/installer.nsh']);
 
 function forbiddenSourceReason(filePath) {
   const normalized = filePath.replace(/\\/g, '/');
+  if (ALLOWED_BUILD_SOURCE_FILES.has(normalized)) return null;
   const segments = normalized.split('/');
   const buildDirectory = segments.slice(0, -1).find(segment => FORBIDDEN_BUILD_DIRECTORIES.has(segment.toLowerCase()));
   if (buildDirectory) return `构建或依赖目录 ${buildDirectory}`;

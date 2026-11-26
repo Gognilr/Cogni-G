@@ -189,7 +189,8 @@ async function runServiceAuthorizationIpc({
   // ══ SMI3 Capability 覆盖审计（V5.2 I3：安全边界配置写 IPC 补 requireAdmin 硬门）══
   section('SMI3 Capability 覆盖审计 (I3 · admin 硬门)');
   {
-    const auditJs = fs.readFileSync(path.join(R,'dist/main/ipc/audit.js'),'utf8');
+    const auditJs = ['audit.js', 'audit-strategy-templates.js']
+      .map(file => fs.readFileSync(path.join(R, 'dist/main/ipc', file), 'utf8')).join('\n');
     // 切出某 handler 的函数体（从其 ipcMain.handle 到下一个 ipcMain.handle）
     const bodyOf = (src, channel) => {
       const needle = `ipcMain.handle('${channel}'`;

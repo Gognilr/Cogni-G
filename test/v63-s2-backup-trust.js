@@ -161,7 +161,7 @@ app.whenReady().then(async () => {
     // 绿色：签名集内的 ML 资产先进入临时 quarantine，再完成路径/hash dry-run。
     const mainDecoded = backupService.decryptBackupFile(first, password);
     const mlStage = path.join(dir, 'ml-quarantine');
-    const mlCount = backupService.prepareMlAssets(mlStage, first, password, mainDecoded.manifest, mainDecoded.header);
+    const { count: mlCount } = backupService.prepareMlAssets(mlStage, first, password, mainDecoded.manifest, mainDecoded.header);
     backupService.validateMlDryRun(mlStage, mainDecoded.manifest.mlFiles);
     assert.strictEqual(mlCount, mainDecoded.manifest.mlFiles.length);
     fs.rmSync(mlStage, { recursive: true, force: true });
