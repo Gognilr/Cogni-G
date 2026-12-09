@@ -31,10 +31,11 @@ import {
   validateReconciliationV2Definition,
   type ReconciliationV2Definition,
 } from '../shared/contracts/reconciliation-v2';
+import { industrialQuantityService } from './industrial-quantity-service';
 import { MEASUREMENT_GATE_CODES } from '../shared/types/measurement-state';
 import {
   measurementStateService,
-  OFFLINE_FILE_RELAXED_REASONS,
+  reasonsForOfflineGraph,
   type MeasurementBindingGate,
   type MeasurementSelection,
 } from './measurement-state-service';
@@ -290,7 +291,10 @@ export class GraphReadinessService {
       // 无量纲量（比值、pH、辛烷值等）本来就没有单位：量类声明为 DIMENSIONLESS / RATIO 即视为单位已声明
       const kindUpper = String(field.quantity_kind ?? '').toUpperCase();
       if (!clean(field.unit) && kindUpper !== 'DIMENSIONLESS' && kindUpper !== 'RATIO') unitMissingCodes.push(fieldCode);
-      if (!clean(field.canonical_unit) || !clean(field.quantity_kind) || String(field.quantity_kind).toUpperCase() === 'UNKNOWN') {
+      const claimsRatio = kindUpper === 'DIMENSIONLESS' || kindUpper === 'RATIO';
+      const unprovenRatio = claimsRatio && !industrialQuantityService.provesDimensionlessPair(
+        rowText(field, 'unit'), rowText(field, 'canonical_unit'), this.db());
+      if (!clean(field.canonical_unit) || !clean(field.quantity_kind) || kindUpper === 'UNKNOWN' || unprovenRatio) {
         dimensionMissingCodes.push(fieldCode);
       }
       if (!clean(field.decision_role) || String(field.decision_role).toUpperCase() === 'UNKNOWN') {
@@ -302,7 +306,7 @@ export class GraphReadinessService {
       try {
         const gate = this.measurementPort.evaluateBinding(fieldCode, processCode, at);
         // R50：基础就绪门按离线文件导入口径，实时仪表级事实缺项不计阻断（任务级严格门不变）
-        const effectiveReasons = gate.reasons.filter(reason => !OFFLINE_FILE_RELAXED_REASONS.has(String(reason)));
+        const effectiveReasons = reasonsForOfflineGraph(gate);
         const relaxed: MeasurementBindingGate = { ...gate, allowed: effectiveReasons.length === 0, reasons: effectiveReasons as MeasurementBindingGate['reasons'] };
         results.set(fieldCode, relaxed);
         if (!relaxed.allowed) blockedCodes.push(fieldCode);
@@ -339,8 +343,10 @@ export class GraphReadinessService {
     const atMs = Date.parse(at);
     for (const fieldCode of facts.bindingCodes) {
       try {
-        const selection = this.measurementPort.selectBestObservation(fieldCode, processCode, { at, offline_file_mode: true });
+        const offline = binding.results.get(fieldCode)?.source_mode === 'OFFLINE_FILE';
+        const selection = this.measurementPort.selectBestObservation(fieldCode, processCode, { at, offline_file_mode: offline });
         firstPass.set(fieldCode, selection);
+        if (!offline) continue;
         for (const candidate of selection.candidates ?? []) {
           const ms = Date.parse(String(candidate.sampled_at));
           if (Number.isFinite(ms) && ms <= atMs && ms > importWindowEndMs) importWindowEndMs = ms;
@@ -361,7 +367,7 @@ export class GraphReadinessService {
         const nonFreshness = selection.reasons.filter(reason => reason !== MEASUREMENT_GATE_CODES.STALE && reason !== MEASUREMENT_GATE_CODES.ABSENT);
         const staleOnly = selection.state !== 'VALID' && (selection.candidates?.length ?? 0) > 0
           && nonFreshness.length === 0 && selection.reasons.includes(MEASUREMENT_GATE_CODES.STALE);
-        if (staleOnly && windowAt !== at) {
+        if (gate?.source_mode === 'OFFLINE_FILE' && staleOnly && windowAt !== at) {
           selection = this.measurementPort.selectBestObservation(fieldCode, processCode, { at: windowAt, offline_file_mode: true });
         }
         selections.set(fieldCode, selection);

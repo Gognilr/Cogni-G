@@ -12,45 +12,55 @@ const { app } = require('electron');
 const os = require('os');
 const path = require('path');
 const fs = require('fs');
+const { generatedPackOutputDir, hardenPackPayload } = require('./lib/pack-hardening');
+const { applyConstraintBindings } = require('./lib/constraint-bindings');
 
-app.whenReady().then(async () => {
-  const R = path.join(__dirname, '..');
-  const tmp = path.join(os.tmpdir(), 'gzt_demo_pack_' + Date.now());
-  fs.mkdirSync(tmp, { recursive: true });
-  try { app.setPath('userData', tmp); } catch (_) { /* noop */ }
+const R = path.join(__dirname, '..');
+const outDir = generatedPackOutputDir(process.argv.slice(2), path.join(R, 'resources', 'industry-packs'));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gzt_demo_pack_'));
+app.setPath('userData', tmp);
 
+app.whenReady().then(() => {
   const dbMod = require(path.join(R, 'dist/main/database'));
   const { exportDemoPack, serializePack } = require(path.join(R, 'dist/services/industry-pack-service'));
+  try {
+    const pack = exportDemoPack(dbMod.initDatabase(path.join(tmp, 'gen.db')));
+    pack.manifest.version = '1.0.1';
+    // V6.7 J16：演示包同样预设稳态判定关键字段。它由种子库导出，而种子库里
+    // is_steady_key 全为 0，装配后走到「稳态与对齐」必然卡住（与 18 个预制包同病）。
+    const { applySteadyStateKeys } = require(path.join(R, 'scripts/lib/steady-state-keys'));
+    const steadyKeys = applySteadyStateKeys(pack.payload, pack.manifest.process_code);
+    console.log('[demo-pack] steady_keys=%d %s', steadyKeys.length, steadyKeys.join(','));
+    const boundCount = bindDemoEconomicsFields(pack.payload);
+    console.log('[demo-pack] economics_bindings=%d', boundCount);
+    applyConstraintBindings('needle-coke-demo.cgpack', pack.payload);
+    hardenPackPayload('needle-coke-demo', pack.payload, pack.manifest.process_code);
+    const text = serializePack(pack);
+    fs.mkdirSync(outDir, { recursive: true });
+    const outFile = path.join(outDir, 'needle-coke-demo.cgpack');
+    fs.writeFileSync(outFile, text, 'utf-8');
 
-  dbMod.initDatabase(path.join(tmp, 'gen.db'));
-  const db = dbMod.getDatabase();
+    const p = pack.payload;
+    const econ = p.economics || {};
+    console.log('[demo-pack] written', outFile);
+    console.log('[demo-pack] nodes=%d edges=%d dict=%d rules=%d limits=%d',
+      (p.graph_nodes || []).length, (p.graph_edges || []).length, (p.field_dictionary || []).length,
+      (p.constraint_rules || []).length, (p.industrial_limits || []).length);
+    console.log('[demo-pack] econ.items=%d carbon=%d links=%d scaleup.levels=%d',
+      (econ.items || []).length, (econ.carbon_factors || []).length, (econ.field_links || []).length,
+      (p.scaleup_template && p.scaleup_template.levels || []).length);
+    console.log('[demo-pack] PRICE_LEAK=%s', /econ_price|price_book|unit_price/.test(text));
 
-  const pack = exportDemoPack(db);
-  // V6.7 J16：演示包同样预设稳态判定关键字段。它由种子库导出，而种子库里
-  // is_steady_key 全为 0，装配后走到「稳态与对齐」必然卡住（与 18 个预制包同病）。
-  const { applySteadyStateKeys } = require(path.join(R, 'scripts/lib/steady-state-keys'));
-  const steadyKeys = applySteadyStateKeys(pack.payload, pack.manifest.process_code);
-  console.log('[demo-pack] steady_keys=%d %s', steadyKeys.length, steadyKeys.join(','));
-  const boundCount = bindDemoEconomicsFields(pack.payload);
-  console.log('[demo-pack] economics_bindings=%d', boundCount);
-  const text = serializePack(pack);
-  const outDir = path.join(R, 'resources', 'industry-packs');
-  fs.mkdirSync(outDir, { recursive: true });
-  const outFile = path.join(outDir, 'needle-coke-demo.cgpack');
-  fs.writeFileSync(outFile, text, 'utf-8');
-
-  const p = pack.payload;
-  const econ = p.economics || {};
-  console.log('[demo-pack] written', outFile);
-  console.log('[demo-pack] nodes=%d edges=%d dict=%d rules=%d limits=%d',
-    (p.graph_nodes || []).length, (p.graph_edges || []).length, (p.field_dictionary || []).length,
-    (p.constraint_rules || []).length, (p.industrial_limits || []).length);
-  console.log('[demo-pack] econ.items=%d carbon=%d links=%d scaleup.levels=%d',
-    (econ.items || []).length, (econ.carbon_factors || []).length, (econ.field_links || []).length,
-    (p.scaleup_template && p.scaleup_template.levels || []).length);
-  console.log('[demo-pack] PRICE_LEAK=%s', /econ_price|price_book|unit_price/.test(text));
-
-  app.exit(0);
+    return 0;
+  } finally {
+    dbMod.closeDatabase();
+  }
+}).then((code) => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+  app.exit(code);
+}).catch((error) => {
+  console.error('[demo-pack]', error);
+  app.exit(1);
 });
 
 /**

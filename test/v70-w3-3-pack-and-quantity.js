@@ -64,6 +64,7 @@ function exprViolations(node, dictByCode, out = []) {
   dimOf(node);
   return out;
 }
+const DISPLAY_ONLY_FACTORY_FIELDS = new Set(['prod_light_hc_distillation','prod_needle_coke_crystallite_size','prod_needle_coke_cte','rm_fuel_gas_heat_value']);
 function packViolations(file) {
   const p = file.payload;
   const v = [];
@@ -77,7 +78,9 @@ function packViolations(file) {
   for (const r of (p.expression_rules || [])) for (const x of exprViolations(r.expr_json, dictByCode)) v.push(`表达式「${r.name}」${x}`);
   for (const d of dict) {
     if (d.mapping_status !== 'APPROVED') v.push(`预置字段未确认映射：${d.field_code}`);
-    if (!d.quantity_kind || d.quantity_kind === 'UNKNOWN') v.push(`量类未识别：${d.field_code}`);
+    const explicitlyUnresolved = file.manifest.pack_id === 'builtin-needle-coke-demo' && DISPLAY_ONLY_FACTORY_FIELDS.has(d.field_code)
+      && d.quantity_kind === 'UNKNOWN' && d.standard_field_type == null && d.decision_role === 'UNKNOWN' && !d.is_manipulable;
+    if (!explicitlyUnresolved && (!d.quantity_kind || d.quantity_kind === 'UNKNOWN')) v.push(`量类未识别：${d.field_code}`);
     if (!d.canonical_unit) v.push(`缺规范单位：${d.field_code}`);
     if (!String(d.unit || '').trim() && !['DIMENSIONLESS', 'RATIO'].includes(d.quantity_kind)) v.push(`无单位字段须声明为无量纲：${d.field_code}`);
   }
@@ -135,6 +138,58 @@ async function main() {
     assert.ok(msgs.includes('缺流量计类默认相对精度'), msgs);
   });
 
+  // Use the same installed-file provenance check as pack:importBundled. Each pack
+  // gets its own byte-identical fresh SQLite file + independent connection. Core
+  // installation seeds remain, but no earlier pack/business rows can carry over.
+  const clean = freshDb('factory-imports');
+  try {
+    const Database=require('better-sqlite3');
+    const { readVerifiedBundledPack } = dist('main/ipc/industry-pack');
+    clean.db.pragma('wal_checkpoint(TRUNCATE)');
+    clean.db.close();
+    assert.throws(() => readVerifiedBundledPack('not-an-installed-pack.cgpack'), /未登记/);
+    for (const name of files) await check('Q-205 出厂包逐包独立导入并查落库：'+name, () => {
+      const f=readVerifiedBundledPack(name), p=f.payload;
+      const copy=clean.file+'.'+name+'.sqlite';
+      fs.copyFileSync(clean.file,copy,fs.constants.COPYFILE_EXCL);
+      const db=new Database(copy);
+      try {
+        db.pragma('foreign_keys = ON');
+        assert.equal(db.prepare("SELECT count(*) n FROM audit_logs WHERE action_code='INDUSTRY_PACK_IMPORTED'").get().n,0);
+
+        const outcome=packSvc.importPack(db,{manifest:f.manifest,payload:p},{strategy:'overwrite',mappingSource:'verified-bundled'});
+        assert.ok(outcome.ok,name+': '+outcome.error);
+        assert.ok(p.field_dictionary.length && p.field_classification.length, name);
+        const dict = db.prepare('SELECT quantity_kind,canonical_unit,mapping_status,mapping_confidence FROM field_dictionary WHERE field_code=?');
+        const cls = db.prepare('SELECT classification,external_send_allowed,restore_whitelist FROM field_classification WHERE field_code=?');
+        const bind = db.prepare('SELECT is_external_send FROM cp_graph_node_metrics WHERE node_id=? AND field_code=?');
+        const gradeByCode = new Map(p.field_classification.map(row=>[row.field_code,row.classification]));
+        for (const row of p.field_dictionary) {
+          const saved=dict.get(row.field_code);
+          assert.ok(saved,name+': '+row.field_code);
+          assert.strictEqual(saved.quantity_kind,row.quantity_kind,row.field_code);
+          assert.strictEqual(saved.canonical_unit,row.canonical_unit,row.field_code);
+          assert.strictEqual(saved.mapping_status,'APPROVED',row.field_code);
+          assert.equal(saved.mapping_confidence,row.mapping_confidence ?? 1,row.field_code);
+          const policy=cls.get(row.field_code);
+          assert.ok(policy && policy.classification===gradeByCode.get(row.field_code),row.field_code);
+          if (policy.classification==='C') assert.deepStrictEqual([policy.external_send_allowed,policy.restore_whitelist],[0,0],row.field_code);
+        }
+        for(const row of (p.node_metrics||[])) {
+          const binding=bind.get(row.node_id,row.field_code);
+          assert.ok(binding,row.node_id+': '+row.field_code);
+          if (gradeByCode.get(row.field_code)==='C' || row.is_external_send===0) assert.equal(binding.is_external_send,0,row.field_code);
+        }
+        for(const row of (p.constraint_rules||[])) {
+          assert.equal(db.prepare('SELECT enabled FROM constraint_rules WHERE rule_code=?').get(row.rule_code).enabled,row.enabled??1,row.rule_code);
+        }
+        for(const row of (p.industrial_limits||[])) {
+          assert.equal(db.prepare('SELECT enabled FROM industrial_limits WHERE param_code=?').get(row.param_code).enabled,row.enabled??1,row.param_code);
+        }
+      } finally { dropDb({db,file:copy}); }
+    });
+  } finally { dropDb(clean); }
+  
   // ── ①② 量纲换算 ─────────────────────────────────────────────────────────
   const h = freshDb('qty');
   try {
@@ -150,6 +205,42 @@ async function main() {
       assert.ok(Math.abs(cm.value - 1) < 1e-12, `应为 1，实为 ${cm.value}`);
       const flowLike = svc.toCubicMeters({ value: 5, baseUnit: 'm3', dim: q.dim }, db);
       assert.strictEqual(flowLike.value, 5, 'base 已是 m3 的量值原样返回');
+    });
+    await check('Q-012：录入及展示双向拒绝标方/工况混用，同为标态按真实时间基准折算', () => {
+      const f = (code, unit) => db.prepare("INSERT INTO field_dictionary(field_code,field_name,standard_field_type,unit) VALUES (?,?,'volume_flow',?)").run(code,code,unit);
+      f('w33_actual_flow','m3/h');
+      f('w33_normal_flow','Nm³/h');
+      const cross = err => err && err.code === 'CROSS_DIMENSION_CONVERSION';
+      assert.throws(() => svc.fromField('w33_actual_flow', 7, 'Nm³/h', db), cross);
+      assert.throws(() => svc.fromField('w33_normal_flow', 7, 'm3/h', db), cross);
+      const actual = svc.fromField('w33_actual_flow', 7, null, db);
+      const standard = svc.fromField('w33_normal_flow', 7, null, db);
+      assert.throws(() => svc.toDisplay(standard, 'm3/h', db), cross);
+      assert.throws(() => svc.toDisplay(actual, 'Nm³/h', db), cross);
+      db.prepare("INSERT OR REPLACE INTO unit_conversions(from_unit,to_unit,factor,offset,dimension,pack_id) VALUES ('nm3/min','m3/h',60,0,'volume_flow','user')").run();
+      svc.clearCache();
+      const min = svc.fromField('w33_normal_flow', 2, 'Nm³/min', db);
+      assert.strictEqual(svc.toDisplay(min, 'Nm³/h', db).value, 120);
+      assert.strictEqual(svc.toDisplay(min, 'Nm³/min', db).value, 2);
+    });
+    await check('Q-205：仅可证明的无量纲可就绪，百分比的数值仍按登记比例换算', () => {
+      for (const [source,target] of [['','1'],['1','1'],['%','%'],['%','fraction'],['pH','pH']]) {
+        assert.equal(svc.provesDimensionlessPair(source, target, db), true, source+'→'+target);
+      }
+      for (const [source,target] of [['μm','μm'],['mm','mm'],['rpm','rpm'],['V','1'],['mystery','mystery'],['pH','fraction']]) {
+        assert.equal(svc.provesDimensionlessPair(source, target, db), false, source+'→'+target);
+      }
+      const dim=svc.dimensionOfStandardType('ratio',db);
+      assert.equal(svc.convertToBase(25,'%',dim,db).value,0.25);
+      const seedFile=packSvc.parsePackFile(fs.readFileSync(path.join(PACK_DIR,'needle-coke-demo.cgpack'),'utf8'));
+      for (const fieldCode of DISPLAY_ONLY_FACTORY_FIELDS) {
+        const field=seedFile.payload.field_dictionary.find(f=>f.field_code===fieldCode);
+        assert.ok(field && field.quantity_kind==='UNKNOWN' && field.standard_field_type==null);
+        const fixtureCode='w33_unknown_'+fieldCode;
+        db.prepare('INSERT INTO field_dictionary(field_code,field_name,unit,standard_field_type,quantity_kind) VALUES(?,?,?,?,?)')
+          .run(fixtureCode,fieldCode,field.unit,field.standard_field_type,field.quantity_kind);
+        assert.throws(()=>svc.fromField(fixtureCode,1,null,db),e=>e.code==='UNREGISTERED_DIMENSION');
+      }
     });
     await check('② 换算因子变更 + 失效后下一次换算用新因子（Q-013）', () => {
       const { invalidateQuantityMetadataCaches } = dist('services/quantity-cache-epoch');
@@ -172,13 +263,28 @@ async function main() {
     const fcc = readPack('fcc');
     const alk = readPack('alkylation');
     for (const f of [fcc, alk]) {
-      const res = packSvc.importPack(h2.db, { manifest: f.manifest, payload: f.payload }, { strategy: 'skip', packId: f.manifest.pack_id });
+      const res = packSvc.importPack(h2.db, { manifest: f.manifest, payload: f.payload }, { strategy: 'skip', packId: f.manifest.pack_id, mappingSource: 'verified-bundled' });
       assert.ok(res.ok, res.error);
     }
     await check('R50：随包预置字段导入后默认已确认映射（置信度 1）', () => {
       const bad = h2.db.prepare(`SELECT field_code FROM field_dictionary WHERE process_code='fcc' AND (mapping_status!='APPROVED' OR mapping_confidence < 0.8)`).all();
       assert.deepStrictEqual(bad, []);
       assert.ok(h2.db.prepare(`SELECT COUNT(*) n FROM field_dictionary WHERE process_code='fcc'`).get().n > 0);
+    });
+
+    await check('R50：外部自报已确认、自报出厂包名或自算摘要不构成映射批准', () => {
+      const h = freshDb('external-mapping');
+      try {
+        const b = readPack('fcc');
+        const input = { manifest: b.manifest, payload: b.payload };
+        const get = () => h.db.prepare("SELECT mapping_status, mapping_confidence FROM field_dictionary WHERE field_code=?").get(b.payload.field_dictionary[0].field_code);
+        assert.ok(packSvc.importPack(h.db, input, { strategy: 'skip', packId: b.manifest.pack_id }).ok);
+        assert.deepStrictEqual(get(), { mapping_status: 'DRAFT', mapping_confidence: 0 });
+        assert.ok(packSvc.importPack(h.db, input, { strategy: 'overwrite', mappingSource: 'verified-bundled' }).ok);
+        assert.deepStrictEqual(get(), { mapping_status: 'APPROVED', mapping_confidence: 1 });
+        assert.ok(packSvc.importPack(h.db, input, { strategy: 'overwrite', mappingSource: 'external' }).ok);
+        assert.deepStrictEqual(get(), { mapping_status: 'DRAFT', mapping_confidence: 0 });
+      } finally { dropDb(h); }
     });
 
     // 现场改动：一个 MV 字段 + 一条停用规则 + 一条停用极值
@@ -192,6 +298,7 @@ async function main() {
     const limitCode = (fcc.payload.industrial_limits[0] || {}).param_code;
     if (limitCode) h2.db.prepare('UPDATE industrial_limits SET enabled=0 WHERE param_code=?').run(limitCode);
 
+    h2.db.prepare("UPDATE field_classification SET classification='B',restore_whitelist=0,external_send_allowed=0 WHERE field_code=?").run(fieldCode);
     const exported = packSvc.exportPack(h2.db, { pack_id: 'w33-export', pack_name: 'W33' }, { processCode: 'fcc' });
     await check('④ 单工艺导出不串入他工艺的原料/产品目录', () => {
       const alkMaterials = new Set((alk.payload.raw_material_catalog || []).map(m => m.material_code));
@@ -201,11 +308,41 @@ async function main() {
       for (const m of exported.payload.product_defs) assert.ok(!alkProducts.has(m.product_code), `串入 ${m.product_code}`);
       assert.ok(exported.payload.raw_material_catalog.length > 0 && exported.payload.product_defs.length > 0, '本工艺的应保留');
     });
+    await check('Q-206：共享原料/产品仅导出本工艺的子指标，整库导出保留双方', () => {
+      const a = fieldCode, b = alk.payload.field_dictionary[0].field_code;
+      for (const [kind, parentTable, nameKey, codeKey, metricTable, foreignKey] of [
+        ['raw_material_catalog', 'raw_material_catalog', 'material_name', 'material_code', 'raw_material_catalog_metrics', 'catalog_id'],
+        ['product_defs', 'cp_graph_product_defs', 'product_name', 'product_code', 'cp_graph_product_metrics', 'product_id'],
+      ]) {
+        const unique = 'w33_mixed_' + kind;
+        const parent = h2.db.prepare(`INSERT INTO ${parentTable} (${codeKey}, ${nameKey}${kind === 'product_defs' ? ', product_type' : ''}) VALUES (?, ?${kind === 'product_defs' ? ", 'product'" : ''})`).run(unique, 'shared fixture').lastInsertRowid;
+        const insert = h2.db.prepare(`INSERT INTO ${metricTable} (${foreignKey}, field_code, field_name, sort_order) VALUES (?, ?, ?, ?)`);
+        insert.run(parent, a, a, 1);
+        insert.run(parent, b, b, 2);
+        const codes = pc => packSvc.exportPack(h2.db, { pack_id: 'w33-mixed', pack_name: 'W33' }, pc ? { processCode: pc } : {})
+          .payload[kind].find(r => r[codeKey] === unique).metrics.map(m => m.field_code);
+        assert.deepStrictEqual(codes('fcc'), [a]);
+        assert.deepStrictEqual(codes('alkylation'), [b]);
+        assert.deepStrictEqual(codes(null), [a, b]);
+      }
+    });
     await check('④ 导出再导入：字段语义/计量/MV 全列保真，规则与极值启停保真，默认精度保真', () => {
       const text = packSvc.serializePack(exported);
       const reparsed = packSvc.parsePackFile(text);
-      const res = packSvc.importPack(h3.db, { manifest: reparsed.manifest, payload: reparsed.payload }, { strategy: 'skip', packId: 'w33-export' });
+      const res = packSvc.importPack(h3.db, { manifest: reparsed.manifest, payload: reparsed.payload }, { strategy: 'skip', packId: 'w33-export', mappingSource: 'verified-bundled' });
       assert.ok(res.ok, res.error);
+      const policy = h3.db.prepare('SELECT external_send_allowed,restore_whitelist FROM field_classification WHERE field_code=?').get(fieldCode);
+      assert.deepStrictEqual(policy,{ external_send_allowed:0, restore_whitelist:0 }, '显式禁止不得被 B 类默认值重开');
+      const lone = reparsed.payload.field_dictionary.find(x=>x.field_code===fieldCode);
+      const nullable = 'installation_position';
+      assert.ok(Object.prototype.hasOwnProperty.call(lone, nullable));
+      const clearPack = {manifest:reparsed.manifest,payload:{field_dictionary:[{...lone, installation_position:null}]}};
+      assert.ok(packSvc.importPack(h3.db, clearPack, {strategy:'overwrite', mappingSource:'verified-bundled'}).ok);
+      assert.strictEqual(h3.db.prepare('SELECT installation_position FROM field_dictionary WHERE field_code=?').get(fieldCode).installation_position,null);
+      const auditNull = packSvc.exportPack(h3.db, {}, {processCode:'fcc'}).payload.field_dictionary.find(x=>x.field_code===fieldCode);
+      assert.ok(Object.prototype.hasOwnProperty.call(auditNull,nullable));
+      assert.equal(auditNull[nullable],null);
+      assert.ok(packSvc.importPack(h3.db, {manifest:reparsed.manifest,payload:{field_dictionary:[lone]}}, {strategy:'overwrite', mappingSource:'verified-bundled'}).ok);
       const cols = packSvc.PACK_FIELD_EXT_COLUMNS.filter(c => h2.db.prepare('PRAGMA table_info(field_dictionary)').all().some(x => x.name === c));
       assert.ok(cols.length >= 30, `扩展列应覆盖 30+ 列，实为 ${cols.length}`);
       const sel = `SELECT field_code, ${cols.join(', ')} FROM field_dictionary WHERE process_code='fcc' ORDER BY field_code`;
@@ -260,9 +397,9 @@ async function main() {
       const { MEASUREMENT_GATE_CODES: G } = dist('shared/types/measurement-state');
       const at = '2026-11-28T12:00:00.000Z';
       const sampled = '2026-11-20T00:00:00.000Z'; // 一周前的离线历史数据
-      const mkPort = ({ gateReasons }) => ({
+      const mkPort = ({ gateReasons, mode = 'OFFLINE_FILE', status = 'UNKNOWN' }) => ({
         evaluateBinding(fieldCode, processCode) {
-          return { field_code: fieldCode, process_code: processCode, allowed: gateReasons.length === 0, reasons: gateReasons, calibration_status: 'NOT_CONFIGURED', policy_count: 1 };
+          return { field_code: fieldCode, process_code: processCode, source_mode: mode, measurement_status: status, allowed: gateReasons.length === 0, reasons: gateReasons, calibration_status: 'NOT_CONFIGURED', policy_count: 1 };
         },
         selectBestObservation(fieldCode, processCode, opts) {
           const atMs = Date.parse((opts && opts.at) || at);
@@ -281,6 +418,23 @@ async function main() {
       // 反例 1：映射未确认依旧阻断（没有把整道门拆掉）
       const unapproved = checks(mkPort({ gateReasons: [G.MAPPING_NOT_APPROVED] }));
       assert.strictEqual(pick(unapproved, 'MEASUREMENT_BINDING').status, 'BLOCKED');
+      // A stale online/unknown source is evaluated at the operator's clock, never at its own last row.
+      for (const mode of ['STRICT', 'UNKNOWN']) {
+        const online = checks(mkPort({ gateReasons: [], mode }));
+        assert.notStrictEqual(pick(online, 'MEASUREMENT_QUALITY').status, 'READY', mode);
+      }
+      // Missing instrument metadata differs from an explicit invalid range/expired calibration/out of service.
+      for (const reasons of [[G.RANGE_INVALID], [G.CALIBRATION_EXPIRED], [G.CALIBRATION_NOT_YET_VALID], [G.STATUS_NOT_ACTIVE]]) {
+        const invalid = checks(mkPort({ gateReasons: reasons, status: 'OUT_OF_SERVICE' }));
+        assert.strictEqual(pick(invalid, 'MEASUREMENT_BINDING').status, 'BLOCKED');
+      }
+      const scoped = h2.db.prepare('SELECT d.field_code,d.quantity_kind,d.unit,d.canonical_unit FROM field_dictionary d JOIN cp_graph_node_metrics m ON m.field_code=d.field_code WHERE d.process_code=? LIMIT 1').get('fcc');
+      const setUnit = h2.db.prepare('UPDATE field_dictionary SET quantity_kind=?,unit=?,canonical_unit=? WHERE field_code=?');
+      for (const [kind,u,expected] of [['DIMENSIONLESS','μm','BLOCKED'],['DIMENSIONLESS','rpm','BLOCKED'],['UNKNOWN','℃','BLOCKED'],['RATIO','%','READY']]) {
+        setUnit.run(kind,u,u,scoped.field_code);
+        assert.strictEqual(pick(checks(mkPort({gateReasons:[]})), 'MEASUREMENT_BINDING').status,expected,kind+u);
+      }
+      setUnit.run(scoped.quantity_kind,scoped.unit,scoped.canonical_unit,scoped.field_code);
       // 反例 2：数据在窗口内也过期（两个字段中一个比窗口末端早很多）——此处用「全部过期于窗口外」不可构造，改断言：
       // 若观测本身带硬质量问题（QUALITY_BAD）仍判不安全而不是被新鲜度逻辑吞掉
       const badPort = mkPort({ gateReasons: relaxedGaps });
@@ -293,6 +447,24 @@ async function main() {
   const h5 = freshDb('graph');
   try {
     const { graphRepository } = dist('repositories/graph-repository');
+    await check('Q-088：字典改单位或行业包覆盖时旧 r 失效，同单位保存和第二步确认不丢值', () => {
+      const code = 'w33_repeat_unit', db = h5.db;
+      const write = (unit, r) => graphRepository.upsertField({ field_code:code, field_name: '合成压力', unit, repeatability_r:r });
+      const read = () => db.prepare('SELECT unit, repeatability_r, repeatability_note FROM field_dictionary WHERE field_code=?').get(code);
+      write('kPa', 2);
+      write('kPa', undefined);
+      assert.strictEqual(read().repeatability_r,2);
+      write('MPa', 2); // UI echoes the existing number; it is not a new lab approval.
+      assert.strictEqual(read().repeatability_r,null);
+      assert.match(read().repeatability_note,/kPa.*MPa.*2/);
+      write('MPa',0.002);
+      assert.strictEqual(read().repeatability_r,0.002);
+      const pack = {manifest:{pack_id:'w33-r',pack_name:'W33',industry:'fixture',version:'1',created_by:'test',schema_version:1},
+        payload:{field_dictionary:[{field_code:code,field_name:'合成压力',unit:'Pa'}]}};
+      assert.ok(packSvc.importPack(db,pack,{strategy:'overwrite'}).ok);
+      assert.strictEqual(read().repeatability_r,null);
+      assert.match(read().repeatability_note,/MPa.*Pa.*0.002/);
+    });
     await check('⑦ Q-147 删除节点同事务清掉测点绑定，字段可绑到别的节点', () => {
       const db = h5.db;
       db.prepare(`INSERT INTO field_dictionary (field_code, field_name, unit, process_code) VALUES ('w33_bind_f','绑定测点','℃','w33')`).run();

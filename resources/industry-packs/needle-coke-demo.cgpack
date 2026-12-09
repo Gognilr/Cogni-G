@@ -1061,13 +1061,23 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "TEMPERATURE",
         "canonical_unit": "℃",
         "value_semantics": "INSTANT",
         "instrument_role": "PV",
-        "decision_role": "STATE",
+        "decision_role": "CV",
+        "medium": "焦化油气",
+        "phase": "GAS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "calcination_temp",
@@ -1088,13 +1098,23 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "TEMPERATURE",
         "canonical_unit": "℃",
         "value_semantics": "INSTANT",
         "instrument_role": "PV",
-        "decision_role": "STATE",
+        "decision_role": "MV",
+        "medium": "生针状焦",
+        "phase": "SOLID",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "dc101_top_pressure",
@@ -1115,13 +1135,23 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "PRESSURE",
         "canonical_unit": "MPa",
         "value_semantics": "INSTANT",
         "instrument_role": "PV",
-        "decision_role": "STATE",
+        "decision_role": "MV",
+        "medium": "焦化油气",
+        "phase": "GAS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "dc102_top_pressure",
@@ -1142,13 +1172,23 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "PRESSURE",
         "canonical_unit": "MPa",
         "value_semantics": "INSTANT",
         "instrument_role": "PV",
-        "decision_role": "STATE",
+        "decision_role": "MV",
+        "medium": "焦化油气",
+        "phase": "GAS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "dc103_top_pressure",
@@ -1169,13 +1209,23 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "PRESSURE",
         "canonical_unit": "MPa",
         "value_semantics": "INSTANT",
         "instrument_role": "PV",
-        "decision_role": "STATE",
+        "decision_role": "MV",
+        "medium": "焦化油气",
+        "phase": "GAS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "density_20",
@@ -1196,13 +1246,26 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "DENSITY",
         "canonical_unit": "g/cm³",
-        "value_semantics": "INSTANT",
-        "instrument_role": "PV",
-        "decision_role": "STATE",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "NONE",
+        "decision_role": "DV",
+        "medium": "调合原料",
+        "phase": "LIQUID",
+        "basis_actual_or_standard": "STANDARD",
+        "basis_ref_temperature_c": 20,
+        "basis_ref_pressure_kpa": 101.325,
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "h101_outlet_temp",
@@ -1223,13 +1286,23 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "TEMPERATURE",
         "canonical_unit": "℃",
         "value_semantics": "INSTANT",
         "instrument_role": "PV",
-        "decision_role": "STATE",
+        "decision_role": "MV",
+        "medium": "焦化进料",
+        "phase": "MULTIPHASE",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "h102_outlet_temp",
@@ -1250,13 +1323,23 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "TEMPERATURE",
         "canonical_unit": "℃",
         "value_semantics": "INSTANT",
         "instrument_role": "PV",
-        "decision_role": "STATE",
+        "decision_role": "MV",
+        "medium": "焦化进料",
+        "phase": "MULTIPHASE",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "prod_circ_oil_ccr",
@@ -1277,13 +1360,24 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "COMPOSITION",
         "canonical_unit": "%",
         "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "instrument_role": "NONE",
         "decision_role": "QV",
+        "medium": "焦化循环油",
+        "phase": "LIQUID",
+        "basis_mass_or_molar": "MASS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "prod_circ_oil_density_20",
@@ -1304,13 +1398,26 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "DENSITY",
         "canonical_unit": "g/cm³",
         "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "instrument_role": "NONE",
         "decision_role": "QV",
+        "medium": "焦化循环油",
+        "phase": "LIQUID",
+        "basis_actual_or_standard": "STANDARD",
+        "basis_ref_temperature_c": 20,
+        "basis_ref_pressure_kpa": 101.325,
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "prod_green_coke_moisture",
@@ -1331,13 +1438,24 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "COMPOSITION",
         "canonical_unit": "%",
         "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "instrument_role": "NONE",
         "decision_role": "QV",
+        "medium": "生针状焦",
+        "phase": "SOLID",
+        "basis_mass_or_molar": "MASS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "prod_green_coke_volatile",
@@ -1358,13 +1476,24 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "COMPOSITION",
         "canonical_unit": "%",
         "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "instrument_role": "NONE",
         "decision_role": "QV",
+        "medium": "生针状焦",
+        "phase": "SOLID",
+        "basis_mass_or_molar": "MASS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "prod_light_hc_density_20",
@@ -1385,13 +1514,26 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "DENSITY",
         "canonical_unit": "g/cm³",
         "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "instrument_role": "NONE",
         "decision_role": "QV",
+        "medium": "焦化轻烃",
+        "phase": "LIQUID",
+        "basis_actual_or_standard": "STANDARD",
+        "basis_ref_temperature_c": 20,
+        "basis_ref_pressure_kpa": 101.325,
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "prod_light_hc_distillation",
@@ -1412,13 +1554,22 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
-        "quantity_kind": "TEMPERATURE",
-        "canonical_unit": "℃",
-        "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
-        "decision_role": "QV",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
+        "quantity_kind": "UNKNOWN",
+        "value_semantics": "INSTANT",
+        "instrument_role": "NONE",
+        "decision_role": "UNKNOWN",
+        "phase": "UNKNOWN",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN",
+        "canonical_unit": "℃"
       },
       {
         "field_code": "prod_light_hc_output_qty",
@@ -1439,13 +1590,24 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "MASS",
         "canonical_unit": "t",
-        "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "value_semantics": "TOTAL",
+        "instrument_role": "NONE",
         "decision_role": "QV",
+        "medium": "轻烃",
+        "phase": "LIQUID",
+        "basis_mass_or_molar": "MASS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "prod_needle_coke_crystallite_size",
@@ -1466,13 +1628,22 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
-        "quantity_kind": "DIMENSIONLESS",
-        "canonical_unit": "nm",
-        "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
-        "decision_role": "QV",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
+        "quantity_kind": "UNKNOWN",
+        "value_semantics": "INSTANT",
+        "instrument_role": "NONE",
+        "decision_role": "UNKNOWN",
+        "phase": "UNKNOWN",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN",
+        "canonical_unit": "nm"
       },
       {
         "field_code": "prod_needle_coke_cte",
@@ -1493,13 +1664,22 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
-        "quantity_kind": "DIMENSIONLESS",
-        "canonical_unit": "10⁻⁶/℃",
-        "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
-        "decision_role": "QV",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
+        "quantity_kind": "UNKNOWN",
+        "value_semantics": "INSTANT",
+        "instrument_role": "NONE",
+        "decision_role": "UNKNOWN",
+        "phase": "UNKNOWN",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN",
+        "canonical_unit": "10⁻⁶/℃"
       },
       {
         "field_code": "prod_needle_coke_output_qty",
@@ -1520,13 +1700,24 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "MASS",
         "canonical_unit": "t",
-        "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "value_semantics": "TOTAL",
+        "instrument_role": "NONE",
         "decision_role": "QV",
+        "medium": "针状焦",
+        "phase": "SOLID",
+        "basis_mass_or_molar": "MASS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "prod_needle_coke_sulfur",
@@ -1547,13 +1738,24 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "COMPOSITION",
         "canonical_unit": "%",
         "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "instrument_role": "NONE",
         "decision_role": "QV",
+        "medium": "煅烧针状焦",
+        "phase": "SOLID",
+        "basis_mass_or_molar": "MASS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "prod_needle_coke_true_density",
@@ -1574,13 +1776,23 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "DENSITY",
         "canonical_unit": "g/cm³",
         "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "instrument_role": "NONE",
         "decision_role": "QV",
+        "medium": "煅烧针状焦",
+        "phase": "SOLID",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "recycle_ratio",
@@ -1601,13 +1813,23 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
-        "quantity_kind": "DIMENSIONLESS",
-        "canonical_unit": "1",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
+        "quantity_kind": "RATIO",
         "value_semantics": "INSTANT",
         "instrument_role": "PV",
-        "decision_role": "STATE",
+        "decision_role": "MV",
+        "medium": "焦化循环油",
+        "phase": "LIQUID",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN",
+        "canonical_unit": "1"
       },
       {
         "field_code": "rm_fcc_slurry_ash",
@@ -1628,13 +1850,24 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "COMPOSITION",
         "canonical_unit": "%",
         "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "instrument_role": "NONE",
         "decision_role": "DV",
+        "medium": "FCC 油浆",
+        "phase": "LIQUID",
+        "basis_mass_or_molar": "MASS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "rm_fcc_slurry_ccr",
@@ -1655,13 +1888,24 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "COMPOSITION",
         "canonical_unit": "%",
         "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "instrument_role": "NONE",
         "decision_role": "DV",
+        "medium": "FCC 油浆",
+        "phase": "LIQUID",
+        "basis_mass_or_molar": "MASS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "rm_fcc_slurry_density_20",
@@ -1682,13 +1926,26 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "DENSITY",
         "canonical_unit": "g/cm³",
         "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "instrument_role": "NONE",
         "decision_role": "DV",
+        "medium": "FCC 油浆",
+        "phase": "LIQUID",
+        "basis_actual_or_standard": "STANDARD",
+        "basis_ref_temperature_c": 20,
+        "basis_ref_pressure_kpa": 101.325,
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "rm_fcc_slurry_feed_qty",
@@ -1709,13 +1966,24 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "MASS",
         "canonical_unit": "t",
-        "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "value_semantics": "TOTAL",
+        "instrument_role": "NONE",
         "decision_role": "DV",
+        "medium": "FCC 油浆",
+        "phase": "LIQUID",
+        "basis_mass_or_molar": "MASS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "rm_fcc_slurry_sulfur",
@@ -1736,13 +2004,24 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "COMPOSITION",
         "canonical_unit": "%",
         "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "instrument_role": "NONE",
         "decision_role": "DV",
+        "medium": "FCC 油浆",
+        "phase": "LIQUID",
+        "basis_mass_or_molar": "MASS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "rm_fuel_gas_consumption_qty",
@@ -1763,13 +2042,26 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "VOLUME",
         "canonical_unit": "Nm3",
-        "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "value_semantics": "TOTAL",
+        "instrument_role": "NONE",
         "decision_role": "DV",
+        "medium": "燃料气",
+        "phase": "GAS",
+        "basis_actual_or_standard": "STANDARD",
+        "basis_ref_temperature_c": 0,
+        "basis_ref_pressure_kpa": 101.325,
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "rm_fuel_gas_h2s",
@@ -1790,13 +2082,26 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "COMPOSITION",
         "canonical_unit": "mg/Nm³",
         "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
+        "instrument_role": "NONE",
         "decision_role": "DV",
+        "medium": "燃料气",
+        "phase": "GAS",
+        "basis_actual_or_standard": "STANDARD",
+        "basis_ref_temperature_c": 0,
+        "basis_ref_pressure_kpa": 101.325,
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "rm_fuel_gas_heat_value",
@@ -1817,13 +2122,22 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
-        "quantity_kind": "DIMENSIONLESS",
-        "canonical_unit": "MJ/Nm³",
-        "value_semantics": "LAB_RESULT",
-        "instrument_role": "PV",
-        "decision_role": "DV",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
+        "quantity_kind": "UNKNOWN",
+        "value_semantics": "INSTANT",
+        "instrument_role": "NONE",
+        "decision_role": "UNKNOWN",
+        "phase": "UNKNOWN",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN",
+        "canonical_unit": "MJ/Nm³"
       },
       {
         "field_code": "t101_interface_level",
@@ -1844,13 +2158,23 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
-        "quantity_kind": "COMPOSITION",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
+        "quantity_kind": "LEVEL",
         "canonical_unit": "%",
         "value_semantics": "INSTANT",
         "instrument_role": "PV",
-        "decision_role": "STATE",
+        "decision_role": "CV",
+        "medium": "油渣界面",
+        "phase": "LIQUID",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "t101_settling_temp",
@@ -1871,13 +2195,23 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "TEMPERATURE",
         "canonical_unit": "℃",
         "value_semantics": "INSTANT",
         "instrument_role": "PV",
-        "decision_role": "STATE",
+        "decision_role": "MV",
+        "medium": "FCC 油浆",
+        "phase": "LIQUID",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "true_density",
@@ -1898,13 +2232,23 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "DENSITY",
         "canonical_unit": "g/cm³",
-        "value_semantics": "INSTANT",
-        "instrument_role": "PV",
-        "decision_role": "STATE",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "NONE",
+        "decision_role": "QV",
+        "medium": "针状焦",
+        "phase": "SOLID",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "util_grid_electricity_qty",
@@ -1925,13 +2269,23 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "ENERGY",
         "canonical_unit": "kWh",
-        "value_semantics": "INSTANT",
-        "instrument_role": "PV",
-        "decision_role": "STATE",
+        "value_semantics": "TOTAL",
+        "instrument_role": "NONE",
+        "decision_role": "DV",
+        "medium": "外购电",
+        "phase": "UNKNOWN",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "util_steam_consumption_qty",
@@ -1952,13 +2306,24 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "MASS",
         "canonical_unit": "t",
-        "value_semantics": "INSTANT",
-        "instrument_role": "PV",
-        "decision_role": "STATE",
+        "value_semantics": "TOTAL",
+        "instrument_role": "NONE",
+        "decision_role": "DV",
+        "medium": "外购蒸汽",
+        "phase": "GAS",
+        "basis_mass_or_molar": "MASS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "v101_discharge_press",
@@ -1979,13 +2344,23 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "PRESSURE",
         "canonical_unit": "MPa",
         "value_semantics": "INSTANT",
         "instrument_role": "PV",
-        "decision_role": "STATE",
+        "decision_role": "CV",
+        "medium": "焦化富气",
+        "phase": "GAS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       },
       {
         "field_code": "v101_interstage_temp",
@@ -2006,13 +2381,23 @@
         "aliases_json": null,
         "monotonic_json": null,
         "process_code": "needle_coke",
+        "is_manipulable": 0,
+        "can_ml_input": 1,
+        "can_econ_input": 0,
+        "is_steady_required": 0,
+        "lag_minutes": 0,
+        "is_computed": 0,
         "quantity_kind": "TEMPERATURE",
         "canonical_unit": "℃",
         "value_semantics": "INSTANT",
         "instrument_role": "PV",
-        "decision_role": "STATE",
+        "decision_role": "CV",
+        "medium": "焦化富气",
+        "phase": "GAS",
+        "control_relation": "NONE",
         "mapping_status": "APPROVED",
-        "mapping_confidence": 1
+        "mapping_confidence": 1,
+        "measurement_status": "UNKNOWN"
       }
     ],
     "field_classification": [
@@ -2411,7 +2796,8 @@
         "upper_bound": 200,
         "priority_level": "high",
         "hit_action": "warn",
-        "rule_description": "加热炉燃料气中硫化氢含量是环保排放监控指标，超标将导致烟气污染物超标排放风险"
+        "rule_description": "加热炉燃料气中硫化氢含量是环保排放监控指标，超标将导致烟气污染物超标排放风险",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-ENERGY-FUELGAS-COKE",
@@ -2424,7 +2810,8 @@
         "upper_bound": null,
         "priority_level": "medium",
         "hit_action": "notify",
-        "rule_description": "延迟焦化区（COKE）加热炉为主要燃料气消耗单元，超定额消耗提示能源管理人员关注"
+        "rule_description": "延迟焦化区（COKE）加热炉为主要燃料气消耗单元，超定额消耗提示能源管理人员关注",
+        "enabled": 0
       },
       {
         "rule_code": "RULE-FORBIDDEN-CALC-TEMP-STEP",
@@ -2438,6 +2825,7 @@
         "priority_level": "high",
         "hit_action": "block",
         "rule_description": "煅烧温度大幅阶跃调整易引发窑内热应力骤变及产品批次质量剧烈波动，任何超过 ±20℃ 的单次调整须先走安全确认流程",
+        "enabled": 1,
         "binding_form": "forbidden",
         "binding": {
           "form": "forbidden",
@@ -2459,7 +2847,8 @@
         "upper_bound": 200,
         "priority_level": "medium",
         "hit_action": "warn",
-        "rule_description": "焦化分馏塔（C-101）塔顶操作温度影响轻重组分切割精度，越限将导致馏分质量波动"
+        "rule_description": "焦化分馏塔（C-101）塔顶操作温度影响轻重组分切割精度，越限将导致馏分质量波动",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-LIMIT-DENSITY-20",
@@ -2472,7 +2861,8 @@
         "upper_bound": 1.05,
         "priority_level": "medium",
         "hit_action": "warn",
-        "rule_description": "原料调合罐（T-102）出口物料20℃密度反映原料调合配比，偏离工艺窗口提示调合策略需复核，将传导至焦化反应深度与生焦质量"
+        "rule_description": "原料调合罐（T-102）出口物料20℃密度反映原料调合配比，偏离工艺窗口提示调合策略需复核，将传导至焦化反应深度与生焦质量",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-LIMIT-GREEN-COKE-VOLATILE",
@@ -2485,7 +2875,8 @@
         "upper_bound": 14,
         "priority_level": "medium",
         "hit_action": "warn",
-        "rule_description": "生针状焦（焦炭塔产出）挥发分是煅烧前的关键中间质量指标，过高将加剧煅烧失重与窑内热负荷波动，过低提示焦化反应过深"
+        "rule_description": "生针状焦（焦炭塔产出）挥发分是煅烧前的关键中间质量指标，过高将加剧煅烧失重与窑内热负荷波动，过低提示焦化反应过深",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-LIMIT-H101-OUTLET-TEMP",
@@ -2498,7 +2889,8 @@
         "upper_bound": 510,
         "priority_level": "high",
         "hit_action": "warn",
-        "rule_description": "一号加热炉（H-101）出口温度是焦化反应深度的关键控制参数，超出工艺限值将影响转化率与产品分布"
+        "rule_description": "一号加热炉（H-101）出口温度是焦化反应深度的关键控制参数，超出工艺限值将影响转化率与产品分布",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-LIMIT-H102-OUTLET-TEMP",
@@ -2511,7 +2903,8 @@
         "upper_bound": 510,
         "priority_level": "high",
         "hit_action": "warn",
-        "rule_description": "二号加热炉（H-102）出口温度限值，与一号炉联动控制焦化反应深度"
+        "rule_description": "二号加热炉（H-102）出口温度限值，与一号炉联动控制焦化反应深度",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-LIMIT-NEEDLE-COKE-SULFUR",
@@ -2524,7 +2917,8 @@
         "upper_bound": 1,
         "priority_level": "medium",
         "hit_action": "warn",
-        "rule_description": "成品煅烧针状焦硫含量超过1%将影响石墨电极性能并提升下游石墨化产气风险，超限提示复检并回溯原料硫分"
+        "rule_description": "成品煅烧针状焦硫含量超过1%将影响石墨电极性能并提升下游石墨化产气风险，超限提示复检并回溯原料硫分",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-LIMIT-RECYCLE-RATIO",
@@ -2537,7 +2931,8 @@
         "upper_bound": 5,
         "priority_level": "medium",
         "hit_action": "warn",
-        "rule_description": "循环油缓冲罐（T-103）回炼循环比影响装置整体物料平衡与焦化深度，超出常规操作区间提示复核回炼策略"
+        "rule_description": "循环油缓冲罐（T-103）回炼循环比影响装置整体物料平衡与焦化深度，超出常规操作区间提示复核回炼策略",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-LIMIT-T101-INTERFACE",
@@ -2550,7 +2945,8 @@
         "upper_bound": 60,
         "priority_level": "low",
         "hit_action": "notify",
-        "rule_description": "澄清沉降罐（T-101）油渣界位过高催化剂细粉夹带进调合罐（传导至成品灰分）、过低有效沉降容积浪费，偏离窗口提示复核排渣"
+        "rule_description": "澄清沉降罐（T-101）油渣界位过高催化剂细粉夹带进调合罐（传导至成品灰分）、过低有效沉降容积浪费，偏离窗口提示复核排渣",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-LIMIT-T101-SETTLE-TEMP",
@@ -2563,7 +2959,8 @@
         "upper_bound": 120,
         "priority_level": "low",
         "hit_action": "notify",
-        "rule_description": "澄清沉降罐（T-101）温度影响油浆黏度与重力沉降脱固速率，偏离窗口将降低脱固效果，提示复核保温/加热"
+        "rule_description": "澄清沉降罐（T-101）温度影响油浆黏度与重力沉降脱固速率，偏离窗口将降低脱固效果，提示复核保温/加热",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-LIMIT-T201-TRUE-DENSITY",
@@ -2576,7 +2973,8 @@
         "upper_bound": 2.2,
         "priority_level": "high",
         "hit_action": "warn",
-        "rule_description": "针状焦冷却输送仓（T-201）下料真密度抽检值是出厂质量的核心前置指标，超限提示需复检"
+        "rule_description": "针状焦冷却输送仓（T-201）下料真密度抽检值是出厂质量的核心前置指标，超限提示需复检",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-LIMIT-V101-INTERSTAGE",
@@ -2589,7 +2987,8 @@
         "upper_bound": 90,
         "priority_level": "medium",
         "hit_action": "warn",
-        "rule_description": "气体压缩稳定单元（V-101）压缩级间温度过高降低压缩效率并威胁设备安全、过低易凝液带液，偏离窗口提示复核级间冷却"
+        "rule_description": "气体压缩稳定单元（V-101）压缩级间温度过高降低压缩效率并威胁设备安全、过低易凝液带液，偏离窗口提示复核级间冷却",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-LOAD-CALC-KILN",
@@ -2602,7 +3001,8 @@
         "upper_bound": 105,
         "priority_level": "medium",
         "hit_action": "warn",
-        "rule_description": "高温煅烧工段（CALC-KILN）投料超载将导致窑内停留时间不足、煅烧不充分"
+        "rule_description": "高温煅烧工段（CALC-KILN）投料超载将导致窑内停留时间不足、煅烧不充分",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-LOAD-COKE-HEAT",
@@ -2615,7 +3015,8 @@
         "upper_bound": 110,
         "priority_level": "medium",
         "hit_action": "warn",
-        "rule_description": "原料加热工段（COKE-HEAT）两台加热炉并行运行，总负荷超额定值将导致出口温度难以稳定控制"
+        "rule_description": "原料加热工段（COKE-HEAT）两台加热炉并行运行，总负荷超额定值将导致出口温度难以稳定控制",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-RAWMAT-FCC-ASH",
@@ -2628,7 +3029,8 @@
         "upper_bound": 0.5,
         "priority_level": "medium",
         "hit_action": "notify",
-        "rule_description": "FCC油浆灰分反映催化剂细粉残留水平，超标将直接传导至成品针状焦灰分指标，需关注沉降脱固效果与采购批次质量"
+        "rule_description": "FCC油浆灰分反映催化剂细粉残留水平，超标将直接传导至成品针状焦灰分指标，需关注沉降脱固效果与采购批次质量",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-RAWMAT-FCC-CCR",
@@ -2641,7 +3043,8 @@
         "upper_bound": 15,
         "priority_level": "low",
         "hit_action": "notify",
-        "rule_description": "FCC油浆康氏残炭值关联生焦产率，超出常规波动范围时建议结合调合策略复核配比"
+        "rule_description": "FCC油浆康氏残炭值关联生焦产率，超出常规波动范围时建议结合调合策略复核配比",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-RAWMAT-FCC-SULFUR",
@@ -2654,7 +3057,8 @@
         "upper_bound": 3,
         "priority_level": "medium",
         "hit_action": "notify",
-        "rule_description": "FCC油浆原料硫含量过高将直接传导至成品针状焦硫分及装置环保排放，需关注采购批次质量"
+        "rule_description": "FCC油浆原料硫含量过高将直接传导至成品针状焦硫分及装置环保排放，需关注采购批次质量",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-SAFETY-CALC-TEMP",
@@ -2667,7 +3071,8 @@
         "upper_bound": 1450,
         "priority_level": "high",
         "hit_action": "block",
-        "rule_description": "回转窑（K-201）煅烧温度直接决定成品针状焦真密度与晶粒结构，越限将导致批次报废甚至设备安全风险，命中后阻断分析流程并要求人工确认"
+        "rule_description": "回转窑（K-201）煅烧温度直接决定成品针状焦真密度与晶粒结构，越限将导致批次报废甚至设备安全风险，命中后阻断分析流程并要求人工确认",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-SAFETY-DC101-PRESSURE",
@@ -2680,7 +3085,8 @@
         "upper_bound": 1,
         "priority_level": "high",
         "hit_action": "block",
-        "rule_description": "一号焦炭塔（DC-101）塔顶操作压力关联生焦质量与操作安全裕度，超出设计安全边界须立即阻断并人工复核"
+        "rule_description": "一号焦炭塔（DC-101）塔顶操作压力关联生焦质量与操作安全裕度，超出设计安全边界须立即阻断并人工复核",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-SAFETY-DC102-PRESSURE",
@@ -2693,7 +3099,8 @@
         "upper_bound": 1,
         "priority_level": "high",
         "hit_action": "block",
-        "rule_description": "二号焦炭塔（DC-102）塔顶操作压力关联生焦质量与操作安全裕度，与 DC-101 同构并行运行，超出设计安全边界须立即阻断并人工复核"
+        "rule_description": "二号焦炭塔（DC-102）塔顶操作压力关联生焦质量与操作安全裕度，与 DC-101 同构并行运行，超出设计安全边界须立即阻断并人工复核",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-SAFETY-DC103-PRESSURE",
@@ -2706,7 +3113,8 @@
         "upper_bound": 1,
         "priority_level": "high",
         "hit_action": "block",
-        "rule_description": "三号焦炭塔（DC-103）塔顶操作压力关联生焦质量与操作安全裕度，与 DC-101 同构并行运行，超出设计安全边界须立即阻断并人工复核"
+        "rule_description": "三号焦炭塔（DC-103）塔顶操作压力关联生焦质量与操作安全裕度，与 DC-101 同构并行运行，超出设计安全边界须立即阻断并人工复核",
+        "enabled": 1
       },
       {
         "rule_code": "RULE-SAFETY-V101-DISCHARGE",
@@ -2719,7 +3127,8 @@
         "upper_bound": 1.6,
         "priority_level": "high",
         "hit_action": "block",
-        "rule_description": "气体压缩稳定单元（V-101）出口压力为焦化富气稳定分离提供压力条件并关联压缩机/容器承压安全，越出设计安全边界须阻断并人工复核"
+        "rule_description": "气体压缩稳定单元（V-101）出口压力为焦化富气稳定分离提供压力条件并关联压缩机/容器承压安全，越出设计安全边界须阻断并人工复核",
+        "enabled": 1
       }
     ],
     "expression_rules": [
@@ -2842,98 +3251,112 @@
         "param_name": "焦化分馏塔塔顶温度",
         "min_value": 0,
         "max_value": 280,
-        "unit": "℃"
+        "unit": "℃",
+        "enabled": 1
       },
       {
         "param_code": "calcination_temp",
         "param_name": "回转窑煅烧温度",
         "min_value": 600,
         "max_value": 1500,
-        "unit": "℃"
+        "unit": "℃",
+        "enabled": 1
       },
       {
         "param_code": "dc101_top_pressure",
         "param_name": "一号焦炭塔塔顶压力",
         "min_value": 0,
         "max_value": 1.6,
-        "unit": "MPa"
+        "unit": "MPa",
+        "enabled": 1
       },
       {
         "param_code": "dc102_top_pressure",
         "param_name": "二号焦炭塔塔顶压力",
         "min_value": 0,
         "max_value": 1.6,
-        "unit": "MPa"
+        "unit": "MPa",
+        "enabled": 1
       },
       {
         "param_code": "dc103_top_pressure",
         "param_name": "三号焦炭塔塔顶压力",
         "min_value": 0,
         "max_value": 1.6,
-        "unit": "MPa"
+        "unit": "MPa",
+        "enabled": 1
       },
       {
         "param_code": "density_20",
         "param_name": "原料调合罐20℃密度",
         "min_value": 0.8,
         "max_value": 1.2,
-        "unit": "g/cm³"
+        "unit": "g/cm³",
+        "enabled": 1
       },
       {
         "param_code": "h101_outlet_temp",
         "param_name": "一号加热炉出口温度",
         "min_value": 200,
         "max_value": 540,
-        "unit": "℃"
+        "unit": "℃",
+        "enabled": 1
       },
       {
         "param_code": "h102_outlet_temp",
         "param_name": "二号加热炉出口温度",
         "min_value": 200,
         "max_value": 540,
-        "unit": "℃"
+        "unit": "℃",
+        "enabled": 1
       },
       {
         "param_code": "recycle_ratio",
         "param_name": "循环油缓冲罐循环比",
         "min_value": 0,
         "max_value": 8,
-        "unit": ""
+        "unit": "",
+        "enabled": 1
       },
       {
         "param_code": "t101_interface_level",
         "param_name": "澄清沉降罐油渣界位",
         "min_value": 0,
         "max_value": 100,
-        "unit": "%"
+        "unit": "%",
+        "enabled": 1
       },
       {
         "param_code": "t101_settling_temp",
         "param_name": "澄清沉降罐温度",
         "min_value": 40,
         "max_value": 160,
-        "unit": "℃"
+        "unit": "℃",
+        "enabled": 1
       },
       {
         "param_code": "true_density",
         "param_name": "针状焦冷却仓真密度",
         "min_value": 1.9,
         "max_value": 2.3,
-        "unit": "g/cm³"
+        "unit": "g/cm³",
+        "enabled": 1
       },
       {
         "param_code": "v101_discharge_press",
         "param_name": "气体压缩稳定出口压力",
         "min_value": 0,
         "max_value": 2.5,
-        "unit": "MPa"
+        "unit": "MPa",
+        "enabled": 1
       },
       {
         "param_code": "v101_interstage_temp",
         "param_name": "气体压缩稳定级间温度",
         "min_value": 0,
         "max_value": 150,
-        "unit": "℃"
+        "unit": "℃",
+        "enabled": 1
       }
     ],
     "cycle_types": [
@@ -4176,5 +4599,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:23444c13dd7d090582cae6ce1f2d91ffa9ce772ed4bfbb517e1f7d7c1bd5480d"
+  "sha256": "semantic-sha256:v1:pack.content:51b5c7f55c4b750feac7f368d00a135457aba05d053a1a72177cd2f9499723aa"
 }

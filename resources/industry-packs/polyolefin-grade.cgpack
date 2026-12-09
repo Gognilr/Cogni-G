@@ -500,7 +500,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "raw_material",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -520,7 +520,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "raw_material",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -540,7 +540,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -580,7 +580,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "process",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -1578,5 +1578,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:f5279ceb991117cea350aebd9c3232fd208c39ceb786af430cca9e7f4a3363d3"
+  "sha256": "semantic-sha256:v1:pack.content:d067c2a23689df95ae0883c614c7f4b06aa2b84081ce75a7d4d2dd17aa9f4b7a"
 }
