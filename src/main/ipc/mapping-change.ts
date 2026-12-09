@@ -8,7 +8,8 @@ import { kickRebindJobs } from '../rebind-scheduler';
 import { auditRepository } from '../../repositories/audit-repository';
 import { MappingRevisionRepository } from '../../repositories/mapping-revision-repository';
 import { SourceProfileService } from '../../services/source-profile-service';
-import { MappingChangeGovernance,accessDenied } from '../../services/mapping-change-governance';
+import { canProjectTaskName } from '../entity-access-guard';
+import { MappingChangeGovernance } from '../../services/mapping-change-governance';
 import { assertHistorianProcessScope,assertHistorianImportBatch } from '../../services/historian-receipt-access';
 export function registerMappingChangeHandlers(ctx:IpcContext){
   const service=()=>{
@@ -23,7 +24,7 @@ export function registerMappingChangeHandlers(ctx:IpcContext){
     return new MappingChangeGovernance(db,profiles,{
       actor:()=>{const u=current();return {id:u.id,name:u.display_name||u.username};},mode:securityProfileForAuthorization,
       process:p=>assertHistorianProcessScope(db,current(),p),receipt:id=>assertHistorianImportBatch(db,current(),id),
-      task:id=>{try{ctx.assertEntityAccess('task',id,'read');return true;}catch(e){if(accessDenied(e))return false;throw e;}},
+      task:id=>canProjectTaskName(current(),id),
       stepUp:token=>capabilityManager.consume(token,'mapping.change.approve'),
     },audit);
   };
