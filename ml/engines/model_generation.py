@@ -374,7 +374,10 @@ class GenerationStore:
                 state['committed'][generation_id] = manifest_hash
                 state.update(active=generation_id, epoch=uuid4().hex)
                 self._set_state_locked(state)
-            return Generation(final_dir, generation_id, schema_revision, schema_hash, targets)
+            # The trusted loader canonicalizes its root (including Windows 8.3
+            # temp aliases). Return the same identity after the sibling rename,
+            # without resolving an unverified caller-supplied directory.
+            return Generation(root.parent / generation_id, generation_id, schema_revision, schema_hash, targets)
         finally:
             # Only remove the private staging directory we created. A complete
             # uncommitted directory cannot be loaded and is left for inspection.
