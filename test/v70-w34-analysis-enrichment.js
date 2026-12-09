@@ -286,6 +286,42 @@ app.whenReady().then(async () => {
     });
 
     unregisterBalance();
+    await test('W34_BALANCE_TRANSIENT_RETRY: only retry material balance temporary skips after a persisted backoff on demand', async()=>{
+      const {AnalysisEnrichmentService,BALANCE_TRANSIENT_RETRY_MS}=require(path.join(root,'dist/services/analysis-enrichment-service'));
+      let clock=Date.now();
+      for(const [kind,reason,shouldRetry] of [
+        ['material_balance','TIMEOUT',true],['material_balance','BUDGET',true],['material_balance','PROVIDER_ERROR',true],
+        ['material_balance','MISSING_MEASUREMENT',false],['root_cause','PROVIDER_ERROR',false],
+      ]){
+        let ready=false, calls=0;
+        const opts={kind,dependencies:()=>({case:kind+reason}),applicable:()=>true,timeoutMs:20,compute:()=>{
+          calls++;if(ready)return {status:'READY',payload:{fixture:true}};
+          if(reason==='TIMEOUT')return new Promise(()=>{});
+          if(reason==='PROVIDER_ERROR')throw Error('fixture temporarily unavailable');
+          return {status:'SKIPPED',reasonCode:reason};}};
+        const setup=()=>{const svc=new AnalysisEnrichmentService(()=>clock);svc.registerProvider(opts);return svc;};
+        const first=await setup().ensure(taskId,reason==='BUDGET'?{budgetMs:0}:{});assert.equal(first.items[0].reasonCode,reason);
+        const before=calls;ready=true;clock+=BALANCE_TRANSIENT_RETRY_MS-1;
+        const restarted=setup();const inBackoff=await restarted.ensure(taskId);
+        assert.equal(inBackoff.items[0].cached,true);assert.equal(calls,before,'restart must not reset cooldown');
+        clock+=1;
+        const [a,b]=await Promise.all([restarted.ensure(taskId),restarted.ensure(taskId)]);
+        assert.equal(a.items[0].status,shouldRetry?'READY':'SKIPPED');assert.equal(b.items[0].status,a.items[0].status);
+        assert.equal(calls,before+(shouldRetry?1:0),'no retry loop; concurrent/other/deterministic paths are deduplicated');
+        clock+=2*BALANCE_TRANSIENT_RETRY_MS;await restarted.ensure(taskId);
+        assert.equal(calls,before+(shouldRetry?1:0),'success stays cached');
+      }
+    });
+    await test('W34_BALANCE_LATE_RESULT: slower prior input cannot replace a newer ready receipt',async()=>{
+      const {AnalysisEnrichmentService}=require(path.join(root,'dist/services/analysis-enrichment-service'));
+      const svc=new AnalysisEnrichmentService();let revision=1, release, began;
+      const pending=new Promise(resolve=>{release=resolve;});const started=new Promise(resolve=>{began=resolve;});
+      svc.registerProvider({kind:'material_balance', dependencies:()=>({late:revision}),applicable:()=>true,
+        compute:async()=>{const value=revision;if(value===1){began();await pending;}return {status:'READY',payload:{value}};}});
+      const old=svc.ensure(taskId);await started;revision=2;const fresh=await svc.ensure(taskId);
+      assert.equal(fresh.items[0].status,'READY');release();assert.equal((await old).items[0].reasonCode,'INPUT_CHANGED');
+      assert.deepEqual(svc.getReadyEnrichments(taskId)[0].payload,{value:2});
+    });
   } catch (error) {
     failed++;
     console.error('  ✗ 夹具执行失败\n    ' + (error && error.stack || error));

@@ -10,7 +10,7 @@
  *      在线直连 external-model-call-service、`model:enqueue` 队列）在调 build() **之前**
  *      `await analysisEnrichmentService.ensure(taskId)`；
  *   2. ensure 按 kind 调已注册提供者，结果写 `task_analysis_enrichments`（v122）；
- *      同一 (task_id, kind, input_sha256) 已有 READY / SKIPPED 直接返回，不重复调侧车；
+ *      相同输入复用有效 READY 与确定性 SKIPPED，物料衡算的暂时失败按持久时间退避；
  *   3. build() 只同步调 `getReadyEnrichments()`，取 input_sha256 等于当前任务输入哈希的 READY 行，
  *      按 `ENRICHMENT_BLOCK_KEYS` 装成顶层块（例如 `material_balance_evidence`）；
  *   4. 块内只放本地原始值；出境前由 `outbound/context-projection.ts` 的注册投影函数逐块投影，
@@ -107,6 +107,16 @@ export interface ReadyEnrichment {
   modelVersionId: string | null;
 }
 
+// Persisted receipt times prevent a burst from preview, queue and direct-send paths.
+// Retry happens on the next normal ensure only; no timer, polling or background retry loop.
+export const BALANCE_TRANSIENT_RETRY_MS = 60_000;
+function retryBalanceSkip(kind:EnrichmentKind, row:StoredRow, now:number):boolean {
+  if (kind!=='material_balance' || row.status!=='SKIPPED' ||
+    !['TIMEOUT','BUDGET','PROVIDER_ERROR'].includes(row.reason_code ?? '')) return false;
+  const last=Date.parse(row.computed_at);
+  return !Number.isFinite(last) || now-last>=BALANCE_TRANSIENT_RETRY_MS || last-now>BALANCE_TRANSIENT_RETRY_MS;
+}
+
 const VOLATILE_KEYS = new Set(['created_at', 'updated_at']);
 
 /**
@@ -144,6 +154,7 @@ export function computeTaskInputSha256(detail: TaskDetail): string {
 }
 
 interface StoredRow {
+  computed_at:string;
   kind: string;
   status: 'READY' | 'SKIPPED' | 'FAILED';
   reason_code: string | null;
@@ -160,6 +171,7 @@ class TimeoutSignal extends Error {
 }
 
 export class AnalysisEnrichmentService {
+  constructor(private readonly receiptClock:()=>number = Date.now) {}
   private readonly providers = new Map<EnrichmentKind, EnrichmentProvider>();
   private readonly inflight = new Map<string, Promise<EnsureReport>>();
 
@@ -232,7 +244,7 @@ export class AnalysisEnrichmentService {
       if (!current || !tableExists()) return [];
       const inputSha256 = computeTaskInputSha256(current);
       const currentKeys = this.inputKeys(current, inputSha256);
-      const rows = getDatabase().prepare(`SELECT kind, input_sha256, status, reason_code, payload_json, model_version_id
+      const rows = getDatabase().prepare(`SELECT kind, input_sha256, status, reason_code, payload_json, model_version_id, computed_at
           FROM task_analysis_enrichments WHERE task_id=? AND status='READY' ORDER BY kind`).all(taskId) as (StoredRow & { input_sha256: string })[];
       const out: ReadyEnrichment[] = [];
       for (const row of rows) {
@@ -258,7 +270,7 @@ export class AnalysisEnrichmentService {
   }
 
   private readStored(taskId: number, inputSha256: string): Map<string, StoredRow> {
-    const rows = getDatabase().prepare(`SELECT kind, status, reason_code, payload_json, model_version_id
+    const rows = getDatabase().prepare(`SELECT kind, status, reason_code, payload_json, model_version_id, computed_at
         FROM task_analysis_enrichments WHERE task_id = ? AND input_sha256 = ?`).all(taskId, inputSha256) as StoredRow[];
     return new Map(rows.map(row => [row.kind, row]));
   }
@@ -289,7 +301,7 @@ export class AnalysisEnrichmentService {
             model_version_id = excluded.model_version_id, status = excluded.status,
             reason_code = excluded.reason_code, payload_json = excluded.payload_json,
             computed_at = excluded.computed_at`)
-          .run(taskId, kind, inputSha256, modelVersionId, status, reasonCode, payloadJson, new Date().toISOString());
+          .run(taskId, kind, inputSha256, modelVersionId, status, reasonCode, payloadJson, new Date(this.receiptClock()).toISOString());
         // 旧输入的同类证据已不可能被读到（build 只认当前哈希），随手清掉，避免台账无限增长。
         db.prepare('DELETE FROM task_analysis_enrichments WHERE task_id = ? AND kind = ? AND input_sha256 <> ?')
           .run(taskId, kind, inputSha256);
@@ -320,7 +332,7 @@ export class AnalysisEnrichmentService {
       if (fresh && provider.readyCurrent) {
         try { fresh = !!hit?.payload_json && provider.readyCurrent(detail,JSON.parse(hit.payload_json)); } catch { fresh=false; }
       }
-      if (hit && (fresh || hit.status === 'SKIPPED')) {
+      if (hit && (fresh || (hit.status === 'SKIPPED' && !retryBalanceSkip(provider.kind,hit,this.receiptClock())))) {
         items.push({ kind: provider.kind, status: hit.status, reasonCode: hit.reason_code, cached: true });
         continue;
       }
