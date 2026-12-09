@@ -13,7 +13,7 @@ import {
 } from './graph-balance-derivation';
 
 type NodeRow = Omit<GraphBalanceNode, 'has_level_measurement'> & { has_level_measurement: number };
-type FieldRow = Pick<GraphBalanceField, 'field_code' | 'process_code' | 'canonical_unit' | 'quantity_kind' | 'mapping_status' | 'value_semantics' | 'basis_dry_or_wet' | 'precision_abs'>
+type FieldRow = Pick<GraphBalanceField, 'field_code' | 'process_code' | 'canonical_unit' | 'quantity_kind' | 'mapping_status' | 'mapping_confidence' | 'basis_mass_or_molar' | 'value_semantics' | 'basis_dry_or_wet' | 'precision_abs'>
   & { unit: string | null };
 
 function baseRate(fieldCode: string, raw: number, unit: string, db: Database.Database): number | null {
@@ -79,7 +79,7 @@ export function deriveCurrentGraphBalance(processCode: string, db: Database.Data
     `).all(processCode, processCode) as GraphBalanceEdge[];
     const referenced = new Set(edges.map(e => e.linked_flow_field_code?.trim()).filter(Boolean));
     const fields = (db.prepare(`
-      SELECT field_code, process_code, unit, canonical_unit, quantity_kind, mapping_status, value_semantics, basis_dry_or_wet, precision_abs
+      SELECT field_code, process_code, unit, canonical_unit, quantity_kind, mapping_status, mapping_confidence, basis_mass_or_molar, value_semantics, basis_dry_or_wet, precision_abs
         FROM field_dictionary WHERE process_code = ?
     `).all(processCode) as FieldRow[]).filter(f => referenced.has(f.field_code)).map(f => buildField(f, db));
 
