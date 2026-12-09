@@ -1,10 +1,10 @@
 {
-  "generated_at": "2026-10-17T01:21:44.905Z",
+  "generated_at": "2026-12-09T09:48:56.141Z",
   "note": "本清单由 scripts/ipc-reference-gen.js 从源码自动生成，勿手改；用于本地接口治理，非公网 API。",
   "summary": {
-    "namespaces": 88,
-    "preload_methods": 595,
-    "handlers": 760,
+    "namespaces": 89,
+    "preload_methods": 602,
+    "handlers": 700,
     "ml_endpoints": 36
   },
   "ipc": {
@@ -17,7 +17,7 @@
           "p"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:654",
+        "preload_at": "src/main/preload.ts:665",
         "handler_at": "src/main/ipc/access-scope.ts:125"
       },
       {
@@ -26,7 +26,7 @@
         "channel": "accessScope:listDictionary",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:652",
+        "preload_at": "src/main/preload.ts:663",
         "handler_at": "src/main/ipc/access-scope.ts:89"
       },
       {
@@ -37,7 +37,7 @@
           "userId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:653",
+        "preload_at": "src/main/preload.ts:664",
         "handler_at": "src/main/ipc/access-scope.ts:112"
       },
       {
@@ -48,7 +48,7 @@
           "scopeId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:655",
+        "preload_at": "src/main/preload.ts:666",
         "handler_at": "src/main/ipc/access-scope.ts:194"
       }
     ],
@@ -59,8 +59,8 @@
         "channel": "app:getDisplayVersion",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:939",
-        "handler_at": "src/main/ipc/system.ts:563"
+        "preload_at": "src/main/preload.ts:948",
+        "handler_at": "src/main/ipc/system.ts:565"
       },
       {
         "api": "app.relaunch",
@@ -68,8 +68,8 @@
         "channel": "app:relaunch",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:938",
-        "handler_at": "src/main/ipc/auth.ts:568"
+        "preload_at": "src/main/preload.ts:947",
+        "handler_at": "src/main/ipc/auth.ts:582"
       }
     ],
     "attention": [
@@ -81,7 +81,7 @@
           "params?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:685",
+        "preload_at": "src/main/preload.ts:696",
         "handler_at": "src/main/ipc/dashboard.ts:285"
       },
       {
@@ -92,7 +92,7 @@
           "params?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:682",
+        "preload_at": "src/main/preload.ts:693",
         "handler_at": "src/main/ipc/dashboard.ts:276"
       },
       {
@@ -103,7 +103,7 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:683",
+        "preload_at": "src/main/preload.ts:694",
         "handler_at": "src/main/ipc/dashboard.ts:301"
       }
     ],
@@ -118,8 +118,8 @@
           "operator"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:176",
-        "handler_at": "src/main/ipc/audit.ts:186"
+        "preload_at": "src/main/preload.ts:178",
+        "handler_at": "src/main/ipc/audit-strategy-templates.ts:71"
       },
       {
         "api": "audit.complianceReportHtml",
@@ -131,7 +131,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:166",
-        "handler_at": "src/main/ipc/audit.ts:112"
+        "handler_at": "src/main/ipc/audit.ts:139"
       },
       {
         "api": "audit.complianceStats",
@@ -143,7 +143,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:165",
-        "handler_at": "src/main/ipc/audit.ts:103"
+        "handler_at": "src/main/ipc/audit.ts:130"
       },
       {
         "api": "audit.computeKAnonymity",
@@ -153,8 +153,8 @@
           "taskId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:179",
-        "handler_at": "src/main/ipc/audit.ts:225"
+        "preload_at": "src/main/preload.ts:181",
+        "handler_at": "src/main/ipc/audit.ts:210"
       },
       {
         "api": "audit.computeReidentificationRisk",
@@ -164,8 +164,8 @@
           "taskId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:187",
-        "handler_at": "src/main/ipc/audit.ts:257"
+        "preload_at": "src/main/preload.ts:189",
+        "handler_at": "src/main/ipc/audit.ts:241"
       },
       {
         "api": "audit.createDesensitizationRule",
@@ -176,7 +176,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:169",
-        "handler_at": "src/main/ipc/audit.ts:131"
+        "handler_at": "src/main/ipc/audit.ts:158"
       },
       {
         "api": "audit.createStrategyTemplate",
@@ -187,7 +187,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:173",
-        "handler_at": "src/main/ipc/audit.ts:171"
+        "handler_at": "src/main/ipc/audit-strategy-templates.ts:20"
       },
       {
         "api": "audit.deactivateTemplateForTaskType",
@@ -198,8 +198,8 @@
           "operator"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:177",
-        "handler_at": "src/main/ipc/audit.ts:198"
+        "preload_at": "src/main/preload.ts:179",
+        "handler_at": "src/main/ipc/audit-strategy-templates.ts:83"
       },
       {
         "api": "audit.deleteDesensitizationRule",
@@ -211,7 +211,19 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:171",
-        "handler_at": "src/main/ipc/audit.ts:151"
+        "handler_at": "src/main/ipc/audit.ts:178"
+      },
+      {
+        "api": "audit.deleteStrategyTemplate",
+        "method": "deleteStrategyTemplate",
+        "channel": "audit:deleteStrategyTemplate",
+        "params": [
+          "id",
+          "token"
+        ],
+        "return_mode": "ipc_result",
+        "preload_at": "src/main/preload.ts:175",
+        "handler_at": "src/main/ipc/audit-strategy-templates.ts:47"
       },
       {
         "api": "audit.exportPdf",
@@ -225,7 +237,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:160",
-        "handler_at": "src/main/ipc/audit.ts:61"
+        "handler_at": "src/main/ipc/audit.ts:77"
       },
       {
         "api": "audit.getDpBudget",
@@ -233,8 +245,8 @@
         "channel": "audit:getDpBudget",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:183",
-        "handler_at": "src/main/ipc/audit.ts:231"
+        "preload_at": "src/main/preload.ts:185",
+        "handler_at": "src/main/ipc/audit.ts:216"
       },
       {
         "api": "audit.getExternalCallAuditDetail",
@@ -245,7 +257,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:162",
-        "handler_at": "src/main/ipc/audit.ts:87"
+        "handler_at": "src/main/ipc/audit.ts:103"
       },
       {
         "api": "audit.listAuditLogs",
@@ -256,7 +268,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:164",
-        "handler_at": "src/main/ipc/audit.ts:98"
+        "handler_at": "src/main/ipc/audit.ts:124"
       },
       {
         "api": "audit.listAuditLogsByTask",
@@ -267,7 +279,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:163",
-        "handler_at": "src/main/ipc/audit.ts:92"
+        "handler_at": "src/main/ipc/audit.ts:108"
       },
       {
         "api": "audit.listDecisionSnapshots",
@@ -277,8 +289,8 @@
           "taskId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:178",
-        "handler_at": "src/main/ipc/audit.ts:220"
+        "preload_at": "src/main/preload.ts:180",
+        "handler_at": "src/main/ipc/audit.ts:205"
       },
       {
         "api": "audit.listDesensitizationRules",
@@ -287,7 +299,7 @@
         "params": [],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:168",
-        "handler_at": "src/main/ipc/audit.ts:127"
+        "handler_at": "src/main/ipc/audit.ts:154"
       },
       {
         "api": "audit.listExternalCallAudits",
@@ -298,7 +310,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:161",
-        "handler_at": "src/main/ipc/audit.ts:80"
+        "handler_at": "src/main/ipc/audit.ts:96"
       },
       {
         "api": "audit.listStrategyTemplates",
@@ -307,7 +319,7 @@
         "params": [],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:172",
-        "handler_at": "src/main/ipc/audit.ts:167"
+        "handler_at": "src/main/ipc/audit-strategy-templates.ts:16"
       },
       {
         "api": "audit.listTemplateActivations",
@@ -315,8 +327,8 @@
         "channel": "audit:listTemplateActivations",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:175",
-        "handler_at": "src/main/ipc/audit.ts:182"
+        "preload_at": "src/main/preload.ts:177",
+        "handler_at": "src/main/ipc/audit-strategy-templates.ts:67"
       },
       {
         "api": "audit.resetDpBudgetToday",
@@ -324,8 +336,8 @@
         "channel": "audit:resetDpBudgetToday",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:185",
-        "handler_at": "src/main/ipc/audit.ts:249"
+        "preload_at": "src/main/preload.ts:187",
+        "handler_at": "src/main/ipc/audit.ts:234"
       },
       {
         "api": "audit.setDpBudgetLimit",
@@ -335,8 +347,8 @@
           "newLimit"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:184",
-        "handler_at": "src/main/ipc/audit.ts:241"
+        "preload_at": "src/main/preload.ts:186",
+        "handler_at": "src/main/ipc/audit.ts:226"
       },
       {
         "api": "audit.updateDesensitizationRule",
@@ -348,7 +360,20 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:170",
-        "handler_at": "src/main/ipc/audit.ts:144"
+        "handler_at": "src/main/ipc/audit.ts:171"
+      },
+      {
+        "api": "audit.updateStrategyTemplate",
+        "method": "updateStrategyTemplate",
+        "channel": "audit:updateStrategyTemplate",
+        "params": [
+          "id",
+          "data",
+          "token"
+        ],
+        "return_mode": "ipc_result",
+        "preload_at": "src/main/preload.ts:174",
+        "handler_at": "src/main/ipc/audit-strategy-templates.ts:31"
       },
       {
         "api": "audit.upsertRuleForField",
@@ -359,11 +384,12 @@
           "fieldCode",
           "strategyType",
           "allowExternalSend",
-          "configJson?"
+          "configJson?",
+          "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:180",
-        "handler_at": "src/main/ipc/audit.ts:161"
+        "preload_at": "src/main/preload.ts:182",
+        "handler_at": "src/main/ipc/audit.ts:189"
       },
       {
         "api": "audit.verifyChain",
@@ -372,7 +398,7 @@
         "params": [],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:167",
-        "handler_at": "src/main/ipc/audit.ts:122"
+        "handler_at": "src/main/ipc/audit.ts:149"
       }
     ],
     "auth": [
@@ -385,8 +411,8 @@
           "newPwd"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:636",
-        "handler_at": "src/main/ipc/auth.ts:218"
+        "preload_at": "src/main/preload.ts:647",
+        "handler_at": "src/main/ipc/auth.ts:222"
       },
       {
         "api": "auth.createInitialAdmin",
@@ -396,8 +422,8 @@
           "p"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:632",
-        "handler_at": "src/main/ipc/auth.ts:122"
+        "preload_at": "src/main/preload.ts:643",
+        "handler_at": "src/main/ipc/auth.ts:126"
       },
       {
         "api": "auth.createUser",
@@ -407,8 +433,8 @@
           "p"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:639",
-        "handler_at": "src/main/ipc/auth.ts:256"
+        "preload_at": "src/main/preload.ts:650",
+        "handler_at": "src/main/ipc/auth.ts:260"
       },
       {
         "api": "auth.getCurrentUser",
@@ -416,8 +442,8 @@
         "channel": "auth:getCurrentUser",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:634",
-        "handler_at": "src/main/ipc/auth.ts:200"
+        "preload_at": "src/main/preload.ts:645",
+        "handler_at": "src/main/ipc/auth.ts:204"
       },
       {
         "api": "auth.hasUsers",
@@ -425,8 +451,8 @@
         "channel": "auth:hasUsers",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:631",
-        "handler_at": "src/main/ipc/auth.ts:119"
+        "preload_at": "src/main/preload.ts:642",
+        "handler_at": "src/main/ipc/auth.ts:123"
       },
       {
         "api": "auth.isStepUpRequired",
@@ -436,8 +462,8 @@
           "op"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:646",
-        "handler_at": "src/main/ipc/auth.ts:471"
+        "preload_at": "src/main/preload.ts:657",
+        "handler_at": "src/main/ipc/auth.ts:485"
       },
       {
         "api": "auth.listUsers",
@@ -445,8 +471,8 @@
         "channel": "auth:listUsers",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:638",
-        "handler_at": "src/main/ipc/auth.ts:251"
+        "preload_at": "src/main/preload.ts:649",
+        "handler_at": "src/main/ipc/auth.ts:255"
       },
       {
         "api": "auth.lock",
@@ -454,8 +480,8 @@
         "channel": "auth:lock",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:635",
-        "handler_at": "src/main/ipc/auth.ts:206"
+        "preload_at": "src/main/preload.ts:646",
+        "handler_at": "src/main/ipc/auth.ts:210"
       },
       {
         "api": "auth.login",
@@ -466,8 +492,8 @@
           "password"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:633",
-        "handler_at": "src/main/ipc/auth.ts:156"
+        "preload_at": "src/main/preload.ts:644",
+        "handler_at": "src/main/ipc/auth.ts:160"
       },
       {
         "api": "auth.requestCapability",
@@ -478,8 +504,8 @@
           "op"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:644",
-        "handler_at": "src/main/ipc/auth.ts:480"
+        "preload_at": "src/main/preload.ts:655",
+        "handler_at": "src/main/ipc/auth.ts:494"
       },
       {
         "api": "auth.resetPassword",
@@ -490,8 +516,8 @@
           "newPwd"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:641",
-        "handler_at": "src/main/ipc/auth.ts:335"
+        "preload_at": "src/main/preload.ts:652",
+        "handler_at": "src/main/ipc/auth.ts:339"
       },
       {
         "api": "auth.setUserActive",
@@ -502,8 +528,8 @@
           "active"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:642",
-        "handler_at": "src/main/ipc/auth.ts:361"
+        "preload_at": "src/main/preload.ts:653",
+        "handler_at": "src/main/ipc/auth.ts:365"
       },
       {
         "api": "auth.updateUser",
@@ -514,8 +540,8 @@
           "data"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:640",
-        "handler_at": "src/main/ipc/auth.ts:296"
+        "preload_at": "src/main/preload.ts:651",
+        "handler_at": "src/main/ipc/auth.ts:300"
       },
       {
         "api": "auth.verifyPassword",
@@ -525,8 +551,8 @@
           "password"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:648",
-        "handler_at": "src/main/ipc/auth.ts:394"
+        "preload_at": "src/main/preload.ts:659",
+        "handler_at": "src/main/ipc/auth.ts:398"
       }
     ],
     "backup": [
@@ -538,8 +564,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:454",
-        "handler_at": "src/main/ipc/system.ts:319"
+        "preload_at": "src/main/preload.ts:456",
+        "handler_at": "src/main/ipc/system.ts:321"
       },
       {
         "api": "backup.getArchiveStatus",
@@ -547,8 +573,8 @@
         "channel": "backup:getArchiveStatus",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:456",
-        "handler_at": "src/main/ipc/system.ts:334"
+        "preload_at": "src/main/preload.ts:458",
+        "handler_at": "src/main/ipc/system.ts:336"
       },
       {
         "api": "backup.hasPassword",
@@ -556,8 +582,8 @@
         "channel": "backup:hasPassword",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:452",
-        "handler_at": "src/main/ipc/system.ts:304"
+        "preload_at": "src/main/preload.ts:454",
+        "handler_at": "src/main/ipc/system.ts:306"
       },
       {
         "api": "backup.listHistory",
@@ -565,8 +591,8 @@
         "channel": "backup:listHistory",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:455",
-        "handler_at": "src/main/ipc/system.ts:329"
+        "preload_at": "src/main/preload.ts:457",
+        "handler_at": "src/main/ipc/system.ts:331"
       },
       {
         "api": "backup.restore",
@@ -577,8 +603,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:450",
-        "handler_at": "src/main/ipc/system.ts:264"
+        "preload_at": "src/main/preload.ts:452",
+        "handler_at": "src/main/ipc/system.ts:266"
       },
       {
         "api": "backup.setPassword",
@@ -589,8 +615,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:453",
-        "handler_at": "src/main/ipc/system.ts:308"
+        "preload_at": "src/main/preload.ts:455",
+        "handler_at": "src/main/ipc/system.ts:310"
       }
     ],
     "batchAlignment": [
@@ -602,7 +628,7 @@
           "input?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:569",
+        "preload_at": "src/main/preload.ts:580",
         "handler_at": "src/main/ipc/batch-alignment.ts:22"
       },
       {
@@ -613,7 +639,7 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:568",
+        "preload_at": "src/main/preload.ts:579",
         "handler_at": "src/main/ipc/batch-alignment.ts:17"
       }
     ],
@@ -627,7 +653,7 @@
           "token"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:587",
+        "preload_at": "src/main/preload.ts:598",
         "handler_at": "src/main/ipc/batch-assembly.ts:162"
       },
       {
@@ -639,7 +665,7 @@
           "token"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:583",
+        "preload_at": "src/main/preload.ts:594",
         "handler_at": "src/main/ipc/batch-assembly.ts:111"
       },
       {
@@ -650,7 +676,7 @@
           "batchId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:586",
+        "preload_at": "src/main/preload.ts:597",
         "handler_at": "src/main/ipc/batch-assembly.ts:152"
       },
       {
@@ -661,7 +687,7 @@
           "batchId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:585",
+        "preload_at": "src/main/preload.ts:596",
         "handler_at": "src/main/ipc/batch-assembly.ts:140"
       },
       {
@@ -673,7 +699,7 @@
           "token"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:584",
+        "preload_at": "src/main/preload.ts:595",
         "handler_at": "src/main/ipc/batch-assembly.ts:128"
       }
     ],
@@ -686,7 +712,7 @@
           "batchId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:575",
+        "preload_at": "src/main/preload.ts:586",
         "handler_at": "src/main/ipc/batch-lineage.ts:26"
       },
       {
@@ -697,7 +723,7 @@
           "processCode?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:572",
+        "preload_at": "src/main/preload.ts:583",
         "handler_at": "src/main/ipc/batch-lineage.ts:17"
       },
       {
@@ -708,7 +734,7 @@
           "batchId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:573",
+        "preload_at": "src/main/preload.ts:584",
         "handler_at": "src/main/ipc/batch-lineage.ts:38"
       },
       {
@@ -722,8 +748,8 @@
           "token"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:577",
-        "handler_at": "src/main/ipc/batch-lineage.ts:123"
+        "preload_at": "src/main/preload.ts:588",
+        "handler_at": "src/main/ipc/batch-lineage.ts:98"
       }
     ],
     "blueprint": [
@@ -735,8 +761,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:312",
-        "handler_at": "src/main/ipc/graph.ts:561"
+        "preload_at": "src/main/preload.ts:314",
+        "handler_at": "src/main/ipc/graph.ts:550"
       },
       {
         "api": "blueprint.commitDxfImport",
@@ -747,8 +773,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:311",
-        "handler_at": "src/main/ipc/graph.ts:519"
+        "preload_at": "src/main/preload.ts:313",
+        "handler_at": "src/main/ipc/graph.ts:508"
       },
       {
         "api": "blueprint.parseDxf",
@@ -759,8 +785,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:310",
-        "handler_at": "src/main/ipc/graph.ts:414"
+        "preload_at": "src/main/preload.ts:312",
+        "handler_at": "src/main/ipc/graph.ts:403"
       },
       {
         "api": "blueprint.pickDxfFile",
@@ -771,8 +797,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:309",
-        "handler_at": "src/main/ipc/graph.ts:374"
+        "preload_at": "src/main/preload.ts:311",
+        "handler_at": "src/main/ipc/graph.ts:363"
       }
     ],
     "cdp": [
@@ -787,8 +813,8 @@
           "capabilityToken"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:594",
-        "handler_at": "src/main/ipc/model.ts:281"
+        "preload_at": "src/main/preload.ts:605",
+        "handler_at": "src/main/ipc/model.ts:265"
       },
       {
         "api": "cdp.pickResultFile",
@@ -796,8 +822,8 @@
         "channel": "cdp:pickResultFile",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:595",
-        "handler_at": "src/main/ipc/model.ts:341"
+        "preload_at": "src/main/preload.ts:606",
+        "handler_at": "src/main/ipc/model.ts:326"
       }
     ],
     "collab": [
@@ -811,7 +837,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:831",
+        "preload_at": "src/main/preload.ts:842",
         "handler_at": "src/main/ipc/collab.ts:105"
       },
       {
@@ -823,7 +849,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:828",
+        "preload_at": "src/main/preload.ts:839",
         "handler_at": "src/main/ipc/collab.ts:34"
       },
       {
@@ -832,7 +858,7 @@
         "channel": "collab:log",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:832",
+        "preload_at": "src/main/preload.ts:843",
         "handler_at": "src/main/ipc/collab.ts:127"
       },
       {
@@ -844,7 +870,7 @@
           "passphrase?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:829",
+        "preload_at": "src/main/preload.ts:840",
         "handler_at": "src/main/ipc/collab.ts:71"
       },
       {
@@ -855,7 +881,7 @@
           "filePath"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:830",
+        "preload_at": "src/main/preload.ts:841",
         "handler_at": "src/main/ipc/collab.ts:95"
       }
     ],
@@ -868,7 +894,7 @@
           "id"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:820",
+        "preload_at": "src/main/preload.ts:831",
         "handler_at": "src/main/ipc/config-change-set.ts:23"
       },
       {
@@ -879,7 +905,7 @@
           "limit?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:819",
+        "preload_at": "src/main/preload.ts:830",
         "handler_at": "src/main/ipc/config-change-set.ts:19"
       }
     ],
@@ -892,7 +918,7 @@
           "taskId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:534",
+        "preload_at": "src/main/preload.ts:545",
         "handler_at": "src/main/ipc/prompt.ts:150"
       }
     ],
@@ -905,7 +931,7 @@
           "minScore?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:963",
+        "preload_at": "src/main/preload.ts:972",
         "handler_at": "src/main/ipc/phase8.ts:225"
       },
       {
@@ -916,7 +942,7 @@
           "minScore?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:962",
+        "preload_at": "src/main/preload.ts:971",
         "handler_at": "src/main/ipc/phase8.ts:169"
       },
       {
@@ -925,7 +951,7 @@
         "channel": "corpus:flywheelStats",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:966",
+        "preload_at": "src/main/preload.ts:975",
         "handler_at": "src/main/ipc/phase8.ts:255"
       },
       {
@@ -934,7 +960,7 @@
         "channel": "corpus:getStats",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:960",
+        "preload_at": "src/main/preload.ts:969",
         "handler_at": "src/main/ipc/phase8.ts:114"
       },
       {
@@ -945,7 +971,7 @@
           "filter"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:959",
+        "preload_at": "src/main/preload.ts:968",
         "handler_at": "src/main/ipc/phase8.ts:105"
       },
       {
@@ -954,7 +980,7 @@
         "channel": "corpus:recalcQualityScores",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:964",
+        "preload_at": "src/main/preload.ts:973",
         "handler_at": "src/main/ipc/phase8.ts:123"
       },
       {
@@ -967,7 +993,7 @@
           "reason?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:965",
+        "preload_at": "src/main/preload.ts:974",
         "handler_at": "src/main/ipc/phase8.ts:199"
       },
       {
@@ -979,7 +1005,7 @@
           "operator"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:961",
+        "preload_at": "src/main/preload.ts:970",
         "handler_at": "src/main/ipc/phase8.ts:145"
       }
     ],
@@ -993,8 +1019,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:224",
-        "handler_at": "src/main/ipc/cycles.ts:193"
+        "preload_at": "src/main/preload.ts:226",
+        "handler_at": "src/main/ipc/cycles.ts:166"
       },
       {
         "api": "cycle.end",
@@ -1006,8 +1032,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:223",
-        "handler_at": "src/main/ipc/cycles.ts:157"
+        "preload_at": "src/main/preload.ts:225",
+        "handler_at": "src/main/ipc/cycles.ts:146"
       },
       {
         "api": "cycle.getContext",
@@ -1018,7 +1044,7 @@
           "cyclePhaseHours?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:221",
+        "preload_at": "src/main/preload.ts:223",
         "handler_at": "src/main/ipc/cycles.ts:105"
       },
       {
@@ -1029,7 +1055,7 @@
           "nodeId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:218",
+        "preload_at": "src/main/preload.ts:220",
         "handler_at": "src/main/ipc/cycles.ts:75"
       },
       {
@@ -1038,7 +1064,7 @@
         "channel": "cycle:listInProgress",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:219",
+        "preload_at": "src/main/preload.ts:221",
         "handler_at": "src/main/ipc/cycles.ts:84"
       },
       {
@@ -1047,7 +1073,7 @@
         "channel": "cycle:listTypes",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:220",
+        "preload_at": "src/main/preload.ts:222",
         "handler_at": "src/main/ipc/cycles.ts:93"
       },
       {
@@ -1059,8 +1085,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:225",
-        "handler_at": "src/main/ipc/cycles.ts:217"
+        "preload_at": "src/main/preload.ts:227",
+        "handler_at": "src/main/ipc/cycles.ts:190"
       },
       {
         "api": "cycle.start",
@@ -1071,8 +1097,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:222",
-        "handler_at": "src/main/ipc/cycles.ts:127"
+        "preload_at": "src/main/preload.ts:224",
+        "handler_at": "src/main/ipc/cycles.ts:116"
       }
     ],
     "dashboard": [
@@ -1084,7 +1110,7 @@
           "processCode?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:677",
+        "preload_at": "src/main/preload.ts:688",
         "handler_at": "src/main/ipc/dashboard.ts:168"
       },
       {
@@ -1093,7 +1119,7 @@
         "channel": "dashboard:sceneSummary",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:678",
+        "preload_at": "src/main/preload.ts:689",
         "handler_at": "src/main/ipc/dashboard.ts:84"
       }
     ],
@@ -1104,8 +1130,8 @@
         "channel": "dataLocation:browse",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:757",
-        "handler_at": "src/main/ipc/data-location.ts:120"
+        "preload_at": "src/main/preload.ts:768",
+        "handler_at": "src/main/ipc/data-location.ts:136"
       },
       {
         "api": "dataLocation.change",
@@ -1116,8 +1142,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:758",
-        "handler_at": "src/main/ipc/data-location.ts:135"
+        "preload_at": "src/main/preload.ts:769",
+        "handler_at": "src/main/ipc/data-location.ts:151"
       },
       {
         "api": "dataLocation.getStatus",
@@ -1125,8 +1151,8 @@
         "channel": "dataLocation:getStatus",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:756",
-        "handler_at": "src/main/ipc/data-location.ts:99"
+        "preload_at": "src/main/preload.ts:767",
+        "handler_at": "src/main/ipc/data-location.ts:115"
       },
       {
         "api": "dataLocation.resetToDefault",
@@ -1136,8 +1162,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:759",
-        "handler_at": "src/main/ipc/data-location.ts:156"
+        "preload_at": "src/main/preload.ts:770",
+        "handler_at": "src/main/ipc/data-location.ts:172"
       }
     ],
     "dataQuality": [
@@ -1149,8 +1175,8 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:848",
-        "handler_at": "src/main/ipc/data-quality.ts:89"
+        "preload_at": "src/main/preload.ts:859",
+        "handler_at": "src/main/ipc/data-quality.ts:91"
       },
       {
         "api": "dataQuality.approveTraining",
@@ -1162,8 +1188,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:850",
-        "handler_at": "src/main/ipc/data-quality.ts:122"
+        "preload_at": "src/main/preload.ts:861",
+        "handler_at": "src/main/ipc/data-quality.ts:124"
       },
       {
         "api": "dataQuality.candidates",
@@ -1173,8 +1199,8 @@
           "opts?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:849",
-        "handler_at": "src/main/ipc/data-quality.ts:106"
+        "preload_at": "src/main/preload.ts:860",
+        "handler_at": "src/main/ipc/data-quality.ts:108"
       },
       {
         "api": "dataQuality.dashboard",
@@ -1184,8 +1210,8 @@
           "opts?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:847",
-        "handler_at": "src/main/ipc/data-quality.ts:73"
+        "preload_at": "src/main/preload.ts:858",
+        "handler_at": "src/main/ipc/data-quality.ts:75"
       },
       {
         "api": "dataQuality.listEvents",
@@ -1195,8 +1221,8 @@
           "opts?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:853",
-        "handler_at": "src/main/ipc/data-quality.ts:143"
+        "preload_at": "src/main/preload.ts:864",
+        "handler_at": "src/main/ipc/data-quality.ts:145"
       },
       {
         "api": "dataQuality.resolveEvents",
@@ -1208,8 +1234,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:854",
-        "handler_at": "src/main/ipc/data-quality.ts:164"
+        "preload_at": "src/main/preload.ts:865",
+        "handler_at": "src/main/ipc/data-quality.ts:168"
       }
     ],
     "decisionPipeline": [
@@ -1221,7 +1247,7 @@
           "runId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:325",
+        "preload_at": "src/main/preload.ts:327",
         "handler_at": "src/main/ipc/pipeline.ts:155"
       },
       {
@@ -1232,7 +1258,7 @@
           "runId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:324",
+        "preload_at": "src/main/preload.ts:326",
         "handler_at": "src/main/ipc/pipeline.ts:140"
       },
       {
@@ -1243,7 +1269,7 @@
           "taskId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:322",
+        "preload_at": "src/main/preload.ts:324",
         "handler_at": "src/main/ipc/pipeline.ts:54"
       },
       {
@@ -1255,7 +1281,7 @@
           "idempotencyKey"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:326",
+        "preload_at": "src/main/preload.ts:328",
         "handler_at": "src/main/ipc/pipeline.ts:170"
       },
       {
@@ -1266,7 +1292,7 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:323",
+        "preload_at": "src/main/preload.ts:325",
         "handler_at": "src/main/ipc/pipeline.ts:117"
       }
     ],
@@ -1279,7 +1305,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:866",
+        "preload_at": "src/main/preload.ts:877",
         "handler_at": "src/main/ipc/demo.ts:33"
       },
       {
@@ -1288,7 +1314,7 @@
         "channel": "demo:status",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:865",
+        "preload_at": "src/main/preload.ts:876",
         "handler_at": "src/main/ipc/demo.ts:21"
       }
     ],
@@ -1302,8 +1328,8 @@
           "confirmations"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:367",
-        "handler_at": "src/main/ipc/audit.ts:333"
+        "preload_at": "src/main/preload.ts:369",
+        "handler_at": "src/main/ipc/audit.ts:299"
       },
       {
         "api": "desensitization.outboundHistory",
@@ -1313,8 +1339,8 @@
           "taskId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:366",
-        "handler_at": "src/main/ipc/model.ts:74"
+        "preload_at": "src/main/preload.ts:368",
+        "handler_at": "src/main/ipc/model.ts:75"
       },
       {
         "api": "desensitization.pipelineProcess",
@@ -1324,8 +1350,8 @@
           "taskId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:368",
-        "handler_at": "src/main/ipc/audit.ts:378"
+        "preload_at": "src/main/preload.ts:370",
+        "handler_at": "src/main/ipc/audit.ts:344"
       },
       {
         "api": "desensitization.previewFull",
@@ -1335,8 +1361,8 @@
           "taskId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:364",
-        "handler_at": "src/main/ipc/audit.ts:289"
+        "preload_at": "src/main/preload.ts:366",
+        "handler_at": "src/main/ipc/audit.ts:270"
       }
     ],
     "dict": [
@@ -1349,8 +1375,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:296",
-        "handler_at": "src/main/ipc/graph.ts:933"
+        "preload_at": "src/main/preload.ts:298",
+        "handler_at": "src/main/ipc/graph.ts:922"
       },
       {
         "api": "dict.listFields",
@@ -1361,8 +1387,8 @@
           "processCode?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:295",
-        "handler_at": "src/main/ipc/graph.ts:925"
+        "preload_at": "src/main/preload.ts:297",
+        "handler_at": "src/main/ipc/graph.ts:914"
       },
       {
         "api": "dict.upsertField",
@@ -1373,8 +1399,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:294",
-        "handler_at": "src/main/ipc/graph.ts:895"
+        "preload_at": "src/main/preload.ts:296",
+        "handler_at": "src/main/ipc/graph.ts:868"
       }
     ],
     "econ": [
@@ -1886,7 +1912,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1016",
+        "preload_at": "src/main/preload.ts:1025",
         "handler_at": "src/main/ipc/events.ts:57"
       },
       {
@@ -1898,7 +1924,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1017",
+        "preload_at": "src/main/preload.ts:1026",
         "handler_at": "src/main/ipc/events.ts:127"
       },
       {
@@ -1909,7 +1935,7 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1015",
+        "preload_at": "src/main/preload.ts:1024",
         "handler_at": "src/main/ipc/events.ts:32"
       }
     ],
@@ -1922,8 +1948,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:530",
-        "handler_at": "src/main/ipc/rule.ts:830"
+        "preload_at": "src/main/preload.ts:541",
+        "handler_at": "src/main/ipc/rule.ts:938"
       },
       {
         "api": "experienceDraft.ignore",
@@ -1933,8 +1959,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:531",
-        "handler_at": "src/main/ipc/rule.ts:848"
+        "preload_at": "src/main/preload.ts:542",
+        "handler_at": "src/main/ipc/rule.ts:956"
       },
       {
         "api": "experienceDraft.list",
@@ -1942,8 +1968,8 @@
         "channel": "experienceDraft:list",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:529",
-        "handler_at": "src/main/ipc/rule.ts:817"
+        "preload_at": "src/main/preload.ts:540",
+        "handler_at": "src/main/ipc/rule.ts:925"
       }
     ],
     "field": [
@@ -1955,8 +1981,8 @@
           "items"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:193",
-        "handler_at": "src/main/ipc/audit.ts:444"
+        "preload_at": "src/main/preload.ts:195",
+        "handler_at": "src/main/ipc/audit.ts:390"
       },
       {
         "api": "field.deleteClassification",
@@ -1966,8 +1992,8 @@
           "fieldCode"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:195",
-        "handler_at": "src/main/ipc/audit.ts:481"
+        "preload_at": "src/main/preload.ts:197",
+        "handler_at": "src/main/ipc/audit.ts:427"
       },
       {
         "api": "field.exportSafetyTemplate",
@@ -1975,8 +2001,8 @@
         "channel": "field:exportSafetyTemplate",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:198",
-        "handler_at": "src/main/ipc/audit.ts:576"
+        "preload_at": "src/main/preload.ts:200",
+        "handler_at": "src/main/ipc/audit.ts:522"
       },
       {
         "api": "field.getByCode",
@@ -1986,8 +2012,8 @@
           "fieldCode"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:191",
-        "handler_at": "src/main/ipc/audit.ts:403"
+        "preload_at": "src/main/preload.ts:193",
+        "handler_at": "src/main/ipc/audit.ts:364"
       },
       {
         "api": "field.importSafetyCsv",
@@ -1995,8 +2021,8 @@
         "channel": "field:importSafetyCsv",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:199",
-        "handler_at": "src/main/ipc/audit.ts:610"
+        "preload_at": "src/main/preload.ts:201",
+        "handler_at": "src/main/ipc/audit.ts:556"
       },
       {
         "api": "field.listAll",
@@ -2004,8 +2030,8 @@
         "channel": "field:listAll",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:190",
-        "handler_at": "src/main/ipc/audit.ts:399"
+        "preload_at": "src/main/preload.ts:192",
+        "handler_at": "src/main/ipc/audit.ts:360"
       },
       {
         "api": "field.markEconomicConfidential",
@@ -2013,8 +2039,8 @@
         "channel": "field:markEconomicConfidential",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:194",
-        "handler_at": "src/main/ipc/audit.ts:461"
+        "preload_at": "src/main/preload.ts:196",
+        "handler_at": "src/main/ipc/audit.ts:407"
       },
       {
         "api": "field.setClassification",
@@ -2024,8 +2050,8 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:192",
-        "handler_at": "src/main/ipc/audit.ts:408"
+        "preload_at": "src/main/preload.ts:194",
+        "handler_at": "src/main/ipc/audit.ts:369"
       },
       {
         "api": "field.toggleClassificationEnabled",
@@ -2036,8 +2062,8 @@
           "enabled"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:196",
-        "handler_at": "src/main/ipc/audit.ts:506"
+        "preload_at": "src/main/preload.ts:198",
+        "handler_at": "src/main/ipc/audit.ts:452"
       }
     ],
     "fieldMapping": [
@@ -2050,8 +2076,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:496",
-        "handler_at": "src/main/ipc/source-profile.ts:332"
+        "preload_at": "src/main/preload.ts:498",
+        "handler_at": "src/main/ipc/source-profile.ts:334"
       }
     ],
     "finetune": [
@@ -2063,8 +2089,8 @@
           "providerId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1004",
-        "handler_at": "src/main/ipc/phase8.ts:549"
+        "preload_at": "src/main/preload.ts:1013",
+        "handler_at": "src/main/ipc/phase8.ts:504"
       }
     ],
     "goldenBatch": [
@@ -2074,7 +2100,7 @@
         "channel": "goldenBatch:list",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1009",
+        "preload_at": "src/main/preload.ts:1018",
         "handler_at": "src/main/ipc/golden-batch.ts:10"
       },
       {
@@ -2086,7 +2112,7 @@
           "label?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1010",
+        "preload_at": "src/main/preload.ts:1019",
         "handler_at": "src/main/ipc/golden-batch.ts:45"
       },
       {
@@ -2097,7 +2123,7 @@
           "id"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1011",
+        "preload_at": "src/main/preload.ts:1020",
         "handler_at": "src/main/ipc/golden-batch.ts:68"
       }
     ],
@@ -2110,7 +2136,7 @@
           "p"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:660",
+        "preload_at": "src/main/preload.ts:671",
         "handler_at": "src/main/ipc/access-scope.ts:255"
       },
       {
@@ -2121,7 +2147,7 @@
           "userId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:659",
+        "preload_at": "src/main/preload.ts:670",
         "handler_at": "src/main/ipc/access-scope.ts:281"
       },
       {
@@ -2132,7 +2158,7 @@
           "p"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:661",
+        "preload_at": "src/main/preload.ts:672",
         "handler_at": "src/main/ipc/access-scope.ts:296"
       }
     ],
@@ -2146,8 +2172,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:238",
-        "handler_at": "src/main/ipc/graph.ts:177"
+        "preload_at": "src/main/preload.ts:240",
+        "handler_at": "src/main/ipc/graph.ts:172"
       },
       {
         "api": "graph.addNode",
@@ -2158,7 +2184,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:233",
+        "preload_at": "src/main/preload.ts:235",
         "handler_at": "src/main/ipc/graph.ts:99"
       },
       {
@@ -2170,8 +2196,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:272",
-        "handler_at": "src/main/ipc/graph.ts:968"
+        "preload_at": "src/main/preload.ts:274",
+        "handler_at": "src/main/ipc/graph.ts:960"
       },
       {
         "api": "graph.deleteAreaDef",
@@ -2182,8 +2208,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:277",
-        "handler_at": "src/main/ipc/graph-catalog.ts:54"
+        "preload_at": "src/main/preload.ts:279",
+        "handler_at": "src/main/ipc/graph-catalog.ts:55"
       },
       {
         "api": "graph.deleteEdge",
@@ -2194,8 +2220,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:240",
-        "handler_at": "src/main/ipc/graph.ts:264"
+        "preload_at": "src/main/preload.ts:242",
+        "handler_at": "src/main/ipc/graph.ts:280"
       },
       {
         "api": "graph.deleteEquipmentClass",
@@ -2206,8 +2232,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:290",
-        "handler_at": "src/main/ipc/graph-catalog.ts:218"
+        "preload_at": "src/main/preload.ts:292",
+        "handler_at": "src/main/ipc/graph-catalog.ts:220"
       },
       {
         "api": "graph.deleteNode",
@@ -2218,8 +2244,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:235",
-        "handler_at": "src/main/ipc/graph.ts:152"
+        "preload_at": "src/main/preload.ts:237",
+        "handler_at": "src/main/ipc/graph.ts:147"
       },
       {
         "api": "graph.deleteProductDef",
@@ -2230,8 +2256,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:283",
-        "handler_at": "src/main/ipc/graph-catalog.ts:140"
+        "preload_at": "src/main/preload.ts:285",
+        "handler_at": "src/main/ipc/graph-catalog.ts:142"
       },
       {
         "api": "graph.deleteProductMetric",
@@ -2242,8 +2268,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:286",
-        "handler_at": "src/main/ipc/graph-catalog.ts:181"
+        "preload_at": "src/main/preload.ts:288",
+        "handler_at": "src/main/ipc/graph-catalog.ts:183"
       },
       {
         "api": "graph.deleteStageDef",
@@ -2254,8 +2280,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:280",
-        "handler_at": "src/main/ipc/graph-catalog.ts:93"
+        "preload_at": "src/main/preload.ts:282",
+        "handler_at": "src/main/ipc/graph-catalog.ts:95"
       },
       {
         "api": "graph.findTaskOverlaySnapshot",
@@ -2265,8 +2291,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:262",
-        "handler_at": "src/main/ipc/graph.ts:656"
+        "preload_at": "src/main/preload.ts:264",
+        "handler_at": "src/main/ipc/graph.ts:645"
       },
       {
         "api": "graph.getDataOverlay",
@@ -2276,8 +2302,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:257",
-        "handler_at": "src/main/ipc/graph.ts:634"
+        "preload_at": "src/main/preload.ts:259",
+        "handler_at": "src/main/ipc/graph.ts:623"
       },
       {
         "api": "graph.getReadiness",
@@ -2287,7 +2313,7 @@
           "processCode"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:246",
+        "preload_at": "src/main/preload.ts:248",
         "handler_at": "src/main/ipc/graph-readiness.ts:15"
       },
       {
@@ -2298,8 +2324,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:263",
-        "handler_at": "src/main/ipc/graph.ts:770"
+        "preload_at": "src/main/preload.ts:265",
+        "handler_at": "src/main/ipc/graph.ts:759"
       },
       {
         "api": "graph.list",
@@ -2307,8 +2333,8 @@
         "channel": "graph:listAll",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:248",
-        "handler_at": "src/main/ipc/graph.ts:317"
+        "preload_at": "src/main/preload.ts:250",
+        "handler_at": "src/main/ipc/graph.ts:306"
       },
       {
         "api": "graph.listAll",
@@ -2318,8 +2344,8 @@
           "processCode?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:244",
-        "handler_at": "src/main/ipc/graph.ts:317"
+        "preload_at": "src/main/preload.ts:246",
+        "handler_at": "src/main/ipc/graph.ts:306"
       },
       {
         "api": "graph.listAllBoundMetrics",
@@ -2327,8 +2353,8 @@
         "channel": "graph:listAllBoundMetrics",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:271",
-        "handler_at": "src/main/ipc/graph.ts:338"
+        "preload_at": "src/main/preload.ts:273",
+        "handler_at": "src/main/ipc/graph.ts:327"
       },
       {
         "api": "graph.listAreaDefs",
@@ -2336,7 +2362,7 @@
         "channel": "graph:listAreaDefs",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:275",
+        "preload_at": "src/main/preload.ts:277",
         "handler_at": "src/main/ipc/graph-catalog.ts:28"
       },
       {
@@ -2345,8 +2371,8 @@
         "channel": "graph:listEdges",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:241",
-        "handler_at": "src/main/ipc/graph.ts:283"
+        "preload_at": "src/main/preload.ts:243",
+        "handler_at": "src/main/ipc/graph.ts:299"
       },
       {
         "api": "graph.listEquipmentClasses",
@@ -2354,8 +2380,8 @@
         "channel": "graph:listEquipmentClasses",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:288",
-        "handler_at": "src/main/ipc/graph-catalog.ts:196"
+        "preload_at": "src/main/preload.ts:290",
+        "handler_at": "src/main/ipc/graph-catalog.ts:198"
       },
       {
         "api": "graph.listNodeMetrics",
@@ -2365,8 +2391,8 @@
           "nodeId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:270",
-        "handler_at": "src/main/ipc/graph.ts:950"
+        "preload_at": "src/main/preload.ts:272",
+        "handler_at": "src/main/ipc/graph.ts:942"
       },
       {
         "api": "graph.listNodes",
@@ -2374,8 +2400,8 @@
         "channel": "graph:listNodes",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:236",
-        "handler_at": "src/main/ipc/graph.ts:171"
+        "preload_at": "src/main/preload.ts:238",
+        "handler_at": "src/main/ipc/graph.ts:166"
       },
       {
         "api": "graph.listProcesses",
@@ -2383,8 +2409,8 @@
         "channel": "graph:listProcesses",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:251",
-        "handler_at": "src/main/ipc/graph.ts:330"
+        "preload_at": "src/main/preload.ts:253",
+        "handler_at": "src/main/ipc/graph.ts:319"
       },
       {
         "api": "graph.listProductDefs",
@@ -2394,8 +2420,8 @@
           "productType?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:281",
-        "handler_at": "src/main/ipc/graph-catalog.ts:109"
+        "preload_at": "src/main/preload.ts:283",
+        "handler_at": "src/main/ipc/graph-catalog.ts:111"
       },
       {
         "api": "graph.listProductMetrics",
@@ -2405,8 +2431,8 @@
           "productId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:284",
-        "handler_at": "src/main/ipc/graph-catalog.ts:154"
+        "preload_at": "src/main/preload.ts:286",
+        "handler_at": "src/main/ipc/graph-catalog.ts:156"
       },
       {
         "api": "graph.listStageDefs",
@@ -2416,8 +2442,8 @@
           "areaCode?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:278",
-        "handler_at": "src/main/ipc/graph-catalog.ts:65"
+        "preload_at": "src/main/preload.ts:280",
+        "handler_at": "src/main/ipc/graph-catalog.ts:66"
       },
       {
         "api": "graph.previewVersionMoc",
@@ -2427,8 +2453,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:265",
-        "handler_at": "src/main/ipc/graph.ts:795"
+        "preload_at": "src/main/preload.ts:267",
+        "handler_at": "src/main/ipc/graph.ts:784"
       },
       {
         "api": "graph.resetToBuiltin",
@@ -2438,8 +2464,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:268",
-        "handler_at": "src/main/ipc/graph.ts:849"
+        "preload_at": "src/main/preload.ts:270",
+        "handler_at": "src/main/ipc/graph.ts:838"
       },
       {
         "api": "graph.rootCausePath",
@@ -2449,8 +2475,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:259",
-        "handler_at": "src/main/ipc/graph.ts:689"
+        "preload_at": "src/main/preload.ts:261",
+        "handler_at": "src/main/ipc/graph.ts:678"
       },
       {
         "api": "graph.unbindMetric",
@@ -2462,8 +2488,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:273",
-        "handler_at": "src/main/ipc/graph.ts:994"
+        "preload_at": "src/main/preload.ts:275",
+        "handler_at": "src/main/ipc/graph.ts:986"
       },
       {
         "api": "graph.updateEdge",
@@ -2475,8 +2501,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:239",
-        "handler_at": "src/main/ipc/graph.ts:230"
+        "preload_at": "src/main/preload.ts:241",
+        "handler_at": "src/main/ipc/graph.ts:239"
       },
       {
         "api": "graph.updateNode",
@@ -2488,8 +2514,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:234",
-        "handler_at": "src/main/ipc/graph.ts:132"
+        "preload_at": "src/main/preload.ts:236",
+        "handler_at": "src/main/ipc/graph.ts:127"
       },
       {
         "api": "graph.upsertAreaDef",
@@ -2500,7 +2526,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:276",
+        "preload_at": "src/main/preload.ts:278",
         "handler_at": "src/main/ipc/graph-catalog.ts:36"
       },
       {
@@ -2512,8 +2538,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:289",
-        "handler_at": "src/main/ipc/graph-catalog.ts:204"
+        "preload_at": "src/main/preload.ts:291",
+        "handler_at": "src/main/ipc/graph-catalog.ts:206"
       },
       {
         "api": "graph.upsertProductDef",
@@ -2524,8 +2550,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:282",
-        "handler_at": "src/main/ipc/graph-catalog.ts:119"
+        "preload_at": "src/main/preload.ts:284",
+        "handler_at": "src/main/ipc/graph-catalog.ts:121"
       },
       {
         "api": "graph.upsertProductMetric",
@@ -2536,8 +2562,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:285",
-        "handler_at": "src/main/ipc/graph-catalog.ts:162"
+        "preload_at": "src/main/preload.ts:287",
+        "handler_at": "src/main/ipc/graph-catalog.ts:164"
       },
       {
         "api": "graph.upsertStageDef",
@@ -2548,17 +2574,19 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:279",
-        "handler_at": "src/main/ipc/graph-catalog.ts:75"
+        "preload_at": "src/main/preload.ts:281",
+        "handler_at": "src/main/ipc/graph-catalog.ts:76"
       },
       {
         "api": "graph.validatePhysics",
         "method": "validatePhysics",
         "channel": "graph:validatePhysics",
-        "params": [],
+        "params": [
+          "processCode?"
+        ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:253",
-        "handler_at": "src/main/ipc/graph.ts:583"
+        "preload_at": "src/main/preload.ts:255",
+        "handler_at": "src/main/ipc/graph.ts:572"
       },
       {
         "api": "graph.validateTaskBalance",
@@ -2569,8 +2597,8 @@
           "writeFlags?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:256",
-        "handler_at": "src/main/ipc/graph.ts:620"
+        "preload_at": "src/main/preload.ts:258",
+        "handler_at": "src/main/ipc/graph.ts:609"
       }
     ],
     "handoverTemplate": [
@@ -2583,7 +2611,7 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:466",
+        "preload_at": "src/main/preload.ts:468",
         "handler_at": "src/main/ipc/handover-templates.ts:108"
       },
       {
@@ -2592,7 +2620,7 @@
         "channel": "handoverTemplate:exportAll",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:463",
+        "preload_at": "src/main/preload.ts:465",
         "handler_at": "src/main/ipc/handover-templates.ts:64"
       },
       {
@@ -2603,7 +2631,7 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:465",
+        "preload_at": "src/main/preload.ts:467",
         "handler_at": "src/main/ipc/handover-templates.ts:91"
       },
       {
@@ -2614,7 +2642,7 @@
           "filePath"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:464",
+        "preload_at": "src/main/preload.ts:466",
         "handler_at": "src/main/ipc/handover-templates.ts:80"
       }
     ],
@@ -2627,7 +2655,7 @@
           "id"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:673",
+        "preload_at": "src/main/preload.ts:684",
         "handler_at": "src/main/ipc/health.ts:343"
       },
       {
@@ -2636,7 +2664,7 @@
         "channel": "health:runCheck",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:672",
+        "preload_at": "src/main/preload.ts:683",
         "handler_at": "src/main/ipc/health.ts:330"
       }
     ],
@@ -2650,8 +2678,8 @@
           "selected?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:358",
-        "handler_at": "src/main/ipc/historian.ts:513"
+        "preload_at": "src/main/preload.ts:360",
+        "handler_at": "src/main/ipc/historian.ts:551"
       },
       {
         "api": "historian.computeHeaderSig",
@@ -2661,8 +2689,8 @@
           "headers"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:343",
-        "handler_at": "src/main/ipc/historian.ts:313"
+        "preload_at": "src/main/preload.ts:345",
+        "handler_at": "src/main/ipc/historian.ts:316"
       },
       {
         "api": "historian.confirmWindows",
@@ -2675,8 +2703,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:350",
-        "handler_at": "src/main/ipc/historian.ts:395"
+        "preload_at": "src/main/preload.ts:352",
+        "handler_at": "src/main/ipc/historian.ts:398"
       },
       {
         "api": "historian.createViolationTask",
@@ -2686,8 +2714,8 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:355",
-        "handler_at": "src/main/ipc/historian.ts:476"
+        "preload_at": "src/main/preload.ts:357",
+        "handler_at": "src/main/ipc/historian.ts:511"
       },
       {
         "api": "historian.deleteBatch",
@@ -2698,8 +2726,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:337",
-        "handler_at": "src/main/ipc/historian.ts:228"
+        "preload_at": "src/main/preload.ts:339",
+        "handler_at": "src/main/ipc/historian.ts:230"
       },
       {
         "api": "historian.deleteMapping",
@@ -2710,8 +2738,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:341",
-        "handler_at": "src/main/ipc/historian.ts:283"
+        "preload_at": "src/main/preload.ts:343",
+        "handler_at": "src/main/ipc/historian.ts:286"
       },
       {
         "api": "historian.deleteMappingTemplate",
@@ -2722,8 +2750,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:347",
-        "handler_at": "src/main/ipc/historian.ts:351"
+        "preload_at": "src/main/preload.ts:349",
+        "handler_at": "src/main/ipc/historian.ts:354"
       },
       {
         "api": "historian.detectWindows",
@@ -2736,8 +2764,8 @@
           "processScope?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:348",
-        "handler_at": "src/main/ipc/historian.ts:365"
+        "preload_at": "src/main/preload.ts:350",
+        "handler_at": "src/main/ipc/historian.ts:368"
       },
       {
         "api": "historian.estimateResidence",
@@ -2748,22 +2776,19 @@
           "processCode?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:359",
-        "handler_at": "src/main/ipc/historian.ts:540"
+        "preload_at": "src/main/preload.ts:361",
+        "handler_at": "src/main/ipc/historian.ts:580"
       },
       {
         "api": "historian.findSimilarEpisodes",
         "method": "findSimilarEpisodes",
         "channel": "historian:findSimilarEpisodes",
         "params": [
-          "fieldCode",
-          "tFrom",
-          "tTo",
-          "topK?"
+          "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:361",
-        "handler_at": "src/main/ipc/historian.ts:551"
+        "preload_at": "src/main/preload.ts:363",
+        "handler_at": "src/main/ipc/historian.ts:593"
       },
       {
         "api": "historian.getBatchDetail",
@@ -2773,8 +2798,8 @@
           "batchId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:336",
-        "handler_at": "src/main/ipc/historian.ts:201"
+        "preload_at": "src/main/preload.ts:338",
+        "handler_at": "src/main/ipc/historian.ts:203"
       },
       {
         "api": "historian.importFile",
@@ -2785,7 +2810,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:334",
+        "preload_at": "src/main/preload.ts:336",
         "handler_at": "src/main/ipc/historian.ts:125"
       },
       {
@@ -2797,8 +2822,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:342",
-        "handler_at": "src/main/ipc/historian.ts:298"
+        "preload_at": "src/main/preload.ts:344",
+        "handler_at": "src/main/ipc/historian.ts:301"
       },
       {
         "api": "historian.listBatches",
@@ -2806,8 +2831,8 @@
         "channel": "historian:listBatches",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:335",
-        "handler_at": "src/main/ipc/historian.ts:192"
+        "preload_at": "src/main/preload.ts:337",
+        "handler_at": "src/main/ipc/historian.ts:194"
       },
       {
         "api": "historian.listMappings",
@@ -2815,8 +2840,8 @@
         "channel": "historian:listMappings",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:338",
-        "handler_at": "src/main/ipc/historian.ts:252"
+        "preload_at": "src/main/preload.ts:340",
+        "handler_at": "src/main/ipc/historian.ts:254"
       },
       {
         "api": "historian.listMappingTemplates",
@@ -2824,26 +2849,30 @@
         "channel": "historian:listMappingTemplates",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:344",
-        "handler_at": "src/main/ipc/historian.ts:321"
+        "preload_at": "src/main/preload.ts:346",
+        "handler_at": "src/main/ipc/historian.ts:324"
       },
       {
         "api": "historian.listSampleFields",
         "method": "listSampleFields",
         "channel": "historian:listSampleFields",
-        "params": [],
+        "params": [
+          "processCode"
+        ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:353",
-        "handler_at": "src/main/ipc/historian.ts:453"
+        "preload_at": "src/main/preload.ts:355",
+        "handler_at": "src/main/ipc/historian.ts:467"
       },
       {
         "api": "historian.listUnmappedTags",
         "method": "listUnmappedTags",
         "channel": "historian:listUnmappedTags",
-        "params": [],
+        "params": [
+          "processCode?"
+        ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:339",
-        "handler_at": "src/main/ipc/historian.ts:260"
+        "preload_at": "src/main/preload.ts:341",
+        "handler_at": "src/main/ipc/historian.ts:262"
       },
       {
         "api": "historian.listWindows",
@@ -2855,8 +2884,8 @@
           "processCode?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:349",
-        "handler_at": "src/main/ipc/historian.ts:378"
+        "preload_at": "src/main/preload.ts:351",
+        "handler_at": "src/main/ipc/historian.ts:381"
       },
       {
         "api": "historian.matchTemplate",
@@ -2867,8 +2896,8 @@
           "processCode?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:345",
-        "handler_at": "src/main/ipc/historian.ts:329"
+        "preload_at": "src/main/preload.ts:347",
+        "handler_at": "src/main/ipc/historian.ts:332"
       },
       {
         "api": "historian.pickFile",
@@ -2876,7 +2905,7 @@
         "channel": "historian:pickFile",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:329",
+        "preload_at": "src/main/preload.ts:331",
         "handler_at": "src/main/ipc/historian.ts:54"
       },
       {
@@ -2885,7 +2914,7 @@
         "channel": "historian:pickMappingCsv",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:330",
+        "preload_at": "src/main/preload.ts:332",
         "handler_at": "src/main/ipc/historian.ts:67"
       },
       {
@@ -2897,7 +2926,7 @@
           "opts?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:333",
+        "preload_at": "src/main/preload.ts:335",
         "handler_at": "src/main/ipc/historian.ts:102"
       },
       {
@@ -2906,22 +2935,19 @@
         "channel": "historian:previewLabelPairing",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:357",
-        "handler_at": "src/main/ipc/historian.ts:504"
+        "preload_at": "src/main/preload.ts:359",
+        "handler_at": "src/main/ipc/historian.ts:541"
       },
       {
         "api": "historian.querySamples",
         "method": "querySamples",
         "channel": "historian:querySamples",
         "params": [
-          "fieldCode",
-          "fromIso?",
-          "toIso?",
-          "limit?"
+          "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:352",
-        "handler_at": "src/main/ipc/historian.ts:444"
+        "preload_at": "src/main/preload.ts:354",
+        "handler_at": "src/main/ipc/historian.ts:454"
       },
       {
         "api": "historian.rejectWindow",
@@ -2932,19 +2958,19 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:351",
-        "handler_at": "src/main/ipc/historian.ts:426"
+        "preload_at": "src/main/preload.ts:353",
+        "handler_at": "src/main/ipc/historian.ts:429"
       },
       {
         "api": "historian.replayViolations",
         "method": "replayViolations",
         "channel": "historian:replayViolations",
         "params": [
-          "opts?"
+          "opts"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:354",
-        "handler_at": "src/main/ipc/historian.ts:463"
+        "preload_at": "src/main/preload.ts:356",
+        "handler_at": "src/main/ipc/historian.ts:488"
       },
       {
         "api": "historian.saveMappingTemplate",
@@ -2955,8 +2981,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:346",
-        "handler_at": "src/main/ipc/historian.ts:339"
+        "preload_at": "src/main/preload.ts:348",
+        "handler_at": "src/main/ipc/historian.ts:342"
       },
       {
         "api": "historian.upsertMapping",
@@ -2967,8 +2993,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:340",
-        "handler_at": "src/main/ipc/historian.ts:268"
+        "preload_at": "src/main/preload.ts:342",
+        "handler_at": "src/main/ipc/historian.ts:271"
       }
     ],
     "industrialLimits": [
@@ -2981,8 +3007,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:205",
-        "handler_at": "src/main/ipc/audit.ts:726"
+        "preload_at": "src/main/preload.ts:207",
+        "handler_at": "src/main/ipc/audit.ts:673"
       },
       {
         "api": "industrialLimits.list",
@@ -2990,8 +3016,8 @@
         "channel": "industrialLimits:list",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:203",
-        "handler_at": "src/main/ipc/audit.ts:686"
+        "preload_at": "src/main/preload.ts:205",
+        "handler_at": "src/main/ipc/audit.ts:633"
       },
       {
         "api": "industrialLimits.setEnabled",
@@ -3003,8 +3029,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:206",
-        "handler_at": "src/main/ipc/audit.ts:760"
+        "preload_at": "src/main/preload.ts:208",
+        "handler_at": "src/main/ipc/audit.ts:707"
       },
       {
         "api": "industrialLimits.upsert",
@@ -3015,8 +3041,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:204",
-        "handler_at": "src/main/ipc/audit.ts:690"
+        "preload_at": "src/main/preload.ts:206",
+        "handler_at": "src/main/ipc/audit.ts:637"
       }
     ],
     "integrity": [
@@ -3026,8 +3052,8 @@
         "channel": "integrity:getRepairMode",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:823",
-        "handler_at": "src/main/ipc/integrity.ts:18"
+        "preload_at": "src/main/preload.ts:834",
+        "handler_at": "src/main/ipc/integrity.ts:14"
       },
       {
         "api": "integrity.orphanReport",
@@ -3037,8 +3063,8 @@
           "maxRows?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:824",
-        "handler_at": "src/main/ipc/integrity.ts:12"
+        "preload_at": "src/main/preload.ts:835",
+        "handler_at": "src/main/ipc/integrity.ts:8"
       }
     ],
     "knowledge": [
@@ -3050,7 +3076,7 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:972",
+        "preload_at": "src/main/preload.ts:981",
         "handler_at": "src/main/ipc/phase8.ts:286"
       },
       {
@@ -3062,7 +3088,7 @@
           "operator"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:973",
+        "preload_at": "src/main/preload.ts:982",
         "handler_at": "src/main/ipc/phase8.ts:307"
       },
       {
@@ -3073,7 +3099,7 @@
           "docType?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:971",
+        "preload_at": "src/main/preload.ts:980",
         "handler_at": "src/main/ipc/phase8.ts:277"
       }
     ],
@@ -3088,8 +3114,8 @@
           "anchor?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:874",
-        "handler_at": "src/main/ipc/lab-report.ts:104"
+        "preload_at": "src/main/preload.ts:885",
+        "handler_at": "src/main/ipc/lab-report.ts:92"
       },
       {
         "api": "labReport.deleteTemplate",
@@ -3100,7 +3126,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:873",
+        "preload_at": "src/main/preload.ts:884",
         "handler_at": "src/main/ipc/lab-report.ts:74"
       },
       {
@@ -3109,7 +3135,7 @@
         "channel": "labReport:listTemplates",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:871",
+        "preload_at": "src/main/preload.ts:882",
         "handler_at": "src/main/ipc/lab-report.ts:47"
       },
       {
@@ -3118,7 +3144,7 @@
         "channel": "labReport:pickFile",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:870",
+        "preload_at": "src/main/preload.ts:881",
         "handler_at": "src/main/ipc/lab-report.ts:33"
       },
       {
@@ -3130,7 +3156,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:872",
+        "preload_at": "src/main/preload.ts:883",
         "handler_at": "src/main/ipc/lab-report.ts:55"
       },
       {
@@ -3145,8 +3171,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:876",
-        "handler_at": "src/main/ipc/lab-report.ts:166"
+        "preload_at": "src/main/preload.ts:887",
+        "handler_at": "src/main/ipc/lab-report.ts:154"
       },
       {
         "api": "labReport.writeToTask",
@@ -3160,8 +3186,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:875",
-        "handler_at": "src/main/ipc/lab-report.ts:121"
+        "preload_at": "src/main/preload.ts:886",
+        "handler_at": "src/main/ipc/lab-report.ts:109"
       }
     ],
     "license": [
@@ -3171,8 +3197,8 @@
         "channel": "auth:getMachineFingerprint",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:668",
-        "handler_at": "src/main/ipc/auth.ts:456"
+        "preload_at": "src/main/preload.ts:679",
+        "handler_at": "src/main/ipc/auth.ts:470"
       },
       {
         "api": "license.getStatus",
@@ -3180,8 +3206,8 @@
         "channel": "auth:getLicenseStatus",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:665",
-        "handler_at": "src/main/ipc/auth.ts:403"
+        "preload_at": "src/main/preload.ts:676",
+        "handler_at": "src/main/ipc/auth.ts:407"
       },
       {
         "api": "license.import",
@@ -3191,17 +3217,19 @@
           "licenseJson"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:666",
-        "handler_at": "src/main/ipc/auth.ts:407"
+        "preload_at": "src/main/preload.ts:677",
+        "handler_at": "src/main/ipc/auth.ts:411"
       },
       {
         "api": "license.revoke",
         "method": "revoke",
         "channel": "auth:revokeLicense",
-        "params": [],
+        "params": [
+          "token"
+        ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:667",
-        "handler_at": "src/main/ipc/auth.ts:441"
+        "preload_at": "src/main/preload.ts:678",
+        "handler_at": "src/main/ipc/auth.ts:445"
       }
     ],
     "limsImport": [
@@ -3214,20 +3242,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:886",
-        "handler_at": "src/main/ipc/lims-import.ts:119"
-      },
-      {
-        "api": "limsImport.importFile",
-        "method": "importFile",
-        "channel": "limsImport:importFile",
-        "params": [
-          "input",
-          "token?"
-        ],
-        "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:882",
-        "handler_at": "src/main/ipc/lims-import.ts:78"
+        "preload_at": "src/main/preload.ts:895",
+        "handler_at": "src/main/ipc/lims-import.ts:57"
       },
       {
         "api": "limsImport.importOperator",
@@ -3238,8 +3254,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:888",
-        "handler_at": "src/main/ipc/lims-import.ts:144"
+        "preload_at": "src/main/preload.ts:897",
+        "handler_at": "src/main/ipc/lims-import.ts:82"
       },
       {
         "api": "limsImport.listForAlignment",
@@ -3249,8 +3265,8 @@
           "input?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:883",
-        "handler_at": "src/main/ipc/lims-import.ts:173"
+        "preload_at": "src/main/preload.ts:892",
+        "handler_at": "src/main/ipc/lims-import.ts:111"
       },
       {
         "api": "limsImport.pickFile",
@@ -3260,19 +3276,8 @@
           "input?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:880",
-        "handler_at": "src/main/ipc/lims-import.ts:53"
-      },
-      {
-        "api": "limsImport.preview",
-        "method": "preview",
-        "channel": "limsImport:preview",
-        "params": [
-          "input"
-        ],
-        "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:881",
-        "handler_at": "src/main/ipc/lims-import.ts:65"
+        "preload_at": "src/main/preload.ts:891",
+        "handler_at": "src/main/ipc/lims-import.ts:31"
       },
       {
         "api": "limsImport.previewOperator",
@@ -3282,8 +3287,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:885",
-        "handler_at": "src/main/ipc/lims-import.ts:106"
+        "preload_at": "src/main/preload.ts:894",
+        "handler_at": "src/main/ipc/lims-import.ts:44"
       }
     ],
     "lineage": [
@@ -3295,7 +3300,7 @@
           "taskId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:978",
+        "preload_at": "src/main/preload.ts:987",
         "handler_at": "src/main/ipc/phase8.ts:334"
       }
     ],
@@ -3310,7 +3315,7 @@
           "allowCloud?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:909",
+        "preload_at": "src/main/preload.ts:918",
         "handler_at": "src/main/ipc/llm-extract.ts:25"
       }
     ],
@@ -3324,8 +3329,8 @@
           "endpointUrl"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:984",
-        "handler_at": "src/main/ipc/phase8.ts:652"
+        "preload_at": "src/main/preload.ts:993",
+        "handler_at": "src/main/ipc/phase8.ts:563"
       }
     ],
     "loop": [
@@ -3338,8 +3343,8 @@
           "operatorName"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:524",
-        "handler_at": "src/main/ipc/rule.ts:797"
+        "preload_at": "src/main/preload.ts:535",
+        "handler_at": "src/main/ipc/rule.ts:905"
       },
       {
         "api": "loop.convertDraftToExperience",
@@ -3350,8 +3355,8 @@
           "ownerName"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:525",
-        "handler_at": "src/main/ipc/rule.ts:803"
+        "preload_at": "src/main/preload.ts:536",
+        "handler_at": "src/main/ipc/rule.ts:911"
       },
       {
         "api": "loop.generateDeviationSummary",
@@ -3361,8 +3366,8 @@
           "taskId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:522",
-        "handler_at": "src/main/ipc/rule.ts:785"
+        "preload_at": "src/main/preload.ts:533",
+        "handler_at": "src/main/ipc/rule.ts:893"
       },
       {
         "api": "loop.generateExperienceDrafts",
@@ -3372,8 +3377,88 @@
           "taskId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:523",
-        "handler_at": "src/main/ipc/rule.ts:791"
+        "preload_at": "src/main/preload.ts:534",
+        "handler_at": "src/main/ipc/rule.ts:899"
+      }
+    ],
+    "mappingChange": [
+      {
+        "api": "mappingChange.decide",
+        "method": "decide",
+        "channel": "mappingChange:decide",
+        "params": [
+          "input",
+          "token?"
+        ],
+        "return_mode": "ipc_result",
+        "preload_at": "src/main/preload.ts:509",
+        "handler_at": "src/main/ipc/mapping-change.ts:69"
+      },
+      {
+        "api": "mappingChange.get",
+        "method": "get",
+        "channel": "mappingChange:get",
+        "params": [
+          "input"
+        ],
+        "return_mode": "ipc_result",
+        "preload_at": "src/main/preload.ts:507",
+        "handler_at": "src/main/ipc/mapping-change.ts:57"
+      },
+      {
+        "api": "mappingChange.list",
+        "method": "list",
+        "channel": "mappingChange:list",
+        "params": [
+          "input?"
+        ],
+        "return_mode": "ipc_result",
+        "preload_at": "src/main/preload.ts:508",
+        "handler_at": "src/main/ipc/mapping-change.ts:63"
+      },
+      {
+        "api": "mappingChange.preview",
+        "method": "preview",
+        "channel": "mappingChange:preview",
+        "params": [
+          "input"
+        ],
+        "return_mode": "ipc_result",
+        "preload_at": "src/main/preload.ts:505",
+        "handler_at": "src/main/ipc/mapping-change.ts:45"
+      },
+      {
+        "api": "mappingChange.propose",
+        "method": "propose",
+        "channel": "mappingChange:propose",
+        "params": [
+          "input"
+        ],
+        "return_mode": "ipc_result",
+        "preload_at": "src/main/preload.ts:506",
+        "handler_at": "src/main/ipc/mapping-change.ts:51"
+      },
+      {
+        "api": "mappingChange.source",
+        "method": "source",
+        "channel": "mappingChange:source",
+        "params": [
+          "input"
+        ],
+        "return_mode": "ipc_result",
+        "preload_at": "src/main/preload.ts:504",
+        "handler_at": "src/main/ipc/mapping-change.ts:39"
+      },
+      {
+        "api": "mappingChange.sources",
+        "method": "sources",
+        "channel": "mappingChange:sources",
+        "params": [
+          "input?"
+        ],
+        "return_mode": "ipc_result",
+        "preload_at": "src/main/preload.ts:503",
+        "handler_at": "src/main/ipc/mapping-change.ts:33"
       }
     ],
     "mappingException": [
@@ -3386,8 +3471,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:516",
-        "handler_at": "src/main/ipc/mapping-exception.ts:197"
+        "preload_at": "src/main/preload.ts:527",
+        "handler_at": "src/main/ipc/mapping-exception.ts:190"
       },
       {
         "api": "mappingException.assign",
@@ -3398,8 +3483,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:514",
-        "handler_at": "src/main/ipc/mapping-exception.ts:182"
+        "preload_at": "src/main/preload.ts:525",
+        "handler_at": "src/main/ipc/mapping-exception.ts:175"
       },
       {
         "api": "mappingException.finish",
@@ -3410,8 +3495,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:518",
-        "handler_at": "src/main/ipc/mapping-exception.ts:214"
+        "preload_at": "src/main/preload.ts:529",
+        "handler_at": "src/main/ipc/mapping-exception.ts:197"
       },
       {
         "api": "mappingException.get",
@@ -3421,8 +3506,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:509",
-        "handler_at": "src/main/ipc/mapping-exception.ts:127"
+        "preload_at": "src/main/preload.ts:520",
+        "handler_at": "src/main/ipc/mapping-exception.ts:126"
       },
       {
         "api": "mappingException.list",
@@ -3432,8 +3517,8 @@
           "input?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:508",
-        "handler_at": "src/main/ipc/mapping-exception.ts:116"
+        "preload_at": "src/main/preload.ts:519",
+        "handler_at": "src/main/ipc/mapping-exception.ts:115"
       },
       {
         "api": "mappingException.materializeReceipt",
@@ -3443,8 +3528,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:510",
-        "handler_at": "src/main/ipc/mapping-exception.ts:138"
+        "preload_at": "src/main/preload.ts:521",
+        "handler_at": "src/main/ipc/mapping-exception.ts:137"
       },
       {
         "api": "mappingException.previewRuleImpact",
@@ -3454,8 +3539,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:513",
-        "handler_at": "src/main/ipc/mapping-exception.ts:171"
+        "preload_at": "src/main/preload.ts:524",
+        "handler_at": "src/main/ipc/mapping-exception.ts:164"
       },
       {
         "api": "mappingException.proposeRule",
@@ -3465,8 +3550,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:512",
-        "handler_at": "src/main/ipc/mapping-exception.ts:160"
+        "preload_at": "src/main/preload.ts:523",
+        "handler_at": "src/main/ipc/mapping-exception.ts:159"
       },
       {
         "api": "mappingException.submit",
@@ -3476,8 +3561,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:511",
-        "handler_at": "src/main/ipc/mapping-exception.ts:149"
+        "preload_at": "src/main/preload.ts:522",
+        "handler_at": "src/main/ipc/mapping-exception.ts:148"
       }
     ],
     "mappingRevision": [
@@ -3489,7 +3574,7 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:503",
+        "preload_at": "src/main/preload.ts:514",
         "handler_at": "src/main/ipc/mapping-revision.ts:67"
       },
       {
@@ -3500,7 +3585,7 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:502",
+        "preload_at": "src/main/preload.ts:513",
         "handler_at": "src/main/ipc/mapping-revision.ts:56"
       },
       {
@@ -3512,7 +3597,7 @@
           "limit?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:504",
+        "preload_at": "src/main/preload.ts:515",
         "handler_at": "src/main/ipc/mapping-revision.ts:97"
       },
       {
@@ -3523,7 +3608,7 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:501",
+        "preload_at": "src/main/preload.ts:512",
         "handler_at": "src/main/ipc/mapping-revision.ts:79"
       }
     ],
@@ -3537,8 +3622,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:305",
-        "handler_at": "src/main/ipc/measurement.ts:186"
+        "preload_at": "src/main/preload.ts:307",
+        "handler_at": "src/main/ipc/measurement.ts:187"
       },
       {
         "api": "measurement.evaluateBinding",
@@ -3548,8 +3633,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:302",
-        "handler_at": "src/main/ipc/measurement.ts:134"
+        "preload_at": "src/main/preload.ts:304",
+        "handler_at": "src/main/ipc/measurement.ts:135"
       },
       {
         "api": "measurement.get",
@@ -3559,8 +3644,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:300",
-        "handler_at": "src/main/ipc/measurement.ts:111"
+        "preload_at": "src/main/preload.ts:302",
+        "handler_at": "src/main/ipc/measurement.ts:112"
       },
       {
         "api": "measurement.listExceptions",
@@ -3570,8 +3655,8 @@
           "input?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:301",
-        "handler_at": "src/main/ipc/measurement.ts:123"
+        "preload_at": "src/main/preload.ts:303",
+        "handler_at": "src/main/ipc/measurement.ts:124"
       },
       {
         "api": "measurement.revise",
@@ -3582,8 +3667,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:304",
-        "handler_at": "src/main/ipc/measurement.ts:168"
+        "preload_at": "src/main/preload.ts:306",
+        "handler_at": "src/main/ipc/measurement.ts:169"
       },
       {
         "api": "measurement.select",
@@ -3593,8 +3678,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:303",
-        "handler_at": "src/main/ipc/measurement.ts:153"
+        "preload_at": "src/main/preload.ts:305",
+        "handler_at": "src/main/ipc/measurement.ts:154"
       }
     ],
     "mesErp": [
@@ -3604,7 +3689,7 @@
         "channel": "mesErp:pickFile",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:893",
+        "preload_at": "src/main/preload.ts:902",
         "handler_at": "src/main/ipc/mes-erp.ts:13"
       },
       {
@@ -3616,7 +3701,7 @@
           "exportKind"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:894",
+        "preload_at": "src/main/preload.ts:903",
         "handler_at": "src/main/ipc/mes-erp.ts:20"
       }
     ],
@@ -3627,8 +3712,8 @@
         "channel": "ml:autoDetectPython",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:563",
-        "handler_at": "src/main/ipc/ml.ts:1059"
+        "preload_at": "src/main/preload.ts:574",
+        "handler_at": "src/main/ipc/ml.ts:996"
       },
       {
         "api": "ml.browsePythonPath",
@@ -3636,8 +3721,8 @@
         "channel": "ml:browsePythonPath",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:562",
-        "handler_at": "src/main/ipc/ml.ts:1043"
+        "preload_at": "src/main/preload.ts:573",
+        "handler_at": "src/main/ipc/ml.ts:980"
       },
       {
         "api": "ml.buildExe",
@@ -3645,8 +3730,8 @@
         "channel": "ml:buildExe",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:565",
-        "handler_at": "src/main/ipc/ml.ts:1107"
+        "preload_at": "src/main/preload.ts:576",
+        "handler_at": "src/main/ipc/ml.ts:1044"
       },
       {
         "api": "ml.clearData",
@@ -3656,7 +3741,7 @@
           "processCode?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:549",
+        "preload_at": "src/main/preload.ts:560",
         "handler_at": "src/main/ipc/ml-training.ts:200"
       },
       {
@@ -3667,7 +3752,7 @@
           "process_code"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:540",
+        "preload_at": "src/main/preload.ts:551",
         "handler_at": "src/main/ipc/ml-readiness.ts:50"
       },
       {
@@ -3678,7 +3763,7 @@
           "processCode?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:548",
+        "preload_at": "src/main/preload.ts:559",
         "handler_at": "src/main/ipc/ml-training.ts:171"
       },
       {
@@ -3690,7 +3775,7 @@
           "topN?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:541",
+        "preload_at": "src/main/preload.ts:552",
         "handler_at": "src/main/ipc/ml.ts:251"
       },
       {
@@ -3699,8 +3784,8 @@
         "channel": "ml:getBundleStatus",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:564",
-        "handler_at": "src/main/ipc/ml.ts:994"
+        "preload_at": "src/main/preload.ts:575",
+        "handler_at": "src/main/ipc/ml.ts:931"
       },
       {
         "api": "ml.getPrediction",
@@ -3710,7 +3795,7 @@
           "taskId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:542",
+        "preload_at": "src/main/preload.ts:553",
         "handler_at": "src/main/ipc/ml.ts:397"
       },
       {
@@ -3719,8 +3804,8 @@
         "channel": "ml:getPythonPath",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:560",
-        "handler_at": "src/main/ipc/ml.ts:1004"
+        "preload_at": "src/main/preload.ts:571",
+        "handler_at": "src/main/ipc/ml.ts:941"
       },
       {
         "api": "ml.getStatus",
@@ -3728,8 +3813,8 @@
         "channel": "ml:getStatus",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:559",
-        "handler_at": "src/main/ipc/ml.ts:533"
+        "preload_at": "src/main/preload.ts:570",
+        "handler_at": "src/main/ipc/ml.ts:486"
       },
       {
         "api": "ml.getVersionSnapshot",
@@ -3740,7 +3825,7 @@
           "processCode?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:554",
+        "preload_at": "src/main/preload.ts:565",
         "handler_at": "src/main/ipc/ml-training.ts:245"
       },
       {
@@ -3749,8 +3834,8 @@
         "channel": "ml:health",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:556",
-        "handler_at": "src/main/ipc/ml.ts:505"
+        "preload_at": "src/main/preload.ts:567",
+        "handler_at": "src/main/ipc/ml.ts:458"
       },
       {
         "api": "ml.pickExcelFile",
@@ -3758,7 +3843,7 @@
         "channel": "ml:pickExcelFile",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:547",
+        "preload_at": "src/main/preload.ts:558",
         "handler_at": "src/main/ipc/ml-training.ts:158"
       },
       {
@@ -3769,7 +3854,7 @@
           "process_code"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:538",
+        "preload_at": "src/main/preload.ts:549",
         "handler_at": "src/main/ipc/ml-readiness.ts:37"
       },
       {
@@ -3780,7 +3865,7 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:537",
+        "preload_at": "src/main/preload.ts:548",
         "handler_at": "src/main/ipc/ml-readiness.ts:21"
       },
       {
@@ -3789,8 +3874,8 @@
         "channel": "ml:restart",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:557",
-        "handler_at": "src/main/ipc/ml.ts:543"
+        "preload_at": "src/main/preload.ts:568",
+        "handler_at": "src/main/ipc/ml.ts:496"
       },
       {
         "api": "ml.reverseInferStatus",
@@ -3800,8 +3885,8 @@
           "processCode?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:551",
-        "handler_at": "src/main/ipc/ml.ts:605"
+        "preload_at": "src/main/preload.ts:562",
+        "handler_at": "src/main/ipc/ml.ts:542"
       },
       {
         "api": "ml.sampleClassStats",
@@ -3809,8 +3894,8 @@
         "channel": "ml:sampleClassStats",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:555",
-        "handler_at": "src/main/ipc/ml.ts:858"
+        "preload_at": "src/main/preload.ts:566",
+        "handler_at": "src/main/ipc/ml.ts:795"
       },
       {
         "api": "ml.setPythonPath",
@@ -3820,8 +3905,8 @@
           "p"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:561",
-        "handler_at": "src/main/ipc/ml.ts:1008"
+        "preload_at": "src/main/preload.ts:572",
+        "handler_at": "src/main/ipc/ml.ts:945"
       },
       {
         "api": "ml.stop",
@@ -3829,8 +3914,8 @@
         "channel": "ml:stop",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:558",
-        "handler_at": "src/main/ipc/ml.ts:536"
+        "preload_at": "src/main/preload.ts:569",
+        "handler_at": "src/main/ipc/ml.ts:489"
       },
       {
         "api": "ml.trainFromArchived",
@@ -3841,8 +3926,8 @@
           "excludeTaskIds?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:543",
-        "handler_at": "src/main/ipc/ml.ts:477"
+        "preload_at": "src/main/preload.ts:554",
+        "handler_at": "src/main/ipc/ml.ts:430"
       },
       {
         "api": "ml.trainFromExcel",
@@ -3852,7 +3937,7 @@
           "filePath"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:545",
+        "preload_at": "src/main/preload.ts:556",
         "handler_at": "src/main/ipc/ml-training.ts:102"
       },
       {
@@ -3863,7 +3948,7 @@
           "processCode?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:553",
+        "preload_at": "src/main/preload.ts:564",
         "handler_at": "src/main/ipc/ml-training.ts:244"
       },
       {
@@ -3872,8 +3957,8 @@
         "channel": "ml:trainSentinelCheck",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:544",
-        "handler_at": "src/main/ipc/ml.ts:466"
+        "preload_at": "src/main/preload.ts:555",
+        "handler_at": "src/main/ipc/ml.ts:419"
       },
       {
         "api": "ml.trainStatus",
@@ -3883,7 +3968,7 @@
           "processCode?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:550",
+        "preload_at": "src/main/preload.ts:561",
         "handler_at": "src/main/ipc/ml-training.ts:207"
       },
       {
@@ -3894,7 +3979,7 @@
           "filePath"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:546",
+        "preload_at": "src/main/preload.ts:557",
         "handler_at": "src/main/ipc/ml-training.ts:153"
       }
     ],
@@ -3907,8 +3992,8 @@
           "id"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:440",
-        "handler_at": "src/main/ipc/model.ts:267"
+        "preload_at": "src/main/preload.ts:442",
+        "handler_at": "src/main/ipc/model.ts:251"
       },
       {
         "api": "model.deleteProvider",
@@ -3918,8 +4003,8 @@
           "id"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:433",
-        "handler_at": "src/main/ipc/model.ts:205"
+        "preload_at": "src/main/preload.ts:435",
+        "handler_at": "src/main/ipc/model.ts:192"
       },
       {
         "api": "model.diagnoseConnection",
@@ -3929,8 +4014,8 @@
           "id"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:436",
-        "handler_at": "src/main/ipc/model.ts:236"
+        "preload_at": "src/main/preload.ts:438",
+        "handler_at": "src/main/ipc/model.ts:223"
       },
       {
         "api": "model.enqueue",
@@ -3943,8 +4028,8 @@
           "providerIds?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:429",
-        "handler_at": "src/main/ipc/model.ts:144"
+        "preload_at": "src/main/preload.ts:431",
+        "handler_at": "src/main/ipc/model.ts:134"
       },
       {
         "api": "model.extendOutboundPreview",
@@ -3954,8 +4039,8 @@
           "previewId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:446",
-        "handler_at": "src/main/ipc/model.ts:87"
+        "preload_at": "src/main/preload.ts:448",
+        "handler_at": "src/main/ipc/model.ts:82"
       },
       {
         "api": "model.listArbitration",
@@ -3965,8 +4050,8 @@
           "taskId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:442",
-        "handler_at": "src/main/ipc/model.ts:274"
+        "preload_at": "src/main/preload.ts:444",
+        "handler_at": "src/main/ipc/model.ts:258"
       },
       {
         "api": "model.listConfigs",
@@ -3974,8 +4059,8 @@
         "channel": "model:listConfigs",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:438",
-        "handler_at": "src/main/ipc/model.ts:257"
+        "preload_at": "src/main/preload.ts:440",
+        "handler_at": "src/main/ipc/model.ts:241"
       },
       {
         "api": "model.listProviders",
@@ -3983,8 +4068,8 @@
         "channel": "model:listProviders",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:431",
-        "handler_at": "src/main/ipc/model.ts:179"
+        "preload_at": "src/main/preload.ts:433",
+        "handler_at": "src/main/ipc/model.ts:169"
       },
       {
         "api": "model.queueStatus",
@@ -3992,8 +4077,8 @@
         "channel": "model:queueStatus",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:430",
-        "handler_at": "src/main/ipc/model.ts:177"
+        "preload_at": "src/main/preload.ts:432",
+        "handler_at": "src/main/ipc/model.ts:167"
       },
       {
         "api": "model.resetProviders",
@@ -4001,8 +4086,8 @@
         "channel": "model:resetProviders",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:437",
-        "handler_at": "src/main/ipc/model.ts:251"
+        "preload_at": "src/main/preload.ts:439",
+        "handler_at": "src/main/ipc/model.ts:235"
       },
       {
         "api": "model.resolveOutboundPreview",
@@ -4013,8 +4098,8 @@
           "approvedHash"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:443",
-        "handler_at": "src/main/ipc/model.ts:42"
+        "preload_at": "src/main/preload.ts:445",
+        "handler_at": "src/main/ipc/model.ts:43"
       },
       {
         "api": "model.saveProvider",
@@ -4024,8 +4109,8 @@
           "config"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:432",
-        "handler_at": "src/main/ipc/model.ts:187"
+        "preload_at": "src/main/preload.ts:434",
+        "handler_at": "src/main/ipc/model.ts:174"
       },
       {
         "api": "model.setDefaultProvider",
@@ -4036,8 +4121,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:434",
-        "handler_at": "src/main/ipc/model.ts:212"
+        "preload_at": "src/main/preload.ts:436",
+        "handler_at": "src/main/ipc/model.ts:199"
       },
       {
         "api": "model.testConnection",
@@ -4047,8 +4132,8 @@
           "id"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:435",
-        "handler_at": "src/main/ipc/model.ts:232"
+        "preload_at": "src/main/preload.ts:437",
+        "handler_at": "src/main/ipc/model.ts:219"
       },
       {
         "api": "model.upsertConfig",
@@ -4058,8 +4143,8 @@
           "config"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:439",
-        "handler_at": "src/main/ipc/model.ts:261"
+        "preload_at": "src/main/preload.ts:441",
+        "handler_at": "src/main/ipc/model.ts:245"
       }
     ],
     "modelQualification": [
@@ -4072,8 +4157,8 @@
           "capability?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:789",
-        "handler_at": "src/main/ipc/model-qualification.ts:124"
+        "preload_at": "src/main/preload.ts:800",
+        "handler_at": "src/main/ipc/model-qualification.ts:118"
       },
       {
         "api": "modelQualification.assess",
@@ -4083,8 +4168,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:782",
-        "handler_at": "src/main/ipc/model-qualification.ts:90"
+        "preload_at": "src/main/preload.ts:793",
+        "handler_at": "src/main/ipc/model-qualification.ts:84"
       },
       {
         "api": "modelQualification.declaredTargets",
@@ -4094,8 +4179,8 @@
           "modelId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:787",
-        "handler_at": "src/main/ipc/model-qualification.ts:118"
+        "preload_at": "src/main/preload.ts:798",
+        "handler_at": "src/main/ipc/model-qualification.ts:112"
       },
       {
         "api": "modelQualification.freezeThresholds",
@@ -4105,8 +4190,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:785",
-        "handler_at": "src/main/ipc/model-qualification.ts:103"
+        "preload_at": "src/main/preload.ts:796",
+        "handler_at": "src/main/ipc/model-qualification.ts:97"
       },
       {
         "api": "modelQualification.listLatest",
@@ -4116,8 +4201,8 @@
           "modelIds"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:781",
-        "handler_at": "src/main/ipc/model-qualification.ts:84"
+        "preload_at": "src/main/preload.ts:792",
+        "handler_at": "src/main/ipc/model-qualification.ts:78"
       },
       {
         "api": "modelQualification.readinessProgress",
@@ -4127,8 +4212,8 @@
           "modelId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:792",
-        "handler_at": "src/main/ipc/model-qualification.ts:135"
+        "preload_at": "src/main/preload.ts:803",
+        "handler_at": "src/main/ipc/model-qualification.ts:129"
       }
     ],
     "modelRegistry": [
@@ -4142,7 +4227,7 @@
           "token"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:777",
+        "preload_at": "src/main/preload.ts:788",
         "handler_at": "src/main/ipc/model-registry.ts:72"
       },
       {
@@ -4155,7 +4240,7 @@
           "token"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:776",
+        "preload_at": "src/main/preload.ts:787",
         "handler_at": "src/main/ipc/model-registry.ts:65"
       },
       {
@@ -4166,8 +4251,8 @@
           "modelId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:778",
-        "handler_at": "src/main/ipc/model-registry.ts:88"
+        "preload_at": "src/main/preload.ts:789",
+        "handler_at": "src/main/ipc/model-registry.ts:81"
       },
       {
         "api": "modelRegistry.list",
@@ -4177,7 +4262,7 @@
           "processCode?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:769",
+        "preload_at": "src/main/preload.ts:780",
         "handler_at": "src/main/ipc/model-registry.ts:36"
       },
       {
@@ -4188,7 +4273,7 @@
           "input?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:773",
+        "preload_at": "src/main/preload.ts:784",
         "handler_at": "src/main/ipc/model-registry.ts:43"
       },
       {
@@ -4199,7 +4284,7 @@
           "trainingRunEvidenceId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:774",
+        "preload_at": "src/main/preload.ts:785",
         "handler_at": "src/main/ipc/model-registry.ts:53"
       },
       {
@@ -4210,7 +4295,7 @@
           "modelId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:775",
+        "preload_at": "src/main/preload.ts:786",
         "handler_at": "src/main/ipc/model-registry.ts:59"
       }
     ],
@@ -4223,7 +4308,7 @@
           "model_registry_id"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:796",
+        "preload_at": "src/main/preload.ts:807",
         "handler_at": "src/main/ipc/model-validation.ts:49"
       },
       {
@@ -4234,7 +4319,7 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:795",
+        "preload_at": "src/main/preload.ts:806",
         "handler_at": "src/main/ipc/model-validation.ts:38"
       }
     ],
@@ -4247,7 +4332,7 @@
           "imagePath"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:905",
+        "preload_at": "src/main/preload.ts:914",
         "handler_at": "src/main/ipc/ocr.ts:44"
       },
       {
@@ -4256,7 +4341,7 @@
         "channel": "ocr:selectImage",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:904",
+        "preload_at": "src/main/preload.ts:913",
         "handler_at": "src/main/ipc/ocr.ts:27"
       }
     ],
@@ -4267,7 +4352,7 @@
         "channel": "orchestrator:getStatus",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:989",
+        "preload_at": "src/main/preload.ts:998",
         "handler_at": "src/main/ipc/phase8.ts:360"
       },
       {
@@ -4279,7 +4364,7 @@
           "interactive?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:990",
+        "preload_at": "src/main/preload.ts:999",
         "handler_at": "src/main/ipc/phase8.ts:373"
       }
     ],
@@ -4292,7 +4377,7 @@
           "manifest?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:741",
+        "preload_at": "src/main/preload.ts:752",
         "handler_at": "src/main/ipc/industry-pack.ts:115"
       },
       {
@@ -4305,8 +4390,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:743",
-        "handler_at": "src/main/ipc/industry-pack.ts:202"
+        "preload_at": "src/main/preload.ts:754",
+        "handler_at": "src/main/ipc/industry-pack.ts:175"
       },
       {
         "api": "pack.importBundled",
@@ -4318,8 +4403,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:745",
-        "handler_at": "src/main/ipc/industry-pack.ts:272"
+        "preload_at": "src/main/preload.ts:756",
+        "handler_at": "src/main/ipc/industry-pack.ts:248"
       },
       {
         "api": "pack.listBundled",
@@ -4327,8 +4412,8 @@
         "channel": "pack:listBundled",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:744",
-        "handler_at": "src/main/ipc/industry-pack.ts:245"
+        "preload_at": "src/main/preload.ts:755",
+        "handler_at": "src/main/ipc/industry-pack.ts:218"
       },
       {
         "api": "pack.selectAndPreview",
@@ -4336,8 +4421,8 @@
         "channel": "pack:selectAndPreview",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:742",
-        "handler_at": "src/main/ipc/industry-pack.ts:177"
+        "preload_at": "src/main/preload.ts:753",
+        "handler_at": "src/main/ipc/industry-pack.ts:150"
       }
     ],
     "pipeline": [
@@ -4349,7 +4434,7 @@
           "batchId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:318",
+        "preload_at": "src/main/preload.ts:320",
         "handler_at": "src/main/ipc/pipeline.ts:35"
       }
     ],
@@ -4362,8 +4447,8 @@
           "processCode?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:228",
-        "handler_at": "src/main/ipc/plant-calendar.ts:31"
+        "preload_at": "src/main/preload.ts:230",
+        "handler_at": "src/main/ipc/plant-calendar.ts:25"
       },
       {
         "api": "plantCalendar.upsert",
@@ -4375,8 +4460,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:229",
-        "handler_at": "src/main/ipc/plant-calendar.ts:33"
+        "preload_at": "src/main/preload.ts:231",
+        "handler_at": "src/main/ipc/plant-calendar.ts:26"
       }
     ],
     "predictionObservation": [
@@ -4389,7 +4474,7 @@
           "target_field_code?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:810",
+        "preload_at": "src/main/preload.ts:821",
         "handler_at": "src/main/ipc/prediction-observation.ts:46"
       },
       {
@@ -4401,7 +4486,7 @@
           "limit?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:809",
+        "preload_at": "src/main/preload.ts:820",
         "handler_at": "src/main/ipc/prediction-observation.ts:39"
       },
       {
@@ -4412,7 +4497,7 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:808",
+        "preload_at": "src/main/preload.ts:819",
         "handler_at": "src/main/ipc/prediction-observation.ts:29"
       },
       {
@@ -4423,7 +4508,7 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:807",
+        "preload_at": "src/main/preload.ts:818",
         "handler_at": "src/main/ipc/prediction-observation.ts:22"
       },
       {
@@ -4434,7 +4519,7 @@
           "task_id"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:803",
+        "preload_at": "src/main/preload.ts:814",
         "handler_at": "src/main/ipc/prediction-observation.ts:47"
       }
     ],
@@ -4448,7 +4533,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:143",
-        "handler_at": "src/main/ipc/process.ts:42"
+        "handler_at": "src/main/ipc/process.ts:40"
       },
       {
         "api": "process.clearTaskSection",
@@ -4460,7 +4545,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:140",
-        "handler_at": "src/main/ipc/process.ts:235"
+        "handler_at": "src/main/ipc/process.ts:127"
       },
       {
         "api": "process.createCatalogMetric",
@@ -4471,7 +4556,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:152",
-        "handler_at": "src/main/ipc/process.ts:283"
+        "handler_at": "src/main/ipc/process.ts:178"
       },
       {
         "api": "process.createRawMaterialCatalog",
@@ -4482,7 +4567,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:148",
-        "handler_at": "src/main/ipc/process.ts:264"
+        "handler_at": "src/main/ipc/process.ts:156"
       },
       {
         "api": "process.deleteCatalogMetric",
@@ -4493,7 +4578,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:153",
-        "handler_at": "src/main/ipc/process.ts:287"
+        "handler_at": "src/main/ipc/process.ts:183"
       },
       {
         "api": "process.deleteDeviceArea",
@@ -4504,7 +4589,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:139",
-        "handler_at": "src/main/ipc/process.ts:228"
+        "handler_at": "src/main/ipc/process.ts:120"
       },
       {
         "api": "process.deleteProductResultValue",
@@ -4515,7 +4600,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:137",
-        "handler_at": "src/main/ipc/process.ts:216"
+        "handler_at": "src/main/ipc/process.ts:108"
       },
       {
         "api": "process.deleteRawMaterial",
@@ -4526,7 +4611,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:138",
-        "handler_at": "src/main/ipc/process.ts:222"
+        "handler_at": "src/main/ipc/process.ts:114"
       },
       {
         "api": "process.deleteRawMaterialCatalog",
@@ -4537,7 +4622,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:150",
-        "handler_at": "src/main/ipc/process.ts:273"
+        "handler_at": "src/main/ipc/process.ts:167"
       },
       {
         "api": "process.deleteRawMaterialMetricValue",
@@ -4548,7 +4633,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:136",
-        "handler_at": "src/main/ipc/process.ts:210"
+        "handler_at": "src/main/ipc/process.ts:102"
       },
       {
         "api": "process.importSubgraph",
@@ -4560,7 +4645,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:155",
-        "handler_at": "src/main/ipc/process.ts:317"
+        "handler_at": "src/main/ipc/process.ts:210"
       },
       {
         "api": "process.listCatalogMetrics",
@@ -4571,7 +4656,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:151",
-        "handler_at": "src/main/ipc/process.ts:279"
+        "handler_at": "src/main/ipc/process.ts:174"
       },
       {
         "api": "process.listDataQualityFlags",
@@ -4582,7 +4667,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:135",
-        "handler_at": "src/main/ipc/process.ts:182"
+        "handler_at": "src/main/ipc/process.ts:87"
       },
       {
         "api": "process.listRawMaterialCatalog",
@@ -4593,7 +4678,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:147",
-        "handler_at": "src/main/ipc/process.ts:260"
+        "handler_at": "src/main/ipc/process.ts:152"
       },
       {
         "api": "process.saveDataQualityFlag",
@@ -4605,7 +4690,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:134",
-        "handler_at": "src/main/ipc/process.ts:177"
+        "handler_at": "src/main/ipc/process.ts:82"
       },
       {
         "api": "process.saveRawMaterial",
@@ -4617,7 +4702,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:131",
-        "handler_at": "src/main/ipc/process.ts:62"
+        "handler_at": "src/main/ipc/process.ts:60"
       },
       {
         "api": "process.saveRawMaterialMetrics",
@@ -4630,7 +4715,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:132",
-        "handler_at": "src/main/ipc/process.ts:67"
+        "handler_at": "src/main/ipc/process.ts:65"
       },
       {
         "api": "process.updateMetricValue",
@@ -4642,7 +4727,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:142",
-        "handler_at": "src/main/ipc/process.ts:252"
+        "handler_at": "src/main/ipc/process.ts:144"
       },
       {
         "api": "process.updateProductMetricValue",
@@ -4654,7 +4739,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:146",
-        "handler_at": "src/main/ipc/process.ts:304"
+        "handler_at": "src/main/ipc/process.ts:197"
       },
       {
         "api": "process.updateRawMaterialCatalog",
@@ -4666,7 +4751,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:149",
-        "handler_at": "src/main/ipc/process.ts:268"
+        "handler_at": "src/main/ipc/process.ts:161"
       },
       {
         "api": "process.updateRawMaterialMetricValue",
@@ -4678,7 +4763,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:141",
-        "handler_at": "src/main/ipc/process.ts:245"
+        "handler_at": "src/main/ipc/process.ts:137"
       },
       {
         "api": "process.updateStageResultValue",
@@ -4690,7 +4775,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:145",
-        "handler_at": "src/main/ipc/process.ts:297"
+        "handler_at": "src/main/ipc/process.ts:190"
       },
       {
         "api": "process.valueSanityCheck",
@@ -4701,7 +4786,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:157",
-        "handler_at": "src/main/ipc/process.ts:535"
+        "handler_at": "src/main/ipc/process.ts:428"
       }
     ],
     "productionEvidence": [
@@ -4713,8 +4798,8 @@
           "id"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:799",
-        "handler_at": "src/main/ipc/production-evidence-gate.ts:68"
+        "preload_at": "src/main/preload.ts:810",
+        "handler_at": "src/main/ipc/production-evidence-gate.ts:62"
       },
       {
         "api": "productionEvidence.listByTask",
@@ -4725,8 +4810,8 @@
           "limit?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:800",
-        "handler_at": "src/main/ipc/production-evidence-gate.ts:79"
+        "preload_at": "src/main/preload.ts:811",
+        "handler_at": "src/main/ipc/production-evidence-gate.ts:73"
       }
     ],
     "prompt": [
@@ -4736,7 +4821,7 @@
         "channel": "prompt:ackFactoryNotices",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:423",
+        "preload_at": "src/main/preload.ts:425",
         "handler_at": "src/main/ipc/prompt.ts:71"
       },
       {
@@ -4749,7 +4834,7 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:420",
+        "preload_at": "src/main/preload.ts:422",
         "handler_at": "src/main/ipc/prompt.ts:48"
       },
       {
@@ -4760,7 +4845,7 @@
           "data"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:419",
+        "preload_at": "src/main/preload.ts:421",
         "handler_at": "src/main/ipc/prompt.ts:39"
       },
       {
@@ -4769,7 +4854,7 @@
         "channel": "prompt:getFactoryNotices",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:422",
+        "preload_at": "src/main/preload.ts:424",
         "handler_at": "src/main/ipc/prompt.ts:64"
       },
       {
@@ -4778,7 +4863,7 @@
         "channel": "prompt:getProcessDomainBlock",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:425",
+        "preload_at": "src/main/preload.ts:427",
         "handler_at": "src/main/ipc/prompt.ts:124"
       },
       {
@@ -4789,7 +4874,7 @@
           "templateCode"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:415",
+        "preload_at": "src/main/preload.ts:417",
         "handler_at": "src/main/ipc/prompt.ts:16"
       },
       {
@@ -4801,7 +4886,7 @@
           "versionNo"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:418",
+        "preload_at": "src/main/preload.ts:420",
         "handler_at": "src/main/ipc/prompt.ts:28"
       },
       {
@@ -4812,7 +4897,7 @@
           "templateCode"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:417",
+        "preload_at": "src/main/preload.ts:419",
         "handler_at": "src/main/ipc/prompt.ts:24"
       },
       {
@@ -4823,7 +4908,7 @@
           "params?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:414",
+        "preload_at": "src/main/preload.ts:416",
         "handler_at": "src/main/ipc/prompt.ts:12"
       },
       {
@@ -4834,7 +4919,7 @@
           "templateCode"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:416",
+        "preload_at": "src/main/preload.ts:418",
         "handler_at": "src/main/ipc/prompt.ts:20"
       },
       {
@@ -4846,7 +4931,7 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:424",
+        "preload_at": "src/main/preload.ts:426",
         "handler_at": "src/main/ipc/prompt.ts:79"
       },
       {
@@ -4858,7 +4943,7 @@
           "text"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:426",
+        "preload_at": "src/main/preload.ts:428",
         "handler_at": "src/main/ipc/prompt.ts:132"
       }
     ],
@@ -4872,8 +4957,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:900",
-        "handler_at": "src/main/ipc/property.ts:69"
+        "preload_at": "src/main/preload.ts:909",
+        "handler_at": "src/main/ipc/property.ts:66"
       },
       {
         "api": "prop.listCorrelations",
@@ -4881,8 +4966,8 @@
         "channel": "prop:listCorrelations",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:898",
-        "handler_at": "src/main/ipc/property.ts:35"
+        "preload_at": "src/main/preload.ts:907",
+        "handler_at": "src/main/ipc/property.ts:32"
       },
       {
         "api": "prop.upsertCorrelation",
@@ -4893,8 +4978,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:899",
-        "handler_at": "src/main/ipc/property.ts:44"
+        "preload_at": "src/main/preload.ts:908",
+        "handler_at": "src/main/ipc/property.ts:41"
       }
     ],
     "provenance": [
@@ -4907,8 +4992,8 @@
           "entityId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:861",
-        "handler_at": "src/main/ipc/provenance.ts:177"
+        "preload_at": "src/main/preload.ts:872",
+        "handler_at": "src/main/ipc/provenance.ts:175"
       },
       {
         "api": "provenance.traceBack",
@@ -4919,8 +5004,8 @@
           "maxDepth?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:859",
-        "handler_at": "src/main/ipc/provenance.ts:159"
+        "preload_at": "src/main/preload.ts:870",
+        "handler_at": "src/main/ipc/provenance.ts:157"
       },
       {
         "api": "provenance.traceForward",
@@ -4931,8 +5016,8 @@
           "maxDepth?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:860",
-        "handler_at": "src/main/ipc/provenance.ts:168"
+        "preload_at": "src/main/preload.ts:871",
+        "handler_at": "src/main/ipc/provenance.ts:166"
       }
     ],
     "recommendation": [
@@ -4944,8 +5029,8 @@
           "params"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:372",
-        "handler_at": "src/main/ipc/rule.ts:634"
+        "preload_at": "src/main/preload.ts:374",
+        "handler_at": "src/main/ipc/rule.ts:742"
       },
       {
         "api": "recommendation.decideBatch",
@@ -4955,8 +5040,8 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:373",
-        "handler_at": "src/main/ipc/rule.ts:713"
+        "preload_at": "src/main/preload.ts:375",
+        "handler_at": "src/main/ipc/rule.ts:821"
       },
       {
         "api": "recommendation.getFeedbacks",
@@ -4966,8 +5051,8 @@
           "taskId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:374",
-        "handler_at": "src/main/ipc/rule.ts:777"
+        "preload_at": "src/main/preload.ts:376",
+        "handler_at": "src/main/ipc/rule.ts:885"
       },
       {
         "api": "recommendation.listByTask",
@@ -4977,8 +5062,8 @@
           "taskId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:371",
-        "handler_at": "src/main/ipc/rule.ts:580"
+        "preload_at": "src/main/preload.ts:373",
+        "handler_at": "src/main/ipc/rule.ts:688"
       }
     ],
     "recommendationEffectiveness": [
@@ -4990,8 +5075,8 @@
           "task_id"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:814",
-        "handler_at": "src/main/ipc/recommendation-effectiveness.ts:12"
+        "preload_at": "src/main/preload.ts:825",
+        "handler_at": "src/main/ipc/recommendation-effectiveness.ts:13"
       },
       {
         "api": "recommendationEffectiveness.prefillImported",
@@ -5001,8 +5086,8 @@
           "task_id"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:815",
-        "handler_at": "src/main/ipc/recommendation-effectiveness.ts:13"
+        "preload_at": "src/main/preload.ts:826",
+        "handler_at": "src/main/ipc/recommendation-effectiveness.ts:14"
       },
       {
         "api": "recommendationEffectiveness.upsert",
@@ -5012,8 +5097,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:813",
-        "handler_at": "src/main/ipc/recommendation-effectiveness.ts:11"
+        "preload_at": "src/main/preload.ts:824",
+        "handler_at": "src/main/ipc/recommendation-effectiveness.ts:12"
       }
     ],
     "report": [
@@ -5027,8 +5112,8 @@
           "lang?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:601",
-        "handler_at": "src/main/ipc/system.ts:516"
+        "preload_at": "src/main/preload.ts:612",
+        "handler_at": "src/main/ipc/system.ts:518"
       },
       {
         "api": "report.exportDocRegistered",
@@ -5041,8 +5126,8 @@
           "lang?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:603",
-        "handler_at": "src/main/ipc/system.ts:516"
+        "preload_at": "src/main/preload.ts:614",
+        "handler_at": "src/main/ipc/system.ts:518"
       },
       {
         "api": "report.exportPdf",
@@ -5054,8 +5139,8 @@
           "lang?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:600",
-        "handler_at": "src/main/ipc/system.ts:491"
+        "preload_at": "src/main/preload.ts:611",
+        "handler_at": "src/main/ipc/system.ts:493"
       },
       {
         "api": "report.exportPdfRegistered",
@@ -5068,8 +5153,8 @@
           "lang?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:602",
-        "handler_at": "src/main/ipc/system.ts:491"
+        "preload_at": "src/main/preload.ts:613",
+        "handler_at": "src/main/ipc/system.ts:493"
       },
       {
         "api": "report.pickAndVerify",
@@ -5079,8 +5164,8 @@
           "lang?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:604",
-        "handler_at": "src/main/ipc/system.ts:474"
+        "preload_at": "src/main/preload.ts:615",
+        "handler_at": "src/main/ipc/system.ts:476"
       }
     ],
     "routing": [
@@ -5090,7 +5175,7 @@
         "channel": "routing:getConfig",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:950",
+        "preload_at": "src/main/preload.ts:959",
         "handler_at": "src/main/ipc/phase8.ts:44"
       },
       {
@@ -5099,7 +5184,7 @@
         "channel": "routing:getModeStatus",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:952",
+        "preload_at": "src/main/preload.ts:961",
         "handler_at": "src/main/ipc/phase8.ts:77"
       },
       {
@@ -5111,7 +5196,7 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:951",
+        "preload_at": "src/main/preload.ts:960",
         "handler_at": "src/main/ipc/phase8.ts:53"
       }
     ],
@@ -5125,8 +5210,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:391",
-        "handler_at": "src/main/ipc/rule.ts:231"
+        "preload_at": "src/main/preload.ts:393",
+        "handler_at": "src/main/ipc/rule.ts:232"
       },
       {
         "api": "rule.countDraftRules",
@@ -5134,8 +5219,8 @@
         "channel": "rule:countDraftRules",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:393",
-        "handler_at": "src/main/ipc/rule.ts:259"
+        "preload_at": "src/main/preload.ts:395",
+        "handler_at": "src/main/ipc/rule.ts:260"
       },
       {
         "api": "rule.createCaseReviewFromTask",
@@ -5145,8 +5230,8 @@
           "taskId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:407",
-        "handler_at": "src/main/ipc/rule.ts:449"
+        "preload_at": "src/main/preload.ts:409",
+        "handler_at": "src/main/ipc/rule.ts:557"
       },
       {
         "api": "rule.createConstraintRule",
@@ -5157,8 +5242,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:381",
-        "handler_at": "src/main/ipc/rule.ts:138"
+        "preload_at": "src/main/preload.ts:383",
+        "handler_at": "src/main/ipc/rule.ts:139"
       },
       {
         "api": "rule.createExpertExperience",
@@ -5168,9 +5253,9 @@
           "data",
           "capabilityToken?"
         ],
-        "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:402",
-        "handler_at": "src/main/ipc/rule.ts:399"
+        "return_mode": "ipc_result",
+        "preload_at": "src/main/preload.ts:404",
+        "handler_at": "src/main/ipc/rule.ts:455"
       },
       {
         "api": "rule.deleteCaseReview",
@@ -5181,8 +5266,8 @@
           "capabilityToken?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:411",
-        "handler_at": "src/main/ipc/rule.ts:493"
+        "preload_at": "src/main/preload.ts:413",
+        "handler_at": "src/main/ipc/rule.ts:601"
       },
       {
         "api": "rule.deleteConstraintRule",
@@ -5193,8 +5278,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:384",
-        "handler_at": "src/main/ipc/rule.ts:209"
+        "preload_at": "src/main/preload.ts:386",
+        "handler_at": "src/main/ipc/rule.ts:210"
       },
       {
         "api": "rule.deleteExpertExperience",
@@ -5205,8 +5290,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:405",
-        "handler_at": "src/main/ipc/rule.ts:419"
+        "preload_at": "src/main/preload.ts:407",
+        "handler_at": "src/main/ipc/rule.ts:527"
       },
       {
         "api": "rule.deleteExpressionRule",
@@ -5217,8 +5302,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:390",
-        "handler_at": "src/main/ipc/rule.ts:534"
+        "preload_at": "src/main/preload.ts:392",
+        "handler_at": "src/main/ipc/rule.ts:642"
       },
       {
         "api": "rule.exportConstraintRules",
@@ -5226,8 +5311,8 @@
         "channel": "rule:exportConstraintRules",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:398",
-        "handler_at": "src/main/ipc/rule.ts:294"
+        "preload_at": "src/main/preload.ts:400",
+        "handler_at": "src/main/ipc/rule.ts:295"
       },
       {
         "api": "rule.getBoundaryConflicts",
@@ -5237,8 +5322,8 @@
           "process_code"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:397",
-        "handler_at": "src/main/ipc/rule.ts:280"
+        "preload_at": "src/main/preload.ts:399",
+        "handler_at": "src/main/ipc/rule.ts:281"
       },
       {
         "api": "rule.getCaseReviewDetail",
@@ -5248,8 +5333,8 @@
           "caseId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:409",
-        "handler_at": "src/main/ipc/rule.ts:463"
+        "preload_at": "src/main/preload.ts:411",
+        "handler_at": "src/main/ipc/rule.ts:571"
       },
       {
         "api": "rule.getConstraintRuleDetail",
@@ -5259,8 +5344,8 @@
           "ruleId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:382",
-        "handler_at": "src/main/ipc/rule.ts:160"
+        "preload_at": "src/main/preload.ts:384",
+        "handler_at": "src/main/ipc/rule.ts:161"
       },
       {
         "api": "rule.getExpertExperienceDetail",
@@ -5270,8 +5355,8 @@
           "expId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:403",
-        "handler_at": "src/main/ipc/rule.ts:406"
+        "preload_at": "src/main/preload.ts:405",
+        "handler_at": "src/main/ipc/rule.ts:494"
       },
       {
         "api": "rule.getParameterBoundaryCards",
@@ -5281,8 +5366,8 @@
           "process_code"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:395",
-        "handler_at": "src/main/ipc/rule.ts:266"
+        "preload_at": "src/main/preload.ts:397",
+        "handler_at": "src/main/ipc/rule.ts:267"
       },
       {
         "api": "rule.ignoreDraftRule",
@@ -5293,8 +5378,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:392",
-        "handler_at": "src/main/ipc/rule.ts:244"
+        "preload_at": "src/main/preload.ts:394",
+        "handler_at": "src/main/ipc/rule.ts:245"
       },
       {
         "api": "rule.importConstraintRules",
@@ -5305,8 +5390,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:400",
-        "handler_at": "src/main/ipc/rule.ts:379"
+        "preload_at": "src/main/preload.ts:402",
+        "handler_at": "src/main/ipc/rule.ts:380"
       },
       {
         "api": "rule.listCaseReviews",
@@ -5316,8 +5401,8 @@
           "params?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:406",
-        "handler_at": "src/main/ipc/rule.ts:445"
+        "preload_at": "src/main/preload.ts:408",
+        "handler_at": "src/main/ipc/rule.ts:553"
       },
       {
         "api": "rule.listConstraintRules",
@@ -5327,8 +5412,8 @@
           "params?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:380",
-        "handler_at": "src/main/ipc/rule.ts:134"
+        "preload_at": "src/main/preload.ts:382",
+        "handler_at": "src/main/ipc/rule.ts:135"
       },
       {
         "api": "rule.listExpertExperiences",
@@ -5337,9 +5422,9 @@
         "params": [
           "params?"
         ],
-        "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:401",
-        "handler_at": "src/main/ipc/rule.ts:395"
+        "return_mode": "ipc_result",
+        "preload_at": "src/main/preload.ts:403",
+        "handler_at": "src/main/ipc/rule.ts:396"
       },
       {
         "api": "rule.listExpressionRules",
@@ -5349,8 +5434,8 @@
           "processCode?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:388",
-        "handler_at": "src/main/ipc/rule.ts:504"
+        "preload_at": "src/main/preload.ts:390",
+        "handler_at": "src/main/ipc/rule.ts:612"
       },
       {
         "api": "rule.markCaseAsGoldenTask",
@@ -5361,8 +5446,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:410",
-        "handler_at": "src/main/ipc/rule.ts:467"
+        "preload_at": "src/main/preload.ts:412",
+        "handler_at": "src/main/ipc/rule.ts:575"
       },
       {
         "api": "rule.previewConstraintRulesImport",
@@ -5370,8 +5455,8 @@
         "channel": "rule:previewConstraintRulesImport",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:399",
-        "handler_at": "src/main/ipc/rule.ts:340"
+        "preload_at": "src/main/preload.ts:401",
+        "handler_at": "src/main/ipc/rule.ts:341"
       },
       {
         "api": "rule.saveExpressionRule",
@@ -5382,8 +5467,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:389",
-        "handler_at": "src/main/ipc/rule.ts:512"
+        "preload_at": "src/main/preload.ts:391",
+        "handler_at": "src/main/ipc/rule.ts:620"
       },
       {
         "api": "rule.updateCaseReview",
@@ -5395,8 +5480,8 @@
           "capabilityToken?"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:408",
-        "handler_at": "src/main/ipc/rule.ts:455"
+        "preload_at": "src/main/preload.ts:410",
+        "handler_at": "src/main/ipc/rule.ts:563"
       },
       {
         "api": "rule.updateConstraintRule",
@@ -5408,8 +5493,8 @@
           "capabilityToken?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:383",
-        "handler_at": "src/main/ipc/rule.ts:164"
+        "preload_at": "src/main/preload.ts:385",
+        "handler_at": "src/main/ipc/rule.ts:165"
       },
       {
         "api": "rule.updateExpertExperience",
@@ -5420,9 +5505,9 @@
           "data",
           "capabilityToken?"
         ],
-        "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:404",
-        "handler_at": "src/main/ipc/rule.ts:410"
+        "return_mode": "ipc_result",
+        "preload_at": "src/main/preload.ts:406",
+        "handler_at": "src/main/ipc/rule.ts:498"
       }
     ],
     "rulecheck": [
@@ -5435,8 +5520,8 @@
           "mlPrediction"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:590",
-        "handler_at": "src/main/ipc/rule.ts:566"
+        "preload_at": "src/main/preload.ts:601",
+        "handler_at": "src/main/ipc/rule.ts:674"
       },
       {
         "api": "rulecheck.checkRestored",
@@ -5447,8 +5532,8 @@
           "restoredResult"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:591",
-        "handler_at": "src/main/ipc/rule.ts:572"
+        "preload_at": "src/main/preload.ts:602",
+        "handler_at": "src/main/ipc/rule.ts:680"
       }
     ],
     "runtime": [
@@ -5458,7 +5543,7 @@
         "channel": "runtime:getMode",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:838",
+        "preload_at": "src/main/preload.ts:849",
         "handler_at": "src/main/ipc/runtime.ts:31"
       }
     ],
@@ -5471,7 +5556,7 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:750",
+        "preload_at": "src/main/preload.ts:761",
         "handler_at": "src/main/ipc/sandbox.ts:37"
       },
       {
@@ -5483,7 +5568,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:751",
+        "preload_at": "src/main/preload.ts:762",
         "handler_at": "src/main/ipc/sandbox.ts:50"
       },
       {
@@ -5492,7 +5577,7 @@
         "channel": "sandbox:getStatus",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:749",
+        "preload_at": "src/main/preload.ts:760",
         "handler_at": "src/main/ipc/sandbox.ts:29"
       }
     ],
@@ -5506,8 +5591,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:714",
-        "handler_at": "src/main/ipc/scaleup.ts:516"
+        "preload_at": "src/main/preload.ts:725",
+        "handler_at": "src/main/ipc/scaleup.ts:478"
       },
       {
         "api": "scaleup.assessRisk",
@@ -5518,8 +5603,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:715",
-        "handler_at": "src/main/ipc/scaleup.ts:541"
+        "preload_at": "src/main/preload.ts:726",
+        "handler_at": "src/main/ipc/scaleup.ts:503"
       },
       {
         "api": "scaleup.confirmFieldMapping",
@@ -5530,8 +5615,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:726",
-        "handler_at": "src/main/ipc/scaleup.ts:452"
+        "preload_at": "src/main/preload.ts:737",
+        "handler_at": "src/main/ipc/scaleup.ts:414"
       },
       {
         "api": "scaleup.createProject",
@@ -5542,7 +5627,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:704",
+        "preload_at": "src/main/preload.ts:715",
         "handler_at": "src/main/ipc/scaleup.ts:226"
       },
       {
@@ -5553,8 +5638,8 @@
           "runId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:723",
-        "handler_at": "src/main/ipc/scaleup.ts:404"
+        "preload_at": "src/main/preload.ts:734",
+        "handler_at": "src/main/ipc/scaleup.ts:366"
       },
       {
         "api": "scaleup.deleteProject",
@@ -5565,7 +5650,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:706",
+        "preload_at": "src/main/preload.ts:717",
         "handler_at": "src/main/ipc/scaleup.ts:246"
       },
       {
@@ -5578,8 +5663,8 @@
           "levelB"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:717",
-        "handler_at": "src/main/ipc/scaleup.ts:722"
+        "preload_at": "src/main/preload.ts:728",
+        "handler_at": "src/main/ipc/scaleup.ts:684"
       },
       {
         "api": "scaleup.exportFeasibilityReport",
@@ -5589,8 +5674,8 @@
           "runId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:713",
-        "handler_at": "src/main/ipc/scaleup.ts:501"
+        "preload_at": "src/main/preload.ts:724",
+        "handler_at": "src/main/ipc/scaleup.ts:463"
       },
       {
         "api": "scaleup.familySummary",
@@ -5600,8 +5685,8 @@
           "projectId?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:711",
-        "handler_at": "src/main/ipc/scaleup.ts:385"
+        "preload_at": "src/main/preload.ts:722",
+        "handler_at": "src/main/ipc/scaleup.ts:347"
       },
       {
         "api": "scaleup.getActualCandidates",
@@ -5612,8 +5697,8 @@
           "taskId?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:719",
-        "handler_at": "src/main/ipc/scaleup.ts:614"
+        "preload_at": "src/main/preload.ts:730",
+        "handler_at": "src/main/ipc/scaleup.ts:576"
       },
       {
         "api": "scaleup.getDeletionDisposition",
@@ -5623,7 +5708,7 @@
           "projectId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:700",
+        "preload_at": "src/main/preload.ts:711",
         "handler_at": "src/main/ipc/scaleup.ts:149"
       },
       {
@@ -5636,7 +5721,7 @@
           "taskId?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:702",
+        "preload_at": "src/main/preload.ts:713",
         "handler_at": "src/main/ipc/scaleup.ts:183"
       },
       {
@@ -5647,7 +5732,7 @@
           "projectId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:699",
+        "preload_at": "src/main/preload.ts:710",
         "handler_at": "src/main/ipc/scaleup.ts:133"
       },
       {
@@ -5658,8 +5743,8 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:716",
-        "handler_at": "src/main/ipc/scaleup.ts:562"
+        "preload_at": "src/main/preload.ts:727",
+        "handler_at": "src/main/ipc/scaleup.ts:524"
       },
       {
         "api": "scaleup.listBasisTasks",
@@ -5670,7 +5755,7 @@
           "fromLevel"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:703",
+        "preload_at": "src/main/preload.ts:714",
         "handler_at": "src/main/ipc/scaleup.ts:209"
       },
       {
@@ -5681,8 +5766,8 @@
           "projectId?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:710",
-        "handler_at": "src/main/ipc/scaleup.ts:370"
+        "preload_at": "src/main/preload.ts:721",
+        "handler_at": "src/main/ipc/scaleup.ts:332"
       },
       {
         "api": "scaleup.listFieldMappings",
@@ -5692,8 +5777,8 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:724",
-        "handler_at": "src/main/ipc/scaleup.ts:419"
+        "preload_at": "src/main/preload.ts:735",
+        "handler_at": "src/main/ipc/scaleup.ts:381"
       },
       {
         "api": "scaleup.listProjects",
@@ -5701,7 +5786,7 @@
         "channel": "scaleup:listProjects",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:698",
+        "preload_at": "src/main/preload.ts:709",
         "handler_at": "src/main/ipc/scaleup.ts:121"
       },
       {
@@ -5712,8 +5797,8 @@
           "projectId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:708",
-        "handler_at": "src/main/ipc/scaleup.ts:345"
+        "preload_at": "src/main/preload.ts:719",
+        "handler_at": "src/main/ipc/scaleup.ts:307"
       },
       {
         "api": "scaleup.mechanismDelete",
@@ -5724,7 +5809,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:696",
+        "preload_at": "src/main/preload.ts:707",
         "handler_at": "src/main/ipc/scaleup.ts:106"
       },
       {
@@ -5735,7 +5820,7 @@
           "processCode?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:694",
+        "preload_at": "src/main/preload.ts:705",
         "handler_at": "src/main/ipc/scaleup.ts:94"
       },
       {
@@ -5746,7 +5831,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:697",
+        "preload_at": "src/main/preload.ts:708",
         "handler_at": "src/main/ipc/scaleup.ts:113"
       },
       {
@@ -5758,7 +5843,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:695",
+        "preload_at": "src/main/preload.ts:706",
         "handler_at": "src/main/ipc/scaleup.ts:99"
       },
       {
@@ -5769,7 +5854,7 @@
           "projectId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:701",
+        "preload_at": "src/main/preload.ts:712",
         "handler_at": "src/main/ipc/scaleup.ts:164"
       },
       {
@@ -5781,8 +5866,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:718",
-        "handler_at": "src/main/ipc/scaleup.ts:584"
+        "preload_at": "src/main/preload.ts:729",
+        "handler_at": "src/main/ipc/scaleup.ts:546"
       },
       {
         "api": "scaleup.rejectFieldMapping",
@@ -5793,8 +5878,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:727",
-        "handler_at": "src/main/ipc/scaleup.ts:465"
+        "preload_at": "src/main/preload.ts:738",
+        "handler_at": "src/main/ipc/scaleup.ts:427"
       },
       {
         "api": "scaleup.run",
@@ -5805,8 +5890,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:707",
-        "handler_at": "src/main/ipc/scaleup.ts:303"
+        "preload_at": "src/main/preload.ts:718",
+        "handler_at": "src/main/ipc/scaleup.ts:265"
       },
       {
         "api": "scaleup.setFamilyTag",
@@ -5818,8 +5903,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:709",
-        "handler_at": "src/main/ipc/scaleup.ts:359"
+        "preload_at": "src/main/preload.ts:720",
+        "handler_at": "src/main/ipc/scaleup.ts:321"
       },
       {
         "api": "scaleup.setFieldMapping",
@@ -5830,8 +5915,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:728",
-        "handler_at": "src/main/ipc/scaleup.ts:478"
+        "preload_at": "src/main/preload.ts:739",
+        "handler_at": "src/main/ipc/scaleup.ts:440"
       },
       {
         "api": "scaleup.suggestFieldMappings",
@@ -5842,8 +5927,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:725",
-        "handler_at": "src/main/ipc/scaleup.ts:438"
+        "preload_at": "src/main/preload.ts:736",
+        "handler_at": "src/main/ipc/scaleup.ts:400"
       },
       {
         "api": "scaleup.upsertLevel",
@@ -5854,7 +5939,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:705",
+        "preload_at": "src/main/preload.ts:716",
         "handler_at": "src/main/ipc/scaleup.ts:236"
       }
     ],
@@ -5867,8 +5952,8 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:732",
-        "handler_at": "src/main/ipc/scaleup.ts:649"
+        "preload_at": "src/main/preload.ts:743",
+        "handler_at": "src/main/ipc/scaleup.ts:611"
       },
       {
         "api": "scaleupDeduction.basisTasks",
@@ -5878,8 +5963,8 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:735",
-        "handler_at": "src/main/ipc/scaleup.ts:682"
+        "preload_at": "src/main/preload.ts:746",
+        "handler_at": "src/main/ipc/scaleup.ts:644"
       },
       {
         "api": "scaleupDeduction.create",
@@ -5890,8 +5975,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:733",
-        "handler_at": "src/main/ipc/scaleup.ts:660"
+        "preload_at": "src/main/preload.ts:744",
+        "handler_at": "src/main/ipc/scaleup.ts:622"
       },
       {
         "api": "scaleupDeduction.exportReport",
@@ -5901,8 +5986,8 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:737",
-        "handler_at": "src/main/ipc/scaleup.ts:713"
+        "preload_at": "src/main/preload.ts:748",
+        "handler_at": "src/main/ipc/scaleup.ts:675"
       },
       {
         "api": "scaleupDeduction.list",
@@ -5912,8 +5997,8 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:734",
-        "handler_at": "src/main/ipc/scaleup.ts:674"
+        "preload_at": "src/main/preload.ts:745",
+        "handler_at": "src/main/ipc/scaleup.ts:636"
       },
       {
         "api": "scaleupDeduction.report",
@@ -5923,8 +6008,8 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:736",
-        "handler_at": "src/main/ipc/scaleup.ts:693"
+        "preload_at": "src/main/preload.ts:747",
+        "handler_at": "src/main/ipc/scaleup.ts:655"
       }
     ],
     "setting": [
@@ -5936,8 +6021,8 @@
           "p"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:610",
-        "handler_at": "src/main/ipc/system.ts:622"
+        "preload_at": "src/main/preload.ts:621",
+        "handler_at": "src/main/ipc/system.ts:630"
       },
       {
         "api": "setting.getSuperDevPasswordStatus",
@@ -5945,8 +6030,8 @@
         "channel": "setting:getSuperDevPasswordStatus",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:608",
-        "handler_at": "src/main/ipc/system.ts:584"
+        "preload_at": "src/main/preload.ts:619",
+        "handler_at": "src/main/ipc/system.ts:586"
       },
       {
         "api": "setting.selectDirectory",
@@ -5954,8 +6039,8 @@
         "channel": "setting:selectDirectory",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:607",
-        "handler_at": "src/main/ipc/system.ts:570"
+        "preload_at": "src/main/preload.ts:618",
+        "handler_at": "src/main/ipc/system.ts:572"
       },
       {
         "api": "setting.setSuperDevPassword",
@@ -5965,8 +6050,8 @@
           "p"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:609",
-        "handler_at": "src/main/ipc/system.ts:591"
+        "preload_at": "src/main/preload.ts:620",
+        "handler_at": "src/main/ipc/system.ts:593"
       }
     ],
     "settingsControl": [
@@ -5976,7 +6061,7 @@
         "channel": "settingsControl:getBackupPolicy",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:620",
+        "preload_at": "src/main/preload.ts:631",
         "handler_at": "src/main/ipc/settings-control.ts:82"
       },
       {
@@ -5985,7 +6070,7 @@
         "channel": "settingsControl:getCanaryMode",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:622",
+        "preload_at": "src/main/preload.ts:633",
         "handler_at": "src/main/ipc/settings-control.ts:110"
       },
       {
@@ -5994,7 +6079,7 @@
         "channel": "settingsControl:getCorpusQualityWeights",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:624",
+        "preload_at": "src/main/preload.ts:635",
         "handler_at": "src/main/ipc/settings-control.ts:126"
       },
       {
@@ -6003,7 +6088,7 @@
         "channel": "settingsControl:getNodeCodeRule",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:626",
+        "preload_at": "src/main/preload.ts:637",
         "handler_at": "src/main/ipc/settings-control.ts:158"
       },
       {
@@ -6014,7 +6099,7 @@
           "key"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:617",
+        "preload_at": "src/main/preload.ts:628",
         "handler_at": "src/main/ipc/settings-control.ts:61"
       },
       {
@@ -6023,7 +6108,7 @@
         "channel": "settingsControl:getSecurityProfile",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:616",
+        "preload_at": "src/main/preload.ts:627",
         "handler_at": "src/main/ipc/settings-control.ts:54"
       },
       {
@@ -6032,7 +6117,7 @@
         "channel": "settingsControl:listPreferences",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:614",
+        "preload_at": "src/main/preload.ts:625",
         "handler_at": "src/main/ipc/settings-control.ts:46"
       },
       {
@@ -6043,7 +6128,7 @@
           "p"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:621",
+        "preload_at": "src/main/preload.ts:632",
         "handler_at": "src/main/ipc/settings-control.ts:89"
       },
       {
@@ -6055,7 +6140,7 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:623",
+        "preload_at": "src/main/preload.ts:634",
         "handler_at": "src/main/ipc/settings-control.ts:117"
       },
       {
@@ -6067,7 +6152,7 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:625",
+        "preload_at": "src/main/preload.ts:636",
         "handler_at": "src/main/ipc/settings-control.ts:133"
       },
       {
@@ -6079,7 +6164,7 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:627",
+        "preload_at": "src/main/preload.ts:638",
         "handler_at": "src/main/ipc/settings-control.ts:165"
       },
       {
@@ -6091,7 +6176,7 @@
           "value"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:618",
+        "preload_at": "src/main/preload.ts:629",
         "handler_at": "src/main/ipc/settings-control.ts:68"
       },
       {
@@ -6102,7 +6187,7 @@
           "values"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:619",
+        "preload_at": "src/main/preload.ts:630",
         "handler_at": "src/main/ipc/settings-control.ts:75"
       }
     ],
@@ -6116,8 +6201,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1030",
-        "handler_at": "src/main/ipc/sop.ts:61"
+        "preload_at": "src/main/preload.ts:1039",
+        "handler_at": "src/main/ipc/sop.ts:52"
       },
       {
         "api": "sop.generate",
@@ -6128,7 +6213,7 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1028",
+        "preload_at": "src/main/preload.ts:1037",
         "handler_at": "src/main/ipc/sop.ts:27"
       },
       {
@@ -6139,7 +6224,7 @@
           "id"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1027",
+        "preload_at": "src/main/preload.ts:1036",
         "handler_at": "src/main/ipc/sop.ts:21"
       },
       {
@@ -6151,8 +6236,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1029",
-        "handler_at": "src/main/ipc/sop.ts:46"
+        "preload_at": "src/main/preload.ts:1038",
+        "handler_at": "src/main/ipc/sop.ts:37"
       },
       {
         "api": "sop.list",
@@ -6162,7 +6247,7 @@
           "processCode?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1026",
+        "preload_at": "src/main/preload.ts:1035",
         "handler_at": "src/main/ipc/sop.ts:17"
       },
       {
@@ -6174,8 +6259,8 @@
           "lang?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1031",
-        "handler_at": "src/main/ipc/sop.ts:75"
+        "preload_at": "src/main/preload.ts:1040",
+        "handler_at": "src/main/ipc/sop.ts:66"
       }
     ],
     "sourceProfile": [
@@ -6188,8 +6273,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:487",
-        "handler_at": "src/main/ipc/source-profile.ts:279"
+        "preload_at": "src/main/preload.ts:489",
+        "handler_at": "src/main/ipc/source-profile.ts:281"
       },
       {
         "api": "sourceProfile.changeColumnMapping",
@@ -6200,8 +6285,8 @@
           "token"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:478",
-        "handler_at": "src/main/ipc/source-profile.ts:390"
+        "preload_at": "src/main/preload.ts:480",
+        "handler_at": "src/main/ipc/source-profile.ts:385"
       },
       {
         "api": "sourceProfile.confirmOperatorMappings",
@@ -6212,8 +6297,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:489",
-        "handler_at": "src/main/ipc/source-profile.ts:145"
+        "preload_at": "src/main/preload.ts:491",
+        "handler_at": "src/main/ipc/source-profile.ts:147"
       },
       {
         "api": "sourceProfile.disable",
@@ -6224,8 +6309,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:484",
-        "handler_at": "src/main/ipc/source-profile.ts:255"
+        "preload_at": "src/main/preload.ts:486",
+        "handler_at": "src/main/ipc/source-profile.ts:257"
       },
       {
         "api": "sourceProfile.list",
@@ -6235,8 +6320,8 @@
           "filter?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:481",
-        "handler_at": "src/main/ipc/source-profile.ts:220"
+        "preload_at": "src/main/preload.ts:483",
+        "handler_at": "src/main/ipc/source-profile.ts:222"
       },
       {
         "api": "sourceProfile.listLegacyExactMappings",
@@ -6244,8 +6329,8 @@
         "channel": "sourceProfile:listLegacyExactMappings",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:485",
-        "handler_at": "src/main/ipc/source-profile.ts:321"
+        "preload_at": "src/main/preload.ts:487",
+        "handler_at": "src/main/ipc/source-profile.ts:323"
       },
       {
         "api": "sourceProfile.listMappingRevocations",
@@ -6255,8 +6340,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:491",
-        "handler_at": "src/main/ipc/source-profile.ts:114"
+        "preload_at": "src/main/preload.ts:493",
+        "handler_at": "src/main/ipc/source-profile.ts:116"
       },
       {
         "api": "sourceProfile.publish",
@@ -6267,8 +6352,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:483",
-        "handler_at": "src/main/ipc/source-profile.ts:243"
+        "preload_at": "src/main/preload.ts:485",
+        "handler_at": "src/main/ipc/source-profile.ts:245"
       },
       {
         "api": "sourceProfile.rebindJob",
@@ -6278,8 +6363,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:479",
-        "handler_at": "src/main/ipc/source-profile.ts:408"
+        "preload_at": "src/main/preload.ts:481",
+        "handler_at": "src/main/ipc/source-profile.ts:392"
       },
       {
         "api": "sourceProfile.receiptColumnCandidates",
@@ -6289,8 +6374,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:477",
-        "handler_at": "src/main/ipc/source-profile.ts:384"
+        "preload_at": "src/main/preload.ts:479",
+        "handler_at": "src/main/ipc/source-profile.ts:379"
       },
       {
         "api": "sourceProfile.receiptColumnMappings",
@@ -6300,8 +6385,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:476",
-        "handler_at": "src/main/ipc/source-profile.ts:378"
+        "preload_at": "src/main/preload.ts:478",
+        "handler_at": "src/main/ipc/source-profile.ts:373"
       },
       {
         "api": "sourceProfile.retryRebindJob",
@@ -6312,8 +6397,8 @@
           "token"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:480",
-        "handler_at": "src/main/ipc/source-profile.ts:421"
+        "preload_at": "src/main/preload.ts:482",
+        "handler_at": "src/main/ipc/source-profile.ts:405"
       },
       {
         "api": "sourceProfile.revokeMappingRevision",
@@ -6324,8 +6409,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:492",
-        "handler_at": "src/main/ipc/source-profile.ts:126"
+        "preload_at": "src/main/preload.ts:494",
+        "handler_at": "src/main/ipc/source-profile.ts:128"
       },
       {
         "api": "sourceProfile.saveDraft",
@@ -6336,8 +6421,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:482",
-        "handler_at": "src/main/ipc/source-profile.ts:231"
+        "preload_at": "src/main/preload.ts:484",
+        "handler_at": "src/main/ipc/source-profile.ts:233"
       }
     ],
     "tagList": [
@@ -6347,8 +6432,8 @@
         "channel": "tagList:pickFile",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:471",
-        "handler_at": "src/main/ipc/source-profile.ts:470"
+        "preload_at": "src/main/preload.ts:473",
+        "handler_at": "src/main/ipc/source-profile.ts:454"
       },
       {
         "api": "tagList.preview",
@@ -6358,8 +6443,8 @@
           "input"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:472",
-        "handler_at": "src/main/ipc/source-profile.ts:483"
+        "preload_at": "src/main/preload.ts:474",
+        "handler_at": "src/main/ipc/source-profile.ts:467"
       },
       {
         "api": "tagList.publish",
@@ -6370,8 +6455,8 @@
           "capabilityToken"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:473",
-        "handler_at": "src/main/ipc/source-profile.ts:496"
+        "preload_at": "src/main/preload.ts:475",
+        "handler_at": "src/main/ipc/source-profile.ts:480"
       }
     ],
     "task": [
@@ -6385,7 +6470,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:117",
-        "handler_at": "src/main/ipc/task.ts:254"
+        "handler_at": "src/main/ipc/task.ts:260"
       },
       {
         "api": "task.create",
@@ -6396,7 +6481,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:109",
-        "handler_at": "src/main/ipc/task.ts:41"
+        "handler_at": "src/main/ipc/task.ts:48"
       },
       {
         "api": "task.createFromProductionBatch",
@@ -6407,7 +6492,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:113",
-        "handler_at": "src/main/ipc/task.ts:151"
+        "handler_at": "src/main/ipc/task.ts:161"
       },
       {
         "api": "task.deleteWithCascade",
@@ -6419,7 +6504,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:124",
-        "handler_at": "src/main/ipc/task.ts:363"
+        "handler_at": "src/main/ipc/task.ts:359"
       },
       {
         "api": "task.getById",
@@ -6430,7 +6515,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:115",
-        "handler_at": "src/main/ipc/task.ts:211"
+        "handler_at": "src/main/ipc/task.ts:223"
       },
       {
         "api": "task.getDetail",
@@ -6441,7 +6526,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:120",
-        "handler_at": "src/main/ipc/task.ts:379"
+        "handler_at": "src/main/ipc/task.ts:375"
       },
       {
         "api": "task.handoffImportedReceipt",
@@ -6452,7 +6537,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:110",
-        "handler_at": "src/main/ipc/task.ts:93"
+        "handler_at": "src/main/ipc/task.ts:100"
       },
       {
         "api": "task.list",
@@ -6463,7 +6548,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:114",
-        "handler_at": "src/main/ipc/task.ts:202"
+        "handler_at": "src/main/ipc/task.ts:212"
       },
       {
         "api": "task.listSoftArchived",
@@ -6474,7 +6559,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:123",
-        "handler_at": "src/main/ipc/task.ts:341"
+        "handler_at": "src/main/ipc/task.ts:337"
       },
       {
         "api": "task.previewDeleteImpact",
@@ -6485,7 +6570,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:126",
-        "handler_at": "src/main/ipc/task.ts:356"
+        "handler_at": "src/main/ipc/task.ts:352"
       },
       {
         "api": "task.previewFromProductionBatch",
@@ -6496,7 +6581,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:112",
-        "handler_at": "src/main/ipc/task.ts:189"
+        "handler_at": "src/main/ipc/task.ts:199"
       },
       {
         "api": "task.previewImportWindow",
@@ -6507,7 +6592,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:111",
-        "handler_at": "src/main/ipc/task.ts:129"
+        "handler_at": "src/main/ipc/task.ts:139"
       },
       {
         "api": "task.reanalyseBindingCorrection",
@@ -6519,7 +6604,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:108",
-        "handler_at": "src/main/ipc/task.ts:387"
+        "handler_at": "src/main/ipc/task.ts:383"
       },
       {
         "api": "task.receiveOfflineResult",
@@ -6532,7 +6617,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:127",
-        "handler_at": "src/main/ipc/task.ts:404"
+        "handler_at": "src/main/ipc/task.ts:400"
       },
       {
         "api": "task.restoreArchived",
@@ -6543,7 +6628,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:122",
-        "handler_at": "src/main/ipc/task.ts:336"
+        "handler_at": "src/main/ipc/task.ts:332"
       },
       {
         "api": "task.saveLocalNotes",
@@ -6556,7 +6641,7 @@
         ],
         "return_mode": "ipc_result",
         "preload_at": "src/main/preload.ts:128",
-        "handler_at": "src/main/ipc/task.ts:807"
+        "handler_at": "src/main/ipc/task.ts:838"
       },
       {
         "api": "task.setUnread",
@@ -6568,7 +6653,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:119",
-        "handler_at": "src/main/ipc/task.ts:313"
+        "handler_at": "src/main/ipc/task.ts:319"
       },
       {
         "api": "task.softArchive",
@@ -6579,7 +6664,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:121",
-        "handler_at": "src/main/ipc/task.ts:331"
+        "handler_at": "src/main/ipc/task.ts:327"
       },
       {
         "api": "task.transition",
@@ -6593,7 +6678,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:118",
-        "handler_at": "src/main/ipc/task.ts:262"
+        "handler_at": "src/main/ipc/task.ts:268"
       },
       {
         "api": "task.update",
@@ -6605,7 +6690,7 @@
         ],
         "return_mode": "raw_or_unknown",
         "preload_at": "src/main/preload.ts:116",
-        "handler_at": "src/main/ipc/task.ts:223"
+        "handler_at": "src/main/ipc/task.ts:229"
       }
     ],
     "template": [
@@ -6617,8 +6702,8 @@
           "taskId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:459",
-        "handler_at": "src/main/ipc/system.ts:340"
+        "preload_at": "src/main/preload.ts:461",
+        "handler_at": "src/main/ipc/system.ts:342"
       },
       {
         "api": "template.importTaskData",
@@ -6628,8 +6713,8 @@
           "taskId"
         ],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:460",
-        "handler_at": "src/main/ipc/system.ts:418"
+        "preload_at": "src/main/preload.ts:462",
+        "handler_at": "src/main/ipc/system.ts:420"
       }
     ],
     "trace": [
@@ -6642,7 +6727,7 @@
           "code"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1021",
+        "preload_at": "src/main/preload.ts:1030",
         "handler_at": "src/main/ipc/trace.ts:28"
       },
       {
@@ -6653,7 +6738,7 @@
           "kind"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1022",
+        "preload_at": "src/main/preload.ts:1031",
         "handler_at": "src/main/ipc/trace.ts:33"
       },
       {
@@ -6664,8 +6749,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1023",
-        "handler_at": "src/main/ipc/trace.ts:60"
+        "preload_at": "src/main/preload.ts:1032",
+        "handler_at": "src/main/ipc/trace.ts:50"
       },
       {
         "api": "trace.up",
@@ -6676,7 +6761,7 @@
           "code"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:1020",
+        "preload_at": "src/main/preload.ts:1029",
         "handler_at": "src/main/ipc/trace.ts:24"
       }
     ],
@@ -6691,7 +6776,7 @@
           "bookId?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:764",
+        "preload_at": "src/main/preload.ts:775",
         "handler_at": "src/main/ipc/training.ts:72"
       },
       {
@@ -6702,7 +6787,7 @@
           "sessionId"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:765",
+        "preload_at": "src/main/preload.ts:776",
         "handler_at": "src/main/ipc/training.ts:85"
       },
       {
@@ -6713,7 +6798,7 @@
           "limit?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:766",
+        "preload_at": "src/main/preload.ts:777",
         "handler_at": "src/main/ipc/training.ts:98"
       },
       {
@@ -6724,7 +6809,7 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:763",
+        "preload_at": "src/main/preload.ts:774",
         "handler_at": "src/main/ipc/training.ts:40"
       }
     ],
@@ -6738,8 +6823,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:212",
-        "handler_at": "src/main/ipc/unit.ts:113"
+        "preload_at": "src/main/preload.ts:214",
+        "handler_at": "src/main/ipc/unit.ts:114"
       },
       {
         "api": "unit.delete",
@@ -6750,8 +6835,8 @@
           "token?"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:213",
-        "handler_at": "src/main/ipc/unit.ts:160"
+        "preload_at": "src/main/preload.ts:215",
+        "handler_at": "src/main/ipc/unit.ts:162"
       },
       {
         "api": "unit.listAll",
@@ -6759,8 +6844,8 @@
         "channel": "unit:listAll",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:211",
-        "handler_at": "src/main/ipc/unit.ts:91"
+        "preload_at": "src/main/preload.ts:213",
+        "handler_at": "src/main/ipc/unit.ts:92"
       },
       {
         "api": "unit.listForSelect",
@@ -6768,8 +6853,8 @@
         "channel": "unit:listForSelect",
         "params": [],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:210",
-        "handler_at": "src/main/ipc/unit.ts:45"
+        "preload_at": "src/main/preload.ts:212",
+        "handler_at": "src/main/ipc/unit.ts:46"
       }
     ],
     "window": [
@@ -6779,8 +6864,8 @@
         "channel": "window:close",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:934",
-        "handler_at": "src/main/ipc/auth.ts:564"
+        "preload_at": "src/main/preload.ts:943",
+        "handler_at": "src/main/ipc/auth.ts:578"
       },
       {
         "api": "window.maximize",
@@ -6788,8 +6873,8 @@
         "channel": "window:maximize",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:933",
-        "handler_at": "src/main/ipc/auth.ts:560"
+        "preload_at": "src/main/preload.ts:942",
+        "handler_at": "src/main/ipc/auth.ts:574"
       },
       {
         "api": "window.minimize",
@@ -6797,8 +6882,8 @@
         "channel": "window:minimize",
         "params": [],
         "return_mode": "raw_or_unknown",
-        "preload_at": "src/main/preload.ts:932",
-        "handler_at": "src/main/ipc/auth.ts:559"
+        "preload_at": "src/main/preload.ts:941",
+        "handler_at": "src/main/ipc/auth.ts:573"
       }
     ],
     "workflow": [
@@ -6810,8 +6895,8 @@
           "params"
         ],
         "return_mode": "ipc_result",
-        "preload_at": "src/main/preload.ts:377",
-        "handler_at": "src/main/ipc/rule.ts:766"
+        "preload_at": "src/main/preload.ts:379",
+        "handler_at": "src/main/ipc/rule.ts:874"
       }
     ]
   },

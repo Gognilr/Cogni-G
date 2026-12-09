@@ -3,8 +3,8 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-10-17T01:21:44.905Z
-- 命名空间：88　preload 方法：595　handler：760　ML 端点：36
+- 生成时间：2026-12-09T09:48:56.141Z
+- 命名空间：89　preload 方法：602　handler：700　ML 端点：36
 
 ## 一、IPC 通道（window.api）
 
@@ -47,6 +47,7 @@
 | `audit.createStrategyTemplate` | `audit:createStrategyTemplate` | `data` | ipc_result |
 | `audit.deactivateTemplateForTaskType` | `audit:deactivateTemplateForTaskType` | `taskType`, `operator` | raw_or_unknown |
 | `audit.deleteDesensitizationRule` | `audit:deleteDesensitizationRule` | `id`, `capabilityToken?` | ipc_result |
+| `audit.deleteStrategyTemplate` | `audit:deleteStrategyTemplate` | `id`, `token` | ipc_result |
 | `audit.exportPdf` | `audit:exportPdf` | `taskId`, `outputDir?`, `operatorName?`, `language?` | raw_or_unknown |
 | `audit.getDpBudget` | `audit:getDpBudget` | — | raw_or_unknown |
 | `audit.getExternalCallAuditDetail` | `audit:getExternalCallAuditDetail` | `auditId` | raw_or_unknown |
@@ -60,7 +61,8 @@
 | `audit.resetDpBudgetToday` | `audit:resetDpBudgetToday` | — | ipc_result |
 | `audit.setDpBudgetLimit` | `audit:setDpBudgetLimit` | `newLimit` | ipc_result |
 | `audit.updateDesensitizationRule` | `audit:updateDesensitizationRule` | `id`, `data` | ipc_result |
-| `audit.upsertRuleForField` | `audit:upsertRuleForField` | `category`, `fieldCode`, `strategyType`, `allowExternalSend`, `configJson?` | ipc_result |
+| `audit.updateStrategyTemplate` | `audit:updateStrategyTemplate` | `id`, `data`, `token` | ipc_result |
+| `audit.upsertRuleForField` | `audit:upsertRuleForField` | `category`, `fieldCode`, `strategyType`, `allowExternalSend`, `configJson?`, `token?` | ipc_result |
 | `audit.verifyChain` | `audit:verifyChain` | — | ipc_result |
 
 ### `auth.*`
@@ -397,7 +399,7 @@
 | `graph.upsertProductDef` | `graph:upsertProductDef` | `params`, `token?` | ipc_result |
 | `graph.upsertProductMetric` | `graph:upsertProductMetric` | `params`, `token?` | ipc_result |
 | `graph.upsertStageDef` | `graph:upsertStageDef` | `params`, `token?` | ipc_result |
-| `graph.validatePhysics` | `graph:validatePhysics` | — | ipc_result |
+| `graph.validatePhysics` | `graph:validatePhysics` | `processCode?` | ipc_result |
 | `graph.validateTaskBalance` | `graph:validateTaskBalance` | `taskId`, `writeFlags?` | ipc_result |
 
 ### `handoverTemplate.*`
@@ -429,24 +431,24 @@
 | `historian.deleteMappingTemplate` | `historian:deleteMappingTemplate` | `templateId`, `token?` | ipc_result |
 | `historian.detectWindows` | `historian:detectWindows` | `batchId`, `opts?`, `token?`, `processScope?` | ipc_result |
 | `historian.estimateResidence` | `historian:estimateResidence` | `fieldCode`, `processCode?` | ipc_result |
-| `historian.findSimilarEpisodes` | `historian:findSimilarEpisodes` | `fieldCode`, `tFrom`, `tTo`, `topK?` | ipc_result |
+| `historian.findSimilarEpisodes` | `historian:findSimilarEpisodes` | `input` | ipc_result |
 | `historian.getBatchDetail` | `historian:getBatchDetail` | `batchId` | ipc_result |
 | `historian.importFile` | `historian:importFile` | `opts`, `token?` | ipc_result |
 | `historian.importMappingsCsv` | `historian:importMappingsCsv` | `filePath`, `token?` | ipc_result |
 | `historian.listBatches` | `historian:listBatches` | — | ipc_result |
 | `historian.listMappings` | `historian:listMappings` | — | ipc_result |
 | `historian.listMappingTemplates` | `historian:listMappingTemplates` | — | ipc_result |
-| `historian.listSampleFields` | `historian:listSampleFields` | — | ipc_result |
-| `historian.listUnmappedTags` | `historian:listUnmappedTags` | — | ipc_result |
+| `historian.listSampleFields` | `historian:listSampleFields` | `processCode` | ipc_result |
+| `historian.listUnmappedTags` | `historian:listUnmappedTags` | `processCode?` | ipc_result |
 | `historian.listWindows` | `historian:listWindows` | `batchId?`, `status?`, `processCode?` | ipc_result |
 | `historian.matchTemplate` | `historian:matchTemplate` | `headerSig`, `processCode?` | ipc_result |
 | `historian.pickFile` | `historian:pickFile` | — | ipc_result |
 | `historian.pickMappingCsv` | `historian:pickMappingCsv` | — | ipc_result |
 | `historian.previewFile` | `historian:previewFile` | `filePath`, `opts?` | ipc_result |
 | `historian.previewLabelPairing` | `historian:previewLabelPairing` | — | ipc_result |
-| `historian.querySamples` | `historian:querySamples` | `fieldCode`, `fromIso?`, `toIso?`, `limit?` | ipc_result |
+| `historian.querySamples` | `historian:querySamples` | `input` | ipc_result |
 | `historian.rejectWindow` | `historian:rejectWindow` | `windowId`, `token?` | ipc_result |
-| `historian.replayViolations` | `historian:replayViolations` | `opts?` | ipc_result |
+| `historian.replayViolations` | `historian:replayViolations` | `opts` | ipc_result |
 | `historian.saveMappingTemplate` | `historian:saveMappingTemplate` | `params`, `token?` | ipc_result |
 | `historian.upsertMapping` | `historian:upsertMapping` | `params`, `token?` | ipc_result |
 
@@ -493,18 +495,16 @@
 | `license.getMachineFingerprint` | `auth:getMachineFingerprint` | — | raw_or_unknown |
 | `license.getStatus` | `auth:getLicenseStatus` | — | raw_or_unknown |
 | `license.import` | `auth:importLicense` | `licenseJson` | ipc_result |
-| `license.revoke` | `auth:revokeLicense` | — | ipc_result |
+| `license.revoke` | `auth:revokeLicense` | `token` | ipc_result |
 
 ### `limsImport.*`
 
 | API | 通道 | 参数 | 返回契约 |
 |---|---|---|---|
 | `limsImport.confirmOperatorMappings` | `limsImport:confirmOperatorMappings` | `input`, `capabilityToken` | ipc_result |
-| `limsImport.importFile` | `limsImport:importFile` | `input`, `token?` | ipc_result |
 | `limsImport.importOperator` | `limsImport:importOperator` | `input`, `capabilityToken` | ipc_result |
 | `limsImport.listForAlignment` | `limsImport:listForAlignment` | `input?` | ipc_result |
 | `limsImport.pickFile` | `limsImport:pickFile` | `input?` | ipc_result |
-| `limsImport.preview` | `limsImport:preview` | `input` | ipc_result |
 | `limsImport.previewOperator` | `limsImport:previewOperator` | `input` | ipc_result |
 
 ### `lineage.*`
@@ -533,6 +533,18 @@
 | `loop.convertDraftToExperience` | `loop:convertDraftToExperience` | `draft`, `ownerName` | raw_or_unknown |
 | `loop.generateDeviationSummary` | `loop:generateDeviationSummary` | `taskId` | raw_or_unknown |
 | `loop.generateExperienceDrafts` | `loop:generateExperienceDrafts` | `taskId` | raw_or_unknown |
+
+### `mappingChange.*`
+
+| API | 通道 | 参数 | 返回契约 |
+|---|---|---|---|
+| `mappingChange.decide` | `mappingChange:decide` | `input`, `token?` | ipc_result |
+| `mappingChange.get` | `mappingChange:get` | `input` | ipc_result |
+| `mappingChange.list` | `mappingChange:list` | `input?` | ipc_result |
+| `mappingChange.preview` | `mappingChange:preview` | `input` | ipc_result |
+| `mappingChange.propose` | `mappingChange:propose` | `input` | ipc_result |
+| `mappingChange.source` | `mappingChange:source` | `input` | ipc_result |
+| `mappingChange.sources` | `mappingChange:sources` | `input?` | ipc_result |
 
 ### `mappingException.*`
 
@@ -815,7 +827,7 @@
 | `rule.countDraftRules` | `rule:countDraftRules` | — | ipc_result |
 | `rule.createCaseReviewFromTask` | `rule:createCaseReviewFromTask` | `taskId` | raw_or_unknown |
 | `rule.createConstraintRule` | `rule:createConstraintRule` | `data`, `capabilityToken?` | ipc_result |
-| `rule.createExpertExperience` | `rule:createExpertExperience` | `data`, `capabilityToken?` | raw_or_unknown |
+| `rule.createExpertExperience` | `rule:createExpertExperience` | `data`, `capabilityToken?` | ipc_result |
 | `rule.deleteCaseReview` | `rule:deleteCaseReview` | `caseId`, `capabilityToken?` | raw_or_unknown |
 | `rule.deleteConstraintRule` | `rule:deleteConstraintRule` | `ruleId`, `capabilityToken?` | ipc_result |
 | `rule.deleteExpertExperience` | `rule:deleteExpertExperience` | `expId`, `capabilityToken?` | ipc_result |
@@ -830,14 +842,14 @@
 | `rule.importConstraintRules` | `rule:importConstraintRules` | `previewId`, `capabilityToken?` | ipc_result |
 | `rule.listCaseReviews` | `rule:listCaseReviews` | `params?` | raw_or_unknown |
 | `rule.listConstraintRules` | `rule:listConstraintRules` | `params?` | raw_or_unknown |
-| `rule.listExpertExperiences` | `rule:listExpertExperiences` | `params?` | raw_or_unknown |
+| `rule.listExpertExperiences` | `rule:listExpertExperiences` | `params?` | ipc_result |
 | `rule.listExpressionRules` | `rule:listExpressionRules` | `processCode?` | ipc_result |
 | `rule.markCaseAsGoldenTask` | `rule:markCaseAsGoldenTask` | `caseId`, `capabilityToken?` | ipc_result |
 | `rule.previewConstraintRulesImport` | `rule:previewConstraintRulesImport` | — | ipc_result |
 | `rule.saveExpressionRule` | `rule:saveExpressionRule` | `input`, `capabilityToken?` | ipc_result |
 | `rule.updateCaseReview` | `rule:updateCaseReview` | `caseId`, `data`, `capabilityToken?` | raw_or_unknown |
 | `rule.updateConstraintRule` | `rule:updateConstraintRule` | `ruleId`, `data`, `capabilityToken?` | ipc_result |
-| `rule.updateExpertExperience` | `rule:updateExpertExperience` | `expId`, `data`, `capabilityToken?` | raw_or_unknown |
+| `rule.updateExpertExperience` | `rule:updateExpertExperience` | `expId`, `data`, `capabilityToken?` | ipc_result |
 
 ### `rulecheck.*`
 
