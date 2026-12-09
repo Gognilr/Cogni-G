@@ -96,9 +96,9 @@ export class MappingChangeGovernance {
       return {proposal,preview:{...plan.preview,actions:proposal.actions,approval_resource_ids:proposal.approval_resource_ids}};
     }catch(e){if(!stalePlan(e))throw e;return {proposal:this.view(row,actor,false),preview:null};}
   })();}
-  decide(raw:unknown,token?:string):MappingProposal{
-    const d=DecisionInput.parse(raw);
-    return this.db.transaction(()=>{
+  decide(raw:unknown,token?:string,afterEnqueue?:()=>void):MappingProposal{
+    const d=DecisionInput.parse(raw);let newlyQueued=false;
+    const result=this.db.transaction(()=>{
       const actor=this.actor(),row=this.row(d.proposal_id),draft=this.access(row);
       if(row.preview_hash!==d.preview_hash)fail('R59_STALE','不是这份提议的影响预览');
       const status=d.decision==='APPROVE'?'APPROVED':d.decision==='REJECT'?'REJECTED':'WITHDRAWN';
@@ -125,8 +125,11 @@ export class MappingChangeGovernance {
       const changed=this.db.prepare(`UPDATE mapping_change_proposals SET status=?,decided_at=?,decider_id=?,decider_name=?,decision_reason=?,authority_json=?,mapping_revision=?,rebind_job_id=? WHERE proposal_id=? AND status='PENDING'`)
         .run(status,new Date().toISOString(),actor.id,actor.name,d.reason,JSON.stringify(auth),revision,job,row.proposal_id);
       if(changed.changes!==1)fail('R59_CONFLICT','提议已被其他操作处理');
+      newlyQueued=status==='APPROVED'&&job!==null;
       this.audit('MAPPING_CHANGE_'+status,row.proposal_id,actor,{proposer_id:row.proposer_id,decider_id:actor.id,reason:d.reason,authority:auth,preview_hash:row.preview_hash,revision,job_id:job});
       return this.view(this.row(row.proposal_id),actor);
     }).immediate();
+    if(newlyQueued)afterEnqueue?.(); // Never wake a job for a replay or a rolled-back decision.
+    return result;
   }
 }

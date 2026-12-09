@@ -38,8 +38,6 @@ export function registerMappingChangeHandlers(ctx:IpcContext){
   ipcMain.handle('mappingChange:get',(_e,raw:unknown)=>handle(()=>service().get(raw)));
   ipcMain.handle('mappingChange:list',(_e,raw:unknown)=>handle(()=>service().list(raw)));
   ipcMain.handle('mappingChange:decide',(_e,raw:unknown,token?:string)=>handle(()=>{
-    const result=service().decide(raw,token);
-    if(result.status==='APPROVED'&&result.rebind_job_id)kickRebindJobs(); // after commit, idempotent worker
-    return result;
+    return service().decide(raw,token,kickRebindJobs);
   }));
 }
