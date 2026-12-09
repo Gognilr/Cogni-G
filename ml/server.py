@@ -188,14 +188,21 @@ def _versioned_bundle(process_code: str, run_id):
         key_lock = _version_load_locks.setdefault(key, threading.Lock())
     with key_lock:
         # 指纹先于加载取：取完到加载校验之间目录若被改动，下一次命中就会发现并重载。
-        fingerprint = TrainingEngine.fingerprint_dir(TrainingEngine.version_dir_path(pc, vid))
+        try:
+            fingerprint = TrainingEngine.fingerprint_dir(TrainingEngine.version_dir_path(pc, vid))
+        except FileNotFoundError:  # pruning raced with the stat walk
+            fingerprint = ()
         with _version_cache_lock:
             entry = _version_cache.get(key)
             if entry is not None and entry['fingerprint'] == fingerprint and fingerprint:
-                _version_cache[key] = _version_cache.pop(key)      # 命中 → 移到最近使用端
-                return entry
-            if entry is not None:
-                del _version_cache[key]                            # 目录已变：作废，重新校验加载
+                _version_cache[key] = _version_cache.pop(key)
+            else:
+                _version_cache.pop(key, None)
+                entry = None
+        if entry is not None:
+            # clear may revoke the catalog without deleting the already cached files.
+            TrainingEngine.assert_version_committed(pc, vid)
+            return entry
         engine = TrainingEngine.load_version(pc, vid)
         entry = {'engine': engine, 'prediction': PredictionEngine(engine), 'fingerprint': fingerprint}
         with _version_cache_lock:
@@ -523,13 +530,11 @@ class MLHandler(BaseHTTPRequestHandler):
                 if _requested_run is not None:
                     _entry = _versioned_bundle(_pc, _requested_run)
                     result = _entry['prediction'].predict(_ctx)
-                    _served_run = _entry['engine']._loaded_training_run_id
                 else:
                     result = _pe.predict(_ctx)
-                    _served_run = _te._loaded_training_run_id
-                # 回传实际服务的版本身份：主进程据此核对「请求版本 = 服务版本」，旧侧车不回传即按不一致拒用。
+                # Use the model identity from the same pinned prediction/explanation.
                 if isinstance(result, dict):
-                    result['served_training_run_id'] = _served_run
+                    result['served_training_run_id'] = result.get('model_version')
 
             elif self.path == '/model_version_status':
                 # V6.8 H10：核对某版本侧车是否可加载（并预热缓存）。不可加载 → 409 + 结构化原因，不回退。
@@ -685,8 +690,8 @@ class MLHandler(BaseHTTPRequestHandler):
                 # P5-4/G4：主动采样建议（LHS 候选 + GP(EI/纯探索) 或 区间宽+OOD 评分 + 物理极限过滤）
                 # V6.8 H12：带 training_run_id → 用该版本的模型与训练期中位数评分
                 _ve = _version_entry_or_none(_pc, payload)
-                result = _stamp_served_version(
-                    _suggest_sampling_handler(_ve['engine'] if _ve is not None else _te, payload), _ve, _te)
+                _view = (_ve['engine'] if _ve is not None else _te).pin_for_inference()
+                result = _stamp_served_version(_suggest_sampling_handler(_view, payload), _ve, _view)
 
             elif self.path == '/discover_correlations':
                 # G5：符号回归机理发现（SINDy，特征库 + LASSO/BIC 稀疏拟合 + 可读工程公式）
@@ -704,9 +709,9 @@ class MLHandler(BaseHTTPRequestHandler):
                 # W3-6：可选 error_stream = 按时间序的绝对误差数组（实时误差漂移检测）
                 # V6.8 H12：带 training_run_id → 用该版本训练期固化的参考分布 / 误差漂移结论
                 _ve = _version_entry_or_none(_pc, payload)
-                result  = _stamp_served_version(
-                    (_ve['engine'] if _ve is not None else _te).compute_drift_status(
-                        context, error_stream=payload.get('error_stream')), _ve, _te)
+                _view = (_ve['engine'] if _ve is not None else _te).pin_for_inference()
+                result = _stamp_served_version(
+                    _view.compute_drift_status(context, error_stream=payload.get('error_stream')), _ve, _view)
 
             elif self.path == '/training_versions':
                 result = {'ok': True, 'versions': _te.get_versions()}
@@ -730,13 +735,14 @@ class MLHandler(BaseHTTPRequestHandler):
                 result = _te.get_status()
 
             elif self.path == '/cluster_info':
-                # ADV-4: 返回当前 K-Means 分群信息
+                # Read all clustering fields from one generation.
+                _view = _te.pin_for_inference()
                 result = {
                     'ok': True,
-                    'n_clusters': _te._n_clusters,
-                    'cluster_sample_counts': _te._cluster_sample_counts,
-                    'cluster_centers': _te._cluster_centers,
-                    'has_cluster_models': len(_te._cluster_models) > 0,
+                    'n_clusters': _view._n_clusters,
+                    'cluster_sample_counts': _view._cluster_sample_counts,
+                    'cluster_centers': _view._cluster_centers,
+                    'has_cluster_models': len(_view._cluster_models) > 0,
                     'min_samples_required': _te.KMEANS_MIN_SAMPLES,
                     'current_sample_count': len(_te._data_pool),
                 }
@@ -745,8 +751,8 @@ class MLHandler(BaseHTTPRequestHandler):
                 # K4：仅返回训练时已固化的脱敏 OOF 评估工件；绝不以当前数据临时重算。
                 # V6.8 H12：带 training_run_id → 读该版本训练时固化的证据（meta 内），不是最近一次训练的
                 _ve = _version_entry_or_none(_pc, payload)
-                result = _stamp_served_version(
-                    (_ve['engine'] if _ve is not None else _te).get_model_card_evidence(), _ve, _te)
+                _view = (_ve['engine'] if _ve is not None else _te).pin_for_inference()
+                result = _stamp_served_version(_view.get_model_card_evidence(), _ve, _view)
 
             elif self.path == '/dag_analysis':
                 # 接收 {col_names: [...], data: [[...], ...]}

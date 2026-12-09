@@ -13,6 +13,9 @@ from engines.common import (ML_MODEL_DIR, _now_iso, _try_import_ml, _predict_mod
 from engines.safe_artifact_loader import (safe_joblib_load, verify_ml_artifacts, write_trust_manifest,
     atomic_write_json, MlArtifactIntegrityError, integrity_cause, VERSIONS_DIR_NAME,
     _is_reparse_point)
+from engines.model_generation import GenerationStore, GenerationUnavailable
+from engines.generation_adapter import (NO_PUBLICATION_TOKEN, capture_model_state,
+    load_generation_state, pin_model_engine, write_generation)
 from engines.training_contract import MODEL_CONTRACT, valid_process, valid_revision, run_config, observed_stats, admit_observations, feature_gain_weights, observed_coverage
 import re
 import shutil
@@ -366,6 +369,7 @@ class TrainingEngine:
         if not valid_process(self._process_code): raise ValueError('PROCESS_CODE_INVALID')
         _process_dir = os.path.join(ML_MODEL_DIR, self._process_code)
         self._versions_root = os.path.join(_process_dir, VERSIONS_DIR_NAME)
+        self._generation_store = GenerationStore(_process_dir, self._process_code)
         # V6.8 H10：只读「版本引擎」——模型目录指向 versions/<run_id>/，只用于按版本预测。
         # 它不迁移旧文件、不建目录、不写任何东西（add_samples / clear_data 等写入口不会路由到它）。
         self._version_run_id = None
@@ -472,6 +476,11 @@ class TrainingEngine:
         self._chained_enabled = False     # 是否启用链式多目标
         self._chain_order = []            # 实际训练成功的目标链序（预测时按此顺序）
         self._chain_cols_for = {}         # target -> [其训练时实际使用的前序链特征目标名]
+        self._is_prediction_view = False
+        self._model_state_epoch = 0
+        self._model_load_failure = None
+        self._empty_model_bundle = capture_model_state(self)
+        self._loaded_model_bundle = self._empty_model_bundle
         self._load_persisted_state()
         if self._version_run_id is None and os.path.isfile(self._schema_cache_path):
             try:
@@ -483,36 +492,20 @@ class TrainingEngine:
                 pass  # SQLite is canonical; only the next explicit /set_schema can authorize training.
 
     def _migrate_legacy_flat_files(self):
-        """#18/#25 P2：把工艺隔离前的扁平持久化文件（models/ 根目录）一次性迁入默认工艺子目录。
-        仅默认工艺（needle_coke）执行；幂等——目标已存在或源不存在则跳过，绝不覆盖已隔离文件。"""
+        """Only migrate mutable JSON data. R56 leaves obsolete model files untouched."""
         if self._process_code != self.DEFAULT_PROCESS_CODE:
             return
-        try:
-            import shutil
-            for src, dst in [
-                (self.LEGACY_DATA_POOL_FILE, self.DATA_POOL_FILE),
-                (self.LEGACY_SCALER_FILE, self.SCALER_FILE),
-                (self.LEGACY_META_FILE, self.META_FILE),
-                (self.LEGACY_OOD_DETECTOR_FILE, self.OOD_DETECTOR_FILE),
-            ]:
+        for src, dst in ((self.LEGACY_DATA_POOL_FILE, self.DATA_POOL_FILE),
+                         (self.LEGACY_VERSION_SNAPSHOTS_DIR, self.VERSION_SNAPSHOTS_DIR)):
+            try:
                 if os.path.exists(src) and not os.path.exists(dst):
                     shutil.move(src, dst)
-            for f in os.listdir(ML_MODEL_DIR):
-                if f.startswith('xgb_model_') and f.endswith('.pkl'):
-                    s = os.path.join(ML_MODEL_DIR, f)
-                    d = os.path.join(self._model_dir, f)
-                    if os.path.isfile(s) and not os.path.exists(d):
-                        shutil.move(s, d)
-            for src_dir, dst_dir in [
-                (self.LEGACY_CLUSTER_DIR, self.CLUSTER_DIR),
-                (self.LEGACY_VERSION_SNAPSHOTS_DIR, self.VERSION_SNAPSHOTS_DIR),
-            ]:
-                if os.path.isdir(src_dir) and not os.path.exists(dst_dir):
-                    shutil.move(src_dir, dst_dir)
-        except Exception as e:
-            print(f'[ML] 旧模型文件迁移跳过（非致命）: {e}')
+            except OSError as exc:
+                print(f'[ML] 旧纯数据迁移跳过: {exc}')
 
-    # ── 公开接口 ──────────────────────────────
+    def pin_for_inference(self):
+        """Snapshot the generation once for prediction and all of its explanations."""
+        return pin_model_engine(self)
 
     def _readiness_snapshot(self) -> dict:
         with self._prewarm_lock:
@@ -579,13 +572,25 @@ class TrainingEngine:
                 return self._readiness_snapshot()
 
             # 每个工艺有独立模型目录；依赖导入成功后再恢复该工艺模型。
-            self._restore_persisted_model(modules)
+            with self._lock:
+                restore_epoch = self._model_state_epoch
+            try:
+                self._restore_persisted_model(modules, restore_epoch)
+            except GenerationUnavailable as exc:
+                # Loading is denied, but working dependencies still allow explicit retraining.
+                with self._lock:
+                    if restore_epoch == self._model_state_epoch:
+                        self._model_load_failure = exc
             with self._prewarm_lock:
                 self._ml_available = True
                 self._ml_modules = modules
                 self._dependency_state = 'ready'
-                self._readiness_code = 'ML_READY'
-                self._readiness_message = 'ML 依赖与模型恢复流程已完成'
+                if self._model_load_failure is not None:
+                    self._readiness_code = self._model_load_failure.code
+                    self._readiness_message = str(self._model_load_failure)
+                else:
+                    self._readiness_code = 'ML_READY'
+                    self._readiness_message = 'ML 依赖与模型恢复流程已完成'
                 self._prewarm_finished_at = _now_iso()
             return self._readiness_snapshot()
         except Exception as e:
@@ -727,6 +732,8 @@ class TrainingEngine:
             except ValueError as exc: return {'ok':False,'code':str(exc),'error':'临时验证策略不符合已审配置'}
             if self._status == self.STATUS_TRAINING:
                 return {'ok': False, 'error': '已有训练进行中，未写入数据池；请稍后重试'}
+            publication_token = self._generation_store.token()
+            captured_revision = self._config_revision or 0
             self._status = self.STATUS_TRAINING
             self._progress = 0
             self._message = '准备训练数据…'
@@ -788,7 +795,9 @@ class TrainingEngine:
                         'error': f'数据池落盘失败，未写入且未启动训练: {persist_error}'}
             count = len(self._data_pool)
         t = threading.Thread(target=self._train_worker, args=('json_samples',),
-                             kwargs={'training_run_id': training_run_id, 'schema_snapshot':captured}, daemon=True)
+                             kwargs={'training_run_id': training_run_id, 'schema_snapshot': captured,
+                                     'schema_revision': captured_revision,
+                                     'publication_token': publication_token}, daemon=True)
         t.start()
         return {'ok': True, 'added': len(samples), 'total': count, 'process_code':self._process_code, 'config_revision':config_revision, 'validation_mode':captured.get('validation_mode')}
 
@@ -805,55 +814,33 @@ class TrainingEngine:
         return {'ok': True, 'message': '已启动 Excel 训练任务'}
 
     def clear_data(self) -> dict:
-        """清空数据池并删除所有模型文件"""
+        """Reset current ML data and eligibility; retain historical files as inert evidence."""
         with self._lock:
             if self._status == self.STATUS_TRAINING:
                 return {'ok': False, 'error': '训练进行中，无法清空'}
+            self._generation_store.deactivate(revoke_archives=True)
+            self._model_state_epoch += 1
             self._data_pool = []
-            self._models = {}
-            self._scaler = None
-            self._feature_cols = []
-            self._target_cols = []
-            self._last_metrics = {}
+            self._next_sid = 1
+            self.__dict__.update(self._empty_model_bundle.fields())
+            self._loaded_model_bundle = self._empty_model_bundle
+            self._model_load_failure = None
             self._status = self.STATUS_IDLE
             self._progress = 0
-            self._message = '数据池已清空'
-            # 同步清空训练版本历史（否则会残留指向已删除模型的过期记录）
+            self._message = '数据池已清空，模型已停用'
             self._version_log = []
-        # 清空内存中的 OOD 检测器
-        self._ood_detector = None
-        # 删除持久化文件
-        for path in [self.DATA_POOL_FILE, self.VERSION_LOG_FILE, self.SCALER_FILE, self.META_FILE, self.OOD_DETECTOR_FILE]:
+            with self._prewarm_lock:
+                if self._readiness_code == 'MODEL_RETRAIN_REQUIRED':
+                    self._readiness_code = 'ML_READY'
+                    self._readiness_message = 'ML 依赖就绪，尚未训练模型'
             try:
-                if os.path.exists(path):
-                    os.remove(path)
-            except Exception:
-                pass
-        # 删除本工艺模型文件（#18/#25 P2：仅清本工艺子目录，不影响其它工艺）
-        try:
-            for f in os.listdir(self._model_dir):
-                if f.startswith('xgb_model_') and f.endswith('.pkl'):
-                    try:
-                        os.remove(os.path.join(self._model_dir, f))
-                    except Exception:
-                        pass
-        except Exception:
-            pass
-        # V6.8 H10：清空是显式的整体重置——按版本保留的模型一并删除（否则会留下无人可见、仍可被
-        # 带 training_run_id 的预测加载的旧权重）。工艺目录清单本就不含 versions/，无需重签。
-        try:
-            if os.path.isdir(self._versions_root) and not os.path.islink(self._versions_root):
-                shutil.rmtree(self._versions_root, ignore_errors=True)
-        except Exception:
-            pass
-        # R33：删文件同样会让清单与磁盘对不上（清单仍登记已删除的工件 →
-        # 下次校验报"文件缺失"）。清空后立即按磁盘实际内容重签，保持成对。
-        try:
-            with self._artifact_lock:
-                write_trust_manifest(self._model_dir)
-        except Exception as e:
-            print(f'[ML] 清空后重签工件清单失败: {e}')
-        return {'ok': True, 'message': '数据池和模型已全部清空'}
+                self._save_data_pool()
+                self._persist_json_artifact(self.VERSION_LOG_FILE, self._version_log)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self._status = self.STATUS_FAILED
+                self._message = f'模型已停用，但数据池重置未完整落盘：{exc}'
+                return {'ok': False, 'code': 'ML_DATA_POOL_PERSIST_FAILED', 'error': self._message}
+            return {'ok': True, 'message': self._message}
 
     def export_template(self, output_path: str, feature_cols=None, label_cols=None, col_meta=None) -> dict:
         """生成训练样本 Excel 模板文件。
@@ -1111,6 +1098,11 @@ class TrainingEngine:
 
     def predict_with_model(self, context: dict):
         """使用已训练模型预测，包含分位数区间和 Conformal 置信区间"""
+        if not self._is_prediction_view:
+            return self.pin_for_inference().predict_with_model(context)
+        if self._model_load_failure is not None:
+            return {'blocked': True, 'blocked_code': self._model_load_failure.code,
+                    'error': str(self._model_load_failure)}
         if not self._models or not self._scaler or not self._feature_cols:
             return None
         try:
@@ -1456,17 +1448,26 @@ class TrainingEngine:
             if self._status == self.STATUS_TRAINING:
                 self._message = '已有训练进行中，本次追加样本将在下次训练时纳入'
                 return
+            kwargs['schema_snapshot'] = run_config(self._schema_override)
+            kwargs['schema_revision'] = self._config_revision or 0
+            kwargs['publication_token'] = self._generation_store.token()
             self._status = self.STATUS_TRAINING  # 抢占状态，防止并发 spawn 竞态
         t = threading.Thread(target=self._train_worker, args=(source,), kwargs=kwargs, daemon=True)
         t.start()
 
-    def _train_worker(self, source: str, file_path: str = None, training_run_id: str = None, schema_snapshot=None):
+    def _train_worker(self, source: str, file_path: str = None, training_run_id: str = None,
+                      schema_snapshot=None, schema_revision=None,
+                      publication_token=NO_PUBLICATION_TOKEN):
         with self._lock:
             self._status = self.STATUS_TRAINING
             self._progress = 0
             self._message = '准备训练数据…'
 
         try:
+            if publication_token is NO_PUBLICATION_TOKEN:
+                publication_token = self._generation_store.token()
+            if schema_revision is None:
+                schema_revision = self._config_revision or 0
             if not self.check_ml_available():
                 raise RuntimeError(f'ML 依赖未安装: {self._ml_modules.get("error", "")}')
 
@@ -2650,22 +2651,6 @@ class TrainingEngine:
 
             # ── 5. 持久化 ──
             self._set_progress(88, '保存模型文件…')
-            # V6.8 H10：版本目录占位检查必须在**任何**落盘之前——同一 training_run_id 重复训练是调用方
-            # 的身份碰撞，拒绝训练（不覆盖旧版本、也不顶掉「最近一次训练」入口），而不是静默覆盖。
-            _version_id = self._assert_version_slot_free(training_run_id)
-            for target, b in models.items():
-                joblib.dump(b, self.MODEL_FILE_PREFIX + target + '.pkl')
-            for target, b in q10_models.items():
-                joblib.dump(b, self.MODEL_FILE_PREFIX + target + '_q10.pkl')
-            for target, b in q90_models.items():
-                joblib.dump(b, self.MODEL_FILE_PREFIX + target + '_q90.pkl')
-            joblib.dump(scaler, self.SCALER_FILE)
-            if ood_detector is not None:
-                try:
-                    joblib.dump(ood_detector, self.OOD_DETECTOR_FILE)
-                except Exception as e:
-                    print(f'[ML] OOD 检测器保存失败: {e}')
-
             _valid_r2 = [m.get('r2') for m in metrics.values() if isinstance(m.get('r2'), (int, float))]
             avg_r2 = round(sum(_valid_r2) / len(_valid_r2), 4) if _valid_r2 else None
             meta = {
@@ -2744,18 +2729,14 @@ class TrainingEngine:
                     'chain_cols_for': {t: list(chain_cols_for.get(t, [])) for t in _chain_done},
                 } if chained_targets_enabled and _chain_done else None),
             }
-            # R33：模型元数据同样原子落盘（临时名 + rename），避免进程被杀时留下
-            # 半个 model_meta.json 顶着正式名。清单在本 worker 收尾处统一重签。
-            atomic_write_json(self.META_FILE, meta, indent=2)
-
-            # V6.8 H10：把本次训练产物发布到不可覆盖的版本目录（自带清单，发布前已自校验）。
-            # 上面写在工艺目录里的那一份仍是「最近一次训练」的兼容入口（旧调用方不带版本时用它）。
-            _version_dir = None
-            if _version_id is not None:
-                _version_dir = self._publish_version_dir(
-                    _version_id, list(models.keys()), ood_detector is not None,
-                    n_clusters_new if cluster_models_new else 0, cluster_models_new,
-                    set(q10_models.keys()), set(q90_models.keys()))
+            self._save_data_pool()
+            generation = self._generation_store.publish(
+                schema_revision, schema, list(models),
+                lambda directory: write_generation(directory, joblib, meta, scaler, models,
+                                                   q10_models, q90_models, ood_detector, cluster_models_new),
+                generation_id=training_run_id, expected_token=publication_token)
+            training_run_id = generation.generation_id
+            _version_dir = str(generation.directory)
 
             # ── 6. 更新内存状态 + 版本日志 ──
             with self._lock:
@@ -2782,8 +2763,7 @@ class TrainingEngine:
                 self._window_feature_schema = meta.get('window_feature_schema')  # V6.1 M9
                 self._loaded_training_run_id = training_run_id           # V6.8 H10
                 self._support_sample_count = meta.get('support_sample_count')
-                if ood_detector is not None:
-                    self._ood_detector = ood_detector
+                self._ood_detector = ood_detector  # never carry forward an old detector
                 self._mspc = mspc_model  # G1：MSPC 控制限（None=未拟合）
                 self._applicability_domain = applicability_domain
                 self._hierarchical_batch_models = hierarchical_batch_models
@@ -2813,6 +2793,12 @@ class TrainingEngine:
                     self._chained_enabled = False
                     self._chain_order = []
                     self._chain_cols_for = {}
+                self._model_state_epoch += 1
+                self._model_load_failure = None
+                self._loaded_model_bundle = capture_model_state(self)
+                with self._prewarm_lock:
+                    self._readiness_code = 'ML_READY'
+                    self._readiness_message = 'ML 依赖与模型已就绪'
                 self._status   = self.STATUS_DONE
                 self._progress = 100
                 _valid_r2_std = [m.get('r2_std') for m in metrics.values()
@@ -2935,21 +2921,6 @@ class TrainingEngine:
                     self._save_version_log()
                 except Exception as _se:
                     print(f'[ML] P6-8 写快照文件失败（不影响训练）: {_se}')
-
-            # 五.6 修复：数据池持久化不得只限 json_samples 源。
-            # excel / 种子文件等源训练时 _data_pool 已在加载阶段被填充（见 _load_excel 末尾
-            # self._data_pool.extend(pool_records)），但此前仅 json_samples 落盘，导致 excel/种子
-            # 训练后一旦重启 ML 服务，data_pool.json 缺失 → sample_count=0 → 工况分群/机理发现/
-            # 主动采样等"按样本量解锁"的功能被误锁（用户现象：训练当时解锁、重启后又锁）。
-            # 改为无条件持久化当前内存数据池（写盘幂等，内容恒为本次训练实际使用的样本）。
-            self._save_data_pool()
-            # S2：训练产生的全部可持久化工件（含 JSON 版本快照）必须以同目录
-            # 哈希清单原子发布；下次预热不会加载清单外或被篡改的 pickle。
-            # V6.8 H10：必须与 data_pool.json 的「原子写盘 + 重签」互斥（_artifact_lock，同 _persist_json_artifact）。
-            # 状态在此之前已置为完成，调用方一旦立刻提交下一次训练，其 add_samples 的写池 / 重签会与这里的
-            # 重签并发：Windows 下 os.replace 撞上读句柄报 WinError 5，或 os.walk 撞见对方的清单临时文件报「路径不在白名单」。
-            with self._artifact_lock:
-                write_trust_manifest(self._model_dir)
 
             print(f'[ML] 训练完成: {list(models.keys())} 样本={len(df)} CV-R²={avg_r2}')
 
@@ -3326,161 +3297,39 @@ class TrainingEngine:
                     print(f'[ML] 已恢复训练版本历史: {len(self._version_log)} 条')
         except Exception as e:
             print(f'[ML] 恢复训练版本历史失败（跳过）: {e}')
-        self._model_restore_pending = os.path.exists(self.META_FILE)
+        self._model_restore_pending = True  # only the publication store can decide what is loadable
 
-    def _restore_persisted_model(self, modules: dict):
-        """预热线程中恢复模型工件；调用时不得持有状态锁或训练锁。
-
-        V6.7 J30 现场：整池替换写入 8.3MB data_pool.json 时，训练直接失败在
-        「ML 工件哈希不匹配: data_pool.json」——而事后磁盘上的池与清单其实逐位一致。
-        真因是**读写并发**：写侧 _persist_json_artifact 在 _artifact_lock 内
-        「原子写盘 + 重签清单」成对完成（R33 已修过“写盘与签名不成对”），
-        但读侧这里的 verify_ml_artifacts / safe_joblib_load **一把锁都不持**。
-        侧车冷启动那次 prewarm 正在 import xgboost（慢），等它走到恢复模型时，
-        恰好落在写盘完成、清单尚未重签完的那一瞬 ⇒ 校验必然失败。
-        窗口的根因不是“校验太严”，是读侧没有和写侧互斥——所以修在这里。
-
-        锁序：写侧是 self._lock → _artifact_lock，读侧只取 _artifact_lock，
-        单向无环，不会与状态锁/训练锁形成死锁。
-        """
+    def _restore_persisted_model(self, modules: dict, restore_epoch):
+        """Load one verified generation without writing/re-signing any model file."""
         if not self._model_restore_pending:
             return
-        with self._artifact_lock:
-            self._restore_persisted_model_locked(modules)
-
-    def _restore_persisted_model_locked(self, modules: dict):
+        loader = (self._generation_store.open_version(self._version_run_id)
+                  if self._version_run_id is not None else self._generation_store.open_current())
         try:
-            with open(self.META_FILE, 'r', encoding='utf-8') as f:
-                meta = json.load(f)
-            joblib = modules['joblib']
-
-            # S2：模型目录必须先通过应用生成的哈希清单，之后才允许任何
-            # joblib/pickle 反序列化。这里保留 joblib 依赖句柄只用于训练路径，
-            # 恢复路径一律走 safe_joblib_load。
-            # R33：只有 data_pool.json 这一个纯样本缓存可以被"隔离后继续"，
-            # 其余任何工件（含全部 pickle 与 model_meta.json）一律 fail-closed。
-            try:
-                verify_ml_artifacts(self._model_dir)
-            except MlArtifactIntegrityError as integrity_error:
-                # V6.8 H10：版本目录是不可变的信任根——不得「隔离后重签」，任何不一致一律 fail-closed。
-                if self._version_run_id is not None or not self._quarantine_untrusted_data_pool(integrity_error):
-                    raise
-                verify_ml_artifacts(self._model_dir)
-
-            if not os.path.exists(self.SCALER_FILE):
-                return
-            scaler = safe_joblib_load(self.SCALER_FILE, self._model_dir, 'scaler')
-
-            models = {}
-            for target in meta.get('target_cols', []):
-                model_path = self.MODEL_FILE_PREFIX + target + '.pkl'
-                if os.path.exists(model_path):
-                    models[target] = safe_joblib_load(model_path, self._model_dir, 'model')
-
-            if models:
-                self._models = models
-                self._scaler = scaler
-                self._feature_cols = meta.get('feature_cols', [])
-                self._target_cols = meta.get('target_cols', [])
-                self._last_metrics = meta.get('metrics', {})
-                self._feature_medians = meta.get('feature_medians', {})
-                # V6.8 H10：这套权重的身份与训练时数据池规模（版本引擎据此复现「样本支持度」，不依赖当前数据池）。
-                self._loaded_training_run_id = meta.get('training_run_id')
-                self._support_sample_count = meta.get('support_sample_count', meta.get('sample_count'))
-                # V6.1 M9：恢复模型工件的特征契约身份；旧模型无此键 → None（legacy 如实标记）。
-                self._window_feature_schema = meta.get('window_feature_schema')
-                self._target_ref_stats = meta.get('target_ref_stats', {})
-                self._feature_gains = meta.get('feature_gains', {})
-                self._training_coverage = meta.get('training_coverage', {})
-                self._training_ref_stats = meta.get('psi_ref_stats', {})
-                self._calibration_residuals = meta.get('calibration_residuals', {})
-                self._conformal_method = meta.get('conformal_method', {})   # W3-6
-                self._interval_calibration = meta.get('interval_calibration', {})
-                self._cqr_calibration = meta.get('cqr_calibration', {})
-                self._cvar_calibration = meta.get('cvar_calibration', {})
-                self._model_card_evidence = meta.get('model_card_evidence', {})
-                self._error_drift = meta.get('error_drift', {})             # W3-6
-                # Load quantile models
-                q10_models = {}
-                q90_models = {}
-                for target in meta.get('target_cols', []):
-                    q10_path = self.MODEL_FILE_PREFIX + target + '_q10.pkl'
-                    q90_path = self.MODEL_FILE_PREFIX + target + '_q90.pkl'
-                    if os.path.exists(q10_path):
-                        q10_models[target] = safe_joblib_load(q10_path, self._model_dir, 'model')
-                    if os.path.exists(q90_path):
-                        q90_models[target] = safe_joblib_load(q90_path, self._model_dir, 'model')
-                self._q10_models = q10_models
-                self._q90_models = q90_models
-                self._model_type = meta.get('model_type', 'xgboost')
-                # G1：恢复 MSPC 控制限（存于 meta，无需独立文件）
-                self._mspc = meta.get('mspc_info')
-                if self._mspc:
-                    print(f'[ML] G1 已恢复 MSPC（{self._mspc.get("n_components")} 主成分）')
-                self._applicability_domain = meta.get('applicability_domain')
-                if self._applicability_domain:
-                    print('[ML] L1 已恢复应用域三重证据工件')
-                self._hierarchical_batch_models = meta.get('hierarchical_batch_models') or {}
-                self._hierarchical_batch_field = meta.get('hierarchical_batch_field')
-                # P6-5：恢复灰箱物理基线（系数随 meta 持久化）
-                self._baselines = meta.get('baselines') or {}
-                if self._baselines:
-                    print(f'[ML] P6-5 已恢复 {len(self._baselines)} 个目标的物理基线')
-                # 加载 OOD 检测器（可选）
-                if os.path.exists(self.OOD_DETECTOR_FILE):
-                    try:
-                        self._ood_detector = safe_joblib_load(self.OOD_DETECTOR_FILE, self._model_dir, 'detector')
-                        print('[ML] 已恢复 OOD 检测器')
-                    except Exception as e:
-                        print(f'[ML] OOD 检测器加载失败（跳过）: {e}')
-                # ADV-4: 恢复 K-Means 分群信息
-                kmeans_info = meta.get('kmeans_info')
-                # P6-4: 恢复簇特征/子模型开关状态（cluster_centers/n_clusters/sample_counts 由下方既有逻辑恢复）
-                self._cluster_submodels_enabled = bool(meta.get('cluster_submodels_enabled', False))
-                self._cluster_feature_active = bool(kmeans_info.get('cluster_feature_active', False)) if kmeans_info else False
-                if kmeans_info and kmeans_info.get('n_clusters', 0) > 0:
-                    try:
-                        n_c = kmeans_info['n_clusters']
-                        self._cluster_centers = kmeans_info.get('cluster_centers')
-                        self._cluster_sample_counts = kmeans_info.get('cluster_sample_counts', [])
-                        self._n_clusters = n_c
-                        if os.path.exists(self.CLUSTER_DIR):
-                            for c in range(n_c):
-                                c_models = {}
-                                for target in meta.get('target_cols', []):
-                                    c_path = os.path.join(self.CLUSTER_DIR, f'c{c}_{target}.pkl')
-                                    if os.path.exists(c_path):
-                                        c_models[target] = safe_joblib_load(c_path, self._model_dir, 'cluster')
-                                if c_models:
-                                    self._cluster_models[c] = c_models
-                        if self._cluster_feature_active:
-                            print(f'[ML] P6-4 已恢复 {n_c} 个工况簇中心（_cluster_id 序数特征路径）')
-                        else:
-                            print(f'[ML] ADV-4 已恢复 {n_c} 个工况簇子模型')
-                    except Exception as _ce:
-                        print(f'[ML] ADV-4/P6-4 簇信息恢复失败（跳过）: {_ce}')
-                # P6-7：恢复 GPR permutation importance（存于 meta）
-                self._gp_feature_importances = meta.get('gp_feature_importances') or {}
-                if self._gp_feature_importances:
-                    print(f'[ML] P6-7 已恢复 GPR permutation importance（{len(self._gp_feature_importances)} 个目标）')
-                # P6-6：恢复链式多目标链序与链特征列定义（meta.chained_info）
-                _ci = meta.get('chained_info')
-                if _ci and _ci.get('enabled') and _ci.get('chain_order'):
-                    self._chained_enabled = True
-                    self._chain_order = list(_ci.get('chain_order') or [])
-                    self._chain_cols_for = {k: list(v) for k, v in (_ci.get('chain_cols_for') or {}).items()}
-                    print(f'[ML] P6-6 已恢复链式多目标（链序 {len(self._chain_order)} 项）')
-                else:
-                    self._chained_enabled = False
-                    self._chain_order = []
-                    self._chain_cols_for = {}
-                self._status = self.STATUS_DONE
-                self._message = f'已恢复 [{self._model_type}] 模型（训练于 {meta.get("trained_at", "未知")}）'
+            with loader as generation:
+                if generation is None:
+                    if (not os.path.isfile(self._generation_store.pointer)
+                            and self._process_code == self.DEFAULT_PROCESS_CODE) and (
+                            os.path.isfile(self.LEGACY_META_FILE) or os.path.isfile(self.LEGACY_SCALER_FILE)):
+                        raise GenerationUnavailable('MODEL_RETRAIN_REQUIRED', '旧模型格式不受支持，请重新训练')
+                    self._model_restore_pending = False
+                    return
+                state, trained_at = load_generation_state(generation.directory, generation.generation_id)
+            # No publication/artifact lock may be held while taking the runtime state lock.
+            with self._lock:
+                if restore_epoch != self._model_state_epoch:
+                    return  # clear or publish won while the old generation was being loaded
+                self.__dict__.update(state)
+                self._loaded_model_bundle = capture_model_state(self)
+                if self._status != self.STATUS_TRAINING:
+                    self._status = self.STATUS_DONE
+                    self._message = f'已恢复 [{self._model_type}] 模型（训练于 {trained_at}）'
                 self._model_restore_pending = False
-                print(f'[ML] 已恢复 {len(models)} 个 {self._model_type} 模型: {list(models.keys())}')
-        except Exception as e:
-            # 模型工件损坏属于预热失败，不能静默伪装成“无模型”。
-            raise RuntimeError(f'恢复模型失败: {e}') from e
+        except GenerationUnavailable:
+            raise
+        except (OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
+            raise GenerationUnavailable('MODEL_RETRAIN_REQUIRED',
+                                        '模型代校验或读取失败，请重新训练') from exc
 
     # V6.5 R33：受信目录内的纯数据 JSON 工件——写盘与清单重签必须成对 ───────
 
@@ -3588,104 +3437,33 @@ class TrainingEngine:
 
     def support_sample_count(self) -> int:
         """预测「样本支持度」用的样本规模。版本引擎取训练时记录的数据池规模（可复现），其余取当前数据池。"""
-        if self._version_run_id is not None and isinstance(self._support_sample_count, int) \
+        if (self._version_run_id is not None or self._is_prediction_view) and isinstance(self._support_sample_count, int) \
                 and not isinstance(self._support_sample_count, bool):
             return self._support_sample_count
         return len(self._data_pool)
 
-    def _assert_version_slot_free(self, training_run_id):
-        """训练落盘前的占位检查：返回可用的版本号；无 / 非法 training_run_id → None（沿用旧行为，不建版本目录）。"""
-        if not training_run_id:
-            return None
-        vid = self.normalize_version_id(training_run_id)
-        if vid is None:
-            print(f'[ML] H10 training_run_id 不是合法目录名，本次训练不建版本目录（兼容旧调用方）: {training_run_id!r}')
-            return None
-        if os.path.lexists(os.path.join(self._versions_root, vid)):
-            raise RuntimeError(f'训练版本目录已存在（{vid}）：同一 training_run_id 不得重复训练，拒绝覆盖已发布的版本')
-        return vid
-
-    def _publish_version_dir(self, vid: str, target_cols: list, has_ood: bool, n_clusters: int,
-                             cluster_models: dict, q10_targets=(), q90_targets=()) -> str:
-        """把本次训练产物逐字节复制到临时目录 → 写清单并自校验 → 原子 rename 成 versions/<vid>/。
-
-        只复制本次**新训练**的工件（目标主模型 / 分位数模型 / 簇子模型 / 尺度器 / OOD / meta），
-        不拾取工艺目录里可能残留的旧文件。任何一步失败都清掉临时目录并抛出（训练按失败处理）。
-        """
-        with self._artifact_lock:
-            os.makedirs(self._versions_root, exist_ok=True)
-            final = os.path.join(self._versions_root, vid)
-            if os.path.lexists(final):
-                raise RuntimeError(f'训练版本目录已存在（{vid}），拒绝覆盖')
-            tmp = tempfile.mkdtemp(prefix='.tmp-', dir=self._versions_root)
-            try:
-                def put(src, rel):
-                    dst = os.path.join(tmp, *rel.split('/'))
-                    os.makedirs(os.path.dirname(dst), exist_ok=True)
-                    shutil.copyfile(src, dst)
-                put(self.META_FILE, 'model_meta.json')
-                put(self.SCALER_FILE, 'feature_scaler.pkl')
-                if has_ood and os.path.exists(self.OOD_DETECTOR_FILE):
-                    put(self.OOD_DETECTOR_FILE, 'ood_detector.pkl')
-                for t in target_cols:
-                    put(self.MODEL_FILE_PREFIX + t + '.pkl', f'xgb_model_{t}.pkl')
-                    if t in q10_targets:
-                        put(self.MODEL_FILE_PREFIX + t + '_q10.pkl', f'xgb_model_{t}_q10.pkl')
-                    if t in q90_targets:
-                        put(self.MODEL_FILE_PREFIX + t + '_q90.pkl', f'xgb_model_{t}_q90.pkl')
-                for c, per_target in (cluster_models or {}).items():
-                    for t in per_target:
-                        src = os.path.join(self.CLUSTER_DIR, f'c{c}_{t}.pkl')
-                        if os.path.exists(src):
-                            put(src, f'clusters/c{c}_{t}.pkl')
-                write_trust_manifest(tmp)
-                verify_ml_artifacts(tmp)
-                last_error = None
-                for attempt in range(4):
-                    try:
-                        os.rename(tmp, final)
-                        last_error = None
-                        break
-                    except PermissionError as exc:   # Windows：索引器 / 杀软偶发占用刚写完的目录
-                        last_error = exc
-                        time.sleep(0.25 * (attempt + 1))
-                if last_error is not None:
-                    raise last_error
-            except BaseException:
-                shutil.rmtree(tmp, ignore_errors=True)
-                raise
-        print(f'[ML] H10 已发布不可覆盖的模型版本目录: {final}')
-        return final
-
     @classmethod
     def load_version(cls, process_code: str, training_run_id: str):
-        """加载一个版本目录为只读「版本引擎」。任何一步不成立都抛 ModelVersionUnavailable，不回退别的版本。
-
-        信任强度与「最近一次训练」恢复同级：版本目录自带清单，先 verify_ml_artifacts 全量校验，
-        再经 safe_joblib_load（白名单 + 哈希，同一句柄再核验）反序列化；版本目录不走「隔离后重签」。
-        """
-        engine = cls(process_code, version_run_id=training_run_id)   # VERSION_ID_INVALID / VERSION_NOT_FOUND
-        vid = engine._version_run_id
-        if not os.path.isfile(engine.META_FILE) or not os.path.isfile(engine.SCALER_FILE):
-            raise ModelVersionUnavailable('VERSION_ARTIFACTS_INCOMPLETE', f'模型版本工件不全（缺 model_meta.json 或 feature_scaler.pkl）：{vid}')
+        """Load only the requested committed generation, never a substitute."""
+        engine = cls(process_code, version_run_id=training_run_id)
         engine.prewarm_dependencies()
-        message = ''
-        if isinstance(engine._ml_modules, dict):
-            message = str(engine._ml_modules.get('error') or '')
-        if engine._dependency_state == 'failed':
-            integrity = engine._artifact_integrity is not None or re.search('信任清单|哈希|白名单|信任目录|越过', message)
-            raise ModelVersionUnavailable(
-                'VERSION_INTEGRITY_FAILED' if integrity else 'VERSION_LOAD_FAILED',
-                f'模型版本无法加载（{vid}）：{message}')
+        if engine._model_load_failure is not None:
+            exc = engine._model_load_failure
+            raise ModelVersionUnavailable(exc.code, str(exc)) from exc
         if engine._dependency_state != 'ready':
-            raise ModelVersionUnavailable('VERSION_LOAD_FAILED', f'模型版本无法加载（{vid}）：ML 依赖不可用 {message}')
-        if not engine._models or set(engine._target_cols) != set(engine._models.keys()):
-            raise ModelVersionUnavailable('VERSION_ARTIFACTS_INCOMPLETE', f'模型版本工件不全（目标模型缺失）：{vid}')
-        if engine._loaded_training_run_id != vid:
-            raise ModelVersionUnavailable(
-                'VERSION_RUN_ID_MISMATCH',
-                f'模型版本身份对不上：目录 {vid}，工件记录的 training_run_id 是 {engine._loaded_training_run_id!r}')
+            message = engine._ml_modules.get('error') if isinstance(engine._ml_modules, dict) else ''
+            raise ModelVersionUnavailable('VERSION_LOAD_FAILED', f'模型版本无法加载：{message}')
+        if engine._loaded_training_run_id != engine._version_run_id or not engine._models:
+            raise ModelVersionUnavailable('VERSION_RUN_ID_MISMATCH', '模型版本身份不匹配，请重新训练')
         return engine
+
+    @classmethod
+    def assert_version_committed(cls, process_code, training_run_id):
+        directory = os.path.join(ML_MODEL_DIR, process_code)
+        try:
+            GenerationStore(directory, process_code).assert_committed(training_run_id)
+        except GenerationUnavailable as exc:
+            raise ModelVersionUnavailable(exc.code, str(exc)) from exc
 
     @staticmethod
     def version_dir_path(process_code: str, vid: str) -> str:
@@ -3745,30 +3523,20 @@ class TrainingEngine:
         protected = {self.normalize_version_id(x) for x in (protected_run_ids or [])}
         protected.discard(None)
         removed, kept = [], []
-        with self._artifact_lock:
-            entries = self.list_version_dirs()
+        with self._artifact_lock, self._generation_store.locked():
+            # Operate only on known committed versions, never legacy or interrupted directories.
+            committed = self._generation_store.committed_ids_locked()
+            entries = [entry for entry in self.list_version_dirs() if entry['training_run_id'] in committed]
             recent = {e['training_run_id'] for e in (entries[-keep:] if keep else [])}
-            latest = self._loaded_training_run_id
-            if latest is None:
-                # 预热尚未完成时内存里还没有身份：从工艺目录的 model_meta.json 读，宁可多留不可误删。
-                try:
-                    with open(self.META_FILE, 'r', encoding='utf-8') as handle:
-                        latest = (json.load(handle) or {}).get('training_run_id')
-                except Exception:
-                    latest = None
+            latest = self._generation_store.active_id_locked()
             for entry in entries:
                 rid = entry['training_run_id']
-                if rid in protected or rid in recent or rid == latest:
+                if rid in protected or rid in recent or rid == latest or rid == self._loaded_training_run_id:
                     kept.append(rid)
                     continue
                 shutil.rmtree(entry['path'])
                 removed.append(rid)
-            if os.path.isdir(self._versions_root):
-                for name in os.listdir(self._versions_root):
-                    path = os.path.join(self._versions_root, name)
-                    if name.startswith('.tmp-') and os.path.isdir(path) and not os.path.islink(path) \
-                            and time.time() - os.stat(path).st_mtime > 3600:
-                        shutil.rmtree(path, ignore_errors=True)
+            self._generation_store.forget_locked(removed)
         return {'removed': removed, 'kept': kept,
                 'protected_present': sorted(p for p in protected if p in set(kept))}
 
