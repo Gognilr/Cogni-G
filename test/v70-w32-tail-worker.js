@@ -94,7 +94,11 @@ function probeSeed(service) {
   console.log('PASS W2-2 Q002 registered seed replays the exact noise and mapped value (not PELT)');
 }
 
-if (require.main === module) (async () => {
+// Electron's default app launcher need not mark the user file as require.main.
+const electronEntry = process.type === 'browser' && Boolean(process.versions.electron)
+  && process.argv.slice(1).some(arg => !arg.startsWith('-') && path.resolve(arg) === __filename);
+if (require.main === module || electronEntry) (async () => {
+  console.log('BEGIN Q002 Worker ' + (electronEntry ? 'Electron main' : 'Node'));
   const dist = path.resolve(__dirname, '../dist');
   const detector = require(path.join(dist, 'services/steady-state-detector.js'));
   await probeSteady(path.join(dist, 'services/steady-change-worker.js'), detector.segmentOperatingRegimes);
