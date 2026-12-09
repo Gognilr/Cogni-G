@@ -450,11 +450,16 @@ async function main() {
       } finally { window._pgReadOrUnknown = original; }
     });
     assert.ok(retryMetrics, 'Q106：测点读取失败须保持显式未知并提供重试');
-    await clickIfVisible('pg.retryInspectorMetrics');
+    const retryAction = 'pg.retryInspectorMetrics';
+    const retryButton = win.locator('#pgDetailInner [data-action="pg.retryInspectorMetrics"]:visible');
+    assert.strictEqual(await retryButton.count(), 1, 'Q106：真正显示且唯一的重试按钮才计入普查');
+    await retryButton.click();
     await win.waitForFunction(() => {
       const host = document.querySelector('#pgDetailInner [id^="pgMetricList_"]');
       return host && !host.querySelector('[data-action="pg.retryInspectorMetrics"]') && !host.textContent.includes('读取失败');
     });
+    // clickIfVisible is a non-counting setup helper. Record only after the real click and recovery above.
+    clicked.set(retryAction, (clicked.get(retryAction) || 0) + 1);
     // R2：恢复默认编号规则后，已打开的编辑器必须显示默认规则（曾只提示成功、表单不变）
     await restoreBase(at('config', async () => { await enterEdit(); await clickIfVisible('pg.openCodeRuleEditor'); await win.waitForTimeout(600); }));
     const defaultPattern = await win.evaluate(() => (window._PG_DEFAULT_CODE_RULE || {}).pattern || null);
