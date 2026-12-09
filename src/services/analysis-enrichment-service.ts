@@ -192,6 +192,9 @@ export class AnalysisEnrichmentService {
   ensure(taskId: number, options: EnsureOptions = {}): Promise<EnsureReport> {
     const empty: EnsureReport = { taskId, inputSha256: null, items: [] };
     if (this.providers.size === 0) return Promise.resolve(empty);
+    const {referentialIntegrityService}=require('./referential-integrity-service') as typeof import('./referential-integrity-service');
+    if (referentialIntegrityService.getRepairModeStatus().active) return Promise.resolve({...empty,items:[...this.providers.keys()]
+      .map(kind=>({kind,status:'SKIPPED',reasonCode:'READ_ONLY_REPAIR',cached:false}))});
     let detail: TaskDetail | null;
     let inputSha256: string;
     try {
