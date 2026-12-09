@@ -201,6 +201,24 @@ async function main() {
       for (const m of exported.payload.product_defs) assert.ok(!alkProducts.has(m.product_code), `串入 ${m.product_code}`);
       assert.ok(exported.payload.raw_material_catalog.length > 0 && exported.payload.product_defs.length > 0, '本工艺的应保留');
     });
+    await check('Q-206：共享原料/产品仅导出本工艺的子指标，整库导出保留双方', () => {
+      const a = fieldCode, b = alk.payload.field_dictionary[0].field_code;
+      for (const [kind, parentTable, nameKey, codeKey, metricTable, foreignKey] of [
+        ['raw_material_catalog', 'raw_material_catalog', 'material_name', 'material_code', 'raw_material_catalog_metrics', 'catalog_id'],
+        ['product_defs', 'cp_graph_product_defs', 'product_name', 'product_code', 'cp_graph_product_metrics', 'product_id'],
+      ]) {
+        const unique = 'w33_mixed_' + kind;
+        const parent = h2.db.prepare(`INSERT INTO ${parentTable} (${codeKey}, ${nameKey}${kind === 'product_defs' ? ', product_type' : ''}) VALUES (?, ?${kind === 'product_defs' ? ", 'product'" : ''})`).run(unique, 'shared fixture').lastInsertRowid;
+        const insert = h2.db.prepare(`INSERT INTO ${metricTable} (${foreignKey}, field_code, field_name, sort_order) VALUES (?, ?, ?, ?)`);
+        insert.run(parent, a, a, 1);
+        insert.run(parent, b, b, 2);
+        const codes = pc => packSvc.exportPack(h2.db, { pack_id: 'w33-mixed', pack_name: 'W33' }, pc ? { processCode: pc } : {})
+          .payload[kind].find(r => r[codeKey] === unique).metrics.map(m => m.field_code);
+        assert.deepStrictEqual(codes('fcc'), [a]);
+        assert.deepStrictEqual(codes('alkylation'), [b]);
+        assert.deepStrictEqual(codes(null), [a, b]);
+      }
+    });
     await check('④ 导出再导入：字段语义/计量/MV 全列保真，规则与极值启停保真，默认精度保真', () => {
       const text = packSvc.serializePack(exported);
       const reparsed = packSvc.parsePackFile(text);

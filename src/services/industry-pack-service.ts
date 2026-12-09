@@ -1267,6 +1267,7 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
       material_code: r.material_code, material_name: r.material_name, material_category: r.material_category ?? null,
       default_unit: r.default_unit ?? null, description: r.description ?? null, sort_order: r.sort_order ?? 0,
       metrics: q<any>(`SELECT field_code, field_name, unit, sort_order, description FROM raw_material_catalog_metrics WHERE catalog_id = ${Number(r.id)} ORDER BY sort_order`)
+        .filter(m => !pc || pcFieldCodes.has(String(m.field_code)))
         .map(m => ({ field_code: m.field_code, field_name: m.field_name, unit: m.unit ?? null, sort_order: m.sort_order ?? 0, description: m.description ?? null })),
     }));
   const productRows = q<any>('SELECT id, product_code, product_name, product_type, default_unit, description, sort_order FROM cp_graph_product_defs ORDER BY sort_order, product_code')
@@ -1276,6 +1277,7 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
       product_code: r.product_code, product_name: r.product_name, product_type: r.product_type || 'product',
       default_unit: r.default_unit ?? null, description: r.description ?? null, sort_order: r.sort_order ?? 0,
       metrics: q<any>(`SELECT field_code, field_name, unit, sort_order FROM cp_graph_product_metrics WHERE product_id = ${Number(r.id)} ORDER BY sort_order`)
+        .filter(m => !pc || pcFieldCodes.has(String(m.field_code)))
         .map(m => ({ field_code: m.field_code, field_name: m.field_name, unit: m.unit ?? null, sort_order: m.sort_order ?? 0 })),
     }));
 
