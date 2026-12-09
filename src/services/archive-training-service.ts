@@ -1,3 +1,4 @@
+import { analysisEnrichmentService } from './analysis-enrichment-service';
 /**
  * V6.8 S3-2（S3-b）：从已归档 / 已完成任务训练——由 `ml:trainFromArchived` 的 IPC 处理函数抽出的服务。
  *
@@ -63,12 +64,12 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
 
   // 方案 A 解耦：归档路径与"活跃已完成任务"路径共用同一样本装配器，
   // 保证 features/labels/dq/周期相位/权重 特征契约逐字一致（杜绝两路径漂移）。
-  const buildSampleFromContext = (
+  const buildSampleFromContext = async (
     fc: { features?: unknown; labels?: unknown; dq_flag_count?: unknown },
     taskId: number,
     taskType: string,
     processCode: string | null | undefined,
-  ): BuiltSample | null => {
+  ): Promise<BuiltSample | null> => {
     const features = (fc.features && typeof fc.features === 'object') ? fc.features as Record<string, number> : {};
     const labels = (fc.labels && typeof fc.labels === 'object') ? fc.labels as Record<string, number> : {};
     // 必须同时有特征与标签才是有效训练样本
@@ -92,7 +93,15 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
     if (sampleClass === 'A') {
       const task = taskRepository.getTaskById(taskId);
       const balance = reconciliationService.assessBatchTrainingEligibility(processCode, task?.production_batch_id);
-      if (!balance.eligible_for_a) {
+      let graphDowngrade = false;
+      if (trainingPurpose === 'FORMAL') {
+        await analysisEnrichmentService.ensure(taskId);
+        const result = analysisEnrichmentService.getReadyEnrichments(taskId).find(r=>r.kind==='material_balance')?.payload as
+          {contract?:string; precision_basis?:string; conclusion?:string} | undefined;
+        graphDowngrade = result?.contract === 'graph_balance_result.v1' && result.precision_basis === 'DECLARED'
+          && (result.conclusion === 'INSTRUMENT_SUSPECT' || result.conclusion === 'PROCESS_IMBALANCE');
+      }
+      if (!balance.eligible_for_a || graphDowngrade) {
         sampleClass = 'B';
         sampleWeight = 0.5;
         balanceDowngradedCount++;
@@ -173,7 +182,7 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
     try {
       const snapshot = archivedTask.snapshot_json ? JSON.parse(archivedTask.snapshot_json as string) : null;
       if (!snapshot || !snapshot.feature_context || typeof snapshot.feature_context !== 'object') continue;
-      const b = buildSampleFromContext(
+      const b = await buildSampleFromContext(
         snapshot.feature_context,
         archivedTask.original_task_id as number,
         archivedTask.task_type as string,
@@ -192,7 +201,7 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
     try {
       const fc = taskRepository.buildFeatureContextForTask(lt.id);
       if (!fc) continue;
-      const b = buildSampleFromContext(fc, lt.id, lt.task_type, lt.process_code);
+      const b = await buildSampleFromContext(fc, lt.id, lt.task_type, lt.process_code);
       if (b) built.push(b);
     } catch {
       // 忽略单任务构建失败，不阻断整体训练

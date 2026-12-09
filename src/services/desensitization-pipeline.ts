@@ -1,3 +1,4 @@
+import { fieldAliasForClassification } from './outbound/outbound-identity-projection';
 import { makeLogger } from '../main/logger';
 const log = makeLogger('Svc/Desens');
 import { safeStorage } from 'electron';
@@ -495,7 +496,7 @@ export class DesensitizationPipeline {
   private projectEnrichmentBlocks(context: TaskContextPackage, taskId: number): void {
     const extra = context as unknown as Record<string, unknown>;
     if (!Object.values(ENRICHMENT_BLOCK_KEYS).some(key => Object.prototype.hasOwnProperty.call(extra, key))) return;
-    projectOutboundEnrichmentBlocks(context, this.authorizedFieldTransformResolver(taskId));
+    projectOutboundEnrichmentBlocks(context, this.authorizedFieldTransformResolver(taskId), code => fieldAliasForClassification(taskId, code));
   }
 
   private authorizedFieldTransformResolver(taskId: number) {

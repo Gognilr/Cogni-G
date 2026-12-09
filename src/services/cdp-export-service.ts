@@ -1,3 +1,4 @@
+import { bindBalancePreview, balancePreviewForWire, type BalanceWireProof } from './outbound/balance-preview-evidence';
 import { taskRepository } from '../repositories/task-repository';
 import crypto from 'crypto';
 import { semanticSha256Hex } from '../shared/contracts/canonical-hash';
@@ -349,7 +350,8 @@ export class CdpExportService {
     });
     const { ctx, msgs, projectedPayload, body } = prepare();
     const restorationSnapshot = captureOfflineRestorationSnapshot(taskId, body);
-    await this.confirmExport(taskId, task.task_type, activeTemplateId ?? null, requestId, body, contextPackage);
+    const balanceProof=bindBalancePreview(ctx.contextJson,msgs.userContent,text=>projectOutboundIdentityPayload(taskId,text));
+    await this.confirmExport(taskId, task.task_type, activeTemplateId ?? null, requestId, body, contextPackage, balanceProof);
     const utf8 = Buffer.from(body, 'utf-8');
     const checksum = crypto.createHash('sha256').update(utf8).digest();
     const combined = Buffer.concat([CDP_MAGIC, checksum, utf8]);
@@ -391,6 +393,7 @@ export class CdpExportService {
     requestId: string,
     body: string,
     localContext: unknown,
+    balanceProof?: BalanceWireProof,
   ): Promise<void> {
     const policy = { taskType, activeStrategyTemplateId };
     const policyVersion = outboundPolicyVersion(policy);
@@ -405,6 +408,8 @@ export class CdpExportService {
       task_id: taskId, call_stage: 'cdp', request_id: requestId,
       policy_version: policyVersion, content_sha256: outboundBodySha256(body), request_sha256: requestHash,
       destination_url: '离线 CDP 数据包', header_summary: [],
+      ...(() => { const evidence=balancePreviewForWire(balanceProof,body,'cdp',coverage.length===0);
+        return evidence ? {material_balance_evidence:evidence} : {}; })(),
       local_context_json: JSON.stringify(localContext), outbound_body: body,
       identity_mappings: identityMappings, field_mappings: fieldMappings,
       new_identity_mapping_indexes: [], new_field_mapping_indexes: [], binding_reason: 'initial',

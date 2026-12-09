@@ -1,3 +1,9 @@
+import { DATA_ENGINE_USER_ID, DATA_ENGINE_DISPLAY_NAME, currentDataEngineActor } from '../main/data-engine-identity';
+import { securityProfileForAuthorization } from '../main/ipc-capabilities';
+import { graphBalanceRuntime } from './graph-balance-runtime';
+import { deriveCurrentGraphBalance } from './graph-balance-inputs';
+import { graphBalanceFacts, type GraphDefinition } from './graph-balance-facts';
+import type { EnrichmentResult } from './analysis-enrichment-service';
 import crypto from 'crypto';
 import Database from 'better-sqlite3';
 import { semanticHashRef } from '../shared/contracts/canonical-hash';
@@ -103,6 +109,9 @@ export interface BatchTrainingEligibility {
 }
 
 function now(): string { return new Date().toISOString(); }
+const GRAPH_SERIES = 'r49:graph:';
+const graphSeries = (pc: string) => GRAPH_SERIES + contentSha256(pc);
+const graphDefinitionV2 = (geometry: GraphDefinition) => ({ contract_version: 2, source: 'SYSTEM_GRAPH', ...geometry });
 function matrixRank(matrix: number[][], tolerance = 1e-10): number {
   const a = matrix.map(row => row.slice()); let rank = 0;
   const rows = a.length; const cols = a[0]?.length ?? 0;
@@ -310,7 +319,7 @@ export class ReconciliationService {
     if (boundBatch.process_code !== code) {
       return { eligible_for_a: false, code: 'PROCESS_MISMATCH', batch_id: batch, process_code: code, model_ids: [], blocking_run_ids: [], reason: '批次所属工艺与任务 process_code 不一致' };
     }
-    const models = db.prepare("SELECT id,version,contract_version,definition_sha256 FROM reconciliation_models WHERE process_code=? AND status='active' ORDER BY id").all(code) as Array<{
+    const models = db.prepare("SELECT id,version,contract_version,definition_sha256 FROM reconciliation_models WHERE process_code=? AND status='active' AND (model_series_id IS NULL OR model_series_id<>?) ORDER BY id").all(code, graphSeries(code)) as Array<{
       id: string;
       version: number;
       contract_version: number | null;
@@ -361,6 +370,7 @@ export class ReconciliationService {
     const tolerance = input.tolerance == null ? null : Number(input.tolerance);
     if (tolerance != null && (!Number.isFinite(tolerance) || tolerance <= 0 || tolerance >= 1)) throw new Error('tolerance 必须是 0 到 1 之间的 alpha');
     const existing = id ? this.get(id) as ReconciliationModelRow | undefined : undefined;
+    if (existing?.model_series_id?.startsWith(GRAPH_SERIES)) throw new GovernanceError('BAL_SYSTEM_MODEL_READ_ONLY','系统派生模型只接受重新派生，不能由人工编辑');
     if (id && !existing) throw new Error('协调模型不存在');
     const contractVersion = input.contract_version ?? Number(existing?.contract_version ?? 1);
     if (existing && Number(existing.contract_version ?? 1) !== contractVersion) {
@@ -463,6 +473,8 @@ export class ReconciliationService {
     const model = this.get(id) as ReconciliationModelRow | undefined;
     if (!model) throw new Error('协调模型不存在');
     if (Number(model.contract_version ?? 1) !== 2) throw new Error('独立批准流只适用于正式衡算 v2 模型');
+    if (model.model_series_id?.startsWith(GRAPH_SERIES)) throw new GovernanceError('BAL_SYSTEM_MODEL_READ_ONLY','系统模型不接受人工批准');
+    if (model.requested_by_user_id === actor.userId && securityProfileForAuthorization() !== 'single_user') throw new GovernanceError('BAL_MODEL_INDEPENDENT_APPROVAL_REQUIRED','受控档不能由发起人批准本人草案');
     if (model.status !== 'draft') throw new Error(`只有 draft 正式衡算模型可批准，当前 ${model.status}`);
     if (!model.requested_by_user_id) throw new GovernanceError('BAL_MODEL_REQUESTER_MISSING', '正式衡算模型缺少发起人 user id');
     // R14（2026-09-29 负责人裁定）：单机产品不设第二审批人——发起人本人可批准正式衡算模型；
@@ -526,6 +538,7 @@ export class ReconciliationService {
     const model = this.get(input.model_id) as ReconciliationModelRow | undefined;
     if (!model) throw new Error('协调模型不存在');
     const actor = reconciliationActor(actorInput);
+    if (model.model_series_id?.startsWith(GRAPH_SERIES)) throw new GovernanceError('BAL_SYSTEM_INPUT_REQUIRED','系统图谱衡算只读取已确认证据窗，不接受调用方提供的数值');
     if (Number(model.contract_version ?? 1) === 2) {
       if (!actor) throw new GovernanceError('GOV_IDENTIFIED_ACTOR_REQUIRED', '正式衡算运行必须记录已认证执行人');
       governanceService.assertResourceAccess(actor, {
@@ -657,8 +670,8 @@ export class ReconciliationService {
     }
     if (model.status !== 'active' || !model.approved_by?.trim() || finiteDate(model.approved_at) == null
       || !model.requested_by_user_id || !model.approved_by_user_id
-      || Number(model.requested_by_user_id) === Number(model.approved_by_user_id)) {
-      add(RECONCILIATION_DIAGNOSTIC_CODES.MODEL_NOT_APPROVED, '正式衡算只接受已批准且启用的模型');
+      || (model.requested_by_user_id === model.approved_by_user_id && securityProfileForAuthorization() !== 'single_user')) {
+      add(RECONCILIATION_DIAGNOSTIC_CODES.MODEL_NOT_APPROVED, '正式模型须已启用、具有可追溯的批准记录，且符合当前档位的职责分离要求');
     }
     const clock = Date.now();
     const validFrom = finiteDate(model.valid_from);
@@ -1245,6 +1258,94 @@ export class ReconciliationService {
       model_version: Number(model.version),
       model_definition_sha256: model.definition_sha256 ?? undefined,
     };
+  }
+
+  /** This operation accepts a process key, NEVER a model id or caller-supplied draft.
+   * Derive and sign the graph inside the same synchronous SQLite transaction. */
+  ensureSystemGraphModel(pc: string): string | null {
+    const actor = currentDataEngineActor(); // genuine short-lived process capability
+    if (graphBalanceRuntime() !== 'ENABLED') return null;
+    const db = this.db(), series = graphSeries(pc);
+    return db.transaction(() => {
+      const account = db.prepare("SELECT 1 FROM users WHERE id=? AND account_kind='system' AND username='system.data-engine'").get(actor.userId);
+      if (!account || actor.userId !== DATA_ENGINE_USER_ID) throw new Error('BAL_ENGINE_IDENTITY_REQUIRED');
+      const prior = db.prepare("SELECT * FROM reconciliation_models WHERE model_series_id=? ORDER BY version DESC LIMIT 1").get(series) as ReconciliationModelRow|undefined;
+      if (prior && (prior.process_code !== pc || prior.requested_by_user_id !== actor.userId || prior.approved_by_user_id !== actor.userId))
+        throw new Error('BAL_AUTO_SERIES_PROVENANCE_MISMATCH');
+      const topology = deriveCurrentGraphBalance(pc, db);
+      const definition = topology.definition ? graphDefinitionV2(topology.definition) : null;
+      const hash = definition && contentSha256(definition);
+      if (hash && prior?.status === 'active' && prior.definition_sha256 === hash
+        && contentSha256(JSON.parse(prior.definition_v2_json || 'null')) === hash) return prior.id;
+      if (prior?.status === 'active') {
+        db.prepare("UPDATE reconciliation_models SET status='inactive' WHERE id=? AND status='active'").run(prior.id);
+        auditRepository.writeAuditLog({ action_code:'RECONCILIATION_GRAPH_MODEL_RETIRED', action_target_type:'reconciliation_model',
+          action_target_uuid:prior.id, operator_name:actor.name, detail_json:JSON.stringify({process_code:pc, old_hash:prior.definition_sha256, next_hash:hash}) });
+      }
+      if (!definition || !hash) return null;
+      const id=crypto.randomUUID(), at=now(), version=Number(prior?.version || 0)+1;
+      db.prepare(`INSERT INTO reconciliation_models
+        (id,process_code,name,version,input_definition_json,output_definition_json,tolerance,status,approved_by,approved_at,created_at,
+         contract_version,balance_kind,system_boundary,definition_v2_json,definition_sha256,requested_by,requested_by_user_id,
+         approved_by_user_id,approval_note,model_series_id,supersedes_model_id)
+        VALUES(?,?,?,?,'[]','[]',0.05,'active',?,?,?,2,'MATERIAL','GRAPH_INTERNAL_NODES',?,?,?,?,?,'R49_SYSTEM_DERIVED',?,?)`)
+        .run(id,pc,'图谱自动物料衡算',version,actor.name,at,at,JSON.stringify(definition),hash,actor.name,actor.userId,actor.userId,series,prior?.id ?? null);
+      auditRepository.writeAuditLog({ action_code:'RECONCILIATION_GRAPH_MODEL_APPROVED', action_target_type:'reconciliation_model', action_target_uuid:id,
+        operator_name:actor.name, detail_json:JSON.stringify({process_code:pc,version,definition_sha256:hash,derivation:'SYSTEM_GRAPH',supersedes_model_id:prior?.id ?? null}) });
+      return id;
+    })();
+  }
+
+  /** Run v2 incidence equations in the local WLS sidecar, outside the system credential.
+   * The result cannot outlive a revoked mode, graph, snapshot, measurement or timed-out request. */
+  async runGraphV2(taskId:number, modelId:string, signal:AbortSignal):Promise<EnrichmentResult> {
+    const skip = (reasonCode:string):EnrichmentResult=>({status:'SKIPPED',reasonCode});
+    const input=graphBalanceFacts(taskId); if(!input.ok) return skip(input.reason);
+    const f=input.value, db=this.db(), definitionHash=contentSha256(graphDefinitionV2(f.definition));
+    const current=()=>db.prepare(`SELECT version FROM reconciliation_models WHERE id=? AND process_code=? AND model_series_id=?
+      AND status='active' AND contract_version=2 AND requested_by_user_id=? AND approved_by_user_id=? AND definition_sha256=?
+      AND approval_note='R49_SYSTEM_DERIVED'`).get(modelId,f.processCode,graphSeries(f.processCode),DATA_ENGINE_USER_ID,DATA_ENGINE_USER_ID,definitionHash) as {version:number}|undefined;
+    const model=current(); if(!model || signal.aborted) return skip('AUTO_MODEL_CHANGED');
+    const unknown=f.measured.filter(x=>!x).length, unmeasured=f.constraints.map(row=>row.filter((_,i)=>!f.measured[i]));
+    const uRank=matrixRank(unmeasured), rank=matrixRank(f.constraints);
+    let engine:ReconciliationEngineResult;
+    if (rank!==f.constraints.length || uRank!==unknown) engine={status:'UNOBSERVABLE',eliminated:[]};
+    else if (rank-uRank<=0) engine={status:'NO_REDUNDANCY',eliminated:[]};
+    else {
+      try {
+        engine=await mlBridgeService.reconcile({ constraints:f.constraints,c:f.constraints.map(()=>0),y:f.y,sigma:f.sigma,
+          measured_mask:f.measured,alpha:0.05,labels:f.labels });
+      } catch { return {status:'FAILED',reasonCode:'LOCAL_SOLVER_UNAVAILABLE'}; }
+    }
+    if (signal.aborted || !current() || graphBalanceFacts(taskId).fingerprint!==input.fingerprint) return skip('INPUT_CHANGED');
+    if (!engine || !['PASSED','PASSED_AFTER_ELIMINATION','FAILED','UNOBSERVABLE','NO_REDUNDANCY','ILL_CONDITIONED'].includes(engine.status)
+      || !Array.isArray(engine.eliminated) || engine.eliminated.some(x=>!x || !f.labels.includes(x.label))
+      || (engine.status==='PASSED_AFTER_ELIMINATION' && !engine.eliminated.length)) return skip('INVALID_LOCAL_RESULT');
+    const conclusion=classifyReconciliationEngine(engine.status,engine.eliminated.length);
+    const suspects=f.definition.variables.filter(v=>engine.eliminated.some(item=>item.label===v.term_id));
+    const balances=f.constraints.map(row=>{
+      if (row.some((a,i)=>a!==0 && !f.measured[i])) return null;
+      const sum=row.reduce((x,a,i)=>x+a*f.y[i],0), total=row.reduce((x,a,i)=>x+Math.abs(a*f.y[i]),0);
+      return total>0 ? Math.min(100,100*Math.abs(sum)/total) : null;
+    });
+    const percentage=balances.every((v):v is number=>v!=null) && balances.length && conclusion!=='NOT_OBSERVABLE' ? Math.max(...balances) : null;
+    const payload={contract:'graph_balance_result.v1', conclusion, precision_basis:f.defaultPrecision?'DEFAULT_ADVISORY':'DECLARED',
+      imbalance_ratio_pct:percentage, suspect_fields:suspects.map(v=>v.field_code).filter(Boolean),
+      suspect_nodes:f.definition.equations.filter(eq=>eq.terms.some(t=>suspects.some(v=>v.term_id===t.term_id))).map(eq=>eq.node_id),
+      receipt_hash:f.receiptHash, model_id:modelId, model_definition_sha256:definitionHash};
+    const runId=crypto.randomUUID();
+    db.transaction(()=>{
+      db.prepare(`INSERT INTO reconciliation_runs(id,model_id,batch_id,status,residuals_json,adjusted_values_json,created_at,
+        classification,diagnostics_json,evidence_json,model_version,model_definition_sha256,window_start,window_end,operating_mode,cycle_phase)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'GRAPH_STEADY_STATE','WINDOW')`)
+        .run(runId,modelId,f.batchId,engine.status,JSON.stringify({constraint_labels:f.definition.equations.map(eq=>eq.node_id),
+          raw_relative_imbalance_pct:balances,eliminated:engine.eliminated}),JSON.stringify({labels:f.labels,x_hat:engine.x_hat??null}),
+          now(),conclusion,JSON.stringify(f.defaultPrecision?['DEFAULT_PRECISION_ADVISORY']:[]),JSON.stringify({...payload,task_id:taskId,snapshot_sha256:f.snapshotHash}),
+          model.version,definitionHash,f.windowStart,f.windowEnd);
+      auditRepository.writeAuditLog({action_code:'RECONCILIATION_EXECUTED',action_target_type:'reconciliation_run',action_target_uuid:runId,
+        operator_name:DATA_ENGINE_DISPLAY_NAME,detail_json:JSON.stringify({task_id:taskId,model_id:modelId,input_sha256:f.receiptHash,precision_basis:payload.precision_basis})});
+    })();
+    return {status:'READY',payload:{...payload,run_id:runId},modelVersionId:modelId};
   }
 
   listRuns(modelId?: string, batchId?: string): Array<Record<string, unknown>> {

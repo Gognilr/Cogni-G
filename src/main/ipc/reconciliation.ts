@@ -1,3 +1,4 @@
+import { mlEngineOrchestrator } from '../../services/ml-engine-orchestrator';
 import { ipcMain } from 'electron';
 import { z } from 'zod';
 import { IpcContext } from '../ipc-context';
@@ -8,6 +9,7 @@ import { reconciliationService } from '../../services/reconciliation-service';
 import { productionBatchAccessService } from '../../services/production-batch-access-service';
 
 export function registerReconciliationHandlers(ctx: IpcContext): void {
+  mlEngineOrchestrator.registerGraphBalanceProvider();
   const actor = () => {
     const current = ctx.actor();
     return { userId: current.userId, name: current.name, role: current.role } as const;

@@ -72,6 +72,8 @@ export type EnrichmentResult =
  */
 export interface EnrichmentProvider {
   kind: EnrichmentKind;
+  /** Fingerprint external facts actually consumed by this provider (no writes or sidecar). */
+  dependencies?(detail: TaskDetail): unknown;
   applicable(task: EnrichmentTask): boolean;
   compute(task: EnrichmentTask): Promise<EnrichmentResult> | EnrichmentResult;
   /** 单提供者超时（毫秒）；缺省为整体预算剩余时间。 */
@@ -159,6 +161,17 @@ export class AnalysisEnrichmentService {
   private readonly providers = new Map<EnrichmentKind, EnrichmentProvider>();
   private readonly inflight = new Map<string, Promise<EnsureReport>>();
 
+  private inputKeys(detail: TaskDetail, taskHash: string): Map<EnrichmentKind, string> {
+    const keys = new Map<EnrichmentKind, string>();
+    for (const p of this.providers.values()) {
+      if (!p.dependencies) { keys.set(p.kind, taskHash); continue; }
+      // A failed dependency read must never authorize reuse of a previously cached result.
+      try { keys.set(p.kind, semanticSha256Hex('analysis-enrichment.provider-input', { taskHash, kind: p.kind, facts: p.dependencies(detail) })); }
+      catch (error) { log.warn(`[enrichment] ${p.kind} dependency read failed; omit this provider: ${(error as Error).message}`); }
+    }
+    return keys;
+  }
+
   /** 注册（或替换）某 kind 的提供者。返回注销函数，供测试复位。 */
   registerProvider(provider: EnrichmentProvider): () => void {
     if (!Object.prototype.hasOwnProperty.call(ENRICHMENT_BLOCK_KEYS, provider.kind)) {
@@ -179,6 +192,9 @@ export class AnalysisEnrichmentService {
   ensure(taskId: number, options: EnsureOptions = {}): Promise<EnsureReport> {
     const empty: EnsureReport = { taskId, inputSha256: null, items: [] };
     if (this.providers.size === 0) return Promise.resolve(empty);
+    const {referentialIntegrityService}=require('./referential-integrity-service') as typeof import('./referential-integrity-service');
+    if (referentialIntegrityService.getRepairModeStatus().active) return Promise.resolve({...empty,items:[...this.providers.keys()]
+      .map(kind=>({kind,status:'SKIPPED',reasonCode:'READ_ONLY_REPAIR',cached:false}))});
     let detail: TaskDetail | null;
     let inputSha256: string;
     try {
@@ -190,10 +206,11 @@ export class AnalysisEnrichmentService {
       log.warn(`[enrichment] 任务 ${taskId} 输入读取失败，跳过后台增强（不阻断）:: ${(error as Error).message}`);
       return Promise.resolve(empty);
     }
-    const key = `${taskId}:${inputSha256}`;
+    const inputKeys = this.inputKeys(detail, inputSha256);
+    const key = JSON.stringify([taskId, inputSha256, [...inputKeys]]);
     const running = this.inflight.get(key);
     if (running) return running;
-    const work = this.run(taskId, detail, inputSha256, options)
+    const work = this.run(taskId, detail, inputSha256, inputKeys, options)
       .catch(error => {
         log.warn(`[enrichment] 任务 ${taskId} 后台增强异常（不阻断）:: ${(error as Error).message}`);
         return { taskId, inputSha256, items: [] } as EnsureReport;
@@ -212,12 +229,12 @@ export class AnalysisEnrichmentService {
       const current = detail ?? processRepository.getTaskDetail(taskId);
       if (!current || !tableExists()) return [];
       const inputSha256 = computeTaskInputSha256(current);
-      const rows = getDatabase().prepare(`SELECT kind, status, reason_code, payload_json, model_version_id
-          FROM task_analysis_enrichments
-         WHERE task_id = ? AND input_sha256 = ? AND status = 'READY'
-         ORDER BY kind`).all(taskId, inputSha256) as StoredRow[];
+      const currentKeys = this.inputKeys(current, inputSha256);
+      const rows = getDatabase().prepare(`SELECT kind, input_sha256, status, reason_code, payload_json, model_version_id
+          FROM task_analysis_enrichments WHERE task_id=? AND status='READY' ORDER BY kind`).all(taskId) as (StoredRow & { input_sha256: string })[];
       const out: ReadyEnrichment[] = [];
       for (const row of rows) {
+        if (currentKeys.get(row.kind as EnrichmentKind) !== row.input_sha256) continue;
         if (!Object.prototype.hasOwnProperty.call(ENRICHMENT_BLOCK_KEYS, row.kind) || row.payload_json == null) continue;
         try {
           out.push({
@@ -278,18 +295,22 @@ export class AnalysisEnrichmentService {
     return { kind, status, reasonCode, cached: false };
   }
 
-  private async run(taskId: number, detail: TaskDetail, inputSha256: string, options: EnsureOptions): Promise<EnsureReport> {
+  private async run(taskId: number, detail: TaskDetail, taskHash: string, inputKeys: Map<EnrichmentKind, string>, options: EnsureOptions): Promise<EnsureReport> {
     const budgetMs = Number.isFinite(options.budgetMs) && (options.budgetMs as number) >= 0
       ? (options.budgetMs as number) : DEFAULT_ENRICHMENT_BUDGET_MS;
     const deadline = Date.now() + budgetMs;
-    const stored = this.readStored(taskId, inputSha256);
     const items: EnsureItem[] = [];
     const pending: Array<Promise<EnsureItem>> = [];
     const processCode = typeof detail.task.process_code === 'string' && detail.task.process_code.trim()
       ? detail.task.process_code.trim() : null;
 
     for (const provider of this.providers.values()) {
-      const hit = stored.get(provider.kind);
+      const inputSha256 = inputKeys.get(provider.kind);
+      if (!inputSha256) {
+        items.push({ kind: provider.kind, status: 'SKIPPED', reasonCode: 'DEPENDENCY_UNAVAILABLE', cached: false });
+        continue;
+      }
+      const hit = this.readStored(taskId, inputSha256).get(provider.kind);
       if (hit && (hit.status === 'READY' || hit.status === 'SKIPPED')) {
         items.push({ kind: provider.kind, status: hit.status, reasonCode: hit.reason_code, cached: true });
         continue;
@@ -313,7 +334,7 @@ export class AnalysisEnrichmentService {
       pending.push(this.runProvider(provider, view, controller, deadline));
     }
     items.push(...await Promise.all(pending));
-    return { taskId, inputSha256, items };
+    return { taskId, inputSha256: taskHash, items };
   }
 
   private async runProvider(
@@ -348,7 +369,14 @@ export class AnalysisEnrichmentService {
       if (timer) clearTimeout(timer);
       if (!controller.signal.aborted) controller.abort();
     }
-    return this.write(view.taskId, provider.kind, view.inputSha256, result);
+    // Never let an older, slower run replace evidence for newer process measurements.
+    try {
+      const current = processRepository.getTaskDetail(view.taskId);
+      if (current && this.inputKeys(current, computeTaskInputSha256(current)).get(provider.kind) === view.inputSha256) {
+        return this.write(view.taskId, provider.kind, view.inputSha256, result);
+      }
+    } catch { /* input changed/unavailable; old proof must not be persisted */ }
+    return { kind: provider.kind, status: 'SKIPPED', reasonCode: 'INPUT_CHANGED', cached: false };
   }
 }
 

@@ -1,3 +1,7 @@
+import { graphBalanceRuntime } from './graph-balance-runtime';
+import { graphBalanceFacts } from './graph-balance-facts';
+import { analysisEnrichmentService } from './analysis-enrichment-service';
+import { reconciliationService } from './reconciliation-service';
 /**
  * V6.8 S3-2（R22 / R28）· S3-c：数据引擎编排器——本厂数据 → 样本 → 训练 → 注册候选 → 验证记录 → 影子期 →
  * 资格评估 / 批准 / 激活 → 自动退回，全程后台、全程留审计、全程不弹窗不进待办。
@@ -101,6 +105,29 @@ export class MlEngineOrchestrator {
     } catch { return false; }
   }
 
+  /** The real main-process composition root registers this in every profile;
+   * a disabled configuration produces explicit SKIPPED rather than false evidence. */
+  registerGraphBalanceProvider(): void {
+    analysisEnrichmentService.registerProvider({
+      kind: 'material_balance', applicable: () => true,
+      dependencies: d => graphBalanceFacts(d.task.id).fingerprint,
+      compute: async view => {
+        const facts = graphBalanceFacts(view.taskId);
+        if (!facts.ok) return {status:'SKIPPED',reasonCode:facts.reason};
+        if (view.signal.aborted) return {status:'SKIPPED',reasonCode:'BUDGET'};
+        const modelId=this.ensureAutoBalanceModel(facts.value.processCode);
+        if (!modelId) return {status:'SKIPPED',reasonCode:'AUTO_MODEL_UNAVAILABLE'};
+        return reconciliationService.runGraphV2(view.taskId,modelId,view.signal);
+      },
+    });
+  }
+
+  /** There is no generic approval handle; derive from the current process only. */
+  ensureAutoBalanceModel(pc:string):string|null {
+    if (!pc.trim() || graphBalanceRuntime() !== 'ENABLED') return null;
+    return asEngine(() => reconciliationService.ensureSystemGraphModel(pc));
+  }
+
   /** bootstrap 调用（已按 engineStartDecision 判定过）：标 INTERRUPTED、安排首轮空闲运行与每日一次。 */
   start(): void {
     if (this.started) return;
@@ -167,7 +194,7 @@ export class MlEngineOrchestrator {
 
   private async sweepAll(trigger: string): Promise<void> {
     if (!this.enabled()) return;
-    const rows = getDatabase().prepare("SELECT DISTINCT process_code FROM steady_state_windows WHERE process_code IS NOT NULL AND trim(process_code)<>''").all() as Array<{ process_code: string }>;
+    const rows = getDatabase().prepare("SELECT DISTINCT process_code FROM steady_state_windows WHERE process_code IS NOT NULL AND trim(process_code)<>'' UNION SELECT process_code FROM cp_graph_nodes WHERE is_active=1 AND process_code IS NOT NULL").all() as Array<{ process_code: string }>;
     for (const row of rows) await this.runOnce(row.process_code, trigger).catch(error => log.warn(`引擎运行异常：${pretty(error)}`));
   }
 
@@ -248,6 +275,8 @@ export class MlEngineOrchestrator {
 
   // ───────────────────────── 主流程 ─────────────────────────
   private async pipeline(pc: string, runId: number, setStage: (s: string) => void): Promise<{ state: EngineState; code: string | null; text: string; current?: number; required?: number }> {
+    // R49 is independent of ML weights, readiness and the rest of the training pipeline.
+    try { this.ensureAutoBalanceModel(pc); } catch (e) { log.warn(`[${pc}] 图谱衡算跳过：${pretty(e)}`); }
     // 步骤 8（先做，便宜）：已上岗模型自动退回
     setStage('WATCH');
     const retired = this.watchActiveModel(pc, runId);
