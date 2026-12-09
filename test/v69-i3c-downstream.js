@@ -21,8 +21,7 @@ if (i3cG8Mutation) {
   };
 }
 const root = path.resolve(__dirname, '..');
-const scratch = 'E:/CogniG-scratch'; fs.mkdirSync(scratch, { recursive: true });
-const dir = fs.mkdtempSync(path.join(scratch, 'v69-i3c-'));
+const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cogni-v69-i3c-'));
 app.setPath('userData', path.join(dir, 'userData'));
 app.whenReady().then(async () => {
   let passed = 0, failed = 0, exitCode = 1;
