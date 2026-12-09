@@ -189,13 +189,28 @@ async function main() {
     const fcc = readPack('fcc');
     const alk = readPack('alkylation');
     for (const f of [fcc, alk]) {
-      const res = packSvc.importPack(h2.db, { manifest: f.manifest, payload: f.payload }, { strategy: 'skip', packId: f.manifest.pack_id });
+      const res = packSvc.importPack(h2.db, { manifest: f.manifest, payload: f.payload }, { strategy: 'skip', packId: f.manifest.pack_id, mappingSource: 'verified-bundled' });
       assert.ok(res.ok, res.error);
     }
     await check('R50：随包预置字段导入后默认已确认映射（置信度 1）', () => {
       const bad = h2.db.prepare(`SELECT field_code FROM field_dictionary WHERE process_code='fcc' AND (mapping_status!='APPROVED' OR mapping_confidence < 0.8)`).all();
       assert.deepStrictEqual(bad, []);
       assert.ok(h2.db.prepare(`SELECT COUNT(*) n FROM field_dictionary WHERE process_code='fcc'`).get().n > 0);
+    });
+
+    await check('R50：外部自报已确认、自报出厂包名或自算摘要不构成映射批准', () => {
+      const h = freshDb('external-mapping');
+      try {
+        const b = readPack('fcc');
+        const input = { manifest: b.manifest, payload: b.payload };
+        const get = () => h.db.prepare("SELECT mapping_status, mapping_confidence FROM field_dictionary WHERE field_code=?").get(b.payload.field_dictionary[0].field_code);
+        assert.ok(packSvc.importPack(h.db, input, { strategy: 'skip', packId: b.manifest.pack_id }).ok);
+        assert.deepStrictEqual(get(), { mapping_status: 'DRAFT', mapping_confidence: 0 });
+        assert.ok(packSvc.importPack(h.db, input, { strategy: 'overwrite', mappingSource: 'verified-bundled' }).ok);
+        assert.deepStrictEqual(get(), { mapping_status: 'APPROVED', mapping_confidence: 1 });
+        assert.ok(packSvc.importPack(h.db, input, { strategy: 'overwrite', mappingSource: 'external' }).ok);
+        assert.deepStrictEqual(get(), { mapping_status: 'DRAFT', mapping_confidence: 0 });
+      } finally { dropDb(h); }
     });
 
     // 现场改动：一个 MV 字段 + 一条停用规则 + 一条停用极值
@@ -239,7 +254,7 @@ async function main() {
     await check('④ 导出再导入：字段语义/计量/MV 全列保真，规则与极值启停保真，默认精度保真', () => {
       const text = packSvc.serializePack(exported);
       const reparsed = packSvc.parsePackFile(text);
-      const res = packSvc.importPack(h3.db, { manifest: reparsed.manifest, payload: reparsed.payload }, { strategy: 'skip', packId: 'w33-export' });
+      const res = packSvc.importPack(h3.db, { manifest: reparsed.manifest, payload: reparsed.payload }, { strategy: 'skip', packId: 'w33-export', mappingSource: 'verified-bundled' });
       assert.ok(res.ok, res.error);
       const cols = packSvc.PACK_FIELD_EXT_COLUMNS.filter(c => h2.db.prepare('PRAGMA table_info(field_dictionary)').all().some(x => x.name === c));
       assert.ok(cols.length >= 30, `扩展列应覆盖 30+ 列，实为 ${cols.length}`);

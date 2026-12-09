@@ -226,6 +226,8 @@ export interface ImportOptions {
   strategy?: ConflictStrategy;   // 每行冲突策略（默认 skip）；onlyIfEmpty=true 时此项忽略
   onlyIfEmpty?: boolean;         // true=目标表非空则整段跳过（内置种子用，复刻原 seed 语义）
   packId?: string;              // 写入各表 pack_id（默认取 manifest.pack_id）
+  /** Main-process provenance, never accepted from IPC options or a manifest. */
+  mappingSource?: 'verified-bundled' | 'external';
   markBuiltin?: boolean;        // true=设备类目/周期类型 is_builtin=1（仅内置包）
 }
 export interface SectionStat { inserted: number; skipped: number; overwritten: number; }
@@ -546,13 +548,14 @@ function fieldDictionaryColumns(db: Database.Database): Set<string> {
 
 /** Q-206：把包里明确带的语义/计量/MV 列写回字段字典（只写库里真实存在的列，非法类型的值丢弃）。 */
 function applyFieldExtColumns(
-  db: Database.Database, f: PackFieldDict, isInsert: boolean, cols: Set<string>,
+  db: Database.Database, f: PackFieldDict, isInsert: boolean, cols: Set<string>, verifiedBundle: boolean,
 ): void {
   const sets: string[] = [];
   const vals: unknown[] = [];
   const row = f as unknown as Record<string, unknown>;
   for (const col of PACK_FIELD_EXT_COLUMNS) {
     if (!cols.has(col)) continue;
+    if (!verifiedBundle && (col === 'mapping_status' || col === 'mapping_confidence')) continue;
     const v = row[col];
     if (v === undefined) continue;
     if (v === null) {
@@ -569,9 +572,12 @@ function applyFieldExtColumns(
       sets.push(col + '=?'); vals.push(n);
     }
   }
-  // R50：随包预置字段导入默认置为「已确认映射」。包里没声明映射状态的新字段，等于包作者已核对过映射；
-  // 现场之后可在测点语义弹窗取消确认。overwrite 更新已存在字段时不动现场的确认状态。
-  if (isInsert && row.mapping_status === undefined && cols.has('mapping_status')) {
+  // An external file can describe semantics but cannot attest to the site's approval.
+  // Replacing dictionary semantics also invalidates an old approval; skip does not write.
+  if (!verifiedBundle) {
+    if (cols.has('mapping_status')) sets.push("mapping_status='DRAFT'");
+    if (cols.has('mapping_confidence')) sets.push('mapping_confidence=0');
+  } else if (isInsert && row.mapping_status === undefined && cols.has('mapping_status')) {
     sets.push("mapping_status='APPROVED'");
     if (cols.has('mapping_confidence') && row.mapping_confidence === undefined) sets.push('mapping_confidence=1');
   }
@@ -772,7 +778,7 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
         // V6.8 S3-1：包里**明确带了**重复性才写（新插入或按 overwrite 覆盖时）；旧包不带这两个键，
         // 不能把现场在字典管理里改过的值冲成空。非正数 / 非有限值由 v108 触发器在库层挡住。
         const wrote = !exists || strategy === 'overwrite';
-        if (wrote) applyFieldExtColumns(db, f, !exists, fieldExtCols);
+        if (wrote) applyFieldExtColumns(db, f, !exists, fieldExtCols, opts.mappingSource === 'verified-bundled');
         if (hasRepeatability && wrote && (f.repeatability_r !== undefined || f.repeatability_note !== undefined)) {
           db.prepare('UPDATE field_dictionary SET repeatability_r=?, repeatability_note=? WHERE field_code=?')
             .run(normalizeRepeatability(f.repeatability_r), f.repeatability_note ?? null, f.field_code);
@@ -1748,5 +1754,6 @@ export function importBuiltinNeedleCokePack(db: Database.Database): ImportResult
     onlyIfEmpty: true,
     packId: BUILTIN_PACK_ID,
     markBuiltin: true,
+    mappingSource: 'verified-bundled', // bundled constant in source, never a user-supplied manifest
   });
 }
