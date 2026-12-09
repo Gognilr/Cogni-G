@@ -1694,9 +1694,9 @@ export class HistorianImportService {
       const unmappedN = (db.prepare('SELECT COUNT(*) AS n FROM historian_unmapped_rows WHERE batch_id = ?')
         .get(batchId) as { n: number }).n;
       if (unmappedN > 0) {
-        throw new Error(`批次 #${batchId} 仍有 ${unmappedN} 行数据的 DCS 位号未建立映射。请先在「位号映射」Tab 为这些位号绑定字段，系统会自动入库后再识别稳态窗。`);
+        throw new Error(`批次 #${batchId} 仍有 ${unmappedN} 行数据的 DCS 位号未建立映射。请在「数据接入 → 导入流水线」打开本次回执，处理待对应位号；对应生效后重新识别稳态窗。`);
       }
-      throw new Error(`批次 #${batchId} 没有任何已映射样本数据。请确认该批次已成功导入数据，且位号已在「位号映射」Tab 完成绑定。`);
+      throw new Error(`批次 #${batchId} 没有任何已映射样本数据。请在「数据接入 → 导入流水线」核对本次回执是否已成功导入并完成位号对应，再重新识别稳态窗。`);
     }
 
     const missingKeys = allKeyFields.filter(k => !byField.has(k));
