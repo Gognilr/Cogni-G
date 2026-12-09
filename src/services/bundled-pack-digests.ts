@@ -16,7 +16,7 @@ export const BUNDLED_PACK_DIGESTS: Readonly<Record<string, string>> = Object.fre
   'hydrocracking.cgpack': '12577c6180dd9007e1450b46420ae60a4fc59128754848194a9af04521917a06',
   'li-battery-precursor.cgpack': '11c4d516a563da28f07bae5c353b1f3171323964813345683e7ef9de86363ac3',
   'methanol-to-olefins.cgpack': '27fcedcbb19e44fab1d0967ee90cca4ef38f37ff1d7d627d23d56b7288ddc322',
-  'needle-coke-demo.cgpack': '60bee5ddabfa410140d5f5da14e62c0912e7a915387a591432c56ec3ee5d9841',
+  'needle-coke-demo.cgpack': 'ac64a5d1c19debd11f3ad05f8ae791a8bdda9a308105bbc79d4ad84162eb3938',
   'polyolefin-grade.cgpack': '4e69e0ab8e6b95046c21b0451229534900dc65c1292f6c52e6b763c3248cab7a',
   'pta-oxidation.cgpack': 'b76e803ed0c42d9b5ff0c5ec47e5caa7ea68b642f4a2a5276e649c57581365a2',
   'silicone-monomer.cgpack': 'fc15f9b7490f62b1fbbd4799fc9977d632f9911f85647a3cec7a1509d13fe0be',
