@@ -89,6 +89,9 @@ app.whenReady().then(async()=>{
   const batch=await importFile('r59-a.csv',lines(A_COLUMNS,0,12));const second=await importFile('r59-b.csv',lines(A_COLUMNS,4,12));rebind.runPendingRebindJobs(db);
   const {profile_id,profile_version}=db.prepare('SELECT profile_id,profile_version FROM historian_import_mapping_receipts WHERE batch_id=?').get(batch);
   const version=()=>db.prepare('SELECT current_mapping_revision AS r FROM source_profiles WHERE profile_id=? AND version=?').get(profile_id,profile_version).r;
+  const handoff=require('../dist/services/task-import-handoff-service').taskImportHandoffService;
+  const accessibleTask=handoff.handoff({batch_id:batch,process_code:pc,mode:'create',analysis_purpose:'R59 visible synthetic',actor:{user_id:op,name:'r59-proposer'}}).task_id;
+  const hiddenTask=handoff.handoff({batch_id:second,process_code:pc,mode:'create',analysis_purpose:'R59 private synthetic',actor:{user_id:admin,name:'r59-manager'}}).task_id;
   const orig=version();
   const proposal=async(draft,hash,why='合成变更提议')=>ok('mappingChange:propose',{draft,preview_hash:hash,reason:why,request_id:crypto.randomUUID()});
   const pv=draft=>ok('mappingChange:preview',{draft});
@@ -113,7 +116,7 @@ app.whenReady().then(async()=>{
   for(const mode of ['single_user','controlled'])for(const acceptIndex of [0,1,2]){
     setMode(mode);const ds=await drafts(),snap=operational(),rows=[];
     for(const d of ds){
-      const n=before(),v=await pv(d);assert.equal(before(),n,'preview must execute no writes');assert.equal(v.mode,mode);assert.ok(v.affected_receipts>=2);assert.ok(v.scanned_receipts>=v.affected_receipts);
+      const n=before(),v=await pv(d);assert.equal(before(),n,'preview must execute no writes');assert.equal(v.mode,mode);assert.ok(v.affected_tasks>=2);assert.ok(v.visible_tasks.some(t=>t.task_id===accessibleTask));assert.ok(!v.visible_tasks.some(t=>t.task_id===hiddenTask));assert.ok(v.affected_receipts>=2);assert.ok(v.scanned_receipts>=v.affected_receipts);
       const row=await proposal(d,v.preview_hash);assert.equal(row.status,'PENDING');assert.equal(operational(),snap);rows.push({row,v});
     }
     for(const {v} of rows)assert.deepEqual([v.affected_receipts,v.scanned_receipts,v.unavailable_receipts,v.affected_tasks],[rows[0].v.affected_receipts,rows[0].v.scanned_receipts,rows[0].v.unavailable_receipts,rows[0].v.affected_tasks]);
@@ -127,6 +130,7 @@ app.whenReady().then(async()=>{
     await denied('mappingChange:sources',{});
     db.exec('ALTER TABLE r59_unavailable_profiles RENAME TO source_profiles');
     db.exec('ALTER TABLE historian_mapping_exceptions RENAME TO r59_unavailable_exceptions');await denied('mappingChange:list',{});db.exec('ALTER TABLE r59_unavailable_exceptions RENAME TO historian_mapping_exceptions');
+    setMode(mode==='single_user'?'controlled':'single_user');const stale=await ok('mappingChange:get',{proposal_id:rows[0].row.proposal_id});assert.equal(stale.preview,null);assert.ok(stale.proposal.stale);assert.equal(stale.proposal.actions.approve,false);setMode(mode);
     const withdraw=await decide(rows[(acceptIndex+1)%3].row,'WITHDRAW',op);assert.equal(withdraw.status,'WITHDRAWN');assert.equal(operational(),snap);
     const p=rows[acceptIndex].row,req={proposal_id:p.proposal_id,preview_hash:p.preview_hash,decision:'APPROVE',reason:'合成签批'};
     log(admin);await denied('mappingChange:decide',req,cap.capabilityManager.issue('mapping.change.approve',admin));
