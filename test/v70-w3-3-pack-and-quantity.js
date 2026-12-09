@@ -151,6 +151,23 @@ async function main() {
       const flowLike = svc.toCubicMeters({ value: 5, baseUnit: 'm3', dim: q.dim }, db);
       assert.strictEqual(flowLike.value, 5, 'base 已是 m3 的量值原样返回');
     });
+    await check('Q-012：录入及展示双向拒绝标方/工况混用，同为标态按真实时间基准折算', () => {
+      const f = (code, unit) => db.prepare("INSERT INTO field_dictionary(field_code,field_name,standard_field_type,unit) VALUES (?,?,'volume_flow',?)").run(code,code,unit);
+      f('w33_actual_flow','m3/h');
+      f('w33_normal_flow','Nm³/h');
+      const cross = err => err && err.code === 'CROSS_DIMENSION_CONVERSION';
+      assert.throws(() => svc.fromField('w33_actual_flow', 7, 'Nm³/h', db), cross);
+      assert.throws(() => svc.fromField('w33_normal_flow', 7, 'm3/h', db), cross);
+      const actual = svc.fromField('w33_actual_flow', 7, null, db);
+      const standard = svc.fromField('w33_normal_flow', 7, null, db);
+      assert.throws(() => svc.toDisplay(standard, 'm3/h', db), cross);
+      assert.throws(() => svc.toDisplay(actual, 'Nm³/h', db), cross);
+      db.prepare("INSERT OR REPLACE INTO unit_conversions(from_unit,to_unit,factor,offset,dimension,pack_id) VALUES ('nm3/min','m3/h',60,0,'volume_flow','user')").run();
+      svc.clearCache();
+      const min = svc.fromField('w33_normal_flow', 2, 'Nm³/min', db);
+      assert.strictEqual(svc.toDisplay(min, 'Nm³/h', db).value, 120);
+      assert.strictEqual(svc.toDisplay(min, 'Nm³/min', db).value, 2);
+    });
     await check('② 换算因子变更 + 失效后下一次换算用新因子（Q-013）', () => {
       const { invalidateQuantityMetadataCaches } = dist('services/quantity-cache-epoch');
       const dim = svc.dimensionOfStandardType('pressure', db);
