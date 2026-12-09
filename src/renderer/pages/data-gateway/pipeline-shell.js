@@ -54,6 +54,8 @@
   // ── 模块内部状态 ─────────────────────────────────────────────────────────
   var _container = null;    // 当前挂载容器（renderDataGateway 里的 dgTabContent）
   var _receipts = [];       // historian.listBatches() 原始行，供回执选择器使用
+  var _receiptListGeneration = 0;
+  var _stateGeneration = 0;
   var _batchId = null;      // 当前选中回执
   var _state = null;        // 当前回执的 pipeline.getState() 缓存
   var _expandedStep = null; // 当前原地展开的步骤 code；null = 全部收起
@@ -94,17 +96,23 @@
   // ── 入口：渲染整个流水线壳（回执选择器 + 传送带 + 原地面板容器）──────────────
   async function render(container) {
     _container = container;
+    var generation = ++_receiptListGeneration;
+    ++_stateGeneration;
     if (!container) return;
     container.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在读取导入流水线状态…')) + '</p></div>';
-    await window.GwProcessName.ensure();   // Q-130：工艺显示名先于首次绘制就位
-    var receiptsAvailable = await _ensureReceipts();
-    if (_container !== container) return;
-    if (!receiptsAvailable) {
+    // Q-130：可用时先取工艺显示名；字典失败不冒充回执列表失败。
+    try { await window.GwProcessName.ensure(); } catch (e) { /* 回退工艺编码 */ }
+    var receipts = await _ensureReceipts();
+    if (generation !== _receiptListGeneration || _container !== container) return;
+    _receipts = receipts || [];
+    if (receipts === null) {
+      _state = null;
       container.innerHTML = gwEmpty({ icon: 'alert', title: t('导入回执列表读取失败'),
         action: '<button class="gw-btn" ' + gwAction('ps.reloadReceipts') + '>' + escapeHtml(t('重试')) + '</button>' });
       return;
     }
     if (!_receipts.length) {
+      _batchId = _state = _expandedStep = null;
       container.innerHTML = _emptyReceiptsHtml();
       return;
     }
@@ -113,20 +121,24 @@
     } else {
       await _reloadState();
     }
-    _paint();
+    if (generation === _receiptListGeneration && _container === container) _paint();
   }
 
   // 供 dg.switchTab 在离开导入流水线 Tab 时调用：清空选中回执，下次进入本 Tab 重新按
   // 4.1「默认选择最近一个未完成回执」规则挑选，不沿用上次手动切换的回执。
-  function forceReselect() { _batchId = null; }
+  function forceReselect() {
+    _batchId = null;
+    _state = null;
+    ++_receiptListGeneration;
+    ++_stateGeneration;
+  }
 
   async function _ensureReceipts() {
     try {
       var r = await window.api.historian.listBatches();
-      if (!r || !r.ok || !Array.isArray(r.data)) return false;
-      _receipts = r.data;
-      return true;
-    } catch (e) { return false; }
+      if (!r || !r.ok || !Array.isArray(r.data)) return null;
+      return r.data;
+    } catch (e) { return null; }
   }
 
   function _emptyReceiptsHtml() {
@@ -150,53 +162,61 @@
   var DEFAULT_SCAN_LIMIT = 20;
 
   async function _pickDefaultReceipt() {
+    var generation = ++_stateGeneration;
+    var receipts = _receipts;
     _expandedStep = null;
-    var scanCount = Math.min(_receipts.length, DEFAULT_SCAN_LIMIT);
+    var scanCount = Math.min(receipts.length, DEFAULT_SCAN_LIMIT);
     for (var i = 0; i < scanCount; i++) {
-      var id = _receipts[i].batch_id;
+      var id = receipts[i].batch_id;
       var data = await _fetchState(id);
+      if (generation !== _stateGeneration) return;
       if (data && data.steps.some(_needsWork)) {
         _batchId = id; _state = data;
         _expandedStep = _nextIncompleteStep();
         return;
       }
     }
-    _batchId = _receipts[0].batch_id;
-    _state = await _fetchState(_batchId);
+    _batchId = receipts[0].batch_id;
+    var latest = await _fetchState(_batchId);
+    if (generation !== _stateGeneration) return;
+    _state = latest;
     _expandedStep = _nextIncompleteStep();
   }
 
   async function _fetchState(batchId) {
     try {
       var r = await window.api.pipeline.getState(batchId);
-      return (r && r.ok) ? r.data : null;
+      var data = (r && r.ok) ? r.data : null;
+      return data && data.receipt && Array.isArray(data.steps) && Array.isArray(data.linkedProductionBatches) ? data : null;
     } catch (e) { return null; }
   }
 
   async function _reloadState() {
-    if (_batchId == null) { _state = null; return; }
+    var generation = ++_stateGeneration;
+    if (_batchId == null) { _state = null; return false; }
     var data = await _fetchState(_batchId);
+    if (generation !== _stateGeneration) return false;
     if (!data) { showToast(t('读取流水线状态失败'), 'error'); }
     _state = data;
     // Q1：刷新/重启后 _expandedStep 丢失时，从 DB 事实自动恢复到第一个未完成步骤。
     if (!_expandedStep && _state) {
       _expandedStep = _nextIncompleteStep();
     }
+    return true;
   }
 
   // 供既有 dg.pipelineXxx 系列动作（识别交接模板、导入 LIMS、运行批次对齐、从批次创建任务……）
   // 在完成后调用；这些函数已各自调用 _dgRenderPipelineTab()，本函数只需保持展开步骤与选中回执。
   async function refresh() {
-    if (!isEmbedded()) return;
-    await _reloadState();
-    _paint();
+    if (!isEmbedded() || !_receipts.length) return;
+    if (await _reloadState()) _paint();
   }
 
   // 供映射/质量/稳态三个内嵌工具在保存成功后调用：重取聚合状态；若当前展开步骤已不再阻断，
   // 按 4.3 自动展开下一个未完成步骤，全部完成则收起面板。
   async function notifyMutation() {
-    if (!isEmbedded()) return;
-    await _reloadState();
+    if (!isEmbedded() || !_receipts.length) return;
+    if (!(await _reloadState())) return;
     if (_expandedStep) {
       var cur = _findStep(_expandedStep);
       if (!cur || cur.status === 'COMPLETED') {
@@ -211,8 +231,7 @@
     if (!id || id === _batchId) return;
     _batchId = id;
     _expandedStep = null;
-    await _reloadState();
-    _paint();
+    if (await _reloadState()) _paint();
   };
 
   window.dgPipelineToggleStep = function (step) {
@@ -222,13 +241,13 @@
 
   // ── 绘制 ─────────────────────────────────────────────────────────────────
   function _paint() {
-    if (!_container) return;
+    if (!_container || _container.isConnected === false) return;
     if (!_state) {
       _container.innerHTML = gwEmpty({
         icon: 'alert',
         title: t('无法读取该回执的流水线状态'),
         desc: t('请刷新页面重试，或改选其他回执。'),
-        action: _receiptSelectHtml()
+        action: '<button class="gw-btn" ' + gwAction('ps.reloadReceipts') + '>' + escapeHtml(t('重试')) + '</button> ' + _receiptSelectHtml()
       });
       return;
     }
@@ -511,8 +530,7 @@
     _expandedStep = step;
     // 抽屉里可能已经改变了数据库事实，无论上下文是否变化都要重取一次聚合状态，
     // 否则关闭抽屉后传送带仍显示处理前的旧计数。
-    await _reloadState();
-    _paint();
+    if (await _reloadState()) _paint();
   }
 
   window.GwPipelineShell = {

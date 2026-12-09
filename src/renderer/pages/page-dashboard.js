@@ -87,17 +87,39 @@ function _bindRefreshBtn() {
   };
 }
 
+function _dashTodoReadUnavailable() {
+  return '<span class="dash-na-inline" role="status">' + escapeHtml(t('暂不可用')) + '</span>';
+}
+
+function _dashReadData(result) {
+  if (!result || result.ok === false) return null;
+  return result.ok === true ? result.data : result;
+}
+
+function _dashTaskRows(result) {
+  var data = _dashReadData(result);
+  return data && Array.isArray(data.tasks) ? data.tasks : (Array.isArray(data) ? data : null);
+}
+
+function _dashCount(value) { return Number.isInteger(value) && value >= 0 ? value : null; }
+
 // ── 驱动：按 scene 分路渲染 ──────────────────────────────────────────────────
+var _dashReadGeneration = 0;
 async function _loadDashboard() {
   var body = document.getElementById('dashBody');
   if (!body) return;
+  var generation = ++_dashReadGeneration;
+  var scene = _dashScene;
+  function isCurrent() {
+    return generation === _dashReadGeneration && document.getElementById('dashBody') === body;
+  }
 
-  if (_dashScene !== 'global') {
+  if (scene !== 'global') {
     // 域场景：只拉 D1 sceneSummary
     body.innerHTML = '<div class="dash-kpi-grid">' + _skeletonCard() + _skeletonCard() + '</div>';
     var scRes = null;
-    try { var _r = await window.api.dashboard.sceneSummary(); scRes = (_r && _r.ok) ? _r.data : null; } catch (_e) { scRes = null; }
-    body.innerHTML = _sceneDomainView(_dashScene, scRes);
+    try { scRes = _dashReadData(await window.api.dashboard.sceneSummary()); } catch (_e) { /* unknown */ }
+    if (isCurrent()) body.innerHTML = _sceneDomainView(scene, scRes);
     return;
   }
 
@@ -117,6 +139,7 @@ async function _loadDashboard() {
     ['engine', _fetchEngineStatus],
   ];
   var results = await Promise.allSettled(FETCHES.map(function (entry) { return entry[1](); }));
+  if (!isCurrent()) return;
   var d = {};
   FETCHES.forEach(function (entry, i) {
     d[entry[0]] = results[i].status === 'fulfilled' ? results[i].value : null;
@@ -421,7 +444,8 @@ window.dashTodoModel = function (d, isOperator) {
   rows.push({ kind: 'draft_rule', label: '待确认草稿规则（驳回沉淀）', button: '去确认', tone: 'warning', count: _todoCount(d.draftRules), action: 'dash.switchPage', arg: 'page-rules-center' });
   // V6.8 H14：执行反馈提交时由本地规则整理出的经验草稿，专家确认一次即入经验库（与决策页沉淀卡同一份数据）
   rows.push({ kind: 'experience_draft', label: '待确认经验草稿（执行反馈沉淀）', button: '去确认', tone: 'warning', count: _todoCount(d.expDrafts ? d.expDrafts.count : null), action: 'dash.openExperienceDrafts', arg: '' });
-  var total = rows.reduce(function (sum, r) { return sum + (r.count || 0); }, 0);
+  var total = rows.some(function (r) { return r.count === null; }) ? null
+    : rows.reduce(function (sum, r) { return sum + r.count; }, 0);
   return { rows: rows, total: total };
 };
 
@@ -429,7 +453,7 @@ function _todoRow(row) {
   var color = row.tone === 'danger' ? 'var(--danger)' : 'var(--warning)';
   var right;
   if (row.count === null) {
-    right = '<span class="dash-na-inline">' + escapeHtml(t('暂不可用')) + '</span>';
+    right = '<span>' + _dashTodoReadUnavailable() + '</span>';
   } else if (!row.count) {
     right = '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('无')) + '</span>';
   } else {
@@ -442,7 +466,7 @@ function _todoRow(row) {
 
 /** 在办任务与本周新建（原指标条里留下的两个数，并进待办块标题行）。 */
 function _todoStats(tasks) {
-  if (!Array.isArray(tasks)) return '';
+  if (!Array.isArray(tasks)) return '<span class="dash-todo-stat">' + _dashTodoReadUnavailable() + '</span>';
   var weekAgo = new Date(Date.now() - _WEEK_MS).toISOString();
   var open = tasks.filter(function (x) { return x.task_status && _CLOSED_STATUSES.indexOf(x.task_status) === -1; }).length;
   var fresh = tasks.filter(function (x) { return x.created_at && x.created_at >= weekAgo; }).length;
@@ -474,7 +498,7 @@ function _todoFindingRow(f) {
 function _todoFindings(data) {
   var head = '<div class="dash-risk-label" style="margin:12px 0 6px;font-weight:600">' + escapeHtml(t('分析发现')) + '</div>';
   if (!data || typeof data !== 'object') {
-    return '<div data-todo-section="findings">' + head + '<div class="dash-na">' + escapeHtml(t('暂不可用')) + '</div></div>';
+    return '<div data-todo-section="findings">' + head + '<div class="dash-na">' + _dashTodoReadUnavailable() + '</div></div>';
   }
   var counts = data.counts || {};
   var active = (data.findings || []).filter(function (f) { return f && f.ackState !== 'muted' && f.ackState !== 'acknowledged'; }).slice(0, 6);
@@ -501,8 +525,10 @@ function _todoFindings(data) {
 
 function _todoCard(d, isOperator) {
   var model = window.dashTodoModel(d, isOperator);
+  var retry = !d.findings || !Array.isArray(d.tasks) || model.total === null
+    ? ' <button class="btn btn-outline btn-sm" ' + gwAction('dash.retryRead') + '>' + escapeHtml(t('重试')) + '</button>' : '';
   return '<div class="gw-card dash-block dash-block--todo" id="dashTodo" data-dash-block="todo" tabindex="-1">' +
-    '<div class="dash-sec-title is-danger"><span class="dot-glow"></span><span class="txt">' + escapeHtml(t('待办')) + '</span>' + _todoStats(d.tasks) + '</div>' +
+    '<div class="dash-sec-title is-danger"><span class="dot-glow"></span><span class="txt">' + escapeHtml(t('待办')) + '</span>' + _todoStats(d.tasks) + retry + '</div>' +
     model.rows.map(_todoRow).join('') +
     _todoFindings(d.findings) +
   '</div>';
@@ -564,9 +590,10 @@ async function _fetchImportExceptions() {
 }
 // 待办里「分析发现」的数据：顶栏角标同一个来源（任务派生的静态快照），取最近几条。
 async function _fetchFindings() {
-  var res = await window.api.attention.getOutstanding({ limit: 6 });
-  var data = (res && res.ok !== false) ? (res.data || res) : null;
-  return (data && typeof data === 'object') ? data : null;
+  var data = _dashReadData(await window.api.attention.getOutstanding({ limit: 6 }));
+  return data && Array.isArray(data.findings) && data.counts && ['total', 'critical', 'high', 'medium'].every(function (key) {
+    return _dashCount(data.counts[key]) !== null;
+  }) ? data : null;
 }
 
 // ── 数据拉取函数（沿用原版，逐项独立失败安全）─────────────────────────────────
@@ -834,30 +861,27 @@ function _startupChecklistCard(state, isOperator) {
 }
 
 async function _fetchTasks() {
-  var r = await window.api.task.list({ limit: 500, offset: 0 });
-  return (r && r.tasks) ? r.tasks : (Array.isArray(r) ? r : []);
+  return _dashTaskRows(await window.api.task.list({ limit: 500, offset: 0 }));
 }
 async function _fetchPendingDecisions() {
   var r = await window.api.task.list({ task_statuses: ['result_generated', 'awaiting_expert_decision'], limit: 500 });
-  var arr = (r && r.tasks) ? r.tasks : (Array.isArray(r) ? r : []);
-  return arr.length;
+  var arr = _dashTaskRows(r);
+  return arr ? arr.length : null;
 }
 async function _fetchPendingFeedbacks() {
   var r = await window.api.task.list({ task_statuses: ['decision_finalized', 'awaiting_feedback'], limit: 500 });
-  var arr = (r && r.tasks) ? r.tasks : (Array.isArray(r) ? r : []);
-  return arr.length;
+  var arr = _dashTaskRows(r);
+  return arr ? arr.length : null;
 }
 async function _fetchDraftRules() {
-  var r = await window.api.rule.countDraftRules();
-  if (r && r.data && typeof r.data.count === 'number') return r.data.count;
-  if (typeof r === 'number') return r;
-  if (r && typeof r.count === 'number') return r.count;
-  if (r && typeof r.data === 'number') return r.data;
-  return 0;
+  var data = _dashReadData(await window.api.rule.countDraftRules());
+  return _dashCount(typeof data === 'number' ? data : data && data.count);
 }
 async function _fetchExperienceDrafts() {
   var r = await window.api.experienceDraft.list();
-  if (r && r.ok && r.data && typeof r.data.count === 'number') return { count: r.data.count, items: Array.isArray(r.data.items) ? r.data.items : [] };
+  if (r && r.ok && r.data && _dashCount(r.data.count) !== null && Array.isArray(r.data.items)) {
+    return { count: r.data.count, items: r.data.items };
+  }
   return null;
 }
 
@@ -1026,6 +1050,10 @@ gwRegisterActions({
     _loadCapabilityCardAsync();
   },
   // V6.8 S5-1：待办块
+  'dash.retryRead': function () {
+    if (typeof window.refreshAttentionBadge === 'function') window.refreshAttentionBadge();
+    return _loadDashboard();
+  },
   'dash.openFinding': function (taskId) {
     try { window._attnFocusTaskId = taskId; } catch (e) { /* ignore */ }
     switchPage('page-decision-center');

@@ -116,18 +116,32 @@ function _auditStdTypeLabel(code) {
   return code; // 未登记的类型回退原值
 }
 
+function _auditLogReadData(result, rowsKey) {
+  if (!result || result.ok === false) return null;
+  var data = result.ok === true ? result.data : result;
+  return data && Array.isArray(data[rowsKey]) && Number.isInteger(data.total) && data.total >= 0 ? data : null;
+}
+
+function _auditLogReadFailure() {
+  return gwEmpty({ icon: 'alert', title: t('读取失败'),
+    action: '<button class="gw-btn" ' + gwAction('audit.renderCenter') + '>' + escapeHtml(t('重试')) + '</button>' });
+}
+
+var _auditRenderGeneration = 0;
 async function renderAuditCenter() {
   var el = getPageContentEl();
   if (!el) return;
+  var generation = ++_auditRenderGeneration;
   // V6.8 S5-2：页签集合以 AUDIT_TAB_GROUPS 为准；不在其中的旧值（如已撤下的「反哺语料」）回落到脱敏规则
   var _knownAuditTab = AUDIT_TAB_GROUPS.some(function(g) { return g.tabs.some(function(tb) { return tb[0] === auditCenterTab; }); });
   if (!_knownAuditTab) auditCenterTab = 'rules';
   await ensureFieldMeta();
+  if (generation !== _auditRenderGeneration || getPageContentEl() !== el) return;
   showSkeleton(el, 5);
 
   var rules = [], templates = [], activeTemplateId = null;
-  var extAuditData = { audits: [], total: 0 };
-  var opLogData    = { logs: [], total: 0 };
+  var extAuditData = null;
+  var opLogData = null;
   var privacyTaskList = [];
 
   try { rules = await window.api.audit.listDesensitizationRules(); } catch (e) { /* ignore */ }
@@ -165,11 +179,16 @@ async function renderAuditCenter() {
   var PAGE_SIZE = (window.calcPageSize ? window.calcPageSize(38, 48) : 18); // 审计日志动态行高
   if (auditCenterTab === 'audits') {
     if (auditLogSubTab === 'external') {
-      try { extAuditData = await window.api.audit.listExternalCallAudits({ limit: PAGE_SIZE, offset: (auditLogPage - 1) * PAGE_SIZE }); } catch (e) { /* ignore */ }
+      try {
+        extAuditData = _auditLogReadData(await window.api.audit.listExternalCallAudits({ limit: PAGE_SIZE, offset: (auditLogPage - 1) * PAGE_SIZE }), 'audits');
+      } catch (e) { /* 读取失败保留 null，不能当作无记录 */ }
     } else if (auditLogSubTab === 'operation') {
-      try { opLogData = await window.api.audit.listAuditLogs(Object.assign(_opLogQuery(), { limit: PAGE_SIZE, offset: (auditOpLogPage - 1) * PAGE_SIZE })); } catch (e) { /* ignore */ }
+      try {
+        opLogData = _auditLogReadData(await window.api.audit.listAuditLogs(Object.assign(_opLogQuery(), { limit: PAGE_SIZE, offset: (auditOpLogPage - 1) * PAGE_SIZE })), 'logs');
+      } catch (e) { /* 读取失败保留 null，不能当作无记录 */ }
     }
   }
+  if (generation !== _auditRenderGeneration || getPageContentEl() !== el) return;
   window._desenRulesCache = rules;
 
   function tabBtn(key, label) {
@@ -336,8 +355,8 @@ async function renderAuditCenter() {
       '</button>';
     }
     var subTabBar = '<div class="pm-tab-bar" style="margin-bottom:14px">' +
-      subTabBtn('external', t('外发调用记录'), extAuditData.total) +
-      subTabBtn('operation', t('操作日志'), opLogData.total) +
+      subTabBtn('external', t('外发调用记录'), extAuditData && extAuditData.total) +
+      subTabBtn('operation', t('操作日志'), opLogData && opLogData.total) +
       // V6.8 S5-3（R25）：配置修改记录不再单独成页，作为审计日志的一个筛选项
       subTabBtn('config', t('配置修改记录'), 0) +
     '</div>';
@@ -1102,8 +1121,9 @@ var _desenFilterMode = '';
 
 // ── 外发调用审计日志 ──────────────────────────────────────────
 function renderExternalAuditList(data, PAGE_SIZE) {
-  var list  = (data && data.audits) ? data.audits : [];
-  var total = (data && data.total)  ? data.total  : 0;
+  if (!data) return _auditLogReadFailure();
+  var list = data.audits;
+  var total = data.total;
   if (list.length === 0) {
     return gwEmpty({ icon: 'list', title: t('暂无外发调用记录') });
   }
@@ -1258,9 +1278,11 @@ function _humanizeAuditDetail(detailJson) {
 }
 
 function renderOpLogList(data, PAGE_SIZE) {
-  var list  = (data && data.logs)  ? data.logs  : [];
-  var total = (data && data.total) ? data.total : 0;
+  _opLogVirtualData = [];
   var filters = _opLogFilterBar();
+  if (!data) return filters + _auditLogReadFailure();
+  var list = data.logs;
+  var total = data.total;
   if (list.length === 0) {
     return filters + gwEmpty({ icon: 'list', title: t('暂无操作日志') });
   }
@@ -2633,7 +2655,7 @@ gwRegisterActions({
     if (key === 'config' && typeof _ccsSelectedId !== 'undefined') _ccsSelectedId = null;   // 每次进入先回列表
     renderAuditCenter();
   },
-  'audit.renderCenter': function () { renderAuditCenter(); },
+  'audit.renderCenter': function () { return renderAuditCenter(); },
   'audit.closeModal': function () { closeModal(); },
 
   // 脱敏规则：过滤区（原 oninput/onchange 用 this.value）
