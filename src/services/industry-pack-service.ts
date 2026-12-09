@@ -18,6 +18,7 @@ import crypto from 'crypto';
 import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import type Database from 'better-sqlite3';
 import { invalidateQuantityMetadataCaches } from './quantity-cache-epoch';
+import { invalidatedRepeatabilityNote } from './repeatability-unit-change';
 import { normalizeUnitCode } from './industrial-quantity-service';
 import { validateExprAst, type ExprNode } from './expression-ast';
 import { canonicalBindingJson, parseBinding } from './constraint-rule-binding';
@@ -757,6 +758,7 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
       else for (const f of p.field_dictionary) {
         const fProcessCode = f.process_code ?? pack.manifest.process_code ?? null;
         const exists = db.prepare('SELECT 1 FROM field_dictionary WHERE field_code = ?').get(f.field_code);
+        const invalidatedR = hasRepeatability && exists && strategy === 'overwrite' ? invalidatedRepeatabilityNote(db, f.field_code, f.unit ?? null) : null;
         const vals = [
           f.field_name, f.unit ?? null, f.data_type || 'number', f.field_category ?? null,
           f.standard_field_type ?? null, f.sensitivity_level || 'medium', f.masking_required ?? 0,
@@ -779,7 +781,9 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
         // 不能把现场在字典管理里改过的值冲成空。非正数 / 非有限值由 v108 触发器在库层挡住。
         const wrote = !exists || strategy === 'overwrite';
         if (wrote) applyFieldExtColumns(db, f, !exists, fieldExtCols, opts.mappingSource === 'verified-bundled');
-        if (hasRepeatability && wrote && (f.repeatability_r !== undefined || f.repeatability_note !== undefined)) {
+        if (invalidatedR !== null) {
+          db.prepare('UPDATE field_dictionary SET repeatability_r=NULL, repeatability_note=? WHERE field_code=?').run(invalidatedR, f.field_code);
+        } else if (hasRepeatability && wrote && (f.repeatability_r !== undefined || f.repeatability_note !== undefined)) {
           db.prepare('UPDATE field_dictionary SET repeatability_r=?, repeatability_note=? WHERE field_code=?')
             .run(normalizeRepeatability(f.repeatability_r), f.repeatability_note ?? null, f.field_code);
         }

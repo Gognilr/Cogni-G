@@ -353,6 +353,24 @@ async function main() {
   const h5 = freshDb('graph');
   try {
     const { graphRepository } = dist('repositories/graph-repository');
+    await check('Q-088：字典改单位或行业包覆盖时旧 r 失效，同单位保存和第二步确认不丢值', () => {
+      const code = 'w33_repeat_unit', db = h5.db;
+      const write = (unit, r) => graphRepository.upsertField({ field_code:code, field_name: '合成压力', unit, repeatability_r:r });
+      const read = () => db.prepare('SELECT unit, repeatability_r, repeatability_note FROM field_dictionary WHERE field_code=?').get(code);
+      write('kPa', 2);
+      write('kPa', undefined);
+      assert.strictEqual(read().repeatability_r,2);
+      write('MPa', 2); // UI echoes the existing number; it is not a new lab approval.
+      assert.strictEqual(read().repeatability_r,null);
+      assert.match(read().repeatability_note,/kPa.*MPa.*2/);
+      write('MPa',0.002);
+      assert.strictEqual(read().repeatability_r,0.002);
+      const pack = {manifest:{pack_id:'w33-r',pack_name:'W33',industry:'fixture',version:'1',created_by:'test',schema_version:1},
+        payload:{field_dictionary:[{field_code:code,field_name:'合成压力',unit:'Pa'}]}};
+      assert.ok(packSvc.importPack(db,pack,{strategy:'overwrite'}).ok);
+      assert.strictEqual(read().repeatability_r,null);
+      assert.match(read().repeatability_note,/MPa.*Pa.*0.002/);
+    });
     await check('⑦ Q-147 删除节点同事务清掉测点绑定，字段可绑到别的节点', () => {
       const db = h5.db;
       db.prepare(`INSERT INTO field_dictionary (field_code, field_name, unit, process_code) VALUES ('w33_bind_f','绑定测点','℃','w33')`).run();
