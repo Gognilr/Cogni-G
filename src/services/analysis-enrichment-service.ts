@@ -74,6 +74,8 @@ export interface EnrichmentProvider {
   kind: EnrichmentKind;
   /** Fingerprint external facts actually consumed by this provider (no writes or sidecar). */
   dependencies?(detail: TaskDetail): unknown;
+  /** Verify the model/solver receipt still exists and is approved, independently of identical input facts. */
+  readyCurrent?(detail: TaskDetail, payload: unknown): boolean;
   applicable(task: EnrichmentTask): boolean;
   compute(task: EnrichmentTask): Promise<EnrichmentResult> | EnrichmentResult;
   /** 单提供者超时（毫秒）；缺省为整体预算剩余时间。 */
@@ -237,10 +239,13 @@ export class AnalysisEnrichmentService {
         if (currentKeys.get(row.kind as EnrichmentKind) !== row.input_sha256) continue;
         if (!Object.prototype.hasOwnProperty.call(ENRICHMENT_BLOCK_KEYS, row.kind) || row.payload_json == null) continue;
         try {
+          const payload=JSON.parse(row.payload_json);
+          const provider=this.providers.get(row.kind as EnrichmentKind);
+          if (provider?.readyCurrent && !provider.readyCurrent(current,payload)) continue;
           out.push({
             kind: row.kind as EnrichmentKind,
             blockKey: ENRICHMENT_BLOCK_KEYS[row.kind as EnrichmentKind],
-            payload: JSON.parse(row.payload_json),
+            payload,
             modelVersionId: row.model_version_id,
           });
         } catch { /* 损坏行不进上下文 */ }
@@ -311,7 +316,11 @@ export class AnalysisEnrichmentService {
         continue;
       }
       const hit = this.readStored(taskId, inputSha256).get(provider.kind);
-      if (hit && (hit.status === 'READY' || hit.status === 'SKIPPED')) {
+      let fresh = hit?.status === 'READY';
+      if (fresh && provider.readyCurrent) {
+        try { fresh = !!hit?.payload_json && provider.readyCurrent(detail,JSON.parse(hit.payload_json)); } catch { fresh=false; }
+      }
+      if (hit && (fresh || hit.status === 'SKIPPED')) {
         items.push({ kind: provider.kind, status: hit.status, reasonCode: hit.reason_code, cached: true });
         continue;
       }

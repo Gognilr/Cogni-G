@@ -128,8 +128,14 @@ if (!process.versions.electron) {
     assert.equal(stored(t3).status,'SKIPPED');assert.equal(stored(t3).reason_code,'MISSING_MEASUREMENT');
     profile('controlled');assert.deepEqual(enrich.getReadyEnrichments(t2),[]);await preview(t2);
     assert.equal(stored(t2).reason_code,'CONTROLLED_PROFILE');assert.equal(solverCalls,2);
-    profile('single_user');switchMode('DEVELOPMENT',{name:'W34 isolated test'},db);await preview(t2);
-    assert.equal(stored(t2).reason_code,'NON_PRODUCTION_MODE');assert.equal(countModels(),2);
+    profile('single_user');
+    // Change a live edge (not just a task value): the active revision must be replaced once.
+    db.prepare("UPDATE cp_graph_edges SET to_node='n2' WHERE edge_id='c'").run();
+    const next=orch.ensureAutoBalanceModel(pc);assert.ok(next);assert.notEqual(next,advisory.model_id);
+    assert.equal(rec.get(next).supersedes_model_id,advisory.model_id);assert.equal(orch.ensureAutoBalanceModel(pc),next);
+    assert.equal(countModels(),3);assert.deepEqual(enrich.getReadyEnrichments(t2),[]);
+    switchMode('DEVELOPMENT',{name:'W34 isolated test'},db);await preview(t2);
+    assert.equal(stored(t2).reason_code,'NON_PRODUCTION_MODE');assert.equal(countModels(),3);
     console.log('W34 real IPC/SQLite/startup provider/2-row Python WLS: controlled, formal drift, idempotence, provenance, default advisory, supersession, missing and non-production passed');
   }).then(()=>done(0),e=>{console.error(e);done(1);});
   function done(code){try{database?.closeDatabase();}finally{if(server)server.close();app.exit(code);}}

@@ -1315,6 +1315,26 @@ export class ReconciliationService {
     })();
   }
 
+  /** A copy of a cached result is not a current model approval. Match the persisted
+   * execution receipt, its task, and the exact active system revision. */
+  currentGraphReceipt(taskId:number, value:unknown):boolean {
+    if (!value || typeof value!=='object') return false;
+    const p=value as Record<string,unknown>;
+    if (p.contract!=='graph_balance_result.v1' || typeof p.receipt_hash!=='string' || typeof p.model_id!=='string'
+      || typeof p.model_definition_sha256!=='string' || typeof p.run_id!=='string') return false;
+    const row=this.db().prepare(`SELECT m.definition_v2_json, r.evidence_json FROM reconciliation_runs r
+      JOIN reconciliation_models m ON m.id=r.model_id AND m.version=r.model_version AND m.definition_sha256=r.model_definition_sha256
+      JOIN analysis_tasks t ON t.id=? AND t.process_code=m.process_code AND t.production_batch_id=r.batch_id
+      WHERE r.id=? AND m.id=? AND m.definition_sha256=? AND m.status='active' AND m.requested_by_user_id=?
+        AND m.approved_by_user_id=? AND m.approval_note='R49_SYSTEM_DERIVED'`)
+      .get(taskId,p.run_id,p.model_id,p.model_definition_sha256,DATA_ENGINE_USER_ID,DATA_ENGINE_USER_ID) as {definition_v2_json:string;evidence_json:string}|undefined;
+    if (!row || contentSha256(JSON.parse(row.definition_v2_json))!==p.model_definition_sha256) return false;
+    const receipt=JSON.parse(row.evidence_json);
+    return receipt.task_id===taskId && receipt.receipt_hash===p.receipt_hash && receipt.conclusion===p.conclusion
+      && receipt.precision_basis===p.precision_basis && receipt.imbalance_ratio_pct===p.imbalance_ratio_pct
+      && contentSha256(receipt.suspect_fields)===contentSha256(p.suspect_fields);
+  }
+
   /** Run v2 incidence equations in the local WLS sidecar, outside the system credential.
    * The result cannot outlive a revoked mode, graph, snapshot, measurement or timed-out request. */
   async runGraphV2(taskId:number, modelId:string, signal:AbortSignal):Promise<EnrichmentResult> {

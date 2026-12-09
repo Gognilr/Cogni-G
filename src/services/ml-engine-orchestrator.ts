@@ -111,6 +111,7 @@ export class MlEngineOrchestrator {
     analysisEnrichmentService.registerProvider({
       kind: 'material_balance', applicable: () => true,
       dependencies: d => graphBalanceFacts(d.task.id).fingerprint,
+      readyCurrent: (d,payload) => reconciliationService.currentGraphReceipt(d.task.id,payload),
       compute: async view => {
         const facts = graphBalanceFacts(view.taskId);
         if (!facts.ok) return {status:'SKIPPED',reasonCode:facts.reason};
