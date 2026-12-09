@@ -224,6 +224,7 @@ async function main() {
     const limitCode = (fcc.payload.industrial_limits[0] || {}).param_code;
     if (limitCode) h2.db.prepare('UPDATE industrial_limits SET enabled=0 WHERE param_code=?').run(limitCode);
 
+    h2.db.prepare("UPDATE field_classification SET classification='B',restore_whitelist=0,external_send_allowed=0 WHERE field_code=?").run(fieldCode);
     const exported = packSvc.exportPack(h2.db, { pack_id: 'w33-export', pack_name: 'W33' }, { processCode: 'fcc' });
     await check('④ 单工艺导出不串入他工艺的原料/产品目录', () => {
       const alkMaterials = new Set((alk.payload.raw_material_catalog || []).map(m => m.material_code));
@@ -256,6 +257,18 @@ async function main() {
       const reparsed = packSvc.parsePackFile(text);
       const res = packSvc.importPack(h3.db, { manifest: reparsed.manifest, payload: reparsed.payload }, { strategy: 'skip', packId: 'w33-export', mappingSource: 'verified-bundled' });
       assert.ok(res.ok, res.error);
+      const policy = h3.db.prepare('SELECT external_send_allowed,restore_whitelist FROM field_classification WHERE field_code=?').get(fieldCode);
+      assert.deepStrictEqual(policy,{ external_send_allowed:0, restore_whitelist:0 }, '显式禁止不得被 B 类默认值重开');
+      const lone = reparsed.payload.field_dictionary.find(x=>x.field_code===fieldCode);
+      const nullable = 'installation_position';
+      assert.ok(Object.prototype.hasOwnProperty.call(lone, nullable));
+      const clearPack = {manifest:reparsed.manifest,payload:{field_dictionary:[{...lone, installation_position:null}]}};
+      assert.ok(packSvc.importPack(h3.db, clearPack, {strategy:'overwrite', mappingSource:'verified-bundled'}).ok);
+      assert.strictEqual(h3.db.prepare('SELECT installation_position FROM field_dictionary WHERE field_code=?').get(fieldCode).installation_position,null);
+      const auditNull = packSvc.exportPack(h3.db, {}, {processCode:'fcc'}).payload.field_dictionary.find(x=>x.field_code===fieldCode);
+      assert.ok(Object.prototype.hasOwnProperty.call(auditNull,nullable));
+      assert.equal(auditNull[nullable],null);
+      assert.ok(packSvc.importPack(h3.db, {manifest:reparsed.manifest,payload:{field_dictionary:[lone]}}, {strategy:'overwrite', mappingSource:'verified-bundled'}).ok);
       const cols = packSvc.PACK_FIELD_EXT_COLUMNS.filter(c => h2.db.prepare('PRAGMA table_info(field_dictionary)').all().some(x => x.name === c));
       assert.ok(cols.length >= 30, `扩展列应覆盖 30+ 列，实为 ${cols.length}`);
       const sel = `SELECT field_code, ${cols.join(', ')} FROM field_dictionary WHERE process_code='fcc' ORDER BY field_code`;
