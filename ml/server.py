@@ -233,7 +233,8 @@ def _version_reverse_engine(entry):
 def _stamp_served_version(result, entry, training_engine):
     """回传实际服务的版本身份（与 /predict 同口径）：主进程据此核对「请求版本 = 服务版本」。"""
     if isinstance(result, dict):
-        result['served_training_run_id'] = (entry['engine'] if entry is not None else training_engine)._loaded_training_run_id
+        result.setdefault('served_training_run_id',
+                          (entry['engine'] if entry is not None else training_engine)._loaded_training_run_id)
     return result
 
 
