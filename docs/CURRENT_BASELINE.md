@@ -3,12 +3,16 @@
 > 本文件是会随源码变化的动态事实单一来源。`AGENTS.md`、`CLAUDE.md` 只引用本文件，不再复制测试数、迁移头、端口或 Electron 版本。`npm run test:docs-truth` 会把下列机器标记与源码、依赖清单逐项比对。
 
 <!-- current-baseline:active-status=docs/V7.0/list.md -->
-<!-- current-baseline:migration-head=122 -->
+<!-- current-baseline:migration-head=123 -->
 <!-- current-baseline:ml-port=17765 -->
 <!-- current-baseline:root-electron=43.2.0 -->
 <!-- current-baseline:gateway-electron=43.2.0 -->
 <!-- current-baseline:build-node=24.14.1 -->
 <!-- current-baseline:build-npm=11.11.0 -->
+
+## V7.0 开发分支 · 2026-12-09
+
+- 迁移 `v123` 新建映射更正提议及其不可变内容／终态保护；正式映射仅在受权决定时更新。此为开发基线，不代表现场部署或发布验收；当前工作状态见 [V7.0 清单](V7.0/list.md)。
 
 ## V7.0 启用（2026-11-18）
 

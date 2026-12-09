@@ -9,6 +9,8 @@
  * 正文、表头、提示等留待阶段二逐页迁移。
  */
 window.__I18N_EN = {
+  "仅显示已发布且你有权查看的来源。": "Only published sources that you may access are shown.",
+  "旧版本快照已带入编辑区；旧版本不会被改写。请核对差异后提议。": "The historical snapshot is now in the editor. The original revision is unchanged. Review the differences before proposing.",
   "待审批": "Pending approval",
   "映射例外": "Mapping exception",
   "导入回执": "Import receipt",

@@ -33,8 +33,8 @@ async function main() {
           const candidate={field_code:'new_temp',field_name:'新温度',field_unit:'c',unit_options:[{unit_code:'c',display_label:'摄氏度'}]};
           let proposal;
           const view=()=>({...proposal,stale:w.stale,actions:grant()});
-          const preview=()=>({mode,base_revision:8,preview_hash:'1'.repeat(64),actions:grant(),changed_tags:['TI-01'],
-            changes:[{raw_tag:'TI-01',before:'old_temp',after:'new_temp'}],scanned_receipts:11,affected_receipts:3,unavailable_receipts:1,affected_tasks:2,
+          let digest='1'.repeat(64);let snapshotCalls=0;const preview=()=>({mode,base_revision:8,preview_hash:digest,actions:grant(),changed_tags:['TI-01'],
+            changes:[{raw_tag:'TI-01',before:'old_temp',after:extra==='removal'?null:'new_temp'}],scanned_receipts:11,affected_receipts:3,unavailable_receipts:1,affected_tasks:2,
             visible_tasks:[{task_id:2,task_name:'任务甲'}],approval_resource_ids:['scope-A']});
           w.requestCapabilityToken=async(op)=>{w.calls.push(['token',op]);return w.allowToken?'local-test-token':null;};
           w.api={graph:{listProcesses:async()=>ok([{process_code:'UNIT'}])},
@@ -43,8 +43,8 @@ async function main() {
               receiptColumnCandidates:async()=>ok({current_mapping_revision:8,decision:{raw_tag:'TI-01',candidates:[candidate]}})},
             mappingException:{list:async()=>ok([{exception_id:'22222222-2222-4222-8222-222222222222',row_revision:3,status:'OPEN',raw_tag:'TI-01',source_unit:'c',candidates:[candidate]}])},
             mappingChange:{sources:async()=>ok({items:[source]}),
-              source:async()=>ok({mappings:[{raw_tag:'TI-01',field_code:'old_temp',scale_factor:1,offset_value:0,source_unit:'c',target_unit:'c',authority_rank:7,substitution_order:3}]}),
-              preview:async({draft})=>{w.calls.push(['preview',draft]);return ok(preview());},
+              source:async()=> extra==='unavailable-snapshot' && !snapshotCalls++ ? {ok:false,errorMsg:'合成来源读取失败'} : ok({mappings:[{raw_tag:'TI-01',field_code:'old_temp',scale_factor:1,offset_value:0,source_unit:'c',target_unit:'c',authority_rank:7,substitution_order:3}]}),
+              preview:async({draft})=>{w.calls.push(['preview',draft]);digest=draft.mappings?.[0]?.scale_factor===2?'2'.repeat(64):'1'.repeat(64);return ok(preview());},
               propose:async(q)=>{w.calls.push(['propose',q]); await new Promise(r=>setTimeout(r,20));
                 proposal={proposal_id:'33333333-3333-4333-8333-333333333333',entry:q.draft.entry,status:'PENDING',
                 created_at:'2026-01-01T00:00:00.000Z',preview_hash:q.preview_hash,reason:q.reason,proposer_name:'甲',approval_resource_ids:['scope-A']};return ok(view());},
@@ -59,6 +59,11 @@ async function main() {
         if(entry==='STUDIO'){
           await page.evaluate(()=>window.dgSwitchTab('mapping-proposals'));
           await page.locator('#srcPubProfileSelect').selectOption({index:1});
+          if(extra==='unavailable-snapshot'){
+            await page.getByRole('alert').filter({hasText:'合成来源读取失败'}).waitFor();
+            assert.equal(await action('src.previewMappingImpact').count(),0);
+            assert.equal((await page.evaluate(()=>window.calls)).length,0);await action('src.pubRetryBase').click();
+          }
           await page.locator('#pubFieldCode-0').selectOption('new_temp');
           assert.equal(await action('src.revokeMappingRevision').count(),0);
           await action('src.previewMappingImpact').press('Enter');
@@ -114,6 +119,21 @@ async function main() {
       await dlg.getByRole('button',{name:'仅提交提议'}).focus();await page.keyboard.press('Escape');
       assert.equal(await dlg.count(),0);assert.equal(await page.locator('.gw-drawer').count(),1);
       assert.equal((await read()).length,1);
+    });
+    await scenario('STUDIO','controlled','removal',async({dlg,read})=>{
+      assert.match(await dlg.locator('strong').innerText(),/将移除 1 条映射/);assert.equal((await read()).length,1);
+    });
+    await scenario('STUDIO','controlled','unavailable-snapshot',async({dlg,read})=>{
+      assert.equal(await dlg.getByRole('button',{name:'仅提交提议'}).count(),1);assert.equal((await read()).length,1);
+    });
+    await scenario('STUDIO','single_user','edited-previews-do-not-carry-over',async o=>{
+      const {page,dlg,btn,read,action}=o;await btn('关闭').click();
+      await page.locator('#pubScaleFactor-0').fill('2');await action('src.previewMappingImpact').click();
+      await dlg.getByLabel('提议理由',{exact:true}).fill('更正缩放');await btn('仅提交提议').click();await btn('本人确认并应用').waitFor();
+      const calls=await read(), ps=calls.filter(c=>c[0]==='preview'), qs=calls.filter(c=>c[0]==='propose');
+      assert.deepEqual(ps.map(c=>c[1].mappings[0].scale_factor),[1,2]);assert.equal(qs.length,1);
+      assert.equal(qs[0][1].preview_hash,'2'.repeat(64));assert.equal(qs[0][1].draft.mappings[0].scale_factor,2);
+      assert.equal(calls.filter(c=>c[0]==='decide').length,0);
     });
     for(const decision of ['REJECT','WITHDRAW'])await scenario('RECEIPT','controlled',decision,async o=>{
       const {page,dlg,btn,read}=o;await submit(o,true);await page.evaluate(()=>{window.stale=true;window.authorized=true;});

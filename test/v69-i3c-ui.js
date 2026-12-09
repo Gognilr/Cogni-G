@@ -8,7 +8,7 @@ async function test(name, run) {
   catch (error) { failed++; console.error('FAIL ' + name, error); }
 }
 (async () => {
-  let token = null, writes = [], details = [];
+  let token = null, reviews = [], details = [];
   const action = (name, ...args) => 'data-action="' + name + '" data-args="' + escapeHtml(JSON.stringify(args)) + '"';
   action.on = (event, name) => 'data-action-' + event + '="' + name + '"';
   const ui = loadRenderer(['src/renderer/pages/data-gateway/binding-correction-panel.js'], {
@@ -17,10 +17,9 @@ async function test(name, run) {
     requestCapabilityToken: async () => token,
     viewTaskDetail: id => details.push(id),
     document: { getElementById: () => null },
-    window: { api: { sourceProfile: {
+    window: { GwMappingChangeReview: {open:async draft=>{reviews.push(draft);return null;}}, api: { sourceProfile: {
       receiptColumnMappings: async () => ({ ok: true, data: { columns: [{ raw_tag: 'TI-1<危险>', field_name: '进料温度', field_unit: '℃' }], jobs: [] } }),
       receiptColumnCandidates: async input => ({ ok: true, data: { current_mapping_revision: 8, decision: { raw_tag: input.raw_tag, candidates: [{ field_code: 'fcc_riser_outlet_temp', field_name: '提升管出口温度', field_unit: 'c', unit_options: [{ unit_code: 'c', display_label: '摄氏度（℃）' }, { unit_code: 'f', display_label: '华氏度（℉）' }] }] } } }),
-      changeColumnMapping: async (input, capability) => { writes.push({ input, capability }); return { ok: true, data: {} }; },
     }, task: { reanalyseBindingCorrection: async () => { throw new Error('取消时不应调用'); } } } },
   });
   const body = () => ui.modals.at(-1).body;
@@ -42,11 +41,10 @@ async function test(name, run) {
     await ui.actions['bc.select']({ value: '0' });
     await ui.actions['bc.unit']({ value: 'f' });
     await ui.actions['bc.save']();
-    assert.strictEqual(writes.length, 0, '取消能力确认不得写入');
-    assert.ok(body().includes('保存对应并更新数据'), '取消后应恢复编辑');
-    token = 'synthetic-token';
-    await ui.actions['bc.save']();
-    assert.deepStrictEqual(JSON.parse(JSON.stringify(writes)), [{ input: { batch_id: 12, expected_mapping_revision: 8, choice: { raw_tag: 'TI-1', candidate_index: 0, source_unit: 'f', unit_action: 'CONVERT' } }, capability: token }], 'I3C_SOURCE_UNIT_SUBMITS_UNIT_CODE_ONLY');
+    assert.ok(body().includes('预览对应变更'), '取消预览后应恢复编辑');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(reviews)), [{entry:'RECEIPT',batch_id:12,expected_mapping_revision:8,
+      choice:{raw_tag:'TI-1',candidate_index:0,source_unit:'f',unit_action:'CONVERT'}}],'I3C_SOURCE_UNIT_SUBMITS_UNIT_CODE_ONLY');
+    assert.strictEqual(token,null,'进入影响预览无需写入令牌');
   });
   await test('TASK_BANNER_JOB_STATE_AND_CANCEL_RESTORE', async () => {
     const banner = ui.window.GwBindingCorrection.taskBanner;

@@ -555,7 +555,7 @@
       var idx = parseInt(idxStr, 10);
       if (isFinite(idx) && idx >= 0 && idx < _pubRows.length) _pubRows.splice(idx, 1);
       if (!_pubRows.length) _pubRows.push(_emptyPubRow());
-     
+
       _paint();
     },
     'src.previewMappingImpact': function () { return _previewMappingImpact().catch(function(e){showToast(gwApiErr(e,t('预览影响失败')),'error');}); },
@@ -760,7 +760,7 @@
       var blank = _pubRows.length === 1 && !_pubRows[0].raw_tag && !_pubRows[0].field_code;
       if (blank) { _pubRows[0] = item; } else { _pubRows.push(item); }
     });
-   
+
     _section = 'publish';
   }
 
@@ -787,7 +787,7 @@
       if (!unit) { missing += 1; return; }
       if (row.target_unit !== unit) { row.target_unit = unit; filled += 1; }
     });
-   
+
     return { filled: filled, missing: missing };
   }
 
@@ -820,7 +820,7 @@
       if (!row.target_unit) { blank += 1; return; }
       if (row.source_unit !== row.target_unit) { row.source_unit = row.target_unit; copied += 1; }
     });
-   
+
     if (blank) {
       showToast(t('已声明 {n} 行源单位；另有 {m} 行目标单位为空，请先补齐目标单位', { n: copied, m: blank }), 'info');
     } else {
@@ -872,7 +872,7 @@
       return head + gwEmpty({
         icon: 'info',
         title: t('请先选择一个来源档案'),
-        desc: t('只有状态为"已发布"的来源档案才能编辑映射规则；如尚无已发布档案，请先在"来源档案"区完成首配并发布。'),
+        desc: _isAdminRole() ? t('只有状态为"已发布"的来源档案才能编辑映射规则；如尚无已发布档案，请先在"来源档案"区完成首配并发布。') : t('仅显示已发布且你有权查看的来源。'),
       });
     }
 
@@ -887,9 +887,14 @@
     var fieldOptions = fields.map(function (f) { return { value: f.field_code, label: (f.field_name || f.field_code) + ' (' + f.field_code + ')' }; });
 
     var rowsHtml = _pubRows.map(function (row, i) {
+      // An existing field may be inactive or absent from the current dictionary read.
+      // Never let a browser select the first unrelated option for an unchanged mapping.
+      var opts=fieldOptions;
+      if (row.field_code && !fieldOptions.some(function(o){return o.value===row.field_code;}))
+        opts=[{value:row.field_code,label:row.field_code+' · '+t('当前对应')}].concat(fieldOptions);
       return '<tr>' +
         '<td>' + gwInput({ id: 'pubRawTag-' + i, value: row.raw_tag, placeholder: 'TIC-1101.PV', attrs: 'style="width:140px"' }) + '</td>' +
-        '<td>' + gwSelect({ id: 'pubFieldCode-' + i, value: row.field_code, options: fieldOptions, placeholder: t('选择字段'), attrs: 'style="width:180px"' }) + '</td>' +
+        '<td>' + gwSelect({ id: 'pubFieldCode-' + i, value: row.field_code, options: opts, placeholder: t('选择字段'), attrs: 'style="width:180px"' }) + '</td>' +
         '<td>' + gwInput({ id: 'pubScaleFactor-' + i, type: 'number', value: row.scale_factor, step: 'any', attrs: 'style="width:90px"' }) + '</td>' +
         '<td>' + gwInput({ id: 'pubOffsetValue-' + i, type: 'number', value: row.offset_value, step: 'any', attrs: 'style="width:90px"' }) + '</td>' +
         '<td>' + gwInput({ id: 'pubSourceUnit-' + i, value: row.source_unit, attrs: 'style="width:80px"' }) + '</td>' +
@@ -1059,6 +1064,8 @@
     _sourceEpoch++;
   }
 
+  function _normTag(tag) { return String(tag || '').normalize('NFKC').trim().toUpperCase(); }
+
   async function _loadCurrentMappings(key,carried) {
     var profile=_pubProfile, epoch=++_sourceEpoch; if (!profile) return;
     _baseReady=false; _baseError=''; _paint();
@@ -1067,8 +1074,8 @@
       if (epoch!==_sourceEpoch || key!==_pubProfileKey) return;
       if (!r || !r.ok || !Array.isArray(r.data.mappings)) throw Error(gwApiErr(r,t('读取映射版本快照失败')));
       var rows=r.data.mappings.map(function(m){return Object.assign({},m);});
-      (carried||[]).forEach(function(m){var k=String(m.raw_tag).trim().normalize('NFKC').toUpperCase();
-        var i=rows.findIndex(function(row){return String(row.raw_tag).trim().normalize('NFKC').toUpperCase()===k;});
+      (carried||[]).forEach(function(m){var k=_normTag(m.raw_tag);
+        var i=rows.findIndex(function(row){return _normTag(row.raw_tag)===k;});
         if(i<0)rows.push(m);else rows[i]=Object.assign({},rows[i],m);
       });
       await _ensureDictFields(profile.process_code);
@@ -1189,7 +1196,7 @@
       };
     });
     _pubChangeSummary = t('恢复映射版本 {r} 的规则快照', { r: mappingRevision });
-    showToast(t('旧版本快照已带入编辑区；请核对、预览影响并填写审批理由后发布新版本。'), 'info');
+    showToast(t('旧版本快照已带入编辑区；旧版本不会被改写。请核对差异后提议。'), 'info');
     _paint();
   }
 
