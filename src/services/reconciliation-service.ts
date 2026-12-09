@@ -100,7 +100,7 @@ export type ReconciliationRunResult = ReconciliationEngineResult & {
 /** I2 训练前物料平衡门的可审计结论。仅 `eligible_for_a=true` 的绑定批次可保留 A 类资格。 */
 export interface BatchTrainingEligibility {
   eligible_for_a: boolean;
-  code: 'NOT_BATCH_BOUND' | 'BATCH_NOT_FOUND' | 'PROCESS_MISMATCH' | 'NOT_CONFIGURED' | 'PASSED' | 'NOT_CHECKED' | 'OVER_LIMIT';
+  code: 'NOT_BATCH_BOUND' | 'BATCH_NOT_FOUND' | 'PROCESS_MISMATCH' | 'NOT_CONFIGURED' | 'GRAPH_ADVISORY_ONLY' | 'PASSED' | 'NOT_CHECKED' | 'OVER_LIMIT';
   batch_id: string | null;
   process_code: string;
   model_ids: string[];
@@ -306,7 +306,7 @@ export class ReconciliationService {
    * - 有配置却未跑协调，或 FAILED / PASSED_AFTER_ELIMINATION，均不得作为 A 类样本。
    * - `tolerance` 是 I1 已定的 α（χ² 显著性水平），不另造平行的允许偏差口径。
    */
-  assessBatchTrainingEligibility(processCode: string | null | undefined, batchId: string | null | undefined): BatchTrainingEligibility {
+  assessBatchTrainingEligibility(processCode: string | null | undefined, batchId: string | null | undefined, taskId?: number): BatchTrainingEligibility {
     const code = typeof processCode === 'string' ? processCode.trim() : '';
     const batch = typeof batchId === 'string' ? batchId.trim() : '';
     if (!batch) return { eligible_for_a: true, code: 'NOT_BATCH_BOUND', batch_id: null, process_code: code, model_ids: [], blocking_run_ids: [], reason: '任务未绑定生产批次，不适用装置平衡门' };
@@ -325,7 +325,26 @@ export class ReconciliationService {
       contract_version: number | null;
       definition_sha256: string | null;
     }>;
-    if (models.length === 0) return { eligible_for_a: true, code: 'NOT_CONFIGURED', batch_id: batch, process_code: code, model_ids: [], blocking_run_ids: [], reason: '该装置尚无启用的平衡配置' };
+    const auto = db.prepare("SELECT id,definition_sha256 FROM reconciliation_models WHERE process_code=? AND model_series_id=? AND status='active'").get(code,graphSeries(code)) as {id:string;definition_sha256:string}|undefined;
+    let graphPassed=false;
+    if (auto && taskId) {
+      const {analysisEnrichmentService}=require('./analysis-enrichment-service') as typeof import('./analysis-enrichment-service');
+      const result=analysisEnrichmentService.getReadyEnrichments(taskId).find(r=>r.kind==='material_balance')?.payload as
+        {contract?:string;precision_basis?:string;conclusion?:string;model_id?:string;run_id?:string;snapshot_hash?:string;model_definition_sha256?:string}|undefined;
+      if(result?.contract==='graph_balance_result.v1' && result.precision_basis==='DECLARED' && result.model_id===auto.id
+        && result.model_definition_sha256===auto.definition_sha256 && result.run_id && db.prepare(
+          'SELECT 1 FROM reconciliation_runs WHERE id=? AND model_id=? AND batch_id=? AND model_definition_sha256=?'
+        ).get(result.run_id,auto.id,batch,auto.definition_sha256)){
+        if (result.conclusion==='INSTRUMENT_SUSPECT' || result.conclusion==='PROCESS_IMBALANCE') return {
+          eligible_for_a:false,code:'OVER_LIMIT',batch_id:batch,process_code:code,model_ids:[auto.id],blocking_run_ids:[result.run_id],
+          reason:'已确认证据窗的实测精度衡算未直接通过，该样本仅降低权重，不阻断入池',
+        };
+        graphPassed=result.conclusion==='PASSED';
+      }
+    }
+    if (models.length===0) return {eligible_for_a:true,code:auto?(graphPassed?'PASSED':'GRAPH_ADVISORY_ONLY'):'NOT_CONFIGURED',
+      batch_id:batch,process_code:code,model_ids:auto?[auto.id]:[],blocking_run_ids:[],
+      reason:auto?(graphPassed?'当前任务冻结证据通过图谱衡算':'未取得可用于降级的实测精度结论，不改变样本等级'):'该装置尚无启用的平衡配置'};
     const latestRun = db.prepare(`SELECT id,status,residuals_json,classification,model_version,model_definition_sha256
       FROM reconciliation_runs WHERE model_id=? AND batch_id=? ORDER BY created_at DESC, id DESC LIMIT 1`);
     const blocking: string[] = [];

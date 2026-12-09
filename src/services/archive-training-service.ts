@@ -92,16 +92,10 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
     // 不改写专家反馈事实，而是在训练池入口将不合格 A 样本降为 B 权重，确保其绝不以 A 级入池。
     if (sampleClass === 'A') {
       const task = taskRepository.getTaskById(taskId);
-      const balance = reconciliationService.assessBatchTrainingEligibility(processCode, task?.production_batch_id);
-      let graphDowngrade = false;
-      if (trainingPurpose === 'FORMAL') {
-        await analysisEnrichmentService.ensure(taskId);
-        const result = analysisEnrichmentService.getReadyEnrichments(taskId).find(r=>r.kind==='material_balance')?.payload as
-          {contract?:string; precision_basis?:string; conclusion?:string} | undefined;
-        graphDowngrade = result?.contract === 'graph_balance_result.v1' && result.precision_basis === 'DECLARED'
-          && (result.conclusion === 'INSTRUMENT_SUSPECT' || result.conclusion === 'PROCESS_IMBALANCE');
-      }
-      if (!balance.eligible_for_a || graphDowngrade) {
+      if (trainingPurpose === 'FORMAL') await analysisEnrichmentService.ensure(taskId);
+      const balance = reconciliationService.assessBatchTrainingEligibility(processCode, task?.production_batch_id,
+        trainingPurpose === 'FORMAL' ? taskId : undefined);
+      if (!balance.eligible_for_a) {
         sampleClass = 'B';
         sampleWeight = 0.5;
         balanceDowngradedCount++;
