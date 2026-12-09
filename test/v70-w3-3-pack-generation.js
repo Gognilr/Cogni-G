@@ -39,6 +39,7 @@ function quality({ payload: p }, file) {
   for (const code of documentedUnknown) {
     const row = byField.get(code);
     assert.equal(row.standard_field_type, null, `${code} 不得进入标准量纲计算`);
+    assert.equal(row.canonical_unit, null, `${code} 未知量类不能自封规范单位`);
     assert.equal(row.decision_role, 'UNKNOWN');
     assert.equal(row.is_manipulable, 0);
   }
@@ -47,13 +48,31 @@ function quality({ payload: p }, file) {
     assert.equal(totals.length, 6);
     for (const row of totals) assert.equal(row.value_semantics, 'TOTAL', `${row.field_code} 是总量而非瞬时或化验值`);
   }
+  // 循环比只知道量类；种子未声明编码口径，不能假设其按 1 或百分数记录。
+  const unscaledRatio = file === 'needle-coke-demo.cgpack' ? 'recycle_ratio' : null;
+  if (unscaledRatio) {
+    const ratio = byField.get(unscaledRatio);
+    assert.equal(ratio.quantity_kind, 'RATIO');
+    assert.equal(ratio.unit, null);
+    assert.equal(ratio.canonical_unit, null);
+  }
+  const noCanonicalUnit = new Set([...documentedUnknown, ...(unscaledRatio ? [unscaledRatio] : [])]);
   for (const [code, f] of byField) {
     assert.ok(['A', 'B', 'C'].includes(classes.get(code)), `${file}:${code} 未分级`);
     assert.equal(f.mapping_status, 'APPROVED', `${file}:${code} 未确认预置映射`);
-    assert.ok(f.quantity_kind && f.canonical_unit, `${file}:${code} 缺语义列`);
+    assert.ok(f.quantity_kind && (noCanonicalUnit.has(code) || f.canonical_unit), `${file}:${code} 缺语义列`);
+  }
+  const denied = new Set();
+  for (const c of p.field_classification) {
+    if (c.classification === 'C') {
+      assert.ok(c.restore_whitelist === undefined || c.restore_whitelist === 0, `${file} C 类禁止还原白名单`);
+      assert.ok(c.external_send_allowed === undefined || c.external_send_allowed === 0, `${file} C 类必须禁外发`);
+      denied.add(c.field_code);
+    }
+    if (Object.hasOwn(c, 'external_send_allowed') && c.external_send_allowed !== 1) denied.add(c.field_code);
   }
   for (const row of p.node_metrics) {
-    if (classes.get(row.field_code) === 'C') assert.equal(row.is_external_send, 0, `${file} C 类必须禁外发`);
+    if (denied.has(row.field_code)) assert.equal(row.is_external_send, 0, `${file} 显式禁止外发不得变更`);
   }
   for (const r of p.constraint_rules || []) {
     if (r.rule_type === 'energy_constraint' && r.lower_bound == null && r.upper_bound == null
