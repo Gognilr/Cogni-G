@@ -1756,7 +1756,6 @@ class TrainingEngine:
             # ⚠ 防泄漏铁律：链特征用的是前序目标的 out-of-fold CV 预测（折外预测），
             #   绝不能用 in-sample 预测——否则后续目标会"看到答案"，CV 指标虚高、上线崩盘。
             chained_targets_enabled = bool(schema.get('chained_targets', False))
-            chain_oof = {}          # target -> np.array(len(df))，完整空间 OOF 预测（无效行 NaN）
             chain_cols_for = {}     # target -> [其实际使用的前序链特征目标名（仅成功训练的）]
             _chain_done = []        # 已成功训练的目标（链序），后续目标取其为链特征
             if chained_targets_enabled:
@@ -2741,8 +2740,10 @@ class TrainingEngine:
                     'n_clusters': n_clusters_new,
                     'cluster_centers': cluster_centers_new,
                     'cluster_sample_counts': cluster_sample_counts_new,
-                    'cluster_feature_active': cluster_feature_active,  # P6-4: _cluster_id 是否已作为序数特征训练
-                } if cluster_centers_new is not None else None,
+                    'cluster_feature_active': cluster_feature_active,
+                    'encoding':'pca_sorted_one_hot' if cluster_feature_active else None,
+                    'width':8 if cluster_feature_active else 0,
+                } if cluster_centers_new is not None or cluster_feature_active else None,
                 # P6-4: 簇子模型开关状态（独立于 kmeans_info，分群失败时仍需恢复该开关）
                 'cluster_submodels_enabled': cluster_submodels_enabled,
                 # P6-2：单调约束信息（无约束时 null）

@@ -128,14 +128,8 @@ class PredictionEngine:
         # 单点标准化新颖度检测（非 PSI；PSI 需要两个样本窗口）
         standardized_novelty_info = self._compute_standardized_novelty(context)
         shap_values = self._compute_real_shap(context, list(raw_predictions.keys()), raw_predictions)
-        if not shap_values:
-            shap_values = [
-                {
-                    'field_code': p['field_code'], 'field_name': p['field_name'],
-                    'base_value': 0, 'shap_value': p['predicted_value'], 'top_features': [],
-                }
-                for p in predictions
-            ]
+        # Unsupported estimator or attribution error is missing evidence, not a residual
+        # explanation with a fabricated zero baseline and the entire point as its contribution.
         # GX-6：输入完整率——真实命中训练特征数/总特征数。中位数/0 填充的缺失特征在此如实计入。
         input_coverage = self._training.compute_input_coverage(context)
         if not isinstance(uncertainty, dict):
@@ -520,8 +514,8 @@ class PredictionEngine:
                     if not fi:
                         result.append({
                             'field_code': target, 'field_name': target,
-                            'base_value': 0.0, 'shap_value': 0.0,
-                            'abs_shap_total': 0.0,
+                            'base_value': None, 'shap_value': None,
+                            'abs_shap_total': None, 'method':'unavailable',
                             'top_features': [],
                             'note': 'GPR 不支持 TreeSHAP，特征重要性使用 permutation importance',
                         })
@@ -535,9 +529,8 @@ class PredictionEngine:
                             top_features.append({'feature': fcols[idx], 'contribution': round(float(imp), 4)})
                     result.append({
                         'field_code': target, 'field_name': target,
-                        'base_value': 0.0,
-                        'shap_value': round(float(sum(abs(m) for m in means)), 4),
-                        'abs_shap_total': round(float(sum(abs(m) for m in means)), 4),
+                        'base_value': None,'shap_value': None,'abs_shap_total': None,
+                        'method':'permutation_importance_not_local_attribution',
                         'top_features': top_features,
                         'note': 'permutation importance（GPR，口径与 SHAP 不同）',
                     })

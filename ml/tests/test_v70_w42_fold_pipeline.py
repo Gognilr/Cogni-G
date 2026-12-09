@@ -89,5 +89,21 @@ def test_worker_real_pls_fold_receipt(tmp_path,monkeypatch,chain):
     m=te._last_metrics['y'];assert m['validation_available'] and m['preprocessing_fit']=='training_partition_only'
     coeff=[item['coef'][0] for item in m['fold_baselines']]
     assert len(set(np.round(coeff,3)))>=2
+    from engines.predict import PredictionEngine
+    import json
+    reply=PredictionEngine(te).predict({'feature_row':{'x':.3,'z':0.,'w':.1},'data_quality':{'grade':'A','score':1.}})
+    assert reply['model_version']=='synthetic-fold-evidence'
+    assert json.loads(reply['shap_json'])==[]  # PLS has no TreeSHAP, do not invent feature contributions
+    recovered=training.TrainingEngine('synthetic')
+    recovered._ml_modules=te._ml_modules
+    recovered._ml_available=True; recovered._dependency_state='ready'
+    recovered._restore_persisted_model(recovered._ml_modules,recovered._model_state_epoch)
+    assert recovered._loaded_training_run_id==reply['model_version']
+    ctx={'feature_row':{'x':.3,'z':0.,'w':.1},'data_quality':{'grade':'A','score':1.}}
+    expected=te.pin_for_inference().predict_with_model(ctx)['predictions']
+    restored=recovered.pin_for_inference().predict_with_model(ctx)['predictions']
+    assert set(restored)==set(expected) and set(expected)==set(cfg['label_cols'])
+    assert all(restored[t]['value']==expected[t]['value'] for t in expected)
+
     if chain:
         assert te._chain_cols_for['later']==['y'] and te._last_metrics['later']['cv_folds']>=2
