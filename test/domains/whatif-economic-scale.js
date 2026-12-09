@@ -4,6 +4,18 @@
 async function run(ctx) {
   const { R, path, dbMod, taskRepo, graphRepo, mlBridge, section, t, skip, assert, assertEq, assertNotNull } = ctx;
 
+  // Test-only: use the same persisted process revision as maintained application callers.
+  // This does not enable any retired economic user interface.
+  async function trainFixture(zdb, processCode, featureCols, labelCols, samples) {
+    const { saveTrainingConfig } = require(path.join(R, 'dist/services/ml-training-config'));
+    const { WINDOW_FEATURE_SCHEMA_CURRENT_HASH } = require(path.join(R, 'dist/shared/ml/window-feature-schema'));
+    const cfg = saveTrainingConfig(zdb, processCode, {
+      featureCols, labelCols, validation: { mode: 'random_kfold', folds: 5 },
+    }, { name: 'S76/S78 synthetic regression' });
+    const run = await mlBridge.trainConfiguredSamples(cfg, samples, require('node:crypto').randomUUID(), false, WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
+    assert(run.result && run.result.ok === true, 'Synthetic process training must accept the persisted revision');
+  }
+
   section('S76 V4.0 A4 What-if 利润推演（虚拟覆盖 / 系数降级 / ML 嵌套覆盖）');
   {
     const zdb = dbMod && dbMod.getDatabase ? dbMod.getDatabase() : null;
@@ -79,7 +91,6 @@ async function run(ctx) {
         const PC = 'S76_PC_' + stamp76;
         const sleep76 = ms => new Promise(r => setTimeout(r, ms));
         await mlBridge.clearMLData(PC).catch(() => {});
-        await mlBridge.setSchema(['s76_x1', 's76_x2'], ['s76_y'], undefined, undefined, undefined, undefined, PC);
         const samples76 = [];
         // H5 的区间证据要求校准折与评估折各有足够 OOF 样本，应用域也需要可审计的
         // 多变量联合分布。旧夹具只有 50 条一维完全确定直线，严格在线模式会正确拒答。
@@ -90,7 +101,7 @@ async function run(ctx) {
           const x2 = Math.floor(i / 20) % 6;
           samples76.push({ s76_x1: x1, s76_x2: x2, s76_y: 2 * x1 + 0.2 * x2 + ((i % 7) - 3) * 0.03 });
         }
-        await mlBridge.trainFromSamples(samples76, PC);
+        await trainFixture(zdb, PC, ['s76_x1', 's76_x2'], ['s76_y'], samples76);
         {
           const t0 = Date.now();
           while (Date.now() - t0 < 60000) {
@@ -323,10 +334,11 @@ async function run(ctx) {
         //   不落任何模型目录，无需隔离。
         const PC = 'S78_PC_' + Date.now();
         await mlBridge.clearMLData(PC).catch(() => {});
-        await mlBridge.setSchema(['s78_x1', 's78_x2'], ['s78_y'], undefined, undefined, undefined, undefined, PC);
+        const addField = zdb.prepare("INSERT OR IGNORE INTO field_dictionary (field_code,field_name,field_category,process_code,updated_at) VALUES (?,?,?,?,datetime('now'))");
+        for (const [code, role] of [['s78_x1','process'],['s78_x2','process'],['s78_y','product']]) addField.run(code,code,role,PC);
         const samples78 = [];
         for (let i = 0; i < 40; i++) samples78.push({ s78_x1: i % 10, s78_x2: i % 5, s78_y: 2 * (i % 10) + (i % 5) });
-        await mlBridge.trainFromSamples(samples78, PC);
+        await trainFixture(zdb, PC, ['s78_x1', 's78_x2'], ['s78_y'], samples78);
         {
           const t0 = Date.now();
           while (Date.now() - t0 < 60000) {
