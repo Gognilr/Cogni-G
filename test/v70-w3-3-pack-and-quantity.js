@@ -64,7 +64,18 @@ function exprViolations(node, dictByCode, out = []) {
   dimOf(node);
   return out;
 }
-const DISPLAY_ONLY_FACTORY_FIELDS = new Set(['prod_light_hc_distillation','prod_needle_coke_crystallite_size','prod_needle_coke_cte','rm_fuel_gas_heat_value']);
+const DISPLAY_ONLY_FACTORY_UNITS = new Map([
+  ['prod_light_hc_distillation','℃'], ['prod_needle_coke_crystallite_size','nm'],
+  ['prod_needle_coke_cte','10⁻⁶/℃'], ['rm_fuel_gas_heat_value','MJ/Nm³'],
+]);
+const DISPLAY_ONLY_FACTORY_FIELDS = new Set(DISPLAY_ONLY_FACTORY_UNITS.keys());
+function recognizedUnresolvedField(manifest, d) {
+  if (manifest.pack_id !== 'builtin-needle-coke-demo' || manifest.process_code !== 'needle_coke' ||
+      d.canonical_unit !== null || d.standard_field_type !== null || d.is_manipulable !== 0) return false;
+  if (d.field_code === 'recycle_ratio') return d.quantity_kind === 'RATIO' && d.unit === null;
+  return DISPLAY_ONLY_FACTORY_FIELDS.has(d.field_code) && DISPLAY_ONLY_FACTORY_UNITS.get(d.field_code) === d.unit &&
+    d.quantity_kind === 'UNKNOWN' && d.decision_role === 'UNKNOWN';
+}
 function packViolations(file) {
   const p = file.payload;
   const v = [];
@@ -78,10 +89,9 @@ function packViolations(file) {
   for (const r of (p.expression_rules || [])) for (const x of exprViolations(r.expr_json, dictByCode)) v.push(`表达式「${r.name}」${x}`);
   for (const d of dict) {
     if (d.mapping_status !== 'APPROVED') v.push(`预置字段未确认映射：${d.field_code}`);
-    const explicitlyUnresolved = file.manifest.pack_id === 'builtin-needle-coke-demo' && DISPLAY_ONLY_FACTORY_FIELDS.has(d.field_code)
-      && d.quantity_kind === 'UNKNOWN' && d.standard_field_type == null && d.decision_role === 'UNKNOWN' && !d.is_manipulable;
+    const explicitlyUnresolved = recognizedUnresolvedField(file.manifest, d);
     if (!explicitlyUnresolved && (!d.quantity_kind || d.quantity_kind === 'UNKNOWN')) v.push(`量类未识别：${d.field_code}`);
-    if (!d.canonical_unit) v.push(`缺规范单位：${d.field_code}`);
+    if (!d.canonical_unit && !explicitlyUnresolved) v.push(`缺规范单位：${d.field_code}`);
     if (!String(d.unit || '').trim() && !['DIMENSIONLESS', 'RATIO'].includes(d.quantity_kind)) v.push(`无单位字段须声明为无量纲：${d.field_code}`);
   }
   const prec = p.instrument_precision_defaults || [];
@@ -136,6 +146,18 @@ async function main() {
     assert.ok(msgs.includes('C 类字段标为可外发'), msgs);
     assert.ok(msgs.includes('两侧量纲不同'), msgs);
     assert.ok(msgs.includes('缺流量计类默认相对精度'), msgs);
+    // Null is evidence of an outstanding calibration/scale decision, not a generic waiver.
+    const needle = JSON.parse(fs.readFileSync(path.join(PACK_DIR,'needle-coke-demo.cgpack'),'utf8'));
+    const missing = needle.payload.field_dictionary.filter(f => f.canonical_unit === null);
+    assert.deepStrictEqual(missing.map(f=>f.field_code).sort(), [...DISPLAY_ONLY_FACTORY_FIELDS,'recycle_ratio'].sort());
+    assert.ok(missing.every(f=>recognizedUnresolvedField(needle.manifest,f)));
+    const r = missing.find(f=>f.field_code==='recycle_ratio');
+    for (const variant of [{...r, unit:'%'}, {...r, canonical_unit:undefined}, {...r, standard_field_type:'ratio'}, {...r,field_code:'fcc_recycle_ratio'}]) {
+      assert.ok(!recognizedUnresolvedField(needle.manifest,variant));
+    }
+    assert.ok(!recognizedUnresolvedField({...needle.manifest,pack_id:'unrelated'},r));
+    dirty.payload.field_dictionary[0].canonical_unit=null;
+    assert.ok(packViolations(dirty).includes('缺规范单位：'+dirty.payload.field_dictionary[0].field_code));
   });
 
   // Use the same installed-file provenance check as pack:importBundled. Each pack
@@ -171,6 +193,13 @@ async function main() {
           assert.strictEqual(saved.canonical_unit,row.canonical_unit,row.field_code);
           assert.strictEqual(saved.mapping_status,'APPROVED',row.field_code);
           assert.equal(saved.mapping_confidence,row.mapping_confidence ?? 1,row.field_code);
+          if (recognizedUnresolvedField(f.manifest,row)) {
+            const qty=dist('services/industrial-quantity-service').industrialQuantityService;
+            const facts=db.prepare('SELECT unit,canonical_unit,standard_field_type FROM field_dictionary WHERE field_code=?').get(row.field_code);
+            assert.deepStrictEqual(facts,{unit:row.unit,canonical_unit:null,standard_field_type:null},row.field_code);
+            assert.equal(qty.provesDimensionlessPair(facts.unit,facts.canonical_unit,db),false,row.field_code);
+            for(const raw of [null,'fraction','%']) assert.throws(()=>qty.fromField(row.field_code,1,raw,db),e=>e.code==='UNREGISTERED_DIMENSION',row.field_code);
+          }
           const policy=cls.get(row.field_code);
           assert.ok(policy && policy.classification===gradeByCode.get(row.field_code),row.field_code);
           if (policy.classification==='C') assert.deepStrictEqual([policy.external_send_allowed,policy.restore_whitelist],[0,0],row.field_code);
