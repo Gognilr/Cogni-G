@@ -135,6 +135,8 @@ export const TASK_RELATION_LABELS: Record<string, string> = {
   experience_drafts: '待确认经验草稿',
   // V6.9 I3：数据对应关系更正标注（任务删除时随任务一起走；回执与重算作业不受影响）
   task_binding_corrections: '数据对应更正标注',
+  // V7.0 W3-4：后台增强证据台账（任务删除时随任务一起走）
+  task_analysis_enrichments: '后台增强证据',
   // ── 外发与审计 ──
   external_call_audits: '外发调用审计',
   outbound_security_audits: '外发安全审计',
