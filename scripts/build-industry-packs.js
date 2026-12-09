@@ -20,7 +20,7 @@ const path = require('path');
 
 const R = path.join(__dirname, '..');
 const { serializePack } = require(path.join(R, 'dist/services/industry-pack-service'));
-const OUT_DIR = path.join(R, 'resources/industry-packs');
+const { generatedPackOutputDir, hardenPackPayload } = require('./lib/pack-hardening');
 // V6.7 J16：稳态判定关键字段的选取规则与演示包生成器共用同一实现，避免两处分家。
 const { applySteadyStateKeys } = require('./lib/steady-state-keys');
 const { applyFccLabMethods } = require('./lib/fcc-lab-methods');
@@ -277,7 +277,6 @@ function applyBootstrapEconomicsAndScaleup(pack) {
     ],
     suggested_fields: suggested,
   };
-  pack.manifest.version = '1.1.0';
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -286,7 +285,7 @@ function applyBootstrapEconomicsAndScaleup(pack) {
 const FCC_PACK = {
   manifest: {
     pack_id: 'builtin-fcc', pack_name: '催化裂化 FCC 标准装置（预制模板）',
-    industry: 'fcc_catalytic_cracking', version: '1.0.0',
+    industry: 'fcc_catalytic_cracking', version: '1.2.1',
     created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'fcc',
   },
   payload: {
@@ -489,7 +488,7 @@ const FCC_PACK = {
 const EC_PACK = {
   manifest: {
     pack_id: 'builtin-ethylene', pack_name: '乙烯裂解标准装置（预制模板）',
-    industry: 'ethylene_cracking', version: '1.0.0',
+    industry: 'ethylene_cracking', version: '1.1.1',
     created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'ethylene',
   },
   payload: {
@@ -695,7 +694,7 @@ const CRF_DICT = fd([
   ['crf_prod_lpg_c3c4', '重整液化气 C3+C4', '%', 'intermediate', 'concentration', 'low', 5, 15, '重整副产液化气中 C3+C4 含量'],
 ]);
 const CRF_PACK = {
-  manifest: { pack_id: 'builtin-reforming', pack_name: '催化重整标准装置（预制模板）', industry: 'catalytic_reforming', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'reforming' },
+  manifest: { pack_id: 'builtin-reforming', pack_name: '催化重整标准装置（预制模板）', industry: 'catalytic_reforming', version: '1.1.1', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'reforming' },
   payload: {
     equipment_classes: [
       { class_code: 'ccr_regenerator', class_name: 'CCR 连续再生器', icon: '♻️', sort_order: 83,
@@ -842,7 +841,7 @@ const ARX_DICT = fd([
   ['arx_prod_heavy_arene', '重芳烃副产', '%', 'intermediate', 'concentration', 'low', 0, 5, '重芳烃（C9+）副产比例'],
 ]);
 const ARX_PACK = {
-  manifest: { pack_id: 'builtin-aromatics', pack_name: '芳烃抽提标准装置（预制模板）', industry: 'aromatics_extraction', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'aromatics' },
+  manifest: { pack_id: 'builtin-aromatics', pack_name: '芳烃抽提标准装置（预制模板）', industry: 'aromatics_extraction', version: '1.1.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'aromatics' },
   payload: {
     equipment_classes: [
       { class_code: 'rotating_disc_extractor', class_name: '转盘萃取塔', icon: '🔄', sort_order: 85,
@@ -989,7 +988,7 @@ const HC_DICT = fd([
   ['hc_prod_naphtha_density', '石脑油密度', 'g/cm³', 'intermediate', 'density', 'low', 0.68, 0.74, '加氢裂化石脑油密度'],
 ]);
 const HC_PACK = {
-  manifest: { pack_id: 'builtin-hydrocracking', pack_name: '加氢裂化标准装置（预制模板）', industry: 'hydrocracking', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'hydrocracking' },
+  manifest: { pack_id: 'builtin-hydrocracking', pack_name: '加氢裂化标准装置（预制模板）', industry: 'hydrocracking', version: '1.1.1', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'hydrocracking' },
   payload: {
     equipment_classes: [
       { class_code: 'trickle_bed_reactor', class_name: '滴流床反应器', icon: '🧪', sort_order: 87,
@@ -1136,7 +1135,7 @@ const ALK_DICT = fd([
   ['alk_prod_nc4_residual', '正丁烷残留', '%', 'intermediate', 'concentration', 'low', 0, 5, '烷基化油中正丁烷残留'],
 ]);
 const ALK_PACK = {
-  manifest: { pack_id: 'builtin-alkylation', pack_name: '烷基化标准装置（预制模板）', industry: 'alkylation', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'alkylation' },
+  manifest: { pack_id: 'builtin-alkylation', pack_name: '烷基化标准装置（预制模板）', industry: 'alkylation', version: '1.1.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'alkylation' },
   payload: {
     equipment_classes: [
       { class_code: 'contactor_reactor', class_name: '接触式反应器', icon: '🌀', sort_order: 89,
@@ -1277,7 +1276,7 @@ const NH3_DICT = fd([
   ['nh3_prod_purge_ar', '弛放气氩含量', '%', 'intermediate', 'concentration', 'low', 5, 15, '弛放气中氩含量'],
 ]);
 const NH3_PACK = {
-  manifest: { pack_id: 'builtin-ammonia', pack_name: '合成氨标准装置（预制模板）', industry: 'ammonia_synthesis', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'ammonia' },
+  manifest: { pack_id: 'builtin-ammonia', pack_name: '合成氨标准装置（预制模板）', industry: 'ammonia_synthesis', version: '1.1.1', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'ammonia' },
   payload: {
     equipment_classes: [
       { class_code: 'ammonia_converter', class_name: '氨合成塔', icon: '🏗️', sort_order: 91,
@@ -1412,7 +1411,7 @@ const MTO_DICT = fd([
   ['mto_prod_mixed_c4', '混合 C4 产量', 't/h', 'intermediate', null, 'low', 0, 50, '混合 C4 副产产量'],
 ]);
 const MTO_PACK = {
-  manifest: { pack_id: 'builtin-mto', pack_name: '甲醇制烯烃 MTO 标准装置（预制模板）', industry: 'methanol_to_olefins', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'mto' },
+  manifest: { pack_id: 'builtin-mto', pack_name: '甲醇制烯烃 MTO 标准装置（预制模板）', industry: 'methanol_to_olefins', version: '1.1.1', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'mto' },
   payload: {
     equipment_classes: [
       { class_code: 'mto_fluidized_bed', class_name: 'MTO 流化床反应器', icon: '🌋', sort_order: 93,
@@ -1547,7 +1546,7 @@ const CG_DICT = fd([
   ['cg_prod_slag_carbon', '灰渣残碳', '%', 'intermediate', 'concentration', 'low', 0, 5, '气化灰渣残碳含量'],
 ]);
 const CG_PACK = {
-  manifest: { pack_id: 'builtin-coal-gasification', pack_name: '煤气化标准装置（预制模板）', industry: 'coal_gasification', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'coal_gasification' },
+  manifest: { pack_id: 'builtin-coal-gasification', pack_name: '煤气化标准装置（预制模板）', industry: 'coal_gasification', version: '1.1.1', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'coal_gasification' },
   payload: {
     equipment_classes: [
       { class_code: 'entrained_flow_gasifier', class_name: '气流床气化炉', icon: '🔥', sort_order: 95,
@@ -1681,7 +1680,7 @@ const PTA_DICT = fd([
   ['pta_prod_cta_yield', 'CTA 收率', '%', 'intermediate', 'concentration', 'medium', 95, 98, '粗对苯二甲酸（CTA）氧化收率'],
 ]);
 const PTA_PACK = {
-  manifest: { pack_id: 'builtin-pta', pack_name: 'PTA 氧化标准装置（预制模板）', industry: 'pta_oxidation', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'pta' },
+  manifest: { pack_id: 'builtin-pta', pack_name: 'PTA 氧化标准装置（预制模板）', industry: 'pta_oxidation', version: '1.1.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'pta' },
   payload: {
     equipment_classes: [
       { class_code: 'oxidation_reactor', class_name: '氧化反应器', icon: '⚗️', sort_order: 97,
@@ -1814,7 +1813,7 @@ const LBP_DICT = fd([
   ['lbp_prod_ni_ratio', '前驱体 Ni/(Ni+Co+Mn) 摩尔比', '', 'product', 'concentration', 'critical', 0.78, 0.82, '镍含量控制精度（以 NCM811 为例）'],
 ]);
 const LBP_PACK = {
-  manifest: { pack_id: 'builtin-li-precursor', pack_name: '锂电三元前驱体共沉淀标准装置（预制模板）', industry: 'li_battery_precursor', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'li_precursor' },
+  manifest: { pack_id: 'builtin-li-precursor', pack_name: '锂电三元前驱体共沉淀标准装置（预制模板）', industry: 'li_battery_precursor', version: '1.1.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'li_precursor' },
   payload: {
     equipment_classes: [
       { class_code: 'coprecip_reactor', class_name: '共沉淀反应釜', icon: '⚗️', sort_order: 100,
@@ -1978,7 +1977,7 @@ const CA_DICT = fd([
   ['ca_prod_hcl_conc', '盐酸浓度', '%', 'product', 'concentration', 'medium', 30, 36, '合成盐酸浓度'],
 ]);
 const CA_PACK = {
-  manifest: { pack_id: 'builtin-chlor-alkali', pack_name: '氯碱工艺标准装置（预制模板）', industry: 'chlor_alkali', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'chlor_alkali' },
+  manifest: { pack_id: 'builtin-chlor-alkali', pack_name: '氯碱工艺标准装置（预制模板）', industry: 'chlor_alkali', version: '1.1.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'chlor_alkali' },
   payload: {
     equipment_classes: [
       { class_code: 'membrane_cell', class_name: '离子膜电解槽', icon: '⚡', sort_order: 110,
@@ -2137,7 +2136,7 @@ const POLY_DICT = fd([
   ['poly_prod_yellowness', '黄度指数', '', 'product', null, 'medium', -5, 5, '产品色泽/黄度指数'],
 ]);
 const POLY_PACK = {
-  manifest: { pack_id: 'builtin-polyolefin', pack_name: '高分子聚合牌号切换 PE/PP 标准装置（预制模板）', industry: 'polyolefin_grade', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'polyolefin' },
+  manifest: { pack_id: 'builtin-polyolefin', pack_name: '高分子聚合牌号切换 PE/PP 标准装置（预制模板）', industry: 'polyolefin_grade', version: '1.1.1', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'polyolefin' },
   payload: {
     equipment_classes: [
       { class_code: 'loop_reactor', class_name: '环管反应器', icon: '🔄', sort_order: 120,
@@ -2272,7 +2271,7 @@ const SRU_DICT = fd([
   ['sru_prod_sulfur_color', '硫磺颜色等级', '', 'product', null, 'low', 0, 3, '硫磺颜色等级（0=亮黄 3=暗色）'],
 ]);
 const SRU_PACK = {
-  manifest: { pack_id: 'builtin-sulfur-recovery', pack_name: '硫磺回收 SRU 标准装置（预制模板）', industry: 'sulfur_recovery', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'sulfur_recovery' },
+  manifest: { pack_id: 'builtin-sulfur-recovery', pack_name: '硫磺回收 SRU 标准装置（预制模板）', industry: 'sulfur_recovery', version: '1.1.1', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'sulfur_recovery' },
   payload: {
     equipment_classes: [
       { class_code: 'claus_furnace', class_name: 'Claus 燃烧炉', icon: '🔥', sort_order: 130,
@@ -2402,7 +2401,7 @@ const SI_DICT = fd([
   ['si_prod_m3_content', 'M3（三甲基氯硅烷）含量', '%', 'intermediate', 'concentration', 'low', 1, 5, 'M3 副产物含量'],
 ]);
 const SI_PACK = {
-  manifest: { pack_id: 'builtin-silicone-monomer', pack_name: '有机硅单体合成标准装置（预制模板）', industry: 'silicone_monomer', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'silicone_monomer' },
+  manifest: { pack_id: 'builtin-silicone-monomer', pack_name: '有机硅单体合成标准装置（预制模板）', industry: 'silicone_monomer', version: '1.1.1', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'silicone_monomer' },
   payload: {
     equipment_classes: [
       { class_code: 'rochow_reactor', class_name: '直接法流化床反应器', icon: '⚗️', sort_order: 140,
@@ -2539,7 +2538,7 @@ const SBX_DICT = fd([
   ['sbx_prod_toluene_byprod', '副产甲苯', '%', 'intermediate', 'concentration', 'low', 0, 5, '脱氢副产甲苯含量'],
 ]);
 const SBX_PACK = {
-  manifest: { pack_id: 'builtin-styrene-butadiene', pack_name: '苯乙烯/丁二烯抽提标准装置（预制模板）', industry: 'styrene_butadiene', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'styrene_butadiene' },
+  manifest: { pack_id: 'builtin-styrene-butadiene', pack_name: '苯乙烯/丁二烯抽提标准装置（预制模板）', industry: 'styrene_butadiene', version: '1.1.1', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'styrene_butadiene' },
   payload: {
     equipment_classes: [
       { class_code: 'dehydrogenation_reactor', class_name: '脱氢反应器', icon: '🔬', sort_order: 150,
@@ -2675,7 +2674,7 @@ const FERM_DICT = fd([
   ['ferm_prod_yield', '转化率', 'g/g', 'product', null, 'medium', 0.1, 0.5, '产物/底物质量转化率'],
 ]);
 const FERM_PACK = {
-  manifest: { pack_id: 'builtin-fermentation', pack_name: '大型工业发酵标准装置（预制模板）', industry: 'industrial_fermentation', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'fermentation' },
+  manifest: { pack_id: 'builtin-fermentation', pack_name: '大型工业发酵标准装置（预制模板）', industry: 'industrial_fermentation', version: '1.1.1', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'fermentation' },
   payload: {
     equipment_classes: [
       { class_code: 'bioreactor', class_name: '发酵罐/生物反应器', icon: '🦠', sort_order: 160,
@@ -2816,7 +2815,7 @@ const ASU_DICT = fd([
   ['asu_specific_power', '比能耗', 'kWh/Nm³O₂', 'process', null, 'medium', 0.35, 0.50, '吨氧比电耗，核心能效指标'],
 ]);
 const ASU_PACK = {
-  manifest: { pack_id: 'builtin-air-separation', pack_name: '空分装置 ASU 标准装置（预制模板）', industry: 'air_separation', version: '1.0.0', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'air_separation' },
+  manifest: { pack_id: 'builtin-air-separation', pack_name: '空分装置 ASU 标准装置（预制模板）', industry: 'air_separation', version: '1.1.1', created_by: 'CogniGraph 预制', schema_version: 1, process_code: 'air_separation' },
   payload: {
     equipment_classes: [
       { class_code: 'main_air_compressor', class_name: '主空压机', icon: '🌀', sort_order: 170,
@@ -2947,33 +2946,6 @@ function dedupeMetricsByField(pack) {
   });
 }
 
-/**
- * D2：为每个预制工艺包补一条 `expression_rules` 跨字段比较示例。
- *
- * 这 18 个包（针状焦内置工艺不在此列，其专属 3~5 条示例见 industry-pack-service.ts 的
- * BUILTIN_NEEDLE_COKE_PACK）没有专属工艺机理复核，不适合像针状焦那样手写"真实可用"的
- * 因果判据；这里按各包自带 field_dictionary 的 `safe_range_min/max` 取跨度最大的一对
- * process 类字段，生成"高位字段 > 低位字段"的跨字段比较示例——数值上一定与两个字段各自
- * 声明的安全区间自洽，`severity='soft'` + `enabled=0`，仅作为"这里能配置表达式约束"的
- * 样板，不代表已核实的工艺因果关系，用户仍需按本厂实际机理复核后再启用。
- */
-function applyDemoExpressionRule(pack) {
-  const dict = (pack.payload.field_dictionary || [])
-    .filter((f) => f.field_category === 'process' && typeof f.safe_range_min === 'number' && typeof f.safe_range_max === 'number');
-  if (dict.length < 2) return; // 没有两个可用字段就不杜撰
-  const sorted = dict.slice().sort((a, b) => a.safe_range_min - b.safe_range_min);
-  const low = sorted[0];
-  const high = sorted[sorted.length - 1];
-  if (low.field_code === high.field_code) return;
-  pack.payload.expression_rules = [{
-    name: `演示·${high.field_name}应高于${low.field_name}`,
-    process_code: pack.manifest.process_code,
-    severity: 'soft',
-    enabled: 0,
-    expr_json: { t: 'bin', op: '>', l: { t: 'field', code: high.field_code }, r: { t: 'field', code: low.field_code } },
-  }];
-}
-
 function assertBootstrapTemplate(pack) {
   const p = pack.payload;
   const econ = p.economics || {};
@@ -3016,17 +2988,18 @@ const PACKS = [
 ];
 
 function main() {
-  if (!fs.existsSync(OUT_DIR)) fs.mkdirSync(OUT_DIR, { recursive: true });
+  const outDir = generatedPackOutputDir(process.argv.slice(2), path.join(R, 'resources/industry-packs'));
+  fs.mkdirSync(outDir, { recursive: true });
   for (const { file, pack } of PACKS) {
     applyBootstrapEconomicsAndScaleup(pack);
     applySteadyStateKeys(pack.payload, pack.manifest.process_code);
     if (pack.manifest.process_code === 'fcc') applyFccLabMethods(pack.payload);   // V6.8 S3-1：化验方法与重复性参考值
     dedupeMetricsByField(pack);
-    applyDemoExpressionRule(pack);
     applyConstraintBindings(file, pack.payload);   // V6.8 H18：禁调类约束规则的结构化绑定
+    hardenPackPayload(file.slice(0, -'.cgpack'.length), pack.payload, pack.manifest.process_code);
     assertBootstrapTemplate(pack);
     const text = serializePack(pack);
-    const dest = path.join(OUT_DIR, file);
+    const dest = path.join(outDir, file);
     fs.writeFileSync(dest, text, 'utf-8');
     const p = pack.payload;
     console.log(`✓ ${file}  [${pack.manifest.process_code}]  ` +
@@ -3034,7 +3007,7 @@ function main() {
       `字段${(p.field_dictionary||[]).length} 经济条目${(p.economics.items||[]).length} 约束${(p.constraint_rules||[]).length} ` +
       `表达式${(p.expression_rules||[]).length}`);
   }
-  console.log(`\n已生成 ${PACKS.length} 个预制工艺包 → ${OUT_DIR}`);
+  console.log(`\n已生成 ${PACKS.length} 个预制工艺包 → ${outDir}`);
 }
 
 main();

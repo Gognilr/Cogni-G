@@ -511,7 +511,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "raw_material",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -531,7 +531,7 @@
         "unit": "kg",
         "data_type": "number",
         "field_category": "raw_material",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -551,7 +551,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -571,7 +571,7 @@
         "unit": "kg",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -611,7 +611,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "process",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -1040,7 +1040,8 @@
         "upper_bound": null,
         "priority_level": "medium",
         "hit_action": "notify",
-        "rule_description": "发酵区（FERM-RXN）通气与搅拌是主要电耗单元，超定额提示能源管理人员关注供氧效率"
+        "rule_description": "发酵区（FERM-RXN）通气与搅拌是主要电耗单元，超定额提示能源管理人员关注供氧效率",
+        "enabled": 0
       },
       {
         "rule_code": "FERM-RULE-FORBIDDEN-TEMP-STEP",
@@ -1613,5 +1614,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:3c6fbf8500a72c4a30ba16b0a0216a6e2017cd616bc3d9ecaace4cc8a0183131"
+  "sha256": "semantic-sha256:v1:pack.content:b5cece05a6031acbbc11a71e55eda1fd3b3b7835307353f7010872731046daf4"
 }

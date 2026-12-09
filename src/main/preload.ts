@@ -276,10 +276,10 @@ contextBridge.exposeInMainWorld('api', {
     // Q1b：区域/工段管理
     listAreaDefs:   ()                                    => ipcRenderer.invoke('graph:listAreaDefs'),
     upsertAreaDef:  (params: unknown, token?: string)     => ipcRenderer.invoke('graph:upsertAreaDef', params, token),
-    deleteAreaDef:  (areaCode: string, token?: string)    => ipcRenderer.invoke('graph:deleteAreaDef', areaCode, token),
+    deleteAreaDef:  (areaCode: string | { area_code: string; process_code: string | null }, token?: string)    => ipcRenderer.invoke('graph:deleteAreaDef', areaCode, token),
     listStageDefs:  (areaCode?: string)                   => ipcRenderer.invoke('graph:listStageDefs', areaCode),
     upsertStageDef: (params: unknown, token?: string)     => ipcRenderer.invoke('graph:upsertStageDef', params, token),
-    deleteStageDef: (stageCode: string, token?: string)   => ipcRenderer.invoke('graph:deleteStageDef', stageCode, token),
+    deleteStageDef: (stageCode: string | { stage_code: string; process_code: string | null }, token?: string)   => ipcRenderer.invoke('graph:deleteStageDef', stageCode, token),
     listProductDefs:    (productType?: string)                => ipcRenderer.invoke('graph:listProductDefs', productType),
     upsertProductDef:   (params: unknown, token?: string)    => ipcRenderer.invoke('graph:upsertProductDef', params, token),
     deleteProductDef:   (productCode: string, token?: string)=> ipcRenderer.invoke('graph:deleteProductDef', productCode, token),

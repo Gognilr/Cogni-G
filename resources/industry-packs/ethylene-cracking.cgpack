@@ -597,7 +597,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "raw_material",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -617,7 +617,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "raw_material",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -637,7 +637,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -657,7 +657,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -677,7 +677,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -717,7 +717,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "process",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -1138,7 +1138,8 @@
         "upper_bound": null,
         "priority_level": "medium",
         "hit_action": "notify",
-        "rule_description": "裂解炉区（EC-FURN）是主要燃料消耗单元，超定额消耗提示能源管理人员关注炉效与结焦状况"
+        "rule_description": "裂解炉区（EC-FURN）是主要燃料消耗单元，超定额消耗提示能源管理人员关注炉效与结焦状况",
+        "enabled": 0
       },
       {
         "rule_code": "EC-RULE-FORBIDDEN-COT-STEP",
@@ -1773,5 +1774,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:64cc093c6ba00567a6f68d5e4a79387077c62713f2847908b1f7845cf849b449"
+  "sha256": "semantic-sha256:v1:pack.content:8fcb2d4e44ad0214963773d952c9a8ce442ea52acc10b3f80a4fb813b33b7e68"
 }

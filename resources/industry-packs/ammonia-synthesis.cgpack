@@ -622,7 +622,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -682,7 +682,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "process",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -1154,7 +1154,8 @@
         "upper_bound": null,
         "priority_level": "medium",
         "hit_action": "notify",
-        "rule_description": "合成气压缩区（NH3-SYN）是装置主要电耗/汽耗单元，压缩功率超额提示能源管理人员关注"
+        "rule_description": "合成气压缩区（NH3-SYN）是装置主要电耗/汽耗单元，压缩功率超额提示能源管理人员关注",
+        "enabled": 0
       },
       {
         "rule_code": "NH3-RULE-FORBIDDEN-TEMP-STEP",
@@ -1755,5 +1756,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:b56ccdf120b8e9ca46d5ffb5cca5f62d707423fb1ab869406c8a4d3282555bc8"
+  "sha256": "semantic-sha256:v1:pack.content:9e2fe8c01e9c4870f4b87264adc74f9dd42d1575f648ad917bec80640cb7727c"
 }

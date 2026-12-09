@@ -184,6 +184,30 @@ export class IndustrialQuantityService {
     return this.dimensionOfStandardType(conv.dimension, db);
   }
 
+  /**
+   * Graph metadata cannot turn a length/speed/unknown unit into a ratio by
+   * declaring quantity_kind=DIMENSIONLESS. This is an eligibility check only:
+   * no numeric conversion takes place, and pH is never a linear fraction.
+   */
+  provesDimensionlessPair(unit: string | null | undefined, canonical: string | null | undefined, db?: DB): boolean {
+    const form = (s: string | null | undefined) => {
+      const key = normalizeUnitCode(s);
+      return !key || key === '1' || key === '-' || key === 'ratio' ? 'fraction' : key;
+    };
+    const a = form(unit), b = form(canonical);
+    if (!String(canonical ?? '').trim()) return false;
+    if (a === 'ph' || b === 'ph') return a === b;
+    const prove = (code: string) => {
+      if (code === 'fraction') return { family: 'fraction', factor: 1 };
+      const row = this.getConvRow(code, db);
+      if (!row || row.factor <= 0 || !Number.isFinite(row.factor) || row.offset !== 0 ||
+          this.dimensionOfStandardType(row.dimension, db) !== DIM_DIMLESS) return null;
+      return { family: form(row.to_unit), factor: row.factor };
+    };
+    const x = prove(a), y = prove(b);
+    return !!x && !!y && x.family === y.family;
+  }
+
   /** 该量纲是否已在 field_type_dimensions 登记（mul/div 派生量纲落库前的核验）。 */
   isRegisteredDim(dim: string, db?: DB): boolean {
     if (dim === DIM_DIMLESS || dim === DIM_CURRENCY) return true;
@@ -259,6 +283,11 @@ export class IndustrialQuantityService {
     const unit = rawUnit != null && String(rawUnit) !== '' ? rawUnit : (dict ? dict.unit : null);
     const code = normalizeUnitCode(unit);
     if (!code) throw new DimensionError('UNKNOWN_UNIT', `字段 ${fieldCode} 缺少录入单位`);
+    // Same physical dimension is not the same gas basis. An override must not
+    // reinterpret a standard-state reading as an actual-volume field (or vice versa).
+    if (dict?.unit && (isStandardStateVolumeUnit(dict.unit) !== isStandardStateVolumeUnit(code))) {
+      throw new DimensionError('CROSS_DIMENSION_CONVERSION', `字段 ${fieldCode} 的标准态/工况与录入单位 ${unit} 不符，需要显式参比温压换算`);
+    }
     const conv = this.getConvRow(code, database);
     if (conv) {
       const unitDim = this.dimensionOfStandardType(conv.dimension, database);
@@ -304,7 +333,15 @@ export class IndustrialQuantityService {
     }
     const offset = isDeltaDim(dim) ? 0 : conv.offset;
     // Q-012：标准态体积保持自己的 base（nm3/h），不并入工况体积 base（m3/h）
-    if (STANDARD_STATE_UNITS.has(code)) return { value: rawValue * conv.factor + offset, baseUnit: code };
+    if (STANDARD_STATE_UNITS.has(code)) {
+      const representative = code.includes('/') ? 'nm3/h' : 'nm3';
+      const root = this.getConvRow(representative, db);
+      if (root && root.to_unit === conv.to_unit && root.factor > 0 && conv.factor > 0 && root.offset === 0 && offset === 0) {
+        return { value: rawValue * conv.factor / root.factor, baseUnit: representative };
+      }
+      // No shared scale is registered: keeping the original value/unit is safe.
+      return { value: rawValue, baseUnit: code };
+    }
     return { value: rawValue * conv.factor + offset, baseUnit: conv.to_unit };
   }
 
@@ -331,7 +368,8 @@ export class IndustrialQuantityService {
         `标准状态体积（${baseIsStd ? q.baseUnit : targetUnit}）与工况体积（${baseIsStd ? targetUnit : q.baseUnit}）不是同一个量，不能直接换算；需要参比温度和压力时请用标准气体体积换算`
       );
     }
-    const baseFamily = baseIsStd ? (this.getConvRow(normalizeUnitCode(q.baseUnit), db)?.to_unit ?? q.baseUnit) : q.baseUnit;
+    const sourceStandard = baseIsStd ? this.getConvRow(normalizeUnitCode(q.baseUnit), db) : null;
+    const baseFamily = sourceStandard?.to_unit ?? q.baseUnit;
     if (normalizeUnitCode(targetConv.to_unit) !== normalizeUnitCode(baseFamily)) {
       throw new DimensionError(
         'CROSS_DIMENSION_CONVERSION',
@@ -339,7 +377,8 @@ export class IndustrialQuantityService {
       );
     }
     const offset = isDeltaDim(q.dim) ? 0 : targetConv.offset;
-    return { value: (q.value - offset) / targetConv.factor, unit: target };
+    const baseValue = sourceStandard ? q.value * sourceStandard.factor + sourceStandard.offset : q.value;
+    return { value: (baseValue - offset) / targetConv.factor, unit: target };
   }
 
   /**

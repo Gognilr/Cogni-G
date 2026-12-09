@@ -633,7 +633,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "process",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -1087,7 +1087,8 @@
         "upper_bound": null,
         "priority_level": "medium",
         "hit_action": "notify",
-        "rule_description": "压缩区（ASU-COMP）主空压机是空分装置主导电耗单元，电耗超定额提示能源管理人员关注"
+        "rule_description": "压缩区（ASU-COMP）主空压机是空分装置主导电耗单元，电耗超定额提示能源管理人员关注",
+        "enabled": 0
       },
       {
         "rule_code": "ASU-RULE-FORBIDDEN-LOWER-COL-STEP",
@@ -1682,5 +1683,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:4bff51141a1f09ff0ecff45187360018194b7bfb5bb7daecb91ce86f321f3860"
+  "sha256": "semantic-sha256:v1:pack.content:8f1e4dd003f0d71aaa818dcef3a10ac5f968a7671bbcee69c964f39fa506378f"
 }

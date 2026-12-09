@@ -357,6 +357,15 @@ async function main() {
     });
     for (const tab of dictTabs) {
       await crawl('字典·' + tab, at('config', async () => {
+        if (tab === 'area' || tab === 'stage') {
+          await win.evaluate(() => {
+            const el = document.getElementById('pgProcessFilter');
+            if (el && Array.from(el.options).some((opt) => opt.value === 'fcc') && el.value !== 'fcc') {
+              el.value = 'fcc'; el.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+          });
+          await win.waitForTimeout(500);
+        }
         await win.evaluate(async (tb) => {
           if (!document.getElementById('pgDictTabBtn_' + tb)) { window.pgToggleDictDrawer(); await new Promise(r => setTimeout(r, 500)); }
           const b = document.getElementById('pgDictTabBtn_' + tb); if (b) b.click();
@@ -427,6 +436,30 @@ async function main() {
     await win.waitForFunction(() => !document.getElementById('pgDxfBanner') && !window._pgDxfCandidateNodes.length &&
       !window._pgDxfCandidateEdges.length && window._pgGraph.getNodes().some(n => (n.getData() || {}).node_id));
     assert.strictEqual(await graphRows(), persisted, 'R1：取消后恢复原图谱，数据库必须保持不变');
+    // Q106：在已挂载的测点列表注入一次读取失败，通过实际产品按钮重试，
+    // 防止该动作仅做源码声明、或将读取失败渲染为「暂无绑定测点」。
+    await restoreBase(inEditThen(() => graphEvent('node:click', { index: 0 })));
+    const retryMetrics = await win.evaluate(async () => {
+      const host = document.querySelector('#pgDetailInner [id^="pgMetricList_"]');
+      if (!host || !window._pgSelectedNodeId) return false;
+      const original = window._pgReadOrUnknown;
+      try {
+        window._pgReadOrUnknown = async () => null;
+        await window._pgLoadInspectorMetrics(window._pgSelectedNodeId);
+        return host.textContent.includes('读取失败') && !host.textContent.includes('暂无绑定测点');
+      } finally { window._pgReadOrUnknown = original; }
+    });
+    assert.ok(retryMetrics, 'Q106：测点读取失败须保持显式未知并提供重试');
+    const retryAction = 'pg.retryInspectorMetrics';
+    const retryButton = win.locator('#pgDetailInner [data-action="pg.retryInspectorMetrics"]:visible');
+    assert.strictEqual(await retryButton.count(), 1, 'Q106：真正显示且唯一的重试按钮才计入普查');
+    await retryButton.click();
+    await win.waitForFunction(() => {
+      const host = document.querySelector('#pgDetailInner [id^="pgMetricList_"]');
+      return host && !host.querySelector('[data-action="pg.retryInspectorMetrics"]') && !host.textContent.includes('读取失败');
+    });
+    // clickIfVisible is a non-counting setup helper. Record only after the real click and recovery above.
+    clicked.set(retryAction, (clicked.get(retryAction) || 0) + 1);
     // R2：恢复默认编号规则后，已打开的编辑器必须显示默认规则（曾只提示成功、表单不变）
     await restoreBase(at('config', async () => { await enterEdit(); await clickIfVisible('pg.openCodeRuleEditor'); await win.waitForTimeout(600); }));
     const defaultPattern = await win.evaluate(() => (window._PG_DEFAULT_CODE_RULE || {}).pattern || null);

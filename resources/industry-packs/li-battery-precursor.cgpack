@@ -679,7 +679,7 @@
         "unit": "m³",
         "data_type": "number",
         "field_category": "raw_material",
-        "standard_field_type": null,
+        "standard_field_type": "volume",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -699,7 +699,7 @@
         "unit": "m³",
         "data_type": "number",
         "field_category": "raw_material",
-        "standard_field_type": null,
+        "standard_field_type": "volume",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -719,7 +719,7 @@
         "unit": "m³",
         "data_type": "number",
         "field_category": "raw_material",
-        "standard_field_type": null,
+        "standard_field_type": "volume",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -739,7 +739,7 @@
         "unit": "kg",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -759,7 +759,7 @@
         "unit": "m³",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "volume",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -799,7 +799,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "process",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -1919,5 +1919,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:d0097239bfeca6756574fb1f34001f00099c83e4dfde7a811749d58fa58a7711"
+  "sha256": "semantic-sha256:v1:pack.content:514a063f3291cb956e2c23027edc0e49c25adc5313802787cda7a7659cf5d466"
 }

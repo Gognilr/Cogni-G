@@ -11,6 +11,7 @@
  * 架构决议来源：2026-05-28《工智策·CogniGraph 架构重构决议与 Phase 5 演进令》
  * 白皮书来源：工智策工艺图谱与立体拓扑重构架构白皮书.md
  */
+import { invalidatedRepeatabilityNote } from '../services/repeatability-unit-change';
 import { setFieldRepeatability } from '../services/lab-repeatability-service';
 import { getDatabase } from '../main/database';
 import { v4 as uuidv4 } from 'uuid';
@@ -961,6 +962,11 @@ export class GraphRepository {
    */
   upsertField(params: UpsertFieldParams): FieldDictionaryEntry {
     const db = getDatabase();
+    return db.transaction(() => this.upsertFieldAtomic(params))();
+  }
+
+  private upsertFieldAtomic(params: UpsertFieldParams): FieldDictionaryEntry {
+    const db = getDatabase();
     const now = new Date().toISOString();
     // V6.0 D1：非法枚举阻断式报错（不允许仅警告，同 field_code 全局唯一性口径 §规则8）。
     if (params.variable_type != null && params.variable_type !== '' && !(VARIABLE_TYPE_ENUM as readonly string[]).includes(params.variable_type)) {
@@ -987,6 +993,7 @@ export class GraphRepository {
         params = { ...params, field_code: `${params.process_code}__${params.field_code}` };
       }
     }
+    const invalidatedR = invalidatedRepeatabilityNote(db, params.field_code, params.unit ?? undefined);
     db.prepare(`
       INSERT INTO field_dictionary
         (field_code, field_name, unit, data_type, field_category, standard_field_type,
@@ -1039,7 +1046,9 @@ export class GraphRepository {
         .run(params.test_method ?? null, params.field_code);
     }
     // V6.8 S3-1：化验方法重复性同样隔离更新（不传不清零；只接受有限正数或 null，非法值抛错）。
-    if (params.repeatability_r !== undefined || params.repeatability_note !== undefined) {
+    if (invalidatedR !== null) {
+      setFieldRepeatability(db, params.field_code, null, invalidatedR);
+    } else if (params.repeatability_r !== undefined || params.repeatability_note !== undefined) {
       setFieldRepeatability(db, params.field_code, params.repeatability_r, params.repeatability_note);
     }
     if (params.aliases_json !== undefined) {

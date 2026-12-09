@@ -18,6 +18,7 @@ import crypto from 'crypto';
 import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import type Database from 'better-sqlite3';
 import { invalidateQuantityMetadataCaches } from './quantity-cache-epoch';
+import { invalidatedRepeatabilityNote } from './repeatability-unit-change';
 import { normalizeUnitCode } from './industrial-quantity-service';
 import { validateExprAst, type ExprNode } from './expression-ast';
 import { canonicalBindingJson, parseBinding } from './constraint-rule-binding';
@@ -85,7 +86,7 @@ export interface PackFieldDict extends PackFieldExt {
   /** V6.8 S3-1：化验方法重复性 r（与字段同单位）与说明；缺省 = 包不带，导入时不改动现场已有值。 */
   repeatability_r?: number | null; repeatability_note?: string | null;
 }
-export interface PackFieldClassification { field_code: string; field_category: string; classification: 'A' | 'B' | 'C'; notes?: string | null; }
+export interface PackFieldClassification { field_code: string; field_category: string; classification: 'A' | 'B' | 'C'; restore_whitelist?: number; external_send_allowed?: number; notes?: string | null; }
 export interface PackConstraintRule {
   rule_code: string; rule_name: string; rule_type: string; target_scope_type: string;
   target_scope_code: string; trigger_expression: string; lower_bound: number | null;
@@ -226,6 +227,8 @@ export interface ImportOptions {
   strategy?: ConflictStrategy;   // 每行冲突策略（默认 skip）；onlyIfEmpty=true 时此项忽略
   onlyIfEmpty?: boolean;         // true=目标表非空则整段跳过（内置种子用，复刻原 seed 语义）
   packId?: string;              // 写入各表 pack_id（默认取 manifest.pack_id）
+  /** Main-process provenance, never accepted from IPC options or a manifest. */
+  mappingSource?: 'verified-bundled' | 'external';
   markBuiltin?: boolean;        // true=设备类目/周期类型 is_builtin=1（仅内置包）
 }
 export interface SectionStat { inserted: number; skipped: number; overwritten: number; }
@@ -546,13 +549,14 @@ function fieldDictionaryColumns(db: Database.Database): Set<string> {
 
 /** Q-206：把包里明确带的语义/计量/MV 列写回字段字典（只写库里真实存在的列，非法类型的值丢弃）。 */
 function applyFieldExtColumns(
-  db: Database.Database, f: PackFieldDict, isInsert: boolean, cols: Set<string>,
+  db: Database.Database, f: PackFieldDict, isInsert: boolean, cols: Set<string>, verifiedBundle: boolean,
 ): void {
   const sets: string[] = [];
   const vals: unknown[] = [];
   const row = f as unknown as Record<string, unknown>;
   for (const col of PACK_FIELD_EXT_COLUMNS) {
     if (!cols.has(col)) continue;
+    if (!verifiedBundle && (col === 'mapping_status' || col === 'mapping_confidence')) continue;
     const v = row[col];
     if (v === undefined) continue;
     if (v === null) {
@@ -569,9 +573,12 @@ function applyFieldExtColumns(
       sets.push(col + '=?'); vals.push(n);
     }
   }
-  // R50：随包预置字段导入默认置为「已确认映射」。包里没声明映射状态的新字段，等于包作者已核对过映射；
-  // 现场之后可在测点语义弹窗取消确认。overwrite 更新已存在字段时不动现场的确认状态。
-  if (isInsert && row.mapping_status === undefined && cols.has('mapping_status')) {
+  // An external file can describe semantics but cannot attest to the site's approval.
+  // Replacing dictionary semantics also invalidates an old approval; skip does not write.
+  if (!verifiedBundle) {
+    if (cols.has('mapping_status')) sets.push("mapping_status='DRAFT'");
+    if (cols.has('mapping_confidence')) sets.push('mapping_confidence=0');
+  } else if (isInsert && row.mapping_status === undefined && cols.has('mapping_status')) {
     sets.push("mapping_status='APPROVED'");
     if (cols.has('mapping_confidence') && row.mapping_confidence === undefined) sets.push('mapping_confidence=1');
   }
@@ -751,6 +758,7 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
       else for (const f of p.field_dictionary) {
         const fProcessCode = f.process_code ?? pack.manifest.process_code ?? null;
         const exists = db.prepare('SELECT 1 FROM field_dictionary WHERE field_code = ?').get(f.field_code);
+        const invalidatedR = hasRepeatability && exists && strategy === 'overwrite' ? invalidatedRepeatabilityNote(db, f.field_code, f.unit ?? null) : null;
         const vals = [
           f.field_name, f.unit ?? null, f.data_type || 'number', f.field_category ?? null,
           f.standard_field_type ?? null, f.sensitivity_level || 'medium', f.masking_required ?? 0,
@@ -772,8 +780,10 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
         // V6.8 S3-1：包里**明确带了**重复性才写（新插入或按 overwrite 覆盖时）；旧包不带这两个键，
         // 不能把现场在字典管理里改过的值冲成空。非正数 / 非有限值由 v108 触发器在库层挡住。
         const wrote = !exists || strategy === 'overwrite';
-        if (wrote) applyFieldExtColumns(db, f, !exists, fieldExtCols);
-        if (hasRepeatability && wrote && (f.repeatability_r !== undefined || f.repeatability_note !== undefined)) {
+        if (wrote) applyFieldExtColumns(db, f, !exists, fieldExtCols, opts.mappingSource === 'verified-bundled');
+        if (invalidatedR !== null) {
+          db.prepare('UPDATE field_dictionary SET repeatability_r=NULL, repeatability_note=? WHERE field_code=?').run(invalidatedR, f.field_code);
+        } else if (hasRepeatability && wrote && (f.repeatability_r !== undefined || f.repeatability_note !== undefined)) {
           db.prepare('UPDATE field_dictionary SET repeatability_r=?, repeatability_note=? WHERE field_code=?')
             .run(normalizeRepeatability(f.repeatability_r), f.repeatability_note ?? null, f.field_code);
         }
@@ -785,18 +795,28 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
       const s = stat('field_classification');
       if (onlyIfEmpty && tableCount(db, 'field_classification') > 0) { s.skipped += p.field_classification.length; }
       else for (const fc of p.field_classification) {
-        const [restore, send] = fc.classification === 'A' ? [1, 1] : fc.classification === 'C' ? [0, 0] : [0, 1];
-        const exists = db.prepare('SELECT 1 FROM field_classification WHERE field_code = ?').get(fc.field_code);
+        // The class sets an upper bound; never recreate an explicit deny as permission.
+        const exists = db.prepare('SELECT classification, restore_whitelist, external_send_allowed FROM field_classification WHERE field_code=?').get(fc.field_code) as
+          {classification: string; restore_whitelist: number; external_send_allowed: number} | undefined;
+        if (!['A','B','C'].includes(fc.classification)) throw new Error('行业包包含无效字段分级');
+        const classOrder = ['A','B','C'];
+        const grade = exists && classOrder.indexOf(exists.classification) > classOrder.indexOf(fc.classification)
+          ? exists.classification : fc.classification;
+        const restore = grade === 'A' && (fc.restore_whitelist === undefined || fc.restore_whitelist === 1) && (!exists || exists.restore_whitelist === 1) ? 1 : 0;
+        const send = grade !== 'C' && (fc.external_send_allowed === undefined || fc.external_send_allowed === 1) && (!exists || exists.external_send_allowed === 1) ? 1 : 0;
         if (exists) {
           if (strategy === 'overwrite') {
             db.prepare(`UPDATE field_classification SET field_category=?, classification=?, restore_whitelist=?, external_send_allowed=?, notes=?, pack_id=?, updated_at=datetime('now') WHERE field_code=?`)
-              .run(fc.field_category, fc.classification, restore, send, fc.notes ?? null, packId, fc.field_code);
+              .run(fc.field_category, grade, restore, send, fc.notes ?? null, packId, fc.field_code);
             s.overwritten++;
           } else { s.skipped++; }
         } else {
           db.prepare(`INSERT INTO field_classification (field_code, field_category, classification, restore_whitelist, external_send_allowed, notes, pack_id) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-            .run(fc.field_code, fc.field_category, fc.classification, restore, send, fc.notes ?? null, packId);
+            .run(fc.field_code, fc.field_category, grade, restore, send, fc.notes ?? null, packId);
           s.inserted++;
+        }
+        if (send === 0 && (!exists || strategy === 'overwrite')) {
+          db.prepare('UPDATE cp_graph_node_metrics SET is_external_send=0 WHERE field_code=?').run(fc.field_code);
         }
       }
     }
@@ -1077,15 +1097,19 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
     if (p.node_metrics && p.node_metrics.length) {
       const s = stat('node_metrics');
       for (const m of p.node_metrics) {
-        try {
-          db.prepare(`INSERT OR IGNORE INTO cp_graph_node_metrics (node_id,field_code,sort_order,is_external_send,calibration_date,created_at) VALUES (?,?,?,?,?,datetime('now'))`)
-            .run(m.node_id, m.field_code, m.sort_order??0, m.is_external_send??1, m.calibration_date??null);
+        const policy = db.prepare('SELECT classification, external_send_allowed FROM field_classification WHERE field_code=?').get(m.field_code) as
+          {classification: string; external_send_allowed: number} | undefined;
+        const allowed = policy && (policy.classification === 'A' || policy.classification === 'B') && policy.external_send_allowed === 1 && (m.is_external_send === undefined || m.is_external_send === 1) ? 1 : 0;
+        const prior = db.prepare('SELECT is_external_send FROM cp_graph_node_metrics WHERE node_id=? AND field_code=?').get(m.node_id, m.field_code) as {is_external_send: number} | undefined;
+        if (!prior) {
+          db.prepare(`INSERT INTO cp_graph_node_metrics (node_id,field_code,sort_order,is_external_send,calibration_date,created_at) VALUES (?,?,?,?,?,datetime('now'))`)
+            .run(m.node_id, m.field_code, m.sort_order??0, allowed, m.calibration_date??null);
           s.inserted++;
-          if (strategy === 'overwrite') {
-            db.prepare('UPDATE cp_graph_node_metrics SET sort_order=?, is_external_send=?, calibration_date=? WHERE node_id=? AND field_code=?')
-              .run(m.sort_order??0, m.is_external_send??1, m.calibration_date??null, m.node_id, m.field_code);
-          }
-        } catch { s.skipped++; }
+        } else if (strategy === 'overwrite') {
+          db.prepare('UPDATE cp_graph_node_metrics SET sort_order=?, is_external_send=?, calibration_date=? WHERE node_id=? AND field_code=?')
+            .run(m.sort_order??0, prior.is_external_send === 1 ? allowed : 0, m.calibration_date??null, m.node_id, m.field_code);
+          s.overwritten++;
+        } else { s.skipped++; }
       }
     }
 
@@ -1218,16 +1242,16 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
     ? q<any>('SELECT field_code, field_name, unit, data_type, field_category, standard_field_type, sensitivity_level, masking_required, safe_range_min, safe_range_max, constraint_type, description, is_steady_key, precision_abs, test_method, aliases_json, monotonic_json, process_code' + repCols + ' FROM field_dictionary WHERE process_code=? ORDER BY field_code', pc)
     : q<any>('SELECT field_code, field_name, unit, data_type, field_category, standard_field_type, sensitivity_level, masking_required, safe_range_min, safe_range_max, constraint_type, description, is_steady_key, precision_abs, test_method, aliases_json, monotonic_json, process_code' + repCols + ' FROM field_dictionary ORDER BY field_code'))
     .map(r => ({ field_code: r.field_code, field_name: r.field_name, unit: r.unit ?? null, data_type: r.data_type || 'number', field_category: r.field_category ?? null, standard_field_type: r.standard_field_type ?? null, sensitivity_level: r.sensitivity_level || 'medium', masking_required: r.masking_required ?? 0, safe_range_min: r.safe_range_min ?? null, safe_range_max: r.safe_range_max ?? null, constraint_type: r.constraint_type || 'soft', description: r.description ?? null, is_steady_key: r.is_steady_key ?? 0, precision_abs: r.precision_abs ?? null, test_method: r.test_method ?? null, aliases_json: r.aliases_json ?? null, monotonic_json: r.monotonic_json ?? null, process_code: r.process_code ?? null,
-      ...(r.repeatability_r != null || r.repeatability_note != null ? { repeatability_r: r.repeatability_r ?? null, repeatability_note: r.repeatability_note ?? null } : {}),
-      // Q-206：语义/计量/MV 扩展列（非空才带，导回后与库内一致）
-      ...Object.fromEntries(extColsSelect.filter(c => r[c] !== null && r[c] !== undefined).map(c => [c, r[c]])) }));
+      ...(Object.prototype.hasOwnProperty.call(r,'repeatability_r') ? { repeatability_r: r.repeatability_r ?? null, repeatability_note: r.repeatability_note ?? null } : {}),
+      // Preserve explicit null from existing columns; omission means the old-format source did not carry this column.
+      ...Object.fromEntries(extColsSelect.filter(c => r[c] !== undefined).map(c => [c, r[c]])) }));
   // #26：字段分级/物理极值/约束规则三表无 process_code 列，但 field_code/param_code 全局唯一
   // （#38 Layer2 未放宽），工艺归属经 field_dictionary.process_code 派生。按工艺导出（pc）时
   // 仅取属于本工艺的条目，避免「导出当前工艺」误打包他工艺的分级/极值/规则（跨工艺污染）。
   const field_classification: PackFieldClassification[] = (pc
-    ? q<any>('SELECT field_code, field_category, classification, notes FROM field_classification WHERE field_code IN (SELECT field_code FROM field_dictionary WHERE process_code=?) ORDER BY field_code', pc)
-    : q<any>('SELECT field_code, field_category, classification, notes FROM field_classification ORDER BY field_code'))
-    .map(r => ({ field_code: r.field_code, field_category: r.field_category, classification: r.classification, notes: r.notes ?? null }));
+    ? q<any>('SELECT field_code, field_category, classification, restore_whitelist, external_send_allowed, notes FROM field_classification WHERE field_code IN (SELECT field_code FROM field_dictionary WHERE process_code=?) ORDER BY field_code', pc)
+    : q<any>('SELECT field_code, field_category, classification, restore_whitelist, external_send_allowed, notes FROM field_classification ORDER BY field_code'))
+    .map(r => ({ field_code: r.field_code, field_category: r.field_category, classification: r.classification, restore_whitelist: r.restore_whitelist, external_send_allowed: r.external_send_allowed, notes: r.notes ?? null }));
   const industrial_limits: PackIndustrialLimit[] = (pc
     ? q<any>('SELECT param_code, param_name, min_value, max_value, unit, enabled FROM industrial_limits WHERE param_code IN (SELECT field_code FROM field_dictionary WHERE process_code=?) ORDER BY param_code', pc)
     : q<any>('SELECT param_code, param_name, min_value, max_value, unit, enabled FROM industrial_limits ORDER BY param_code'))
@@ -1267,6 +1291,7 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
       material_code: r.material_code, material_name: r.material_name, material_category: r.material_category ?? null,
       default_unit: r.default_unit ?? null, description: r.description ?? null, sort_order: r.sort_order ?? 0,
       metrics: q<any>(`SELECT field_code, field_name, unit, sort_order, description FROM raw_material_catalog_metrics WHERE catalog_id = ${Number(r.id)} ORDER BY sort_order`)
+        .filter(m => !pc || pcFieldCodes.has(String(m.field_code)))
         .map(m => ({ field_code: m.field_code, field_name: m.field_name, unit: m.unit ?? null, sort_order: m.sort_order ?? 0, description: m.description ?? null })),
     }));
   const productRows = q<any>('SELECT id, product_code, product_name, product_type, default_unit, description, sort_order FROM cp_graph_product_defs ORDER BY sort_order, product_code')
@@ -1276,6 +1301,7 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
       product_code: r.product_code, product_name: r.product_name, product_type: r.product_type || 'product',
       default_unit: r.default_unit ?? null, description: r.description ?? null, sort_order: r.sort_order ?? 0,
       metrics: q<any>(`SELECT field_code, field_name, unit, sort_order FROM cp_graph_product_metrics WHERE product_id = ${Number(r.id)} ORDER BY sort_order`)
+        .filter(m => !pc || pcFieldCodes.has(String(m.field_code)))
         .map(m => ({ field_code: m.field_code, field_name: m.field_name, unit: m.unit ?? null, sort_order: m.sort_order ?? 0 })),
     }));
 
@@ -1746,5 +1772,6 @@ export function importBuiltinNeedleCokePack(db: Database.Database): ImportResult
     onlyIfEmpty: true,
     packId: BUILTIN_PACK_ID,
     markBuiltin: true,
+    mappingSource: 'verified-bundled', // bundled constant in source, never a user-supplied manifest
   });
 }
