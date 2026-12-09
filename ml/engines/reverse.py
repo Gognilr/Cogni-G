@@ -88,10 +88,13 @@ class ReverseInferenceEngine:
                         'error': '已有反算任务进行中，请等待其完成或先取消'}
             import uuid as _uuid
             job_id = _uuid.uuid4().hex[:12]
+            pinned=self._training.pin_for_inference()
+            served=pinned._loaded_training_run_id
             num_pareto = int(payload.get('num_pareto_solutions', 1) or 1)
             mode = 'pareto' if num_pareto >= 2 else (payload.get('method') or 'differential_evolution')
             self._job = {
                 'id': job_id,
+                'served_training_run_id':served,
                 'status': 'running',          # running / done / failed / cancelled
                 'progress': 0,
                 'message': '正在排队…',
@@ -106,10 +109,10 @@ class ReverseInferenceEngine:
                 'started_at': time.time(),
                 'finished_at': None,
             }
-        threading.Thread(target=self._job_worker, args=(job_id, payload), daemon=True).start()
-        return {'ok': True, 'job_id': job_id, 'status': 'running'}
+        threading.Thread(target=self._job_worker, args=(job_id,payload,pinned), daemon=True).start()
+        return {'ok': True, 'job_id': job_id, 'status': 'running','served_training_run_id':served}
 
-    def _job_worker(self, job_id: str, payload: dict):
+    def _job_worker(self, job_id: str, payload: dict, pinned):
         def _prog(pct, msg):
             with self._job_lock:
                 j = self._job
@@ -126,7 +129,8 @@ class ReverseInferenceEngine:
             if cons and 'feature_bounds' not in payload:
                 payload = dict(payload)
                 payload['feature_bounds'] = cons
-            res = self.infer(payload, progress_cb=_prog)
+            res=self._infer_pinned(pinned,payload,progress_cb=_prog)
+            res['served_training_run_id']=pinned._loaded_training_run_id
             with self._job_lock:
                 j = self._job
                 if not j or j.get('id') != job_id:
@@ -158,9 +162,9 @@ class ReverseInferenceEngine:
         with self._job_lock:
             j = self._job
             if not j:
-                return {'ok': True, 'status': 'idle'}
+                return {'ok': True, 'status': 'idle','served_training_run_id':None}
             out = {
-                'ok': True, 'job_id': j['id'], 'status': j['status'],
+                'ok': True, 'job_id': j['id'], 'status': j['status'],'served_training_run_id':j['served_training_run_id'],
                 'progress': j['progress'], 'message': j['message'], 'mode': j['mode'],
                 'target_values': j['target_values'], 'constraints': j['constraints'],
             }
@@ -177,12 +181,17 @@ class ReverseInferenceEngine:
         with self._job_lock:
             j = self._job
             if not j or j.get('status') != 'running':
-                return {'ok': True, 'status': (j or {}).get('status', 'idle')}
+                return {'ok': True, 'status': (j or {}).get('status', 'idle'),'served_training_run_id':(j or {}).get('served_training_run_id')}
             j['cancel'] = True; j['message'] = '正在取消…'
-            return {'ok': True, 'status': 'cancelling'}
+            return {'ok': True, 'status': 'cancelling','served_training_run_id':j['served_training_run_id']}
 
     def infer(self, payload: dict, progress_cb=None) -> dict:
-        te = self._training
+        te=self._training.pin_for_inference()
+        result=self._infer_pinned(te,payload,progress_cb)
+        result['served_training_run_id']=te._loaded_training_run_id
+        return result
+
+    def _infer_pinned(self, te, payload: dict, progress_cb=None) -> dict:
         # #24：进度回调（同步路径下 progress_cb 为 None → 静默空操作；异步任务下用于刷新进度/响应取消）
         def _prog(pct, msg=''):
             if progress_cb is not None:

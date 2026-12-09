@@ -57,15 +57,21 @@ class DagAnalysisEngine:
         import numpy as np
         from itertools import combinations
 
+        data_matrix = np.asarray(data_matrix, dtype=float)
+        if data_matrix.ndim != 2 or not np.isfinite(data_matrix).all():
+            return {'ok':False,'code':'DAG_EVIDENCE_INVALID','error':'输入必须是有限数值的二维矩阵'}
         n, p = data_matrix.shape
+        if len(col_names) != p or len(set(col_names)) != p:
+            return {'ok':False,'code':'DAG_SCHEMA_MISMATCH','error':'字段数或唯一性与样本不一致'}
         if p < 2:
             return {'ok': False, 'error': '至少需要 2 个特征列'}
         if n < 10:
-            return {'ok': False, 'error': f'样本量不足（{n} 行），至少需要 10 行'}
+            return {'ok': False, 'code':'DAG_EVIDENCE_INSUFFICIENT', 'error': f'样本量不足（{n} 行），至少需要 10 行'}
 
         # 标准化
         std = data_matrix.std(axis=0)
-        std[std < 1e-10] = 1.0
+        if np.any(std < 1e-10):
+            return {'ok':False,'code':'DAG_EVIDENCE_INSUFFICIENT','error':'常量字段缺少可辨识的统计信息'}
         data = (data_matrix - data_matrix.mean(axis=0)) / std
 
         # Step 1：完全无向图
@@ -83,20 +89,16 @@ class DagAnalysisEngine:
                     neighbors_x = adj[x] - {y}
                     if len(neighbors_x) < depth:
                         continue
-                    found_sep = False
                     for z_tup in combinations(sorted(neighbors_x), depth):
                         z_set = frozenset(z_tup)
                         try:
                             indep, _, _ = cls._cond_indep(data, x, y, z_set, n)
-                        except Exception:
-                            indep = False
+                        except (ValueError, ArithmeticError, np.linalg.LinAlgError):
+                            return {'ok':False,'code':'DAG_EVIDENCE_INSUFFICIENT','error':'无法检验条件独立性'}
                         if indep:
                             to_remove.append((x, y))
                             sep_sets[(x, y)] = sep_sets[(y, x)] = z_set
-                            found_sep = True
                             break
-                    if found_sep:
-                        break
             for x, y in to_remove:
                 adj[x].discard(y)
                 adj[y].discard(x)

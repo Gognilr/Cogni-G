@@ -116,7 +116,9 @@ _service_accepting_requests = False    # HTTP 监听建立后才允许启动后�
 
 def _bundle_for(process_code: str = None):
     """按工艺返回（惰性创建并缓存）引擎束。process_code 缺省/空 → 默认工艺（needle_coke）。"""
-    pc = process_code or _DEFAULT_PROCESS
+    from engines.training_contract import valid_process
+    pc = _DEFAULT_PROCESS if process_code is None else process_code
+    if not valid_process(pc): raise ValueError('PROCESS_CODE_INVALID')
     with _engine_registry_lock:
         b = _engine_bundles.get(pc)
         if b is None:
@@ -500,6 +502,14 @@ class MLHandler(BaseHTTPRequestHandler):
         # #18/#25 P3：按请求 process_code 路由到对应工艺引擎束（缺省→默认工艺 needle_coke）。
         # 下方 do_POST 内一律用 _te/_pe/_re 局部变量（do_GET 仍用默认全局，互不影响）。
         _pc = payload.get('process_code') if isinstance(payload, dict) else None
+        from engines.training_contract import valid_process, valid_revision
+        scoped_write = self.path in ('/train','/set_schema','/clear_data')
+        if (_pc is not None or scoped_write) and not valid_process(_pc):
+            self._send_error(400,'工艺编码不合法或为空',{'code':'PROCESS_CODE_INVALID'})
+            return
+        if self.path in ('/set_schema','/train') and not valid_revision(payload.get('config_revision')):
+            self._send_error(400,'需要主进程已保存的配置版本',{'code':'TRAINING_CONFIG_REVISION_REQUIRED'})
+            return
         _te = _engine_for(_pc)
         _pe = _predict_engine_for(_pc)
         _re = _reverse_engine_for(_pc)
@@ -578,6 +588,7 @@ class MLHandler(BaseHTTPRequestHandler):
                     bool(payload.get('replace_pool', False)),
                     # V6.7 J30：本批样本的稳态窗特征契约哈希；引擎据此拒收混口径入池。
                     payload.get('window_feature_schema_hash'),
+                    config_revision=payload.get('config_revision'), validation_override=payload.get('validation_override'),
                 )
 
             elif self.path == '/train_from_excel':
@@ -625,7 +636,7 @@ class MLHandler(BaseHTTPRequestHandler):
 
             elif self.path == '/export_template':
                 output_path = payload.get('output_path') or os.path.join(ML_MODEL_DIR, 'training_template.xlsx')
-                result = _te.export_template(output_path)
+                result = _te.export_template(output_path, payload.get('feature_cols'), payload.get('label_cols'), payload.get('col_meta'))
 
             elif self.path == '/set_schema':
                 feature_cols = payload.get('feature_cols', [])
@@ -642,6 +653,7 @@ class MLHandler(BaseHTTPRequestHandler):
                 result = _te.set_schema(
                     feature_cols, label_cols, model_type, monotonic, hyperparam_search, baselines, chained_targets,
                     validation_mode, validation_group_field, validation_time_field, validation_folds,
+                    config_revision=payload.get('config_revision'),
                     window_feature_schema=payload.get('window_feature_schema')  # V6.1 M9：特征契约声明
                 )
 

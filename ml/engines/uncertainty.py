@@ -79,7 +79,8 @@ def _finite_sample_quantile(values, coverage):
     ordered = sorted(float(value) for value in values if _finite(value))
     if not ordered:
         return None
-    index = min(int(math.ceil((len(ordered) + 1) * float(coverage))), len(ordered)) - 1
+    index = int(math.ceil((len(ordered) + 1) * float(coverage))) - 1
+    if index >= len(ordered): return None
     return float(ordered[max(0, index)])
 
 
@@ -125,7 +126,7 @@ def build_adaptive_calibration(y_values, prediction_values, group_rows=None,
         'min_group_n': int(min_group_n),
         'calibration_n': len(residuals),
         'global_margin': _finite_sample_quantile(residuals, nominal_coverage),
-        'status': 'available' if residuals else 'unavailable',
+        'status': 'available' if _finite_sample_quantile(residuals, nominal_coverage) is not None else 'unavailable',
         'scope_axes': [],
         'scopes': {},
         'rolling': {
@@ -191,7 +192,7 @@ def select_adaptive_margin(calibration, context=None, process_code=None):
             return float(entry['margin']), f'scope:{axis}', key
     margin = calibration.get('global_margin', calibration.get('margin'))
     if _finite(margin):
-        return float(margin), 'global', None
+        return float(margin), ('global_fallback_scope_unavailable' if values else 'global'), None
     return None, 'unavailable', None
 
 
@@ -211,7 +212,7 @@ def calibrate_interval(prediction, lower, upper, calibration, context=None, proc
     return {
         'status': 'available',
         'calibrated': True,
-        'method': 'adaptive_abs_residual_oof',
+        'method': (_calibration_container(calibration) or {}).get('method','adaptive_abs_residual_oof'),
         'source': source,
         'scope_key': scope_key,
         'margin': round(float(margin), 8),
@@ -245,7 +246,7 @@ def _quality_evidence(context, input_coverage, feature_alignment):
         'quality_score': float(quality_score) if _finite(quality_score) else None,
         'coverage': (round(float(covered) / float(total), 4)
                      if _finite(total) and _finite(covered) and float(total) > 0 else None),
-        'missing_rate': round(float(missing_rate), 4) if _finite(missing_rate) else None,
+        'missing_rate': float(missing_rate) if _finite(missing_rate) else None,
         'missing_features': missing[:50],
         'alignment_degraded': bool(alignment.get('degraded')),
         'blockers': blockers[:20],
@@ -269,7 +270,10 @@ def _interval_evidence(predictions):
             items.append({'target': target, 'status': 'invalid', 'calibrated': calibrated})
             continue
         width = float(high) - float(low)
-        relative = width / max(abs(float(value)), 1.0)
+        scale=item.get('target_scale')
+        if not _finite(scale) or float(scale)<=0:
+            invalid.append(target); items.append({'target':target,'status':'target_scale_unavailable'}); continue
+        relative = width / float(scale)
         item_evidence = {
             'target': target,
             'status': 'available',
@@ -302,8 +306,10 @@ def _mechanism_evidence(predictions):
         residual = evidence.get('residual_value', evidence.get('residual_correction'))
         low, high = item.get('conf_lo'), item.get('conf_hi')
         if _finite(residual) and _finite(low) and _finite(high):
-            half_width = max((float(high) - float(low)) / 2.0, 1e-6)
-            if abs(float(residual)) > max(3.0 * half_width, 1.0):
+            scale=item.get('target_scale')
+            if not _finite(scale) or float(scale)<=0: continue
+            half_width = max((float(high) - float(low)) / 2.0, 0.0)
+            if abs(float(residual)) > max(3.0 * half_width, float(scale)):
                 conflict.append(target)
     return {
         'blocked_targets': blocked,
@@ -342,10 +348,10 @@ def evaluate_uncertainty(predictions, ood_status=None, applicability_domain=None
     if quality.get('blockers'):
         add('ABSTAIN', 'FEATURE_CONTRACT_BLOCKED', '运行时特征契约存在阻断项', '重新编译/发布匹配的特征 schema')
     missing_rate = quality.get('missing_rate')
-    if missing_rate is not None and missing_rate >= 0.5:
-        add('ABSTAIN', 'KEY_FEATURES_MISSING', '至少一半训练特征缺失，当前数值不可作为预测', '补齐缺失特征后重新执行')
-    elif missing_rate is not None and missing_rate > 0:
-        add('CHECK_ONLY', 'FEATURES_MISSING', '存在中位数填充特征，只允许核查和根因线索', '补齐缺失特征并重新校准')
+    if missing_rate is not None and missing_rate > 0.5:
+        add('ABSTAIN', 'KEY_FEATURES_MISSING', '缺失特征累计重要度超过 50%，当前数值不可作为预测', '补齐缺失特征后重新执行')
+    elif missing_rate is not None and missing_rate > 0.1:
+        add('CHECK_ONLY', 'FEATURES_MISSING', '缺失特征累计重要度超过 10%，只允许核查', '补齐缺失特征并重新校准')
     if quality.get('alignment_degraded') and not quality.get('blockers'):
         add('CHECK_ONLY', 'FEATURE_ALIGNMENT_DEGRADED', '特征契约要求显式降级', '补齐契约声明的窗口特征')
 
@@ -426,7 +432,7 @@ def apply_trust_policy(trust_result, decision_result):
     caps = {'PREDICT': 1.0, 'DEGRADED': 0.75, 'CHECK_ONLY': 0.45, 'ABSTAIN': 0.15}
     old = result.get('trust_score')
     cap = caps.get(decision, 0.15)
-    result['trust_score'] = round(min(float(old), cap), 4) if _finite(old) else round(cap, 4)
+    result['trust_score'] = round(min(float(old), cap), 4) if _finite(old) else None
     breakdown['uq_decision'] = decision
     breakdown['uq_cap'] = cap
     breakdown['uq_reason_codes'] = list((decision_result or {}).get('reason_codes') or [])

@@ -50,7 +50,8 @@ def fit_applicability_domain(np, X_scaled, mspc=None):
 
 
 def _level_from_limits(value, near_limit, out_limit):
-    if value is None or near_limit is None or out_limit is None:
+    if (not all(isinstance(v, (float, int)) and math.isfinite(v) for v in (value, near_limit, out_limit))
+            or near_limit > out_limit):
         return 'UNKNOWN'
     if value > out_limit:
         return 'OUT_OF_DOMAIN'
@@ -64,8 +65,8 @@ def score_applicability_domain(np, artifact, x_scaled, mspc=None, mspc_score=Non
 
     SIMCA is scored from the existing T²/SPE PCA model.  A SIMCA result is OUT
     only beyond its 99% control limit; 95–99% is NEAR.  Overall status uses the
-    most conservative available detector, and stays UNKNOWN when any required
-    evidence cannot be calculated rather than silently treating it as in-domain.
+    R56 two-vote rule. Missing expected evidence stays UNKNOWN; a factory-declared
+    unavailable SIMCA model is not counted as an independent vote.
     """
     if not artifact:
         return {'level': 'UNKNOWN', 'formal_recommendation_allowed': False,
@@ -138,14 +139,18 @@ def score_applicability_domain(np, artifact, x_scaled, mspc=None, mspc_score=Non
     # inside both the multivariate SIMCA and leverage domains.  This consensus
     # rule is important for small/regular industrial grids: kNN remains fully
     # visible evidence, while OUT_OF_DOMAIN requires two independent detectors.
-    if unknown:
+    expected = {'LEVERAGE','KNN'}
+    if artifact.get('simca_available', False):
+        expected.add('SIMCA')
+    unavailable = expected.intersection(unknown)
+    if unavailable or len(known) < 2 or any(v.get('level') == 'UNKNOWN' for v in known):
         level = 'UNKNOWN'
     else:
         out_count = sum(value.get('level') == 'OUT_OF_DOMAIN' for value in known)
         near_count = sum(value.get('level') == 'NEAR_BOUNDARY' for value in known)
         if out_count >= 2:
             level = 'OUT_OF_DOMAIN'
-        elif out_count == 1 or near_count > 0:
+        elif out_count + near_count >= 2:
             level = 'NEAR_BOUNDARY'
         else:
             level = 'IN_DOMAIN'
@@ -154,5 +159,5 @@ def score_applicability_domain(np, artifact, x_scaled, mspc=None, mspc_score=Non
         reason_codes.append('OUT_OF_DOMAIN')
     elif any(value.get('level') == 'OUT_OF_DOMAIN' for value in known):
         reason_codes.append('AD_SINGLE_DETECTOR_OUTLIER')
-    return {'level': level, 'formal_recommendation_allowed': level == 'IN_DOMAIN' and not unknown,
+    return {'level': level, 'formal_recommendation_allowed': level == 'IN_DOMAIN' and not unavailable,
             'reason_codes': reason_codes, 'simca': simca, 'leverage': leverage, 'knn': knn}
