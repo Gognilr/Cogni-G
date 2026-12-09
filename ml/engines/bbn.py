@@ -29,7 +29,7 @@ class BayesianBeliefUpdater:
 
         公式（Laplace 增量）：
             new_count = current_count + 1
-            new_p     = (current_p * current_count + 1.0 + alpha) / (new_count + 2 * alpha)
+            new_p     = current_p * (current_count + 2 * alpha) / (new_count + 2 * alpha)
 
         参数：
             current_p     -- 当前条件概率 P(child|parent)，缺省先验 0.5
@@ -44,10 +44,15 @@ class BayesianBeliefUpdater:
               'rejection_type':   str
             }
         """
+        import math
+        if (isinstance(current_p, bool) or not isinstance(current_p,(float,int)) or
+                not math.isfinite(current_p) or not 0 <= current_p <= 1 or type(current_count) is not int or current_count < 0):
+            raise ValueError('Invalid BBN probability/count')
         alpha = BayesianBeliefUpdater.LAPLACE_ALPHA
         new_count = current_count + 1
-        # 分子：历史概率贡献 + 本次正例 + 拉普拉斯平滑先验
-        new_p_raw = (current_p * current_count + 1.0 + alpha) / (new_count + 2 * alpha)
+        # current_p is the *stored posterior*, not an unsmoothed frequency.
+        # A rejection contributes zero successes and one additional observation.
+        new_p_raw = current_p * (current_count + 2 * alpha) / (new_count + 2 * alpha)
         new_p = round(new_p_raw, 6)
         delta_p = round(new_p - current_p, 6)
         return {
