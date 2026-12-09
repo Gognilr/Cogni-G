@@ -82,6 +82,7 @@
   }
   function showProposal(s, p, preview) {
     clear(s); s.last=p; s.title.textContent=t('映射变更提议'); focus(s);
+    if (!s.draft) s.footer.append(button(s,t('返回提议列表'),function(){return queue(s);}));
     paragraph(s,entryLabel(p.entry)+' · '+stateLabel(p.status)+' · '+p.proposer_name);
     paragraph(s,t('提议理由')+'：'+p.reason);
     if (p.decision_reason) paragraph(s,t('处理理由')+'：'+p.decision_reason);
@@ -167,13 +168,15 @@
     },true));
     s.footer.append(button(s,t('重新预览'),function(){return start(s);}));
   }
-  async function queue(s) {
+  async function queue(s,cursor) {
+    if (!cursor) {s.items=[];s.cursors=[];}
     clear(s); s.title.textContent=t('映射变更提议'); focus(s);
     s.footer.append(button(s,t('刷新提议列表'),function(){return queue(s);}));
-    var items=data(await window.api.mappingChange.list({})).items;
+    var items=data(await window.api.mappingChange.list(cursor ? {before:cursor.created_at,cursor:cursor.proposal_id,limit:50} : {limit:50})).items;
     if (current!==s) return;
-    if (!items.length) paragraph(s,t('当前没有可查看的提议。'));
-    items.forEach(function(item){
+    s.items=s.items.concat(items); if (!s.items.length) paragraph(s,t('当前没有可查看的提议。'));
+    if (items.length===50) s.footer.append(button(s,t('加载更多提议'),function(){return queue(s,items[items.length-1]);}));
+    s.items.forEach(function(item){
       var row=el('div',null,'data-panel'); row.append(el('span',entryLabel(item.entry)+' · '+stateLabel(item.status)+' · '+item.proposer_name+' · '+item.reason+' '),
         button(s,t('查看提议'),function(){return readProposal(s,item.proposal_id);})); s.body.append(row);
     });

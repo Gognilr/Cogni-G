@@ -23,11 +23,11 @@
   }
   function render() {
     var s = state;
-    if (!s) return;
+    if (!s || s.reviewing) return;
     var body = '<div id="bindingCorrectionPanel" class="gw-card">';
     if (s.error) body += '<p role="alert">' + escapeHtml(s.error) + '</p>';
     if (s.preview) {
-      body += '<p>' + escapeHtml(t('修改一列后，同来源文件的数据会自动更新。已有分析和决策保持原样，可另建任务重新分析。')) + '</p>';
+      body += '<p>' + escapeHtml(t('先核对影响并提议。只有批准后才会应用；原分析和决策保持不变。')) + '</p>';
       body += '<div class="table-wrapper"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('位号')) + '</th><th>' + escapeHtml(t('当前对应')) + '</th><th>' + escapeHtml(t('操作')) + '</th></tr></thead><tbody>';
       s.preview.columns.forEach(function (column) {
         var name = column.field_name ? column.field_name + (column.field_unit ? ' · ' + column.field_unit : '')
@@ -63,8 +63,9 @@
           escapeHtml(reason) + ' <button class="gw-btn gw-btn-sm" ' + gwAction('bc.focusMissingChoice') + '>' +
           escapeHtml(t('定位到缺少的选择')) + '</button></div>';
       }
-      body += '<button class="gw-btn primary" ' + (!ready || s.busy ? 'disabled ' : '') + gwAction('bc.save') + '>' + escapeHtml(t('保存对应并更新数据')) + '</button></div>';
+      body += '<button class="gw-btn primary" ' + (!ready || s.busy ? 'disabled ' : '') + gwAction('bc.save') + '>' + escapeHtml(t('预览对应变更')) + '</button></div>';
     }
+    body += '<button class="gw-btn" ' + gwAction('bc.proposals') + '>' + escapeHtml(t('查看映射提议')) + '</button>';
     body += '<div id="bcJobArea">' + jobHtml(s) + '</div>';
     body += '</div>';
     showModal(t('查看与修改对应'), body, '<button class="gw-btn" ' + gwAction('bc.close') + '>' + escapeHtml(t('关闭')) + '</button>', false);
@@ -128,16 +129,17 @@
       choice.candidate_index = parseInt(s.selection, 10);
       if (selected.field_unit) { if (!s.unit) return; choice.source_unit = s.unit; choice.unit_action = normUnit(s.unit) === normUnit(selected.field_unit) ? 'DIRECT' : 'CONVERT'; }
     }
-    var token = await requestCapabilityToken('historian.import', t('修改对应并重算同来源的数据，请输入密码确认'));
+    await review(s, {entry:'RECEIPT', batch_id:s.batchId, expected_mapping_revision:s.expectedRevision, choice:choice});
+  }
+  async function review(s,draft) {
+    if (!s || s.reviewing) return;
+    s.reviewing=true;
+    var proposal;
+    try { proposal = await (draft ? window.GwMappingChangeReview.open(draft) : window.GwMappingChangeReview.list()); }
+    finally { s.reviewing=false; }
     if (!active(s)) return;
-    if (!token) { render(); return; }
-    s.busy = true; s.error = ''; render();
-    var result = await window.api.sourceProfile.changeColumnMapping({ batch_id: s.batchId, expected_mapping_revision: s.expectedRevision, choice: choice }, token);
-    if (!active(s)) return;
-    s.busy = false;
-    if (!result.ok) { s.error = errorText(result); render(); return; }
-    s.decision = null; render();
-    if (result.data.rebind_job_id) poll(s, result.data.rebind_job_id);
+    if (proposal && proposal.status==='APPROVED') { return open(s.batchId); }
+    render();
   }
   async function reanalyse(id, taskId) {
     var token = await requestCapabilityToken('historian.import', t('用更正后的数据新建分析任务，请输入密码确认'));
@@ -160,6 +162,7 @@
     };
   }
   gwRegisterActions({
+    'bc.proposals': withErrorMessage(function(){return review(state,null);}),
     'bc.open': withErrorMessage(open), 'bc.edit': withErrorMessage(edit), 'bc.save': withErrorMessage(save),
     'bc.close': withErrorMessage(function () { state = null; closeModal(); }),
     'bc.focusMissingChoice': withErrorMessage(function () {
