@@ -96,8 +96,27 @@ function probeSeed(service) {
 
 // Electron's default app launcher need not mark the user file as require.main.
 const electronEntry = process.type === 'browser' && Boolean(process.versions.electron)
-  && process.argv.slice(1).some(arg => !arg.startsWith('-') && path.resolve(arg) === __filename);
-if (require.main === module || electronEntry) (async () => {
+  && (process.env.COGNIG_Q002_FIXTURE === '1'
+    || process.argv.slice(1).some(arg => !arg.startsWith('-') && path.resolve(arg) === __filename));
+if (!process.versions.electron && require.main === module && process.argv.includes('--electron')) {
+  const { spawnSync } = require('node:child_process');
+  const { mkdtempSync, rmSync } = require('node:fs');
+  const scratch = mkdtempSync(path.join(require('node:os').tmpdir(), 'cogni-q002-'));
+  try {
+    const child = spawnSync(require('electron'), ['--no-sandbox', '--user-data-dir=' + scratch, __filename], {
+      env: { ...process.env, COGNIG_Q002_FIXTURE: '1', ELECTRON_DISABLE_SECURITY_WARNINGS: 'true' },
+      windowsHide: true, timeout: 60000, encoding: 'utf8',
+    });
+    const stdout = child.stdout || '';
+    process.stdout.write(stdout);
+    if (child.stderr) process.stderr.write(child.stderr);
+    if (child.error) throw child.error;
+    assert.equal(child.status, 0, 'Electron Worker process failed');
+    assert.ok(stdout.includes('BEGIN Q002 Worker Electron main') && stdout.includes('Q002_WORKER_40000')
+      && stdout.includes('Q002_EDGE_AND_NEGATIVES') && stdout.includes('PASS W2-2 Q002'),
+    'All Worker and seed probes must actually execute, not just exit cleanly');
+  } finally { rmSync(scratch, { recursive: true, force: true, maxRetries: 3 }); }
+} else if (require.main === module || electronEntry) (async () => {
   console.log('BEGIN Q002 Worker ' + (electronEntry ? 'Electron main' : 'Node'));
   const dist = path.resolve(__dirname, '../dist');
   const detector = require(path.join(dist, 'services/steady-state-detector.js'));
