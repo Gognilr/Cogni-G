@@ -6,10 +6,9 @@
  * 不绑生产批次 ⇒ 文件导入这条主路的模型永远拿不到交叉验证指标、永远注册不了。
  * 守：① 样本时间按 批次过程窗 → 文件导入证据时间窗 → 任务创建时间 取，来源如实；
  *     ② 按批次留出遇到无批次样本 ⇒ 本次改用时间滚动留出（字段 _sampled_at），原因进收据；全有批次 / 非批次口径不变；
- *     ③ ml.ts 送侧车、写收据的都是这个实际口径，样本时间来自 sampleTimeForTask（回退任一处即红）。
+ *     ③ 实际请求临时改用时间滚动，不能覆盖持久配置；收据保留有效口径与原因。
  */
 const assert = require('assert');
-const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
 
@@ -53,27 +52,34 @@ check('按批次留出遇到无批次样本 ⇒ 改用时间滚动留出并写�
   assert.strictEqual(random.fallback_reason, null);
 });
 
-check('ml.ts：送侧车与写收据用的是实际口径，样本时间来自 sampleTimeForTask', () => {
-  // V6.8 S3-2（S3-b）：归档训练主体已纯移动到 archive-training-service，守同一批代码。
-  const ml = fs.readFileSync(path.join(ROOT, 'src/main/ipc/ml.ts'), 'utf8')
-    + '\n' + fs.readFileSync(path.join(ROOT, 'src/services/archive-training-service.ts'), 'utf8');
-  assert(/const validation = effectiveValidationForSamples\(getConfiguredMlValidation\(pc\), groupSamples\)/.test(ml), '未按样本计算实际验证口径');
-  assert(!/pc,\s*getConfiguredMlValidation\(pc\),/.test(ml), 'setSchema 仍直接送配置口径（无批次样本时必然不可验证）');
-  assert(/trainingConfig:\s*\{\s*validation, entry: 'ml:trainFromArchived'/.test(ml), '收据未记录实际验证口径');
-  assert(/_sampled_at: sampleTime\.end,/.test(ml) && /_sampled_at_source: sampleTime\.source,/.test(ml), '样本时间未取自 sampleTimeForTask');
+check('训练配置：无批次仅本次采用时间滚动，侧车配置和已关联批次的后续请求不变', () => {
+  const training = require(path.join(ROOT, 'dist/services/ml-training-config'));
+  const db = new Database(':memory:');
+  const {migration} = require(path.join(ROOT,'dist/main/migrations/v124'));
+  try {
+    db.exec("CREATE TABLE field_dictionary(field_code TEXT PRIMARY KEY,field_category TEXT,process_code TEXT,monotonic_json TEXT);"
+      + "INSERT INTO field_dictionary VALUES('x','process','fcc',NULL),('y','product','fcc',NULL);");
+    db.transaction(() => migration.run(db))();
+    const saved = training.saveTrainingConfig(db,'fcc',{featureCols:['x'],labelCols:['y'],modelType:'pls',
+      validation:{mode:'time_rolling_batch',timeField:'_sampled_at',folds:3}},{name:'fixture'});
+    const before = training.trainingConfigRequest(saved);
+    const noBatch = training.trainingValidationForSamples(saved,[{x:3,y:4,_sampled_at:'2026-10-03'}]);
+    assert.deepStrictEqual(noBatch.override,{mode:'time_rolling',time_field:'_sampled_at',group_field:null,folds:3});
+    const later = training.trainingValidationForSamples(saved,[{x:3,y:4,_production_batch_id:'real',_sampled_at:'2026-10-03'}]);
+    assert.strictEqual(later.override,undefined);
+    assert.strictEqual(later.validation.mode,'time_rolling_batch');
+    assert.deepStrictEqual(training.trainingConfigRequest(training.readTrainingConfig(db,'fcc')),before);
+  } finally { db.close(); }
 });
 
-check('数据接入两条入池路径同口径：按样本定验证口径并写进收据，稳态窗样本带时间', () => {
-  const hist = fs.readFileSync(path.join(ROOT, 'src/services/historian-import-service.ts'), 'utf8');
-  assert(/const validation = effectiveValidationForSamples\(getConfiguredMlValidation\(processCode\), samples\)/.test(hist), 'declareTrainingSchema 未按样本定口径');
-  assert(!/processCode, getConfiguredMlValidation\(processCode\),/.test(hist), 'declareTrainingSchema 仍直接送配置口径');
-  assert.strictEqual((hist.match(/effectiveValidation = await this\.declareTrainingSchema\(db, pc, subs\)/g) || []).length, 2, '两条入池路径都须接住实际口径');
-  assert.strictEqual((hist.match(/\.\.\.validationReceiptFields\(effectiveValidation\)/g) || []).length, 2, '两条入池路径都须把实际口径写进收据');
-  assert(/_sampled_at: w\.win_end,/.test(hist), '稳态窗样本缺时间，时间滚动留出无从切分');
+check('正式训练收据报告有效与配置两种方式，不伪造时间字段或批次', () => {
   const receipt = policy.validationReceiptFields(policy.effectiveValidationForSamples({ mode: 'group_batch', groupField: '_production_batch_id' }, [{}]));
   assert.strictEqual(receipt.mode, 'time_rolling');
   assert.strictEqual(receipt.configured_mode, 'group_batch');
   assert(receipt.validation_fallback_reason, '收据须写明为何改口径');
+  const normal = policy.validationReceiptFields(policy.effectiveValidationForSamples({ mode: 'group_batch', groupField: '_production_batch_id' }, [{_production_batch_id:'B1'}]));
+  assert.strictEqual(normal.mode,'group_batch');
+  assert.strictEqual(normal.validation_fallback_reason,null);
 });
 
 console.log(`v68-z1-ml-validation-policy: ${passed}/4 passed`);

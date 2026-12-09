@@ -25,6 +25,7 @@
  *   scaleup_verdict_hold_fp      风险筛查阈值·hold（默认 0.3，历史键名保持兼容）
  */
 import { getDatabase } from '../main/database';
+import { recordLocalFeatureOverrides } from './ml-task-feature-context';
 import { mlBridgeService } from './ml-bridge-service';
 import { processRepository } from '../repositories/process-repository';
 import { settingsRepository } from '../repositories/settings-repository';
@@ -1083,7 +1084,7 @@ export class ScaleupService {
       return { ok: false, error: `构造六层数据包失败：${(e as Error).message}` };
     }
     const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
-    const unmatched = this.applyOverrides(modCtx, operatingPoint);
+    const unmatched = this.applyOverrides(modCtx, operatingPoint, basisTaskId);
     for (const fc of unmatched) warn('工况点字段 {field} 未命中任务上下文，未生效', { field: fc });
 
     // 5. 临时预测（不落库）
@@ -2530,7 +2531,7 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
    * 工况点覆盖：打进嵌套 layer3 路径（特征抽取唯一依据）+ 同步扁平数组（兼容读取路径）。
    * 返回未命中的 field_code 列表。
    */
-  private applyOverrides(modCtx: Record<string, unknown>, overrides: Record<string, number>): string[] {
+  private applyOverrides(modCtx: Record<string, unknown>, overrides: Record<string, number>, taskId: number): string[] {
     const hit = new Set<string>();
     const layer3 = modCtx['layer3_process_dynamic'];
     if (Array.isArray(layer3)) {
@@ -2555,6 +2556,8 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
         }
       }
     }
+    recordLocalFeatureOverrides(modCtx, taskId,
+      Object.fromEntries([...hit].map(field => [field, parseFloat(String(overrides[field]))])));
     if (Array.isArray(modCtx['process_metric_values'])) {
       for (const m of modCtx['process_metric_values'] as Array<Record<string, unknown>>) {
         const fc = m['field_code'] as string | undefined;
@@ -2974,7 +2977,7 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
 
     const predictMeans = async (overrides: Record<string, number>): Promise<Record<string, number>> => {
       const ctx = JSON.parse(JSON.stringify(baseCtx)) as Record<string, unknown>;
-      this.applyOverrides(ctx, overrides);
+      this.applyOverrides(ctx, overrides, taskRow.id);
       const out = await mlBridgeService.predictEphemeral({ task_id: taskRow.id, context_json: ctx });
       let root: Record<string, unknown> = {};
       try { root = JSON.parse(out.prediction_json) as Record<string, unknown>; } catch { /* 空 */ }
@@ -3260,7 +3263,7 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
     const baseCtx = taskContextBuilder.build(taskDetail) as unknown as Record<string, unknown>;
     return async (overrides: Record<string, number>): Promise<Record<string, number>> => {
       const ctx = JSON.parse(JSON.stringify(baseCtx)) as Record<string, unknown>;
-      this.applyOverrides(ctx, overrides);
+      this.applyOverrides(ctx, overrides, taskRow.id);
       const out = await mlBridgeService.predictEphemeral({ task_id: taskRow.id, context_json: ctx });
       let root: Record<string, unknown> = {};
       try { root = JSON.parse(out.prediction_json) as Record<string, unknown>; } catch { /* 空 */ }

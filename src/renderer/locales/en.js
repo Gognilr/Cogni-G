@@ -9206,6 +9206,7 @@ window.__I18N_EN = {
   // V5.9-U9：服务外显消息统一在渲染边界翻译
   'CI 名义覆盖≥80% 而实测命中率仅 {rate}%，区间偏窄，建议调大 scaleup_ci_k': 'The nominal CI coverage is at least 80%, but the observed hit rate is only {rate}%. The interval is too narrow; increase scaleup_ci_k.',
   '实测命中率 {rate}% 偏高，区间偏保守，可考虑调小 scaleup_ci_k': 'The observed hit rate of {rate}% is unusually high, suggesting a conservative interval; consider reducing scaleup_ci_k.',
+  '这些稳态窗已确认，但没有产品质量标签，未进入训练池。请先做化验时滞配对，再训练模型。': 'The steady-state windows are confirmed but were not added to the training pool because they lack product-quality labels. Complete lab lag pairing before training.',
   '这些稳态窗未包含任何产品质量标签（产品/中间产物字段），仅特征入池不会训练出预测目标。建议先在「化验时滞配对」补标签后再训练。': 'These steady-state windows contain no product-quality labels (product or intermediate fields). Adding features alone cannot train a prediction target. Add labels through Lab Lag Pairing before training.',
   '仅适用于当前所选症状、因果边与最多四跳路径的相对排序；不可替代根因确认。': 'Applies only to relative ranking for the selected symptom, causal edges, and paths of up to four hops; it does not replace root-cause confirmation.',
   '路径样本不足，仅可作为人工排查线索；不可替代根因确认。': 'Path samples are insufficient. The result is only a clue for manual investigation and does not replace root-cause confirmation.',

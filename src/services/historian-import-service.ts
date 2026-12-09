@@ -22,7 +22,7 @@ import { collectLongTableEvidence } from './file-adapters/long-table-evidence';
  */
 
 import { isCorrectedWindow } from './rebind-downstream';
-import { effectiveValidationForSamples, validationReceiptFields, type EffectiveValidation } from './ml-validation-policy';
+import { validationReceiptFields, type EffectiveValidation } from './ml-validation-policy';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -33,8 +33,8 @@ import Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
 import { createDemoHistorianReader, createProcessHistorianReader, type HistorianReader } from './authorized-historian-reader';
 import { assertDemoSeedAllowed } from './runtime-mode-service';
-import { WINDOW_FEATURE_SCHEMA_CURRENT_HASH, WINDOW_FEATURE_SCHEMA_VERSION } from '../shared/ml/window-feature-schema';
-import { splitTrainingSchemaColumns } from './training-schema-columns';
+import { WINDOW_FEATURE_SCHEMA_CURRENT_HASH } from '../shared/ml/window-feature-schema';
+import { commitTrainingConfig, prepareTrainingConfig, trainingConfigFacts, requireMlProcessCode } from './ml-training-config';
 import { SteadyWindowSampleIndex, type LabelFeatureAggregation } from './label-window-feature-service';
 import { makeLogger } from '../main/logger';
 import { duplicateImportPreview, type DuplicateImportPreview } from './duplicate-import-preview';
@@ -685,26 +685,6 @@ export function summarizeSteadyLinks(results: readonly SteadyWindowLinkResult[])
   };
 }
 
-/**
- * V6.7 J34：把"本次训练的特征列/目标列"算成收据里的事实。
- *
- * 角色判定**不在这里做**——它只有 `splitTrainingSchemaColumns` 一个入口（J29 收的），
- * 这里只负责取值和摆成注册闸要的形状。两边同源，收据与送给侧车的 schema 才不会说两套话。
- * 判不出角色（没有标签或没有特征）时返回空对象：宁可让注册闸如实报"未声明"，
- * 也不编一个看起来合规的空列表糊过去。
- */
-function trainingSchemaFacts(
-  db: ReturnType<typeof getDatabase>,
-  samples: Record<string, unknown>[],
-): { feature_field_codes?: string[]; target_field_codes?: string[] } {
-  try {
-    const { featureCols, labelCols } = splitTrainingSchemaColumns(db, samples.flatMap(s => Object.keys(s)));
-    if (featureCols.length === 0 || labelCols.length === 0) return {};
-    return { feature_field_codes: featureCols, target_field_codes: labelCols };
-  } catch {
-    return {};
-  }
-}
 /**
  * V6.8 Z1 ㉑：同一文件（同 SHA-256）已导入过。带上原回执编号，让界面直接接回那份回执的
  * 完成页（建任务 / 补进已有任务），而不是只闪一条提示、把人晾在原地。
@@ -2051,12 +2031,7 @@ export class HistorianImportService {
    * 跨工艺 → 每工艺一桶，仅纳入本工艺字段 + 未分类(NULL)字段（NULL 视作共享，并入各桶）。
    * 桶 key=undefined → ML 默认 needle_coke 池（沿用既有兜底）。
    */
-  private splitSampleByProcess(
-    sample: Record<string, unknown>,
-    fp: Map<string, string | null>
-  ): Map<string | undefined, Record<string, unknown>> {
-    return splitSampleByProcessForTest(sample, fp);
-  }
+
 
   listWindows(batchId?: number, status?: string, processCode?: string | null): SteadyWindow[] {
     const db = getDatabase();
@@ -2086,43 +2061,6 @@ export class HistorianImportService {
    *   分组写入六层任务表（importSubgraph 同构），actual=mean；无绑定字段归入
    *   "历史导入"兜底装置区域。
    */
-
-  /**
-   * V6.7 J29：**入池训练前必须声明特征/标签列。**
-   *
-   * G0 行业包平台化时删掉了 Python 侧"无 schema 就按针状焦硬编码列猜"的回退（那是对的），
-   * 但删掉之后只有「从归档任务训练」那条路补上了 `setSchema`；
-   * 数据接入这两条入池路径（稳态窗确认、化验时滞配对）**一条都没有**。
-   * 于是首客真机上 1351 条配对样本入池后训练直接失败：
-   *   「未配置 Schema（特征/标签列）。请先在「ML 服务监控 → 指标角色配置」中选择…」
-   * ——而客户点的是数据接入里的「提交配对入池」，界面上从未提过还要先去另一个页面配 Schema，
-   * 「指标角色配置」卡片本身还写着"不手动配置就会自动检测"（那句话已经不成立）。
-   *
-   * 角色判定不靠猜：标签 = 字段字典里 `field_category` 为 product/intermediate 的字段
-   * （与 `pairLabelsWithFeatures` 选标签的口径同源），其余入选字段为特征。
-   * 下划线开头的血缘/治理键不是测点，一律不进 schema。
-   */
-  private async declareTrainingSchema(
-    db: ReturnType<typeof getDatabase>,
-    processCode: string | undefined,
-    samples: Record<string, unknown>[],
-  ): Promise<EffectiveValidation | null> {
-    const keys = samples.flatMap(sample => Object.keys(sample));
-    const { featureCols, labelCols } = splitTrainingSchemaColumns(db, keys);
-    // 说不清角色（没有标签或没有特征）就不声明：让下游如实报"未配置 Schema"，
-    // 而不是随便凑一个 schema 把训练糊过去。
-    if (labelCols.length === 0 || featureCols.length === 0) return null;
-    const { buildMonotonicMap, getConfiguredMlValidation } =
-      require('../main/ipc/ml-training') as typeof import('../main/ipc/ml-training');
-    // Z1 D1 第六堵墙（负责人裁定）：按批次留出遇到无批次样本（文件导入不绑批次）时本次改用时间滚动留出
-    const validation = effectiveValidationForSamples(getConfiguredMlValidation(processCode), samples);
-    await mlBridgeService.setSchema(
-      featureCols, labelCols, buildMonotonicMap(featureCols, labelCols),
-      undefined, undefined, undefined, processCode, validation,
-      { version: WINDOW_FEATURE_SCHEMA_VERSION, hash: WINDOW_FEATURE_SCHEMA_CURRENT_HASH },
-    );
-    return validation;
-  }
 
   async confirmWindows(
     windowIds: number[],
@@ -2154,14 +2092,14 @@ export class HistorianImportService {
     if (mode === 'ml_pool') {
       // #13：按字段所属工艺分桶路由（杜绝全部落默认 needle_coke 池 + 特征行跨工艺串味）
       const fp = this.fieldProcessMap();
-      // P2-03：标签字段集（产品/中间产物）。ml_pool 样本若无任一标签列 → 入池只有特征、训不出目标模型，
+      // P2-03：标签字段集（仅产品实测）。ml_pool 样本若无任一标签列 → 入池只有特征、训不出目标模型，
       //   形成「导入成功但训练样本为空（无目标）」的隐性缺口，确认后回传 warning 提示用户先做时滞配对。
       const labelFieldSet = new Set<string>(
-        (db.prepare("SELECT field_code FROM field_dictionary WHERE field_category IN ('product','intermediate')")
+        (db.prepare("SELECT field_code FROM field_dictionary WHERE field_category='product'")
           .all() as { field_code: string }[]).map(r => r.field_code)
       );
       let anyLabel = false;
-      const byProcess = new Map<string | undefined, Record<string, unknown>[]>();
+      const byProcess = new Map<string, Record<string, unknown>[]>();
       // J30：窗 → 所属生产批次。分组验证（group_batch）要的就是这个身份；
       // 没有它，稳态窗样本在分组列上是空值，而 Python 侧**只要有一条空分组就判整批验证不可用**
       //（那条严格是对的：空分组会让"同批次不得跨训练/验证集"的判定失效）。
@@ -2175,6 +2113,8 @@ export class HistorianImportService {
         windowBatchIds.set(w.window_id, findContainingProductionBatch(db, w).batchId);
       }
       for (const w of windows) {
+        const processCode = requireMlProcessCode(w.process_code);
+        const belongsToWindow = (field: string) => !fp.get(field) || fp.get(field) === processCode;
         const { fields: stats, meta } = parseWindowStats(w.stats_json); // A3s：剔除 __meta，老窗按 legacy 口径正常读
         const sample: Record<string, unknown> = {
           _sample_weight: 1,
@@ -2191,22 +2131,22 @@ export class HistorianImportService {
         // B1c：将 A3s 的 PELT 分段带入训练池，供 Mondrian CQR 逐工况校准。
         if (typeof meta?.regime_index === 'number') sample.regime_index = meta.regime_index;
         for (const [field, st] of Object.entries(stats)) {
+          if (!belongsToWindow(field)) continue;
           sample[field] = st.mean;
           sample[`${field}__std`] = st.std;
-          if (labelFieldSet.has(field)) anyLabel = true;
+          if (labelFieldSet.has(field) && Number.isFinite(st.mean)) anyLabel = true;
         }
         const labels = extra?.labels?.[w.window_id];
         if (labels) {
           for (const [k, v] of Object.entries(labels)) {
+            if (!labelFieldSet.has(k) || !belongsToWindow(k)) continue;
             const num = parseFloat(String(v));
-            if (!isNaN(num)) { sample[k] = num; anyLabel = true; }
+            if (Number.isFinite(num)) { sample[k] = num; anyLabel = true; }
           }
         }
-        for (const [pc, sub] of this.splitSampleByProcess(sample, fp)) {
-          let arr = byProcess.get(pc);
-          if (!arr) { arr = []; byProcess.set(pc, arr); }
-          arr.push(sub);
-        }
+        let rows = byProcess.get(processCode);
+        if (!rows) { rows = []; byProcess.set(processCode, rows); }
+        rows.push(sample);
       }
       // 逐工艺写入对应模型池；任一桶失败即抛错（不落 confirmed，可重试）
       // V6.1 M6：入池即训练（Python /train 收样本并训练），因此必须过统一正式训练闸门——
@@ -2215,8 +2155,12 @@ export class HistorianImportService {
       /** J28：入池成功但训练没成的如实记录，返回给界面提示下一步。 */
       const trainingShortfalls: Array<{ processCode: string | null; message: string; timedOut: boolean }> = [];
       for (const [pc, subs] of byProcess) {
+        // 确认未标注的窗仍用于后续化验时滞配对，但不因此写空 schema 或触发训练。
+        if (!subs.some(row => Object.keys(row).some(key => labelFieldSet.has(key)
+          && typeof row[key] === 'number' && Number.isFinite(row[key])))) continue;
+        const config = prepareTrainingConfig(db, pc, subs);
         const gate = openGateForConfirm(db, extra?.trainingApproval, {
-          processCode: pc || 'needle_coke',
+          processCode: pc,
           sourceKind: 'steady_window',
           sourceReference: `steady_window:${windows.map(w => w.window_id).sort((a, b) => a - b).join(',')}`,
           // J21：质量准入按**本数据集真正用到的导入回执**去查等级；稳态窗自带回执号。
@@ -2238,13 +2182,7 @@ export class HistorianImportService {
           // （训练者 ≠ 验证者）拿不到训练者，只能回退到**注册人**头上——判据对的不是真人。
           actorUserId: extra?.operatorUserId ?? null,
           purpose: 'FORMAL',
-          // V6.7 J34：收据必须声明**本次训练用的特征列与目标列**。
-          // 注册闸第一步就查它（`训练配置未声明特征/目标字段，注册已阻断`），
-          // 而数据接入的两条入池路径原先只写 entry/purpose/admission_*，
-          // ⇒ **走数据接入链训出来的模型永远注册不了**，M6 在真实客户环境不可达。
-          // 列表用 J29 那个唯一入口现算，和随后 declareTrainingSchema 送给侧车的是同一份，
-          // 免得收据说一套、侧车训另一套。
-          trainingConfig: { entry: "confirmWindows('ml_pool')", ...trainingSchemaFacts(db, subs) },
+          trainingConfig: { entry: "confirmWindows('ml_pool')", ...trainingConfigFacts(config) },
         });
         let res;
         // Z1 D1 第六堵墙：本次实际采用的验证口径（无批次样本时改用时间滚动留出），写进收据
@@ -2267,15 +2205,11 @@ export class HistorianImportService {
           } catch (warmError) {
             log.warn(`[J30] 工艺 ${pc || '-'} 预热状态探测失败，仍继续入池：${warmError instanceof Error ? warmError.message : String(warmError)}`);
           }
-          // J29：声明失败不得打断入池——与 ipc/ml.ts 同口径（log 后继续），
-          // 训练那一侧会如实报「未配置 Schema」，由 J28 的收据带给用户。
-          try {
-            effectiveValidation = await this.declareTrainingSchema(db, pc, subs);
-          } catch (schemaError) {
-            log.warn(`[J29] 工艺 ${pc || '-'} 声明训练 Schema 失败，继续入池：${schemaError instanceof Error ? schemaError.message : String(schemaError)}`);
-          }
-          res = await mlBridgeService.trainFromSamples(subs, pc, gate.run.trainingRunId, false,
-            WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
+          commitTrainingConfig(db, config, { name: extra?.operatorName || '系统', userId: extra?.operatorUserId ?? null });
+          const trained = await mlBridgeService.trainConfiguredSamples(config, subs, gate.run.trainingRunId,
+            false, WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
+          effectiveValidation = trained.validation;
+          res = trained.result;
         } catch (e) {
           finishTrainingRun(db, { runId: gate.run.runId, ok: false, actorName: extra?.operatorName || '系统',
             failureReason: e instanceof Error ? e.message : String(e) });
@@ -2317,7 +2251,7 @@ export class HistorianImportService {
         if (!outcome.trained) trainingShortfalls.push({ processCode: pc || null, message: outcome.message, timedOut: outcome.timedOut });
         mlTotal = res.total ?? mlTotal;
       }
-      // ML 写入成功后才落 confirmed 标记。
+      // 有标签时完成入池才确认；无标签时只留存这批证据供配对，不伪报写入训练池。
       // Q3：确认与"稳态窗 → 生产批次"链接必须同事务——链接是化验配对、六步状态、
       // 批次质量摘要和就绪度四条下游链的唯一依据，确认成功而链接丢失会让它们全部静默恒空。
       const links: SteadyWindowLinkResult[] = [];
@@ -2332,7 +2266,7 @@ export class HistorianImportService {
       // 因此优先提示，且**不**自动选一个批次了事。
       const shortfallTpl = '样本已入训练数据池，但本次没有训练出模型：{reason}。继续确认更多稳态窗或补做化验时滞配对，样本量达标后会自动训练。';
       const ambiguousTpl = '有稳态窗同时落在多个生产批次的生产周期内，已拒绝自动归属。请先在「批次组装」把生产周期边界改准，否则这些窗无法用于按批次分组的训练。';
-      const noLabelTpl = '这些稳态窗未包含任何产品质量标签（产品/中间产物字段），仅特征入池不会训练出预测目标。建议先在「化验时滞配对」补标签后再训练。';
+      const noLabelTpl = '这些稳态窗已确认，但没有产品质量标签，未进入训练池。请先做化验时滞配对，再训练模型。';
       // J28：训练没成是**最要紧**的一条，优先于归属歧义与无标签提示——
       // 用户点的就是"确认为训练样本"，结果没训出模型，这件事不能只写进日志。
       // H13：**没有任何产品质量标签时，训练没成的根因就是缺标签**——此时「样本不足 / 无目标」只是它的后果，
@@ -2584,10 +2518,10 @@ export class HistorianImportService {
       ? new Set(opts.selected.map(x => x.field_code + '|' + x.sampled_at))
       : null;
 
-    // 1. 标签字段（产品 + 中间产物；工艺/原料不作标签）→ {lag, name}
+    // 1. 标签字段仅产品；原料、工艺及中间产物不是预测标签。
     const labelFields = new Map<string, { lag: number; name: string }>();
     for (const r of db.prepare(
-      "SELECT field_code, field_name, lag_minutes FROM field_dictionary WHERE field_category IN ('product','intermediate')"
+      "SELECT field_code, field_name, lag_minutes FROM field_dictionary WHERE field_category='product'"
     ).all() as { field_code: string; field_name: string; lag_minutes: number }[]) {
       labelFields.set(r.field_code, { lag: Math.max(0, r.lag_minutes | 0), name: r.field_name || r.field_code });
     }
@@ -2951,7 +2885,8 @@ export class HistorianImportService {
       // V6.1 M6：配对样本入池同样是训练入口，必须过统一闸门（冻结→准入→消费→收据）。
       let total = 0;
       for (const [pc, subs] of commitByProcess) {
-        const processCode = pc || 'needle_coke';
+        const processCode = requireMlProcessCode(pc);
+        const config = prepareTrainingConfig(db, processCode, subs);
         const sourceReference = `label_pairing:${commitRecords.map(r => `${r.field_code}@${r.sampled_at}`).sort().join(',')}`.slice(0, 512);
         // J21：配对样本横跨窗回执和标签回执两份来源，两份都要参与质量准入。
         const pairingReceiptIds = [...new Set(subs.flatMap(sample => {
@@ -2968,7 +2903,7 @@ export class HistorianImportService {
           excluded_feature_fields: [...excludedFeatureFields].sort(),
         };
         // V6.7 J34：同上——收据要自带特征/目标声明，否则注册闸第一步就把它挡死。
-        const trainingConfig = { entry: 'pairLabelsWithFeatures(commit)', ...trainingSchemaFacts(db, subs) };
+        const trainingConfig = { entry: 'pairLabelsWithFeatures(commit)', ...trainingConfigFacts(config) };
         const gate = opts?.trainingApproval
           ? (() => {
             const candidate = freezeTrainingCandidate(db, {
@@ -3040,15 +2975,11 @@ export class HistorianImportService {
           } catch (warmError) {
             log.warn(`[J30] 工艺 ${pc || '-'} 预热状态探测失败，仍继续入池：${warmError instanceof Error ? warmError.message : String(warmError)}`);
           }
-          // J29：声明失败不得打断入池——与 ipc/ml.ts 同口径（log 后继续），
-          // 训练那一侧会如实报「未配置 Schema」，由 J28 的收据带给用户。
-          try {
-            effectiveValidation = await this.declareTrainingSchema(db, pc, subs);
-          } catch (schemaError) {
-            log.warn(`[J29] 工艺 ${pc || '-'} 声明训练 Schema 失败，继续入池：${schemaError instanceof Error ? schemaError.message : String(schemaError)}`);
-          }
-          res = await mlBridgeService.trainFromSamples(subs, pc, gate.run.trainingRunId, replacePool,
-            WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
+          commitTrainingConfig(db, config, { name: actorName, userId: actorUserId ?? null });
+          const trained = await mlBridgeService.trainConfiguredSamples(config, subs, gate.run.trainingRunId,
+            replacePool, WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
+          effectiveValidation = trained.validation;
+          res = trained.result;
         } catch (e) {
           finishTrainingRun(db, { runId: gate.run.runId, ok: false, actorName: '系统',
             failureReason: e instanceof Error ? e.message : String(e) });

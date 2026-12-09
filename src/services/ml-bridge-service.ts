@@ -7,6 +7,8 @@ import { DATA_ENGINE_USER_ID, DATA_ENGINE_DISPLAY_NAME } from '../main/data-engi
 import { predictionObservationService, parsePredictionTargets } from './prediction-observation-service';
 import { NON_EVIDENCE_DATA_ORIGINS } from '../shared/demo-provenance';
 import { isEngineAdmittedOrigin, ShadowPredictionRefusedError } from './ml-engine-contract';
+import { predictionContextForTask } from './ml-task-feature-context';
+import { readTrainingConfig, trainingConfigRequest, trainingValidationForSamples, TrainingConfigError, type TrainingConfig } from './ml-training-config';
 
 // 端口 17765：避开 Windows 动态/Hyper-V 保留端口段（6944–8380 等会令 bind 报 WinError 10013），
 // 落在 8381–41702 的空闲区间。与 bootstrap.ts 注入的 ML_PORT、server.py 默认值保持一致。
@@ -415,7 +417,7 @@ export class MLBridgeService {
 
     const payload: Record<string, unknown> = {
       task_id: context.task_id,
-      task_context: context.context_json,
+      task_context: predictionContextForTask(getDatabase(), context.task_id, context.context_json, processCode),
       // #18/#25 P4：按任务所属工艺路由到对应工艺模型（缺省→默认工艺 needle_coke）
       process_code: processCode,
     };
@@ -463,7 +465,7 @@ export class MLBridgeService {
     const modelRunId = await this.assertLoadedModelIsActive(processCode);
     const output = await this.callVersionedPredict({
       task_id: context.task_id,
-      task_context: context.context_json,
+      task_context: predictionContextForTask(getDatabase(), context.task_id, context.context_json, processCode, true),
       process_code: processCode,
       ...(modelRunId ? { training_run_id: modelRunId } : {}),
     }, modelRunId, processCode);
@@ -589,7 +591,9 @@ export class MLBridgeService {
     let modelFailure = false;
     try {
       output = await this.callVersionedPredict({
-        task_id: taskId, task_context: rawPackage.context_json, process_code: row.process_code, training_run_id: candidateRunId,
+        task_id: taskId,
+        task_context: predictionContextForTask(db, taskId, rawPackage.context_json, row.process_code),
+        process_code: row.process_code, training_run_id: candidateRunId,
       }, candidateRunId, row.process_code);
       this.assertFeatureContractNotBlocked(output);
       this.assertModelBackedPrediction(output, row.process_code);
@@ -867,6 +871,37 @@ export class MLBridgeService {
   }
 
   /**
+   * 侧车 schema 是缓存。必须回显同一工艺和配置版本；连接通但用了其他 schema 也拒绝入池。
+   */
+  async publishTrainingConfig(config: TrainingConfig) {
+    const result = await this.callMLService<{
+      ok: boolean; process_code?: string; config_revision?: number; error?: string; code?: string;
+    }>('/set_schema', trainingConfigRequest(config));
+    if (result?.ok !== true || result.process_code !== config.processCode || result.config_revision !== config.revision) {
+      throw new TrainingConfigError(result?.code || 'TRAINING_CONFIG_ACK_MISMATCH',
+        result?.error || '侧车未确认当前工艺与配置版本，已停止入池。');
+    }
+    return result;
+  }
+
+  async trainConfiguredSamples(
+    config: TrainingConfig,
+    samples: Record<string, unknown>[],
+    trainingRunId: string,
+    replacePool: boolean,
+    featureSchemaHash: string,
+  ) {
+    if (readTrainingConfig(getDatabase(), config.processCode)?.revision !== config.revision) {
+      throw new TrainingConfigError('TRAINING_CONFIG_REVISION_MISMATCH', '训练配置已变化，请按新版本重新发起。');
+    }
+    await this.publishTrainingConfig(config);
+    const { validation, override } = trainingValidationForSamples(config, samples);
+    const result = await this.trainFromSamples(samples, config.processCode, trainingRunId, replacePool, featureSchemaHash,
+      { revision: config.revision, validationOverride: override });
+    return { result, validation };
+  }
+
+  /**
    * 从 JSON 样本列表训练模型（异步，立即返回）
    */
   async trainFromSamples(
@@ -879,6 +914,7 @@ export class MLBridgeService {
      * 侧车据此拒收与池内不同口径的样本——升版后同名列换语义，混训出的指标不可解释。
      */
     featureSchemaHash?: string,
+    contract?: { revision: number; validationOverride?: { mode?: string; group_field: string | null; time_field: string | null; folds: number } },
   ): Promise<{ ok: boolean; added?: number; total?: number; error?: string; code?: string }> {
     // #18/#25 P4b：按工艺路由训练池（缺省 → Python 端默认 needle_coke 引擎束）
     const payload: Record<string, unknown> = { samples };
@@ -886,6 +922,10 @@ export class MLBridgeService {
     if (trainingRunId) payload.training_run_id = trainingRunId;
     if (replacePool) payload.replace_pool = true;
     if (featureSchemaHash) payload.window_feature_schema_hash = featureSchemaHash;
+    if (contract) {
+      payload.config_revision = contract.revision;
+      if (contract.validationOverride) payload.validation_override = contract.validationOverride;
+    }
     return this.callMLService('/train', payload, ML_SERVICE_TIMEOUT);
   }
 

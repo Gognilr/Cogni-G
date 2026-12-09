@@ -5,7 +5,7 @@
  * `registerMlHandlers(ctx)` 注册，且所有 `ml:*` 通道名完全不变。
  */
 import { BrowserWindow, dialog, ipcMain } from 'electron';
-import { IpcContext } from '../ipc-context';
+import type { IpcContext } from '../ipc-context';
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import { getDatabase } from '../database';
 import { ipcErr, ipcOk } from '../ipc-result';
@@ -17,46 +17,32 @@ import { createHash } from 'crypto';
 import { openGatedTrainingRun, finishTrainingRun, isTrainingAdmissionBlocked } from '../../services/formal-training-run-service';
 import { assessFactoryModel, applyFactoryModelDisclosure } from '../../services/bundled-model-provenance';
 import { getMlModelsDir } from '../ml-paths';
+import { productionBatchAccessService } from '../../services/production-batch-access-service';
+import { DEFAULT_ML_VALIDATION, ML_VALIDATION_MODES, TrainingConfigError, type MlValidationConfig,
+  readTrainingConfig, requireMlProcessCode, saveTrainingConfig, scopedTrainingColumns,
+} from '../../services/ml-training-config';
+export { DEFAULT_ML_VALIDATION, type MlValidationConfig } from '../../services/ml-training-config';
 
-export type MlValidationConfig = {
-  mode?: 'random_kfold' | 'group_batch' | 'time_rolling' | 'time_rolling_batch';
-  groupField?: string;
-  timeField?: string;
-  folds?: number;
-};
-
-// ml:trainFromArchived 会按工艺重新派生 feature/label schema；若不同时带回用户刚保存的
-// 验证策略，Python 端会被静默重置为 random_kfold。按工艺保留最近一次成功配置，确保
-// group_batch 真正消费 _production_batch_id，而不是只在配置页面短暂生效。
-const configuredValidationByProcess = new Map<string, MlValidationConfig>();
-
-function validationProcessKey(processCode?: string): string {
-  return typeof processCode === 'string' && processCode.trim() ? processCode.trim() : 'needle_coke';
+export function getConfiguredMlValidation(processCode?: string): MlValidationConfig {
+  return processCode
+    ? readTrainingConfig(getDatabase(), processCode)?.validation ?? { ...DEFAULT_ML_VALIDATION }
+    : { ...DEFAULT_ML_VALIDATION };
 }
 
-/**
- * V6.7 J30：**没有显式配置时的默认验证策略 = 按生产批次分组留出**，不是随机 K 折。
- *
- * 训练样本天然成簇：同一个稳态窗派生的样本共享同一段工况，同一个生产批次内的样本
- * 在时间上高度相关。随机 K 折会把同簇样本切进不同折——验证集里坐着训练集的近邻，
- * 分数必然虚高。首客真机那次因为特征完全重复、R² 本来就≈0 才没显形，
- * 换一份数据就会给出看着漂亮、实际站不住的 R²。
- *
- * 分组键用 _production_batch_id：它是训练池里唯一被强制"每行锚定且只锚定一个批次"的
- * 身份（化验配对路径对零批次/多批次直接 fail-closed），而窗必属于唯一批次，
- * 因此同窗样本必然同组。分组数不够时 Python 会如实报 validation_available=false，
- * **这比给一个虚高的分数好**——不可用就是不可用，不偷偷换成 holdout。
- */
-export const DEFAULT_ML_VALIDATION: Readonly<MlValidationConfig> = Object.freeze({
-  mode: 'group_batch',
-  groupField: '_production_batch_id',
-  folds: 5,
-});
-
-export function getConfiguredMlValidation(processCode?: string): MlValidationConfig | undefined {
-  const value = configuredValidationByProcess.get(validationProcessKey(processCode));
-  return value ? { ...value } : { ...DEFAULT_ML_VALIDATION };
-}
+const columnCode = z.string().min(1).max(200);
+const trainingConfigInput = z.object({
+  featureCols: z.array(columnCode).min(1).max(1000),
+  labelCols: z.array(columnCode).min(1).max(1000),
+  modelType: z.string().max(32).optional(),
+  baselines: z.record(columnCode, z.object({ type: z.literal('linear'), features: z.array(columnCode).min(1).max(1000) }).strict()).optional(),
+  chainedTargets: z.boolean().optional(),
+  validation: z.object({
+    mode: z.enum(ML_VALIDATION_MODES).optional(),
+    groupField: z.string().max(200).optional(),
+    timeField: z.string().max(200).optional(),
+    folds: z.number().int().min(2).max(10).optional(),
+  }).strict().optional(),
+}).strict();
 
 /** 将字段后缀映射为真实来源/变换，供 schema 变更写入 feature_lineage。 */
 export function classifyFeatureLineage(code: string): { transformation: string; source_table: string } {
@@ -168,36 +154,47 @@ export function registerMlTrainingHandlers(ctx: IpcContext): void {
       : { ok: true, file_path: result.filePaths[0] };
   });
 
-  ipcMain.handle('ml:exportTemplate', async (_event, processCode?: string) => {
-    const win = BrowserWindow.getFocusedWindow();
-    if (!win) return { ok: false, error: '无法获取活动窗口' };
-    let exportOpts: { processCode?: string; featureCols?: string[]; labelCols?: string[]; colMeta?: Record<string, { cn?: string; unit?: string }> } | undefined;
-    if (processCode) {
-      const rows = getDatabase().prepare(
-        'SELECT field_code, field_name, unit, field_category FROM field_dictionary WHERE (process_code = ? OR process_code IS NULL) ORDER BY field_code'
-      ).all(processCode) as Array<{ field_code: string; field_name: string | null; unit: string | null; field_category: string | null }>;
-      const featureCols: string[] = [];
-      const labelCols: string[] = [];
-      const colMeta: Record<string, { cn?: string; unit?: string }> = {};
-      for (const row of rows) {
-        if (row.field_category === 'product' || row.field_category === 'intermediate') labelCols.push(row.field_code);
-        else featureCols.push(row.field_code);
-        colMeta[row.field_code] = { cn: row.field_name || row.field_code, unit: row.unit || '' };
-      }
+  ipcMain.handle('ml:exportTemplate', async (_event, rawProcessCode?: unknown) => {
+    try {
+      const processCode = requireMlProcessCode(rawProcessCode);
+      productionBatchAccessService.assertProcessScope(ctx.currentUser(), processCode);
+      const win = BrowserWindow.getFocusedWindow();
+      if (!win) return { ok: false, error: '无法获取活动窗口' };
+      const db = getDatabase();
+      const rows = db.prepare(
+        'SELECT field_code, field_name, unit FROM field_dictionary WHERE (process_code = ? OR process_code IS NULL) ORDER BY field_code'
+      ).all(processCode) as Array<{ field_code: string; field_name: string | null; unit: string | null }>;
+      const { featureCols, labelCols } = readTrainingConfig(db, processCode)
+        ?? scopedTrainingColumns(db, processCode, rows.map(row => row.field_code));
       if (featureCols.length === 0 || labelCols.length === 0) {
-        return { ok: false, error: `当前工艺「${processCode}」字段字典缺少可用列（需同时有输入特征字段与预测目标字段，目标=产品/中间产物类）。请先在「工艺组态中心」为该工艺的节点绑定测点后再导出。` };
+        return { ok: false, error: '当前工艺缺少输入特征或产品目标，请先完成工艺字段配置。' };
       }
-      exportOpts = { processCode, featureCols, labelCols, colMeta };
+      const colMeta = Object.fromEntries(rows.map(row => [row.field_code, {
+        cn: row.field_name || row.field_code, unit: row.unit || '',
+      }]));
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const result = await dialog.showSaveDialog(win, {
+        title: '保存训练样本模板', defaultPath: `gongzhice-training-template-${timestamp}.xlsx`,
+        filters: [{ name: 'Excel 文件', extensions: ['xlsx'] }, { name: '所有文件', extensions: ['*'] }],
+      });
+      return result.canceled || !result.filePath ? { ok: false, error: '用户取消保存' }
+        : mlBridgeService.exportTemplate(result.filePath, { processCode, featureCols, labelCols, colMeta });
+    } catch (error) {
+      return { ok: false, error: (error as Error).message };
     }
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const result = await dialog.showSaveDialog(win, {
-      title: '保存训练样本模板', defaultPath: `gongzhice-training-template-${timestamp}.xlsx`,
-      filters: [{ name: 'Excel 文件', extensions: ['xlsx'] }, { name: '所有文件', extensions: ['*'] }],
-    });
-    return result.canceled || !result.filePath ? { ok: false, error: '用户取消保存' } : mlBridgeService.exportTemplate(result.filePath, exportOpts);
   });
 
-  ipcMain.handle('ml:clearData', async (_event, processCode?: string) => mlBridgeService.clearMLData(processCode));
+  ipcMain.handle('ml:clearData', async (_event, rawProcessCode?: unknown) => {
+    ctx.requireAdmin();
+    const processCode = requireMlProcessCode(rawProcessCode);
+    productionBatchAccessService.assertProcessScope(ctx.currentUser(), processCode);
+    const db = getDatabase();
+    if (!db.prepare('SELECT 1 FROM field_dictionary WHERE process_code=? LIMIT 1').get(processCode)
+      && !readTrainingConfig(db, processCode)) {
+      return { ok: false, code: 'ML_PROCESS_UNKNOWN', error: '当前工艺未登记，未清空任何数据。' };
+    }
+    return mlBridgeService.clearMLData(processCode);
+  });
   // V6.7 J81：**对外声明可用性之前，先问血缘**。
   // 侧车只知道"目录里有没有模型文件"，随包出厂模型一样会被它加载并报成 `ML_READY`；
   // 在一台客户从没训练过、工艺还没装的正式机上，界面据此显示"已训练好的模型 + 9523 条样本 + R² 优秀"。
@@ -215,30 +212,48 @@ export function registerMlTrainingHandlers(ctx: IpcContext): void {
     catch (error) { return ipcErr('ML_MODEL_CARD_EVIDENCE_FAILED', (error as Error).message); }
   });
 
-  ipcMain.handle('ml:setSchema', async (_event, featureCols: string[], labelCols: string[], modelType?: string,
-    baselines?: Record<string, { type: string; features: string[] }>, chainedTargets?: boolean, processCode?: string,
-    validation?: MlValidationConfig) => {
-    const result = await mlBridgeService.setSchema(featureCols, labelCols, buildMonotonicMap(featureCols, labelCols), modelType, baselines, chainedTargets, processCode, validation);
-    if (result?.ok) {
-      const key = validationProcessKey(processCode);
-      if (validation?.mode) configuredValidationByProcess.set(key, { ...validation });
-      else configuredValidationByProcess.delete(key);
-    }
+  ipcMain.handle('ml:setSchema', async (_event, featureCols: unknown, labelCols: unknown, modelType?: unknown,
+    baselines?: unknown, chainedTargets?: unknown, rawProcessCode?: unknown, validation?: unknown) => {
+    ctx.requireAdmin();
+    const processCode = requireMlProcessCode(rawProcessCode);
+    productionBatchAccessService.assertProcessScope(ctx.currentUser(), processCode);
+    const parsed = trainingConfigInput.safeParse({ featureCols, labelCols, modelType, baselines, chainedTargets, validation });
+    if (!parsed.success) return { ok: false, code: 'TRAINING_CONFIG_INVALID', error: '特征、目标或验证参数不合法。' };
+    const db = getDatabase();
+    const previous = readTrainingConfig(db, processCode);
+    let config;
     try {
-      const db = getDatabase();
+      config = saveTrainingConfig(db, processCode, parsed.data, ctx.actor());
+    } catch (error) {
+      return { ok: false, code: error instanceof TrainingConfigError ? error.code : 'TRAINING_CONFIG_SAVE_FAILED', error: (error as Error).message };
+    }
+    // 先提交主库，侧车只是缓存。失败明示 pending，不回滚已经持久化的配置。
+    let sidecarSynced = true;
+    let syncError: string | undefined;
+    try { await mlBridgeService.publishTrainingConfig(config); }
+    catch (error) { sidecarSynced = false; syncError = (error as Error).message; }
+
+    try {
       const now = new Date().toISOString();
       const upsert = db.prepare(`INSERT INTO feature_lineage (feature_code, feature_name, source_table, transformation, added_at, model_version_range)
         VALUES (?, ?, ?, ?, ?, '{"from":"current","to":null}')
         ON CONFLICT(feature_code) DO UPDATE SET deprecated_at=NULL, source_table=excluded.source_table,
           transformation=excluded.transformation, model_version_range='{"from":"current","to":null}', added_at=excluded.added_at`);
-      const active = new Set([...featureCols, ...labelCols]);
-      const deprecate = db.prepare('UPDATE feature_lineage SET deprecated_at = ? WHERE feature_code = ? AND deprecated_at IS NULL');
-      const existing = db.prepare('SELECT feature_code FROM feature_lineage WHERE deprecated_at IS NULL').all() as Array<{ feature_code: string }>;
-      for (const row of existing) if (!active.has(row.feature_code)) deprecate.run(now, row.feature_code);
-      for (const col of featureCols) { const cls = classifyFeatureLineage(col); upsert.run(col, col, cls.source_table, cls.transformation, now); }
-      for (const col of labelCols) upsert.run(col, col, 'schema_label', 'raw', now);
-    } catch { /* 谱系索引写入失败不影响 schema 下发。 */ }
-    return result;
+      const active = new Set([...config.featureCols, ...config.labelCols]);
+      // 谱系表按字段键全局共用；这里只更新活动列，不用某工艺的删列覆盖其他工艺。
+      db.transaction(() => {
+        const deprecateOwned = db.prepare('UPDATE feature_lineage SET deprecated_at=? WHERE feature_code=? AND EXISTS '
+          + '(SELECT 1 FROM field_dictionary d WHERE d.field_code=feature_lineage.feature_code AND d.process_code=?)');
+        for (const col of [...(previous?.featureCols ?? []), ...(previous?.labelCols ?? [])]) {
+          if (!active.has(col)) deprecateOwned.run(now, col, processCode);
+        }
+        for (const col of config.featureCols) { const cls = classifyFeatureLineage(col); upsert.run(col, col, cls.source_table, cls.transformation, now); }
+        for (const col of config.labelCols) upsert.run(col, col, 'schema_label', 'raw', now);
+      })();
+    } catch { /* 配置是事实源，辅助索引失败不回滚。 */ }
+    return { ok: true, saved: true, sidecar_synced: sidecarSynced, error: syncError,
+      process_code: processCode, config_revision: config.revision,
+      feature_count: config.featureCols.length, label_count: config.labelCols.length };
   });
 
   ipcMain.handle('ml:trainingVersions', async (_event, processCode?: string) => mlBridgeService.trainingVersions(processCode));
