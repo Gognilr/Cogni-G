@@ -1,3 +1,4 @@
+import type { BalancePreviewEvidence } from '../services/outbound/balance-preview-evidence';
 import { createHash, randomUUID } from 'crypto';
 import type { BrowserWindow } from 'electron';
 import type { OutboundPolicyCoverageIssue } from '../services/outbound/outbound-policy-coverage';
@@ -32,6 +33,7 @@ export interface OutboundPreviewRequest {
   header_summary: Array<{ name: string; value: string }>;
   local_context_json: string;
   outbound_body: string;
+  material_balance_evidence?: BalancePreviewEvidence;
   identity_mappings: OutboundPreviewIdentityMapping[];
   field_mappings: OutboundPreviewFieldMapping[];
   new_identity_mapping_indexes: number[];

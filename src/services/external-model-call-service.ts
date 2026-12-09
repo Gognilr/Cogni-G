@@ -24,7 +24,8 @@ import { mlEngineOrchestrator } from './ml-engine-orchestrator';
 
 import { isFormalRecommendationAllowed, isProductionMode } from './runtime-mode-service';
 import { v4 as uuidv4 } from 'uuid';
-import { scrubMessagesForOutbound } from './outbound/outbound-scrub';
+import { bindBalancePreview, balancePreviewForWire, type BalanceWireProof } from './outbound/balance-preview-evidence';
+import { scrubMessagesForOutbound, scrubOutboundText } from './outbound/outbound-scrub';
 import { buildInputContext, buildKnowledgeContext, buildAnalysisOptions, buildSecurityContext, buildAnalysisHints, buildResamplingSuggestions, buildMLContextBlock, fetchRagBlocks } from './outbound/context-builders';
 import { buildOutboundEnvelope, OutboundSessionBudget, type EnvelopeResult } from './outbound/context-envelope';
 import { processOutboundCompletion } from './outbound/outbound-completion-processor';
@@ -78,6 +79,7 @@ interface OutboundPreviewSession {
   approvedScopes: OutboundPreviewApprovalScope[];
   /** V6.8 Z1 ⑬：本次外发台账单号；首个云端 HTTP 真正发出时据此把台账推进为 sent。 */
   approvalUuid?: string | null;
+  balanceProof?: BalanceWireProof;
 }
 
 function wasOutboundPreviewConfirmed(taskId: number, contentHash: string, requestHash: string, policyVersion: string): boolean {
@@ -198,6 +200,8 @@ async function executeGuardedOutboundAttempt(
           name,
           value: /authorization|api[-_]?key|token|secret/i.test(name) ? '••••••（凭据已隐藏）' : value,
         })),
+        ...(() => { const evidence=balancePreviewForWire(previewSession.balanceProof,body,'direct',coverageIssues.length===0);
+          return evidence ? {material_balance_evidence:evidence} : {}; })(),
         local_context_json: previewSession.localContextJson,
         outbound_body: (() => {
           try { return JSON.stringify(JSON.parse(body), null, 2); }
@@ -1444,6 +1448,7 @@ export class ExternalModelCallService {
     });
     const _contextLabel = _msgBuilt.contextLabel;
     const userContent = _msgBuilt.userContent;
+    if (!isLocalProvider) outboundPreviewSession.balanceProof = bindBalancePreview(contextJson,userContent,text=>scrubOutboundText(taskId,text));
     const _combinedSystem = _msgBuilt.combinedSystem;
     const apiMessages = _msgBuilt.apiMessages;
     const _graphModeEnabled = _msgBuilt.graphModeEnabled;
