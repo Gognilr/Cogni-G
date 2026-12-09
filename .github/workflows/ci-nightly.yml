@@ -23,6 +23,7 @@ jobs:
       - name: Initialize job-local ML paths
         shell: pwsh
         run: |
+          "PYTHONUTF8=1" >> $env:GITHUB_ENV
           "COGNIG_ML_WHEELHOUSE=$(Join-Path $env:RUNNER_TEMP 'cognig-wheelhouse')" >> $env:GITHUB_ENV
 
       - name: Checkout exact commit
@@ -77,4 +78,5 @@ jobs:
         with:
           name: ci-nightly-evidence-${{ github.sha }}
           if-no-files-found: error
+          include-hidden-files: true
           path: .ci-evidence/**

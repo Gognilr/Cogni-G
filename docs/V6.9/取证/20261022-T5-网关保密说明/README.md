@@ -4,8 +4,8 @@
 
 实现文件：CdpGateway/src/renderer/index.html。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t5](green-t5.log)，数字exit0。
-- 回退 [t5](red-t5.log)，数字exit1；必须命中：`T5_GATEWAY_TRUTHFUL_CONFIDENTIALITY`。
+- 恢复后专项 `green-t5.log`（原始日志未随此快照入库；[退出码回执](green-t5.exit)），数字exit0。
+- 回退 `red-t5.log`（原始日志未随此快照入库；[退出码回执](red-t5.exit)），数字exit1；必须命中：`T5_GATEWAY_TRUTHFUL_CONFIDENTIALITY`。
 
 
 

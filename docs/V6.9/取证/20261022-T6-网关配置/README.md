@@ -4,11 +4,11 @@
 
 实现文件：CdpGateway/src/renderer/app.js、inline-handler-census.js。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t6-t15-t16-t18-t19](green-t6-t15-t16-t18-t19.log)，数字exit0。
-- 恢复后专项 [inline-census](green-inline-census.log)，数字exit0。
-- 回退 [t6-delete](red-t6-delete.log)，数字exit1；必须命中：`T6_DELETE_LEAVES_ONE_MODEL`。
-- 回退 [t6-duplicate](red-t6-duplicate.log)，数字exit1；必须命中：`T6_DUPLICATE_SAVE_UPDATES_EXISTING`。
-- 回退 [t6census](red-t6census.log)，数字exit1；必须命中：`CdpGateway/src/renderer/index.html`、`内联处理器回潮`。
+- 恢复后专项 `green-t6-t15-t16-t18-t19.log`（原始日志未随此快照入库；[退出码回执](green-t6-t15-t16-t18-t19.exit)），数字exit0。
+- 恢复后专项 `green-inline-census.log`（原始日志未随此快照入库；[退出码回执](green-inline-census.exit)），数字exit0。
+- 回退 `red-t6-delete.log`（原始日志未随此快照入库；[退出码回执](red-t6-delete.exit)），数字exit1；必须命中：`T6_DELETE_LEAVES_ONE_MODEL`。
+- 回退 `red-t6-duplicate.log`（原始日志未随此快照入库；[退出码回执](red-t6-duplicate.exit)），数字exit1；必须命中：`T6_DUPLICATE_SAVE_UPDATES_EXISTING`。
+- 回退 `red-t6census.log`（原始日志未随此快照入库；[退出码回执](red-t6census.exit)），数字exit1；必须命中：`CdpGateway/src/renderer/index.html`、`内联处理器回潮`。
 
 
 

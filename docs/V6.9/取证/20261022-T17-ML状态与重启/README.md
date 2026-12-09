@@ -4,9 +4,9 @@
 
 实现文件：renderer/app.js、ipc/ml.ts。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t14-t17-t20-t23](green-t14-t17-t20-t23.log)，数字exit0。
-- 恢复后专项 [t17-authority](green-t17-authority.log)，数字exit0。
-- 回退 [t17](red-t17.log)，数字exit1；必须命中：`ML服务: 可用（尚无本厂模型）`。
+- 恢复后专项 `green-t14-t17-t20-t23.log`（原始日志未随此快照入库；[退出码回执](green-t14-t17-t20-t23.exit)），数字exit0。
+- 恢复后专项 `green-t17-authority.log`（原始日志未随此快照入库；[退出码回执](green-t17-authority.exit)），数字exit0。
+- 回退 `red-t17.log`（原始日志未随此快照入库；[退出码回执](red-t17.exit)），数字exit1；必须命中：`ML服务: 可用（尚无本厂模型）`。
 
 
 

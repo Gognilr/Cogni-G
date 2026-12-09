@@ -4,8 +4,8 @@
 
 实现文件：automatic-mapping-decision-service.ts、automatic-mapping.ts、operator-import-panel.js。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t11-t12-t21](green-t11-t12-t21.log)，数字exit0。
-- 回退 [t11](red-t11.log)，数字exit1；必须命中：`T11_SECOND_FILE_ZERO_REQUIRED_CHOICES`。
+- 恢复后专项 `green-t11-t12-t21.log`（原始日志未随此快照入库；[退出码回执](green-t11-t12-t21.exit)），数字exit0。
+- 回退 `red-t11.log`（原始日志未随此快照入库；[退出码回执](red-t11.exit)），数字exit1；必须命中：`T11_SECOND_FILE_ZERO_REQUIRED_CHOICES`。
 
 
 

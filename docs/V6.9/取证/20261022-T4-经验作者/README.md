@@ -4,8 +4,8 @@
 
 实现文件：prompt-rendering-service.ts。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t4](green-t4.log)，数字exit0。
-- 回退 [t4](red-t4.log)，数字exit1；必须命中：`作者`。
+- 恢复后专项 `green-t4.log`（原始日志未随此快照入库；[退出码回执](green-t4.exit)），数字exit0。
+- 回退 `red-t4.log`（原始日志未随此快照入库；[退出码回执](red-t4.exit)），数字exit1；必须命中：`作者`。
 
 姓名类字段普查：外发模板仅保留经验题目、内容和适用条件；作者继续存在本地DB。operator_name命中均为本地审计写入，不进入messages或CDP正文。真实render→序列化请求体与C2正文专项均零作者姓名。
 

@@ -4,8 +4,8 @@
 
 实现文件：ipc/model.ts、page-task-center.js。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t9-t10](green-t9-t10.log)，数字exit0。
-- 回退 [t10](red-t10.log)，数字exit1；必须命中：`FAIL T10_FAILED_TASK_OFFLINE_FINAL_AWAITING`。
+- 恢复后专项 `green-t9-t10.log`（原始日志未随此快照入库；[退出码回执](green-t9-t10.exit)），数字exit0。
+- 回退 `red-t10.log`（原始日志未随此快照入库；[退出码回执](red-t10.exit)），数字exit1；必须命中：`FAIL T10_FAILED_TASK_OFFLINE_FINAL_AWAITING`。
 
 
 

@@ -17,6 +17,7 @@ jobs:
       - name: Initialize job-local ML paths
         shell: pwsh
         run: |
+          "PYTHONUTF8=1" >> $env:GITHUB_ENV
           "COGNIG_ML_WHEELHOUSE=$(Join-Path $env:RUNNER_TEMP 'cognig-wheelhouse')" >> $env:GITHUB_ENV
           "COGNIG_ML_STAGING=$(Join-Path $env:RUNNER_TEMP 'cognig-ml-staging')" >> $env:GITHUB_ENV
 
@@ -150,6 +151,7 @@ jobs:
         with:
           name: cognig-release-evidence-${{ github.sha }}
           if-no-files-found: warn
+          include-hidden-files: true
           path: .ci-evidence/**
 
       - name: Upload signed client, gateway and evidence

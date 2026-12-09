@@ -52,5 +52,6 @@ jobs:
         with:
           name: ci-pr-evidence-${{ github.sha }}
           if-no-files-found: error
+          include-hidden-files: true
           path: .ci-evidence/**
 

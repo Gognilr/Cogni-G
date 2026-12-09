@@ -4,8 +4,8 @@
 
 实现文件：V6.9 新机器装机测试清单-第二轮-20261022.md、V6.8 旧清单取代说明。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t25](green-t25.log)，数字exit0。
-- 回退 [t25](red-t25.log)，数字exit1；必须命中：`T25_OLD_CHECKLIST_REDIRECTS_TO_CURRENT`。
+- 恢复后专项 `green-t25.log`（原始日志未随此快照入库；[退出码回执](green-t25.exit)），数字exit0。
+- 回退 `red-t25.log`（原始日志未随此快照入库；[退出码回执](red-t25.exit)），数字exit1；必须命中：`T25_OLD_CHECKLIST_REDIRECTS_TO_CURRENT`。
 
 新清单取代V6.8旧清单，包含携带物、激活菜单及负例、全部导入与分析路径、故障取证和正式包禁调试说明。独立新机器实走仍由Claude/负责人完成。
 
