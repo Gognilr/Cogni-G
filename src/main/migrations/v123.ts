@@ -11,6 +11,7 @@ export function installMappingChangeProposals(db: Database.Database): void {
     process_code TEXT NOT NULL, base_revision INTEGER NOT NULL CHECK(base_revision>=0),
     proposer_id INTEGER NOT NULL, proposer_name TEXT NOT NULL,
     draft_json TEXT NOT NULL CHECK(json_valid(draft_json)),
+    fields_json TEXT NOT NULL CHECK(json_valid(fields_json)),
     preview_hash TEXT NOT NULL CHECK(length(preview_hash)=64),
     reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING'
       CHECK(status IN ('PENDING','APPROVED','REJECTED','WITHDRAWN')),
@@ -29,7 +30,7 @@ export function installMappingChangeProposals(db: Database.Database): void {
     WHEN OLD.status<>'PENDING' BEGIN SELECT RAISE(ABORT,'R59_TERMINAL'); END;
   CREATE TRIGGER IF NOT EXISTS mapping_change_proposal_content BEFORE UPDATE OF
     proposal_id,request_id,entry,profile_id,profile_version,process_code,base_revision,
-    proposer_id,proposer_name,draft_json,preview_hash,reason,created_at ON mapping_change_proposals
+    proposer_id,proposer_name,draft_json,fields_json,preview_hash,reason,created_at ON mapping_change_proposals
     BEGIN SELECT RAISE(ABORT,'R59_IMMUTABLE_PROPOSAL'); END;`);
   const cols=db.prepare('PRAGMA table_info(mapping_change_proposals)').all() as Array<{name:string}>;
   if (!['preview_hash','draft_json','authority_json','rebind_job_id','decider_id'].every(k=>cols.some(c=>c.name===k))) {

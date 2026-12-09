@@ -307,6 +307,15 @@ export class GovernanceService {
       return row;
     }
     if (resourceType === 'FIELD_SEMANTIC') {
+      // R59: an opt-in, exact resource in the existing field review UI; unrelated historical field grants do not approve mapping changes.
+      if(id.startsWith('mapping:')){
+        const parsed=/^mapping:([0-9a-f-]{36})@([1-9][0-9]{0,8}):(.{1,128})$/.exec(id);
+        if(!parsed)throw new GovernanceError('GOV_RESOURCE_NOT_FOUND','来源映射授权键格式错误');
+        const profile=db.prepare("SELECT process_code FROM source_profiles WHERE profile_id=? AND version=? AND status='approved'").get(parsed[1],Number(parsed[2])) as {process_code:string}|undefined;
+        if(!profile)throw new GovernanceError('GOV_RESOURCE_NOT_FOUND','来源档案未审批或不存在');
+        if(parsed[3]!=='*'&&!db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=? AND (process_code IS NULL OR process_code=?)').get(parsed[3],profile.process_code))throw new GovernanceError('GOV_RESOURCE_NOT_FOUND','授权字段不属于来源工艺');
+        return {process_code:profile.process_code};
+      }
       const row = db.prepare(`SELECT process_code FROM field_dictionary
         WHERE semantic_id=? OR field_code=? LIMIT 1`).get(id, id) as GovernanceScope | undefined;
       if (!row) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '字段语义不存在');

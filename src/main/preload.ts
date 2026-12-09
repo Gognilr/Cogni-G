@@ -499,6 +499,15 @@ contextBridge.exposeInMainWorld('api', {
   },
   // V6.1 P7：映射版本治理出口（管理员数据源接入配置台消费）。
   // previewImpact / listReceiptsByScope 为只读管理员接口；映射补齐由发布作业接管。
+  mappingChange: {
+    sources: (input:unknown={})=>ipcRenderer.invoke('mappingChange:sources',input),
+    source: (input:unknown)=>ipcRenderer.invoke('mappingChange:source',input),
+    preview: (input:unknown)=>ipcRenderer.invoke('mappingChange:preview',input),
+    propose: (input:unknown)=>ipcRenderer.invoke('mappingChange:propose',input),
+    get: (input:unknown)=>ipcRenderer.invoke('mappingChange:get',input),
+    list: (input:unknown={})=>ipcRenderer.invoke('mappingChange:list',input),
+    decide: (input:unknown,token?:string)=>ipcRenderer.invoke('mappingChange:decide',input,token),
+  },
   mappingRevision: {
     previewImpact: (input: unknown) => ipcRenderer.invoke('mappingRevision:previewImpact', input),
     listHistory: (input: unknown) => ipcRenderer.invoke('mappingRevision:listHistory', input),
