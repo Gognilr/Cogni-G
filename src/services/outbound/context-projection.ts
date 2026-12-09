@@ -97,6 +97,7 @@ export function projectOutboundDerivedContext(
 export type OutboundEnrichmentProjector = (
   block: unknown,
   transformField: (fieldCode: string) => FieldTransform | null,
+  fieldAlias?: (fieldCode: string) => string | null,
 ) => unknown;
 
 const ENRICHMENT_PROJECTORS = new Map<string, OutboundEnrichmentProjector>();
@@ -122,19 +123,31 @@ export function hasOutboundEnrichmentProjection(blockKey: string): boolean {
   return ENRICHMENT_PROJECTORS.has(blockKey);
 }
 
-/**
- * W3-4 物料衡算块的出境投影注册位。
- * ⚠ 占位：后续 Sonnet 子项「提供者与出境投影」在此实现，只放三样——总体相对不平衡率（无量纲百分数）、
- *   疑似粗差测点（经 W2-1 身份投影换成代号）、结论（通过 / 剔除后通过 / 不平衡 / 不可观测）；
- *   **不放任何流量绝对值**。实现之前恒返回 null，即整块不出境（宁丢证据不漏真值）。
- */
+/** Local evidence is untrusted here. Only a closed categorical vocabulary, a bounded
+ * dimensionless percentage and positively authorized task-scoped pseudonyms may cross. */
 export function projectMaterialBalanceEvidence(
-  block: unknown,
-  transformField: (fieldCode: string) => FieldTransform | null,
+  block: unknown, transformField: (fieldCode: string) => FieldTransform | null,
+  fieldAlias?: (fieldCode: string) => string | null,
 ): unknown {
-  void block;
-  void transformField;
-  return null;
+  if (!block || typeof block !== 'object' || Array.isArray(block)) return null;
+  const raw = block as ContextRecord;
+  if (raw.contract !== 'graph_balance_result.v1'
+    || !['PASSED','INSTRUMENT_SUSPECT','PROCESS_IMBALANCE','NOT_OBSERVABLE'].includes(String(raw.conclusion))
+    || !['DECLARED','DEFAULT_ADVISORY'].includes(String(raw.precision_basis))) return null;
+  const suspect_points: string[] = [];
+  if (fieldAlias && Array.isArray(raw.suspect_fields)) {
+    for (const code of raw.suspect_fields) {
+      if (typeof code !== 'string' || !transformField(code)) continue;
+      const alias = fieldAlias(code);
+      if (alias && alias !== code && /^F_[0-9A-F]{20}$/i.test(alias) && !suspect_points.includes(alias)) suspect_points.push(alias);
+    }
+  }
+  const out: ContextRecord = { conclusion: raw.conclusion, precision_basis: raw.precision_basis, suspect_points };
+  const pct = raw.imbalance_ratio_pct;
+  if (typeof pct === 'number' && Number.isFinite(pct) && pct >= 0 && pct <= 100) {
+    out.imbalance_ratio_pct = Math.round(pct * 100) / 100;
+  }
+  return out;
 }
 registerOutboundEnrichmentProjection(ENRICHMENT_BLOCK_KEYS.material_balance, projectMaterialBalanceEvidence);
 
@@ -142,6 +155,7 @@ registerOutboundEnrichmentProjection(ENRICHMENT_BLOCK_KEYS.material_balance, pro
 export function projectOutboundEnrichmentBlocks(
   context: TaskContextPackage,
   transformField: (fieldCode: string) => FieldTransform | null,
+  fieldAlias?: (fieldCode: string) => string | null,
 ): void {
   const payload = context as unknown as ContextRecord;
   for (const blockKey of Object.values(ENRICHMENT_BLOCK_KEYS)) {
@@ -151,7 +165,7 @@ export function projectOutboundEnrichmentBlocks(
     const projector = ENRICHMENT_PROJECTORS.get(blockKey);
     if (!projector) continue;
     let projected: unknown;
-    try { projected = projector(block, transformField); } catch { projected = null; }
+    try { projected = projector(block, transformField, fieldAlias); } catch { projected = null; }
     if (projected !== null && projected !== undefined) payload[blockKey] = projected;
   }
 }
