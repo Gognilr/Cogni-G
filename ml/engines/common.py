@@ -295,6 +295,12 @@ def _extract_feature_row(context: dict) -> dict:
          layer4 的键是 result_code + current_value，layer5 是 field_code + actual_value/current_value。
     与训练样本的扁平 key 命名空间一致，保证训练/预测特征列可对齐。
     """
+    # The desktop host builds task rows once from database facts. The empty
+    # dictionary is meaningful; do not refill it with synthetic post-prediction flags.
+    if 'feature_row' in context:
+        raw = context.get('feature_row')
+        if not isinstance(raw, dict): return {}
+        return {k:float(v) for k,v in raw.items() if isinstance(k,str) and _num_finite(v) is not None}
     row = {}
     # 原料指标：扁平字典（旧/Excel 路径）
     rm_flat = context.get('raw_material', {})

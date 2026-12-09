@@ -13,6 +13,7 @@ from engines.common import (ML_MODEL_DIR, _now_iso, _try_import_ml, _predict_mod
 from engines.safe_artifact_loader import (safe_joblib_load, verify_ml_artifacts, write_trust_manifest,
     atomic_write_json, MlArtifactIntegrityError, integrity_cause, VERSIONS_DIR_NAME,
     _is_reparse_point)
+from engines.training_contract import MODEL_CONTRACT, valid_process, valid_revision, run_config, observed_stats
 import re
 import shutil
 import tempfile
@@ -361,7 +362,8 @@ class TrainingEngine:
 
     def __init__(self, process_code: str = None, version_run_id: str = None):
         # #18/#25 P2：工艺隔离——每个工艺一个独立引擎实例 + 独立 models/<process_code>/ 目录。
-        self._process_code = process_code or self.DEFAULT_PROCESS_CODE
+        self._process_code = self.DEFAULT_PROCESS_CODE if process_code is None else process_code
+        if not valid_process(self._process_code): raise ValueError('PROCESS_CODE_INVALID')
         _process_dir = os.path.join(ML_MODEL_DIR, self._process_code)
         self._versions_root = os.path.join(_process_dir, VERSIONS_DIR_NAME)
         # V6.8 H10：只读「版本引擎」——模型目录指向 versions/<run_id>/，只用于按版本预测。
@@ -441,6 +443,9 @@ class TrainingEngine:
         self._model_card_evidence = {}
         self._error_drift = {}            # W3-6：target -> ADWIN 误差漂移结论（训练期 OOF 残差）
         self._training_ref_stats = {}     # feature -> {mean,std,...}（PSI 参考分布）
+        self._config_confirmed = False  # disk cache never authorizes a formal run after restart
+        self._config_revision = None
+        self._schema_cache_path = os.path.join(self._model_dir,'schema_config.json')
         self._schema_override = None      # {feature_cols, label_cols, model_type}（动态 schema）
         self._model_type = 'xgboost'      # 当前训练使用的算法：xgboost | random_forest | lightgbm
         self._version_log = []            # 训练版本历史（最近 20 条）
@@ -465,6 +470,14 @@ class TrainingEngine:
         self._chain_order = []            # 实际训练成功的目标链序（预测时按此顺序）
         self._chain_cols_for = {}         # target -> [其训练时实际使用的前序链特征目标名]
         self._load_persisted_state()
+        if self._version_run_id is None and os.path.isfile(self._schema_cache_path):
+            try:
+                with open(self._schema_cache_path,encoding='utf-8') as fp: saved=json.load(fp)
+                if saved.get('process_code')==self._process_code and valid_revision(saved.get('config_revision')):
+                    self._config_revision=saved['config_revision']
+                    self._schema_override=saved.get('config') if isinstance(saved.get('config'),dict) else None
+            except (ValueError, OSError, TypeError, AttributeError):
+                pass  # SQLite is canonical; only the next explicit /set_schema can authorize training.
 
     def _migrate_legacy_flat_files(self):
         """#18/#25 P2：把工艺隔离前的扁平持久化文件（models/ 根目录）一次性迁入默认工艺子目录。
@@ -677,7 +690,7 @@ class TrainingEngine:
             return {'ok': True, 'available': True, 'targets': self._model_card_evidence}
 
     def add_samples(self, samples: list, training_run_id: str = None,
-                    replace_pool: bool = False, feature_schema_hash: str = None) -> dict:
+                    replace_pool: bool = False, feature_schema_hash: str = None, config_revision=None, validation_override=None) -> dict:
         """追加 JSON 样本到数据池，异步触发训练。
 
         V6.7 J30：`feature_schema_hash` 是本批样本的稳态窗特征契约哈希（winfeat.vN）。
@@ -704,6 +717,10 @@ class TrainingEngine:
         # M2：必须先取得训练槽位再写数据池。旧逻辑会在已有训练时先追加样本、随后
         # _start_training_async 静默不启 worker，导致某个实验作业的数据无 run_id 收据可追溯。
         with self._lock:
+            if config_revision is not None and (not valid_revision(config_revision) or not self._config_confirmed or config_revision!=self._config_revision):
+                return {'ok':False,'code':'TRAINING_CONFIG_REVISION_MISMATCH','error':'训练配置已变更或尚未由主进程确认'}
+            try: captured = run_config(self._schema_override, validation_override)
+            except ValueError as exc: return {'ok':False,'code':str(exc),'error':'临时验证策略不符合已审配置'}
             if self._status == self.STATUS_TRAINING:
                 return {'ok': False, 'error': '已有训练进行中，未写入数据池；请稍后重试'}
             self._status = self.STATUS_TRAINING
@@ -767,9 +784,9 @@ class TrainingEngine:
                         'error': f'数据池落盘失败，未写入且未启动训练: {persist_error}'}
             count = len(self._data_pool)
         t = threading.Thread(target=self._train_worker, args=('json_samples',),
-                             kwargs={'training_run_id': training_run_id}, daemon=True)
+                             kwargs={'training_run_id': training_run_id, 'schema_snapshot':captured}, daemon=True)
         t.start()
-        return {'ok': True, 'added': len(samples), 'total': count}
+        return {'ok': True, 'added': len(samples), 'total': count, 'process_code':self._process_code, 'config_revision':config_revision, 'validation_mode':captured.get('validation_mode')}
 
     def train_from_excel(self, file_path: str) -> dict:
         """从 Excel 文件加载样本并异步训练"""
@@ -885,9 +902,6 @@ class TrainingEngine:
                 eff_features = list(feature_cols or [])
                 eff_labels = list(label_cols or [])
                 is_dynamic = True
-                self._schema_override = {
-                    'feature_cols': eff_features, 'label_cols': eff_labels, 'model_type': 'xgboost',
-                }
             else:
                 eff_features = list(self.EXCEL_FEATURE_COLS)
                 eff_labels = list(self.EXCEL_LABEL_COLS)
@@ -1466,7 +1480,7 @@ class TrainingEngine:
         t = threading.Thread(target=self._train_worker, args=(source,), kwargs=kwargs, daemon=True)
         t.start()
 
-    def _train_worker(self, source: str, file_path: str = None, training_run_id: str = None):
+    def _train_worker(self, source: str, file_path: str = None, training_run_id: str = None, schema_snapshot=None):
         with self._lock:
             self._status = self.STATUS_TRAINING
             self._progress = 0
@@ -1490,7 +1504,7 @@ class TrainingEngine:
             r2_fn   = self._ml_modules['r2']
 
             # 读取本次训练使用的算法
-            schema = self._schema_override or {}
+            schema = run_config(self._schema_override) if schema_snapshot is None else schema_snapshot
             _model_type = schema.get('model_type', 'xgboost')
             if _model_type == 'lightgbm' and lgb is None:
                 print('[ML] LightGBM 未安装，降级为 XGBoost')
@@ -1523,7 +1537,7 @@ class TrainingEngine:
             if source == 'excel' and file_path:
                 df = self._load_excel(file_path, pd)
             else:
-                df = self._pool_to_dataframe(pd)
+                df = self._pool_to_dataframe(pd, schema)
 
             if df is None or len(df) < 5:
                 raise ValueError(f'有效样本不足（当前 {len(df) if df is not None else 0} 条，至少需要 5 条）')
@@ -1535,7 +1549,6 @@ class TrainingEngine:
             #   · 已配置 schema.label_cols → 用配置列（平台主路径，set_schema 写入）
             #   · source=='excel' 且无 schema → 旧版固定 Excel 模板（针状焦专属）按模板契约列解析
             #   · 其余（数据池/历史归档且无 schema）→ 阻断，不静默猜测标签列（避免误用其它装置的列）
-            schema = self._schema_override or {}  # noqa: F841（已在上方重新赋值）
             # 容错：已配置 schema 但其列与本次数据完全不匹配（如用字段字典 schema 训练内置/导出模板 Excel，
             # 两套列名不同）→ 本次训练视为无 schema，回退自动检测，避免 0 特征/0 标签崩溃。
             _schema_fell_back = False   # 是否发生「Schema 与数据不匹配 → 回退自动检测」（供完成消息提示用户）
@@ -3143,7 +3156,7 @@ class TrainingEngine:
 
     # ── 数据池 <-> DataFrame ──────────────────
 
-    def _pool_to_dataframe(self, pd):
+    def _pool_to_dataframe(self, pd, schema_snapshot=None):
         with self._lock:
             pool = list(self._data_pool)
         if not pool:
@@ -3178,10 +3191,10 @@ class TrainingEngine:
         # group/time 验证看似配置成功却必然不可用。只为显式验证字段保留原始列值；
         # 特征/标签仍在后续按 schema 显式转为 float。
         validation_fields = []
-        if isinstance(self._schema_override, dict):
+        cfg = self._schema_override if schema_snapshot is None else schema_snapshot
+        if isinstance(cfg, dict):
             validation_fields = [
-                f for f in [self._schema_override.get('validation_group_field'),
-                             self._schema_override.get('validation_time_field')]
+                f for f in [cfg.get('validation_group_field'),cfg.get('validation_time_field')]
                 if f and f in df.columns
             ]
         validation_columns = {f: df[f].copy() for f in validation_fields}
@@ -3772,7 +3785,7 @@ class TrainingEngine:
                    monotonic: dict = None, hyperparam_search: bool = True, baselines: dict = None,
                    chained_targets: bool = False, validation_mode: str = 'random_kfold',
                    validation_group_field: str = None, validation_time_field: str = None,
-                   validation_folds: int = 5, window_feature_schema: dict = None) -> dict:
+                   validation_folds: int = 5, window_feature_schema: dict = None, config_revision=None) -> dict:
         """
         动态设置训练特征、标签列和算法类型。
         model_type 可选值：xgboost（默认）| random_forest | lightgbm | pls（G1 潜变量回归）
@@ -3826,11 +3839,14 @@ class TrainingEngine:
                     or not window_feature_schema.get('hash', '').strip():
                 return {'ok': False, 'error': 'window_feature_schema 必须是 {version: str, hash: str} 且均非空'}
         with self._lock:
+            if config_revision is not None and not valid_revision(config_revision):
+                return {'ok':False,'code':'TRAINING_CONFIG_REVISION_REQUIRED','error':'配置版本无效'}
+            if self._status == self.STATUS_TRAINING:
+                return {'ok':False,'code':'TRAINING_CONFIG_BUSY','error':'训练正在使用已确认配置'}
             if not feature_cols or not label_cols:
-                self._schema_override = None
-                self._model_type = 'xgboost'
+                next_schema = None
             else:
-                self._schema_override = {
+                next_schema = {
                     'feature_cols': feature_cols,
                     'label_cols': label_cols,
                     'model_type': model_type,
@@ -3847,8 +3863,15 @@ class TrainingEngine:
                     # V6.1 M9：训练侧声明的特征契约（未声明 → 训练落 meta 时用内置镜像当前版本兜底）。
                     'window_feature_schema': window_feature_schema,
                 }
-                self._model_type = model_type
-        return {'ok': True, 'feature_count': len(feature_cols), 'label_count': len(label_cols),
+            if config_revision is not None:
+                if (self._config_confirmed and (config_revision < self._config_revision or
+                        (config_revision == self._config_revision and self._schema_override != next_schema))):
+                    return {'ok':False,'code':'TRAINING_CONFIG_REVISION_MISMATCH','error':'同代配置不可变或版本落后'}
+                self._persist_json_artifact(self._schema_cache_path, {'process_code':self._process_code,'config_revision':config_revision,'config':next_schema})
+            self._schema_override = next_schema
+            self._config_revision = config_revision
+            self._config_confirmed = config_revision is not None
+        return {'ok': True, 'process_code':self._process_code, 'config_revision':config_revision, 'feature_count': len(feature_cols), 'label_count': len(label_cols),
                 'model_type': model_type,
                 'monotonic_features': len(monotonic or {}),
                 'hyperparam_search': bool(hyperparam_search),
