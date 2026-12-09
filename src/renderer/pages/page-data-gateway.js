@@ -14,6 +14,13 @@ var DG_ADVANCED_TABS = ['onboarding', 'import', 'browse', 'quality', 'steady', '
 function _dgIsAdmin() {
   return typeof currentUserInfo !== 'undefined' && !!currentUserInfo && currentUserInfo.role === 'admin';
 }
+
+// R51：收藏、历史页状态和旧按钮同走此白名单。旧页签不能恢复成空白页或启用停用的导入链。
+function _dgAllowedTab(key) {
+  if (DG_BASIC_TABS.indexOf(key) !== -1 || (_dgIsAdmin() && DG_ADVANCED_TABS.indexOf(key) !== -1)) return key;
+  _dgPipelineView = 'operator';
+  return 'pipeline';
+}
 window.dgToggleAdvanced = function() {
   if (!_dgIsAdmin()) {
     _dgAdvancedMode = false;
@@ -156,8 +163,7 @@ function _dgIntroCard(opts) {
 
 window.dgIntroGo = function(button) {
   var tab = button && button.dataset ? button.dataset.dgTab : '';
-  var allowedTabs = DG_BASIC_TABS.concat(DG_ADVANCED_TABS);
-  if (allowedTabs.indexOf(tab) !== -1) dgSwitchTab(tab);
+  if (typeof tab === 'string' && tab) return window.dgSwitchTab(tab);
 };
 
 // ── 页面入口 ─────────────────────────────────────────────────────────────────
@@ -176,14 +182,13 @@ async function renderDataGateway() {
     _dgPairResult = null;
     _dgPairSel = null;
   }
-  var isAdmin = _dgIsAdmin();
-  if (!isAdmin) {
-    _dgAdvancedMode = false;
-    if (DG_BASIC_TABS.indexOf(_dgActiveTab) === -1) _dgActiveTab = 'pipeline';
-  }
   showSkeleton(el, 4);
   await ensureFieldMeta();
   await _dgEnsureProcesses();
+  // 异步初始化期间会话角色可能变化，实际绘制前再判当前权限。
+  var isAdmin = _dgIsAdmin();
+  if (!isAdmin) _dgAdvancedMode = false;
+  _dgActiveTab = _dgAllowedTab(_dgActiveTab);
   el.innerHTML =
     '<div class="data-panel" style="display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden">' +
       '<div class="audit-tabs" style="display:flex;align-items:center;flex-wrap:wrap;flex-shrink:0">' +
@@ -215,8 +220,7 @@ function _dgTabBtn(key, label) {
 }
 
 window.dgSwitchTab = function (key) {
-  if (DG_BASIC_TABS.indexOf(key) === -1 && DG_ADVANCED_TABS.indexOf(key) === -1) key = 'pipeline';
-  if (!_dgIsAdmin() && DG_BASIC_TABS.indexOf(key) === -1) key = 'pipeline';
+  key = _dgAllowedTab(key);
   // V6.7 K3：切到高级 tab 时自动展开「高级数据工具」。
   // 高级 tab 的按钮条只在 `_dgAdvancedMode` 为真时渲染，而本函数原先只改 `_dgActiveTab`——
   // 于是跨 tab 跳转后「内容已经换了、顶部却没有对应的高亮项」，用户不知道自己在哪、
@@ -228,8 +232,14 @@ window.dgSwitchTab = function (key) {
     window.GwPipelineShell.forceReselect();
   }
   _dgActiveTab = key;
-  renderDataGateway();
+  return renderDataGateway();
 };
+
+function _dgOpenCurrentImportFromRetiredAction() {
+  closeModal();
+  _dgPipelineView = 'operator';
+  return window.dgSwitchTab('pipeline');
+}
 
 function _dgLoadTab(key) {
   if (key === 'pipeline') _dgRenderPipelineTab();
@@ -2264,7 +2274,7 @@ function _dgPairResultHtml(r) {
       _dgPairPagerHtml('unpaired', _dgUnpairedPage, unpairedAll.length, unpairedTotalPages);
   }
   if (!pairedRows && !unpairedRows) {
-    html += '<div style="color:var(--text-muted);padding:16px 0">' + t('无化验值可配对。请先为产品/中间产物字段配置时滞，并经「化验报告」导入带采样时间的化验值。') + '</div>';
+    html += '<div style="color:var(--text-muted);padding:16px 0">' + t('无化验值可配对。请先为产品/中间产物字段配置时滞，再通过导入流水线的「导入 LIMS 化验文件」导入带采样时间的化验值。') + '</div>';
   }
   return html;
 }
@@ -3342,8 +3352,7 @@ window['getPageState_page-data-gateway'] = function() {
   return { tab: _dgActiveTab };
 };
 window['applyPageState_page-data-gateway'] = function(s) {
-  if (!s) return;
-  if (s.tab) { _dgActiveTab = s.tab; renderDataGateway(); }
+  if (s && s.tab) return window.dgSwitchTab(s.tab);
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -3368,15 +3377,15 @@ gwRegisterActions({
   'dg.doImport': function () { window.dgDoImport(); },
   'dg.gotoSteady': function (batchId) { window.dgGotoSteady(batchId); },
   'dg.deleteBatch': function (batchId) { window.dgDeleteBatch(batchId); },
-  'dg.locateMappingRow': function (el) { window._dgLocateMappingRow(el.value); },
-  'dg.saveMapping': function () { window.dgSaveMapping(); },
-  'dg.importMappingCsv': function () { window.dgImportMappingCsv(); },
-  'dg.checkMappingTemplate': function () { window.dgCheckMappingTemplate(); },
-  'dg.saveMappingTemplate': function () { window.dgSaveMappingTemplate(); },
-  'dg.disableMappingTemplate': function (id) { window.dgDisableMappingTemplate(id); },
-  'dg.toggleMapping': function (id) { window.dgToggleMapping(id); },
-  'dg.deleteMapping': function (id) { window.dgDeleteMapping(id); },
-  'dg.mapPageDelta': function (delta) { _dgMapPage += delta; window._dgRenderMappingList(null, null); },
+  'dg.locateMappingRow': _dgOpenCurrentImportFromRetiredAction,
+  'dg.saveMapping': _dgOpenCurrentImportFromRetiredAction,
+  'dg.importMappingCsv': _dgOpenCurrentImportFromRetiredAction,
+  'dg.checkMappingTemplate': _dgOpenCurrentImportFromRetiredAction,
+  'dg.saveMappingTemplate': _dgOpenCurrentImportFromRetiredAction,
+  'dg.disableMappingTemplate': _dgOpenCurrentImportFromRetiredAction,
+  'dg.toggleMapping': _dgOpenCurrentImportFromRetiredAction,
+  'dg.deleteMapping': _dgOpenCurrentImportFromRetiredAction,
+  'dg.mapPageDelta': _dgOpenCurrentImportFromRetiredAction,
   'dg.setSteadyBatch': function () { window.dgReloadWindows(); },
   'dg.detectWindows': function () { window.dgDetectWindows(); },
   'dg.toggleAllWindows': function (el) { window.dgToggleAllWindows(el.checked); },
@@ -3394,20 +3403,20 @@ gwRegisterActions({
   'dg.pairCommit': function () { window.dgPairCommit(); },
   'dg.pairToggleOne': function (el) { window.dgPairToggleOne(el.getAttribute('data-k'), el.checked); },
   'dg.pairToggleAll': function (el) { window.dgPairToggleAll(el.checked); },
-  'dg.labOpenPresetMenu': function () { window._labOpenPresetMenu(); },
-  'dg.labOpenCreateModal': function () { window._labOpenCreateModal(); },
-  'dg.labShowBatchDetail': function (batchId, fileName) { window.labShowBatchDetail(batchId, fileName); },
-  'dg.labSelectTemplate': function (templateId) { window._labSelectTemplate(templateId); },
-  'dg.labPickAndApply': function (templateId) { window._labPickAndApply(templateId); },
-  'dg.labOpenEditModal': function (templateId) { window._labOpenEditModal(templateId); },
-  'dg.labDeleteTemplate': function (templateId) { window._labDeleteTemplate(templateId); },
-  'dg.labRemoveRow': function (el) { el.closest('[data-lab-row]').remove(); },
-  'dg.labAddMappingRow': function () { window._labAddMappingRow(); },
+  'dg.labOpenPresetMenu': _dgOpenCurrentImportFromRetiredAction,
+  'dg.labOpenCreateModal': _dgOpenCurrentImportFromRetiredAction,
+  'dg.labShowBatchDetail': _dgOpenCurrentImportFromRetiredAction,
+  'dg.labSelectTemplate': _dgOpenCurrentImportFromRetiredAction,
+  'dg.labPickAndApply': _dgOpenCurrentImportFromRetiredAction,
+  'dg.labOpenEditModal': _dgOpenCurrentImportFromRetiredAction,
+  'dg.labDeleteTemplate': _dgOpenCurrentImportFromRetiredAction,
+  'dg.labRemoveRow': _dgOpenCurrentImportFromRetiredAction,
+  'dg.labAddMappingRow': _dgOpenCurrentImportFromRetiredAction,
   'dg.closeModal': function () { closeModal(); },
-  'dg.labSaveTemplate': function (templateId) { window._labSaveTemplate(templateId); },
-  'dg.labDoWriteHistorian': function (filePath, templateId) { window._labDoWriteHistorian(filePath, templateId); },
-  'dg.labDoWriteTaskModal': function (filePath, templateId) { window._labDoWriteTaskModal(filePath, templateId); },
-  'dg.labDoWriteTask': function (filePath, templateId) { window._labDoWriteTask(filePath, templateId); },
+  'dg.labSaveTemplate': _dgOpenCurrentImportFromRetiredAction,
+  'dg.labDoWriteHistorian': _dgOpenCurrentImportFromRetiredAction,
+  'dg.labDoWriteTaskModal': _dgOpenCurrentImportFromRetiredAction,
+  'dg.labDoWriteTask': _dgOpenCurrentImportFromRetiredAction,
   // V6.0 H2：数据质量看板 + 训练准入
   'dg.qSetPurpose': function (el) { window.dgQSetPurpose(el.value); },
   'dg.qSetCandidate': function (el) { window.dgQSetCandidate(el.value); },
