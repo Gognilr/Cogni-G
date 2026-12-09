@@ -22,7 +22,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
-const SCRATCH = 'E:/CogniG-scratch';
+const SCRATCH = require('node:os').tmpdir();
 
 if (!process.versions.electron) {
   fs.mkdirSync(SCRATCH, { recursive: true });
