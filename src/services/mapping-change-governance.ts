@@ -8,6 +8,9 @@ import { MappingRevisionRepository, stableMappingJson } from '../repositories/ma
 import type { MappingMode, MappingProposal, MappingPreview, MappingActions } from '../shared/types/mapping-change';
 const sha=z.string().regex(/^[0-9a-f]{64}$/), id=z.string().uuid(), reason=z.string().trim().min(1).max(500);
 export const Query=z.object({proposal_id:id}).strict();
+export const SourcesInput=z.object({}).strict();
+export const SourceInput=z.object({profile_id:id,version:z.number().int().positive()}).strict();
+export const WorklistInput=z.object({before:z.string().datetime().optional(),limit:z.number().int().min(1).max(100).default(100),cursor:z.string().uuid().optional()}).strict();
 export const PreviewInput=z.object({draft:DraftSchema}).strict();
 export const SubmitInput=PreviewInput.extend({preview_hash:sha,reason,request_id:id}).strict();
 export const DecisionInput=Query.extend({preview_hash:sha,decision:z.enum(['APPROVE','REJECT','WITHDRAW']),reason}).strict();
@@ -72,18 +75,18 @@ export class MappingChangeGovernance {
       return this.view(this.row(id),actor);
     }).immediate();
   }
-  sources(raw:unknown){z.object({}).strict().parse(raw);this.actor();
+  sources(raw:unknown){SourcesInput.parse(raw);this.actor();
     const items=[];const rows=this.db.prepare("SELECT profile_id,version,current_mapping_revision,source_system_name,process_code FROM source_profiles WHERE status='approved' ORDER BY source_system_name,profile_id,version DESC").iterate() as Iterable<{profile_id:string;version:number;current_mapping_revision:number;source_system_name:string;process_code:string}>;
     for(const row of rows){try{this.session.process(row.process_code);}catch(e){if(accessDenied(e))continue;throw e;}items.push(row);}
     return {items};
   }
   source(raw:unknown){
-    const data=z.object({profile_id:id,version:z.number().int().positive()}).strict().parse(raw);this.actor();
+    const data=SourceInput.parse(raw);this.actor();
     const row=this.db.prepare("SELECT process_code,current_mapping_revision FROM source_profiles WHERE profile_id=? AND version=? AND status='approved'").get(data.profile_id,data.version) as {process_code:string;current_mapping_revision:number}|undefined;
     if(!row)fail('R59_SCOPE','来源范围不可用');this.session.process(row.process_code);
     return {mappings:new MappingRevisionRepository(this.db).readMappings(data.profile_id,data.version,row.current_mapping_revision).map(({raw_tag_normalized:_,...m})=>m)};
   }
-  list(raw:unknown){const {before,limit,cursor}=z.object({before:z.string().datetime().optional(),limit:z.number().int().min(1).max(100).default(100),cursor:z.string().uuid().optional()}).strict().parse(raw);
+  list(raw:unknown){const {before,limit,cursor}=WorklistInput.parse(raw);
     const actor=this.actor(),items:MappingProposal[]=[]; // Keyset over authorized results; another plant's pending rows cannot starve this worklist.
     const rows=this.db.prepare(`SELECT * FROM mapping_change_proposals WHERE (? IS NULL OR created_at<? OR (created_at=? AND proposal_id<?)) ORDER BY created_at DESC,proposal_id DESC`).iterate(before??null,before??null,before??null,cursor??'') as Iterable<Row>;
     for(const row of rows){try{this.access(row);}catch(e){if(accessDenied(e))continue;throw e;}items.push(this.view(row,actor));if(items.length>=limit)break;}

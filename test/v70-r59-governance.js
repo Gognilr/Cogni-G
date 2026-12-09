@@ -158,6 +158,12 @@ app.whenReady().then(async()=>{
     log(op);await denied('mappingChange:propose',{draft:ds[0],reason:'旧预览',preview_hash:rows[0].v.preview_hash,request_id:crypto.randomUUID()});
     console.log('PASS THREE_ENTRIES + NO_WRITE + SCOPED_DECISION + ATOMIC_ROLLBACK '+mode+' '+ds[acceptIndex].entry);
   }
+  for(const action of ['sources','source','preview','propose','get','list','decide']){
+    const malformed=await denied('mappingChange:'+action,{actor:'untrusted-extra'});
+    assert.equal(malformed.errorCode,'R59_INPUT');assert.equal(malformed.messageCode,'R59_INPUT');
+  }
+  const oldReceipt=await denied('sourceProfile:changeColumnMapping',{batch_id:batch,choice:{raw_tag:'TI-1001',skip:true}},cap.capabilityManager.issue('historian.import',op));
+  assert.equal(oldReceipt.errorCode,'R59_APPROVAL_REQUIRED');
   for(const ch of ['fieldMapping:publishRevision','mappingException:approveRule','mappingException:proposeRule','sourceProfile:changeColumnMapping'])await denied(ch,{},cap.capabilityManager.issue('historian.import',op));
   console.log('PASS retired writes, immutable decisions, fresh/upgrade v123, prior revision '+orig);exit=0;
  }catch(e){console.error(e.stack||e);}finally{ipcMain.handle=saved;await new Promise(r=>setTimeout(r,200));app.exit(exit);}
