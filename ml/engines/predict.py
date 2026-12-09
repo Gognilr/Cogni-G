@@ -34,7 +34,7 @@ class PredictionEngine:
                     ensure_ascii=False),
                 'shap_json': json.dumps([], ensure_ascii=False),
                 'anomaly_flags_json': json.dumps([], ensure_ascii=False),
-                'model_version': f'{self._training._model_type}-v2.0.0',
+                'model_version': self._training._loaded_training_run_id,
                 'blocked': True,
                 'blocked_code': ml_result.get('blocked_code'),
                 'error': ml_result.get('error'),
@@ -42,24 +42,11 @@ class PredictionEngine:
             }
         if ml_result is not None:
             return self._format_ml_prediction(ml_result, context)
-        # 回退：公式预测（无训练模型）。审查 P2-01 修复：
-        #   ① 不再输出编造的 SHAP top_features（旧 _compute_shap 的「设定值偏差/历史趋势/原料波动」
-        #      是写死归因，会被前端当真实贡献展示）→ top_features 一律置空；
-        #   ② confidence_score / trust_score / breakdown 一律输出 null（旧值 0.5/0.48 是写死数），
-        #      让前端按 source='formula' 显示「无模型，结果仅供参考」，不伪装可信度。
-        predictions = self._extract_predictions(context)
-        shap_vals = [
-            {
-                'field_code': p.get('field_code'),
-                'field_name': p.get('field_name'),
-                'base_value': p.get('current_value'),
-                'shap_value': None,
-                'top_features': [],  # P2-01：无模型时不编造特征归因
-            }
-            for p in predictions
-        ]
+        # A missing published model cannot produce numerical predictions or attribution.
+        predictions=[]
+        shap_vals=[]
         return {
-            'prediction_json': json.dumps({'predictions': predictions, 'source': 'formula',
+            'prediction_json': json.dumps({'predictions': predictions, 'source': 'no_model',
                                            'ood_status': 'unknown', 'ood_score': None,
                                            'confidence_score': None,
                                            'trust_score': None,
@@ -67,11 +54,11 @@ class PredictionEngine:
                                            'uncertainty_decision': 'ABSTAIN',
                                            'abstained': True,
                                            'supplement_evidence': ['完成模型训练并提供独立 OOF 校准证据'],
-                                           'no_model_note': '当前工艺无训练模型，预测为公式估算，置信度不可用'},
+                                           'no_model_note': '当前工艺无已发布模型，不输出数值预测'},
                                           ensure_ascii=False),
             'shap_json': json.dumps(shap_vals, ensure_ascii=False),
             'anomaly_flags_json': json.dumps(self._detect_anomalies(context), ensure_ascii=False),
-            'model_version': 'formula-v1.0.0',
+            'model_version': None,
             'ood_status': 'unknown',
             'ood_score': None,
             'confidence_score': None,
@@ -119,6 +106,7 @@ class PredictionEngine:
             predictions.append({
                 'field_code': target, 'field_name': self._training.CN_LABEL_NAMES.get(target, target),
                 'predicted_value': value,
+                'target_scale': result.get('target_scale') if isinstance(result,dict) else None,
                 'q10': q10, 'q90': q90,
                 'conf_lo': conf_lo, 'conf_hi': conf_hi,
                 'conf_method': conf_method,
@@ -206,7 +194,7 @@ class PredictionEngine:
                 ensure_ascii=False),
             'shap_json': json.dumps(shap_values, ensure_ascii=False),
             'anomaly_flags_json': json.dumps(anomalies, ensure_ascii=False),
-            'model_version': f'{self._training._model_type}-v2.0.0',
+            'model_version': self._training._loaded_training_run_id,
             # OOD 检测结果也在顶层暴露，便于下游直接读取（无需解析 prediction_json）
             'input_coverage': input_coverage,   # GX-6: 顶层也暴露，便于下游免解析
             'ood_status': ood_status,
@@ -256,10 +244,10 @@ class PredictionEngine:
         for p in predictions:
             q10 = p.get('q10')
             q90 = p.get('q90')
-            pred = p.get('predicted_value') or p.get('value')
-            if q10 is not None and q90 is not None and pred is not None and abs(pred) > 1e-6:
+            scale = p.get('target_scale')
+            if q10 is not None and q90 is not None and _num_finite(scale) and float(scale)>0:
                 width = abs(float(q90) - float(q10))
-                rel_widths.append(width / abs(float(pred)))
+                rel_widths.append(width / float(scale))
         if rel_widths:
             avg_width = sum(rel_widths) / len(rel_widths)
             # 宽度 0 → score 1.0；宽度 2 (200%) → score 0.0；线性截断
@@ -304,10 +292,10 @@ class PredictionEngine:
         - |z| > 3: 0.1 — 训练域外极值区域
         若无训练参考统计则返回 0.7（中立值）。
         """
-        ref_stats = self._training._training_ref_stats
+        ref_stats = getattr(self._training,'_target_ref_stats',{})
         target_cols = self._training._target_cols
         if not ref_stats or not target_cols or not predictions:
-            return 0.7
+            return None
 
         scores = []
         for p in predictions:
@@ -315,14 +303,7 @@ class PredictionEngine:
             val = p.get('predicted_value')
             if val is None:
                 continue
-            # 优先精确匹配，其次遍历目标列
             ref = ref_stats.get(fc)
-            if ref is None:
-                # 尝试在 target_cols 中匹配（target 可能与 field_code 不一致）
-                for tc in target_cols:
-                    if tc in ref_stats:
-                        ref = ref_stats[tc]
-                        break
             if ref is None:
                 continue
             mean = ref.get('mean', 0)
@@ -339,7 +320,7 @@ class PredictionEngine:
             else:
                 scores.append(0.1)
 
-        return round(sum(scores) / len(scores), 4) if scores else 0.7
+        return round(sum(scores) / len(scores), 4) if scores else None
 
     def _compute_feedback_accumulation_score(
         self,
@@ -416,10 +397,10 @@ class PredictionEngine:
         for p in predictions:
             q10 = p.get('q10')
             q90 = p.get('q90')
-            pred = p.get('predicted_value') or p.get('value')
-            if q10 is not None and q90 is not None and pred is not None and abs(float(pred)) > 1e-6:
+            scale = p.get('target_scale')
+            if q10 is not None and q90 is not None and _num_finite(scale) and float(scale)>0:
                 width = abs(float(q90) - float(q10))
-                rel_widths.append(width / abs(float(pred)))
+                rel_widths.append(width / float(scale))
         d2 = max(0.0, 1.0 - sum(rel_widths) / len(rel_widths) / 2.0) if rel_widths else 0.5
 
         # D3: SHAP 集中度。定义固定为全量绝对贡献中的 Top-3 占比：
@@ -459,8 +440,8 @@ class PredictionEngine:
         # 加权几何平均
         weights = [0.25, 0.25, 0.20, 0.15, 0.15]
         dims    = [d1, d2, d3, d4, d5]
-        log_sum = sum(w * math.log(max(0.01, d)) for w, d in zip(weights, dims))
-        trust   = round(max(0.0, min(1.0, math.exp(log_sum))), 4)
+        log_sum = sum(w * math.log(max(0.01, d)) for w, d in zip(weights, dims) if d is not None)
+        trust   = round(max(0.0, min(1.0, math.exp(log_sum))), 4) if d4 is not None else None
 
         return {
             'trust_score': trust,
@@ -468,7 +449,7 @@ class PredictionEngine:
                 'd1_ood': round(d1, 4),
                 'd2_interval': round(d2, 4),
                 'd3_shap': round(d3, 4),
-                'd4_training_domain': round(d4, 4),
+                'd4_training_domain': round(d4, 4) if d4 is not None else None,
                 'd5_sample_support': round(d5, 4),
             }
         }
@@ -670,8 +651,13 @@ class PredictionEngine:
                     for metric in unit.get('metrics', []):
                         actual = metric.get('actual_value')
                         setpoint = metric.get('setpoint_value')
-                        if isinstance(actual, (int, float)) and isinstance(setpoint, (int, float)):
-                            deviation = abs(actual - setpoint) / (abs(setpoint) + 1e-6)
+                        if _num_finite(actual) is not None and _num_finite(setpoint) is not None:
+                            denominator=abs(float(setpoint))
+                            if denominator==0:
+                                low,high=metric.get('safe_min'),metric.get('safe_max')
+                                if not (_num_finite(low) is not None and _num_finite(high) is not None and high>low): continue
+                                denominator=float(high)-float(low)
+                            deviation = abs(actual - setpoint) / denominator
                             if deviation > 0.15:
                                 anomalies.append({
                                     'field_code': metric.get('field_code'),

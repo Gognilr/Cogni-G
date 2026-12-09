@@ -11,7 +11,8 @@ def finite_sample_quantile(sorted_scores, coverage=0.90):
     """Split conformal 的有限样本分位点（第 ceil((n+1)*(1-alpha)) 个）。"""
     if not sorted_scores:
         return None
-    index = min(int(math.ceil((len(sorted_scores) + 1) * coverage)), len(sorted_scores)) - 1
+    index = int(math.ceil((len(sorted_scores) + 1) * coverage)) - 1
+    if index >= len(sorted_scores): return None
     return float(sorted_scores[index])
 
 
@@ -21,7 +22,8 @@ def cqr_scores(y_values, lower_values, upper_values):
     for y, lo, hi in zip(y_values, lower_values, upper_values):
         if not (math.isfinite(float(y)) and math.isfinite(float(lo)) and math.isfinite(float(hi))):
             continue
-        scores.append(max(float(lo) - float(y), float(y) - float(hi), 0.0))
+        low, high = sorted((float(lo),float(hi)))
+        scores.append(max(low - float(y), float(y) - high, 0.0))
     return sorted(scores)
 
 
@@ -137,6 +139,5 @@ def select_margin(calibration, group=None):
         entry = (calibration.get('groups') or {}).get(str(group))
         if entry and entry.get('status') == 'available':
             return entry.get('margin'), 'mondrian'
-        if entry:
-            return calibration.get('global_margin'), 'global_fallback_group_unavailable'
+        return calibration.get('global_margin'), 'global_fallback_group_unavailable'
     return calibration.get('global_margin'), 'global'

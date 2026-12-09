@@ -332,7 +332,8 @@ def atomic_write_json(path: str, payload, indent=None) -> None:
     """
     target = Path(os.path.abspath(path))
     target.parent.mkdir(parents=True, exist_ok=True)
-    encoded = json.dumps(payload, ensure_ascii=False, indent=indent)
+    from engines.training_contract import finite_json
+    encoded = json.dumps(finite_json(payload), ensure_ascii=False, indent=indent, allow_nan=False)
     fd, temp_name = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=str(target.parent), text=True)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:

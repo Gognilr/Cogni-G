@@ -13,7 +13,7 @@ from engines.common import (ML_MODEL_DIR, _now_iso, _try_import_ml, _predict_mod
 from engines.safe_artifact_loader import (safe_joblib_load, verify_ml_artifacts, write_trust_manifest,
     atomic_write_json, MlArtifactIntegrityError, integrity_cause, VERSIONS_DIR_NAME,
     _is_reparse_point)
-from engines.training_contract import MODEL_CONTRACT, valid_process, valid_revision, run_config, observed_stats
+from engines.training_contract import MODEL_CONTRACT, valid_process, valid_revision, run_config, observed_stats, admit_observations, feature_gain_weights, observed_coverage
 import re
 import shutil
 import tempfile
@@ -442,6 +442,9 @@ class TrainingEngine:
         self._cvar_calibration = {}
         self._model_card_evidence = {}
         self._error_drift = {}            # W3-6：target -> ADWIN 误差漂移结论（训练期 OOF 残差）
+        self._target_ref_stats = {}
+        self._feature_gains = {}
+        self._training_coverage = {}
         self._training_ref_stats = {}     # feature -> {mean,std,...}（PSI 参考分布）
         self._config_confirmed = False  # disk cache never authorizes a formal run after restart
         self._config_revision = None
@@ -672,6 +675,7 @@ class TrainingEngine:
                 'targets': self._target_cols,
                 'feature_count': len(self._feature_cols),
                 'metrics': self._last_metrics,
+                'training_coverage': self._training_coverage,
                 'training_code': (
                     'TRAINING_IN_PROGRESS' if self._status == self.STATUS_TRAINING
                     else 'TRAINING_FAILED' if self._status == self.STATUS_FAILED
@@ -1196,52 +1200,28 @@ class TrainingEngine:
                         q90 = round(_residual + 1.645 * _gp_std_val + _baseline_val, 4)
                     except Exception:
                         pass  # 保留 q10/q90=None，由 conformal 兜底
-                # B1c：优先使用 CQR。工况只能由 A3s 已标出的 regime_index 提供；
-                # 未提供或该组样本不足时，显式降为 global，不把它描述成分组覆盖保证。
-                cqr = self._cqr_calibration.get(target)
-                if cqr and q10 is not None and q90 is not None:
-                    _regime = context.get('regime_index')
-                    margin, cqr_source = select_margin(cqr, _regime)
-                    if margin is not None:
-                        conf_lo = round(min(q10, q90) - margin, 4)
-                        conf_hi = round(max(q10, q90) + margin, 4)
-                    else:
-                        conf_lo = conf_hi = None
-                else:
-                    cqr_source = None
-                    # 旧模型/非分位数模型的向后兼容路径。
-                    cal = self._calibration_residuals.get(target, [])
-                    if cal:
-                        n_cal = len(cal)
-                        idx = min(int(__import__('math').ceil((n_cal + 1) * 0.9)), n_cal) - 1
-                        margin = cal[idx]
-                        conf_lo = round(pred - margin, 4)
-                        conf_hi = round(pred + margin, 4)
-                    else:
-                        conf_lo = conf_hi = None
-                # H5 adaptive interval selection is applied after the existing
-                # CQR/Mondrian path. The existing q10/q90 bounds remain the
-                # base interval; the OOF residual margin is the only added
-                # width and its source is recorded in interval_calibration.
-                _interval_evidence = self._interval_calibration.get(target)
-                if isinstance(_interval_evidence, dict):
-                    _interval_evidence = dict(_interval_evidence)
-                    _adaptive = _interval_evidence.get('adaptive')
-                    if isinstance(_adaptive, dict):
-                        _adaptive_result = calibrate_interval(
-                            pred, q10, q90, {'adaptive': _adaptive},
-                            context=context, process_code=self._process_code,
-                        )
-                        _interval_evidence['adaptive_status'] = _adaptive_result.get('status')
-                        _interval_evidence['adaptive_source'] = _adaptive_result.get('source')
-                        _interval_evidence['adaptive_scope_key'] = _adaptive_result.get('scope_key')
-                        _interval_evidence['adaptive_margin'] = _adaptive_result.get('margin')
-                        if _adaptive_result.get('status') == 'available':
-                            conf_lo = _adaptive_result.get('lower')
-                            conf_hi = _adaptive_result.get('upper')
+                # Select one score family and one margin, never an absolute residual on top of CQR.
+                _interval_evidence=dict(self._interval_calibration.get(target) or {})
+                _adaptive=_interval_evidence.get('adaptive') or {}
+                cqr_source=None
+                conf_lo=conf_hi=None
+                if _interval_evidence.get('status')=='available':
+                    _is_cqr = target in self._cqr_calibration
+                    _quantiles = q10 is not None and q90 is not None
+                    if not _is_cqr or _quantiles:
+                        _chosen=calibrate_interval(pred,q10 if _is_cqr else None,q90 if _is_cqr else None,
+                                                   _adaptive,context=context,process_code=self._process_code)
+                        if _chosen.get('status')=='available':
+                            conf_lo,conf_hi=_chosen['lower'],_chosen['upper']
+                            cqr_source=_chosen.get('source') if _is_cqr else None
+                            _interval_evidence.update(adaptive_status='available',adaptive_source=_chosen.get('source'),
+                                adaptive_margin=_chosen.get('margin'),adaptive_scope_key=_chosen.get('scope_key'),
+                                score_family='quantile_nonconformity' if _is_cqr else 'point_absolute_residual')
+                if conf_lo is None: _interval_evidence.update(status='unavailable',calibrated=False)
 
                 results[target] = {
                     'value':   round(pred, 4),
+                    'target_scale': self._target_ref_stats.get(target,{}).get('std'),
                     'q10':     round(q10, 4) if q10 is not None else None,
                     'q90':     round(q90, 4) if q90 is not None else None,
                     'conf_lo': conf_lo,
@@ -1560,7 +1540,7 @@ class TrainingEngine:
                     schema = {}
                     _schema_fell_back = True
             if schema.get('label_cols'):
-                label_cols = [c for c in schema['label_cols'] if c in df.columns]
+                label_cols = list(schema['label_cols'])
             elif source == 'excel':
                 label_cols = [c for c in self.EXCEL_LABEL_COLS if c in df.columns]
             else:
@@ -1571,7 +1551,7 @@ class TrainingEngine:
                 )
 
             if schema.get('feature_cols'):
-                feature_cols = [c for c in schema['feature_cols'] if c in df.columns]
+                feature_cols = list(schema['feature_cols'])
             else:
                 # 仅 excel 固定模板路径会走到这里（数据池/归档无 schema 已在上方阻断）
                 feature_cols = [c for c in df.columns if c not in label_cols and not c.startswith('_')]
@@ -1585,13 +1565,24 @@ class TrainingEngine:
                                  '若用内置或导出的训练模板，请到「ML 服务监控 → 高级分析 → 指标 Schema」点'
                                  '「恢复自动检测」清除手动 Schema 后重试；或改用与该 Schema 字段一致的数据。')
 
+            # Count observations before imputation and without dropping absent configured columns.
+            df = df.reindex(columns=list(dict.fromkeys(list(df.columns) + feature_cols + label_cols)))
+            for column in feature_cols + label_cols:
+                df[column] = pd.to_numeric(df[column], errors='coerce').replace([np.inf,-np.inf], np.nan)
+            admitted, coverage_receipt = admit_observations(np, df[feature_cols].to_numpy(dtype=float), feature_cols)
+            df = df.loc[admitted].reset_index(drop=True)
+            if len(df)<5:
+                raise ValueError(f'INSUFFICIENT_OBSERVED_ROWS: {coverage_receipt}')
+            if not any(df[label].notna().sum()>=5 for label in label_cols):
+                raise ValueError('INSUFFICIENT_OBSERVED_LABELS')
             # P2-T9: 提取样本权重（_sample_weight 列，以 _ 开头不会被当成特征）
             if '_sample_weight' in df.columns:
                 sample_weights_raw = df['_sample_weight'].fillna(1.0).values.astype(np.float32)
             else:
                 sample_weights_raw = None
 
-            X_raw = df[feature_cols].values.astype(np.float32)
+            X_observed = df[feature_cols].to_numpy(dtype=np.float64, copy=True)
+            X_raw = X_observed.copy()
 
             # ── 3. 中位数填充 + 标准化 ──
             self._set_progress(22, '计算中位数填充缺失值，标准化特征…')
@@ -1610,15 +1601,8 @@ class TrainingEngine:
             # X_scaled 为 N+1 维（hstack 新数组），_X_base_scaled 仍引用 N 维原矩阵。
             _X_base_scaled = X_scaled
 
-            # PSI 参考分布（用于漂移检测）
-            psi_ref_stats = {}
-            for i, col in enumerate(feature_cols):
-                col_sc = X_scaled[:, i]
-                psi_ref_stats[col] = {
-                    'mean': float(np.mean(col_sc)),
-                    'std': float(np.std(col_sc)),
-                    'percentiles': [float(np.percentile(col_sc, p)) for p in [10, 25, 50, 75, 90]],
-                }
+            psi_ref_stats=observed_stats(np, X_observed, feature_cols)
+            target_ref_stats=observed_stats(np, df[label_cols].to_numpy(dtype=float), label_cols)
 
             # XGBoost 基础超参（K-Means 簇子模型与逐目标全量模型共用，须在 K-Means 块之前定义）
             xgb_base_params = {
@@ -2480,16 +2464,32 @@ class TrainingEngine:
                 # groups remain unavailable instead of being presented as a
                 # subgroup coverage guarantee.
                 try:
-                    _adaptive_rows = df[valid_mask].to_dict(orient='records')
-                    _adaptive = build_adaptive_calibration(
-                        _y_eval_t, _oof_this, _adaptive_rows,
-                        nominal_coverage=_nominal,
-                        min_group_n=_min_calibration_n,
-                        process_code=self._process_code,
-                    ) if _oof_this is not None else {
-                        'contract': 'adaptive_uq.v1', 'status': 'unavailable',
-                        'reason': 'OOF_RESIDUALS_UNAVAILABLE',
-                    }
+                    # Use only the calibration partition (evaluation OOF remains unseen).
+                    # Adaptive axes choose scores of the same family; do not widen twice.
+                    _is_cqr=target in cqr_calibration
+                    _mask=_cqr_cal_mask if _is_cqr else _calibration_mask
+                    _ys=_y_eval_t[_mask]
+                    if _is_cqr:
+                        _lo=np.minimum(_oof_q10[_mask],_oof_q90[_mask])
+                        _hi=np.maximum(_oof_q10[_mask],_oof_q90[_mask])
+                        _scores=np.maximum(np.maximum(_lo-_ys,_ys-_hi),0.)
+                    else:
+                        _scores=np.abs(_ys-_oof_this[_mask])
+                    _adaptive_rows=df.loc[valid_mask].iloc[np.where(_mask)[0]].to_dict(orient='records')
+                    _adaptive=build_adaptive_calibration(_scores,np.zeros(len(_scores)),_adaptive_rows,
+                        nominal_coverage=_nominal,min_group_n=_min_calibration_n,process_code=self._process_code)
+                    _adaptive['method']='adaptive_cqr_oof' if _is_cqr else 'adaptive_abs_residual_oof'
+                    _used_eval=(_cqr_eval_mask if _is_cqr else _evaluation_mask)
+                    _covered=[]
+                    for _pos in np.where(_used_eval)[0]:
+                        _row=df.loc[valid_mask].iloc[_pos].to_dict()
+                        _at=calibrate_interval(float(_oof_this[_pos]),
+                            float(_oof_q10[_pos]) if _is_cqr else None,float(_oof_q90[_pos]) if _is_cqr else None,
+                            _adaptive,context=_row,process_code=self._process_code)
+                        if _at.get('status')=='available':
+                            _covered.append(_at['lower']<=_y_eval_t[_pos]<=_at['upper'])
+                    interval_calibration[target]['empirical_coverage']=float(np.mean(_covered)) if _covered else None
+                    interval_calibration[target]['evaluation_n']=len(_covered)
                     _interval_payload = interval_calibration.get(target)
                     if isinstance(_interval_payload, dict):
                         _interval_payload['adaptive'] = _adaptive
@@ -2679,7 +2679,12 @@ class TrainingEngine:
                 'trained_at': _now_iso(),
                 'training_run_id': training_run_id,
                 'feature_medians': feature_medians,
+                'prediction_contract': MODEL_CONTRACT,
+                'config_revision': schema.get('config_revision'),
+                'training_coverage': coverage_receipt,
                 'psi_ref_stats': psi_ref_stats,
+                'target_ref_stats': target_ref_stats,
+                'feature_gains': feature_gain_weights(feature_cols, models, gp_feature_importances),
                 'calibration_residuals': calibration_residuals,
                 'conformal_method': conformal_method,
                 'interval_calibration': interval_calibration,  # V5.5 M2
@@ -2762,6 +2767,9 @@ class TrainingEngine:
                 self._target_cols  = list(models.keys())
                 self._last_metrics = metrics
                 self._feature_medians     = feature_medians
+                self._target_ref_stats = target_ref_stats
+                self._feature_gains = meta['feature_gains']
+                self._training_coverage = coverage_receipt
                 self._training_ref_stats  = psi_ref_stats
                 self._calibration_residuals = calibration_residuals
                 self._conformal_method = conformal_method
@@ -3219,7 +3227,7 @@ class TrainingEngine:
         features = []
         for col in self._feature_cols:
             val = row.get(col)
-            if isinstance(val, (int, float)) and not math.isnan(float(val)):
+            if type(val) in (int,float) and math.isfinite(float(val)):
                 features.append(float(val))
             else:
                 features.append(self._feature_medians.get(col, 0.0))
@@ -3232,22 +3240,7 @@ class TrainingEngine:
         导致"看起来完成分析、实际只部分数据参与"。此处产出 covered/total/coverage 供下游对
         低覆盖输入的预测及其经济衍生显式降级提示（不改变填充行为，只让填充可感知）。
         """
-        if not self._feature_cols:
-            return {'covered': 0, 'total': 0, 'coverage': None, 'filled_cols': []}
-        import math
-        row = _extract_feature_row(context)
-        total = len(self._feature_cols)
-        covered = 0
-        filled_cols = []
-        for col in self._feature_cols:
-            val = row.get(col)
-            if isinstance(val, (int, float)) and not math.isnan(float(val)):
-                covered += 1
-            else:
-                filled_cols.append(col)
-        coverage = round(covered / total, 4) if total > 0 else None
-        return {'covered': covered, 'total': total, 'coverage': coverage,
-                'filled_cols': filled_cols[:50]}
+        return observed_coverage(_extract_feature_row(context), self._feature_cols, self._feature_gains)
 
     def compute_feature_alignment(self, context: dict) -> dict:
         """V6.1 M9：模型特征契约 vs 运行时 payload 的对齐判定（winfeat.v1）。
@@ -3396,6 +3389,9 @@ class TrainingEngine:
                 self._support_sample_count = meta.get('support_sample_count', meta.get('sample_count'))
                 # V6.1 M9：恢复模型工件的特征契约身份；旧模型无此键 → None（legacy 如实标记）。
                 self._window_feature_schema = meta.get('window_feature_schema')
+                self._target_ref_stats = meta.get('target_ref_stats', {})
+                self._feature_gains = meta.get('feature_gains', {})
+                self._training_coverage = meta.get('training_coverage', {})
                 self._training_ref_stats = meta.get('psi_ref_stats', {})
                 self._calibration_residuals = meta.get('calibration_residuals', {})
                 self._conformal_method = meta.get('conformal_method', {})   # W3-6
