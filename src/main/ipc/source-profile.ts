@@ -331,7 +331,9 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('fieldMapping:publishRevision', (_event, raw: unknown) => {
+  ipcMain.handle('fieldMapping:publishRevision', (_event, raw: unknown, capabilityToken?: string) => {
+    // ABI-only: a legacy confirmation token never authorizes a retired write route.
+    void capabilityToken;
     const legacy = parseIpcInput(GovernedPublishSourceMappingRevisionSchema, raw);
     return legacy.ok ? ipcErr('R59_APPROVAL_REQUIRED', '请先预览并提交映射变更提议；原入口不能直接生效。') : legacy.result;
   });
@@ -380,7 +382,9 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
     try { authorizeReceipt(parsed.data.batch_id); return ipcOk(receiptColumnCandidates(getDatabase(), parsed.data.batch_id, parsed.data.raw_tag)); }
     catch (error) { return sourceError(error, 'RECEIPT_MAPPING_CANDIDATES_FAILED'); }
   });
-  ipcMain.handle('sourceProfile:changeColumnMapping', (_event, raw: unknown) => {
+  ipcMain.handle('sourceProfile:changeColumnMapping', (_event, raw: unknown, capabilityToken?: string) => {
+    // ABI-only: a legacy confirmation token never authorizes a retired write route.
+    void capabilityToken;
     const legacy = parseIpcInput(ChangeColumnMappingSchema, raw);
     return legacy.ok ? ipcErr('R59_APPROVAL_REQUIRED', '请先预览并提交映射变更提议；原入口不能直接生效。') : legacy.result;
   });

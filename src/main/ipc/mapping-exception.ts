@@ -187,7 +187,9 @@ export function registerMappingExceptionHandlers(ctx: IpcContext): void {
     },
   );
 
-  ipcMain.handle('mappingException:approveRule', (_event, raw: unknown) => {
+  ipcMain.handle('mappingException:approveRule', (_event, raw: unknown, capabilityToken?: string) => {
+    // ABI-only: a legacy confirmation token never authorizes a retired write route.
+    void capabilityToken;
     const legacy = parseIpcInput(ApproveExceptionRuleSchema, raw);
     return legacy.ok ? ipcErr('R59_APPROVAL_REQUIRED', '请在统一映射审批中确认提议。') : legacy.result;
   });
