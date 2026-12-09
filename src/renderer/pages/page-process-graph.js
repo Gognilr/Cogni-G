@@ -3110,10 +3110,9 @@ async function _pgReadOrUnknown(read) {
   try { return _pgReadData(await read()); } catch (e) { return null; }
 }
 
-function _pgReadFailureHtml(action) {
-  var actionArgs = Array.prototype.slice.call(arguments);
+function _pgReadFailureHtml(actionAttrs) {
   return gwEmpty({ icon: 'alert', title: t('读取失败'),
-    action: '<button class="gw-btn" ' + gwAction.apply(null, actionArgs) + '>' + escapeHtml(t('重试')) + '</button>' });
+    action: '<button class="gw-btn" ' + actionAttrs + '>' + escapeHtml(t('重试')) + '</button>' });
 }
 
 function _pgPhysicsCheckHtml(data) {
@@ -3280,7 +3279,7 @@ window.pgRunConfigCheck = async function () {
   var readiness = results[0], physics = results[1], conflicts = results[2];
   // 一项不可读取不遮掉其它检查，也不能当作该项无矛盾。
   var conflictHtml = conflicts && typeof window.boundaryConflictsHtml === 'function' ? window.boundaryConflictsHtml(conflicts) : '';
-  var failure = _pgReadFailureHtml('pg.runConfigCheck');
+  var failure = _pgReadFailureHtml(gwAction('pg.runConfigCheck'));
   var html = '<div style="font-size:calc(13px * var(--font-scale));line-height:1.65">' +
     '<h4 style="margin:0 0 8px;color:var(--color-text-primary,#DDE3EC)">' + t('测点与流程') + '</h4>' +
     (readiness && Array.isArray(readiness.checks) ? _pgReadinessCheckHtml(readiness) : failure) +
@@ -3824,7 +3823,7 @@ async function _pgLoadInspectorMetrics(nodeId) {
   var metrics = await _pgReadOrUnknown(function () { return window.api.graph.listNodeMetrics(nodeId); });
   if (generation !== _pgInspectorMetricReadGeneration || document.getElementById('pgMetricList_' + nodeId) !== container) return;
   if (!Array.isArray(metrics)) {
-    container.innerHTML = _pgReadFailureHtml('pg.retryInspectorMetrics', nodeId);
+    container.innerHTML = _pgReadFailureHtml(gwAction('pg.retryInspectorMetrics', nodeId));
     return;
   }
 
@@ -4520,7 +4519,7 @@ window.pgInspectorOpenMetricPicker = async function(nodeId) {
   var allFields = reads[0], bound = reads[1], allBound = reads[2];
   if (![allFields, bound, allBound].every(Array.isArray)) {
     showModal(t('绑定测点字段 — ') + escapeHtml(nodeId.slice(0, 8)) + '…',
-      _pgReadFailureHtml('pg.inspectorOpenMetricPicker', nodeId),
+      _pgReadFailureHtml(gwAction('pg.inspectorOpenMetricPicker', nodeId)),
       '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>');
     return;
   }
@@ -5873,7 +5872,7 @@ function _pgDictScopeLabel(row) {
 function _pgDictRenderAreaPanel() {
   var el = document.getElementById('pgDictPanel_area');
   if (!el) return;
-  if (_pgAreaDefsReadOk === false) { el.innerHTML = _pgReadFailureHtml('pg.dictSwitchTab', 'area'); return; }
+  if (_pgAreaDefsReadOk === false) { el.innerHTML = _pgReadFailureHtml(gwAction('pg.dictSwitchTab', 'area')); return; }
   var defs = _pgDictScopedRows(_pgAreaDefs, _pgCurrentProcessCode);
   var rows = defs.length ? defs.map(function(a) {
     return '<tr data-search="' + escapeHtml(((a.area_code || '') + ' ' + (a.area_name || '')).toLowerCase()) + '" style="border-bottom:1px solid var(--color-border-subtle,rgba(255,255,255,0.04))">' +
@@ -5973,7 +5972,7 @@ window.pgDictDeleteArea = function(code) {
 function _pgDictRenderStagePanel() {
   var el = document.getElementById('pgDictPanel_stage');
   if (!el) return;
-  if (_pgStageDefsReadOk === false) { el.innerHTML = _pgReadFailureHtml('pg.dictSwitchTab', 'stage'); return; }
+  if (_pgStageDefsReadOk === false) { el.innerHTML = _pgReadFailureHtml(gwAction('pg.dictSwitchTab', 'stage')); return; }
   var defs = _pgDictScopedRows(_pgStageDefs, _pgCurrentProcessCode);
   var rows = defs.length ? defs.map(function(s) {
     var adef = _pgAreaDefs.find(function(a) { return a.area_code === s.area_code; });
