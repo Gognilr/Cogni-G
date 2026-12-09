@@ -39,6 +39,7 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      123:{drop:mig.V123_REVERSE_SQL,check:"SELECT 1 WHERE EXISTS(SELECT 1 FROM pragma_table_info('mapping_change_proposals') WHERE name='fields_json') AND (SELECT count(*) FROM sqlite_master WHERE tbl_name='mapping_change_proposals' AND type='trigger' AND name IN ('mapping_change_proposal_content','mapping_change_proposal_terminal'))=2 AND (SELECT count(*) FROM sqlite_master WHERE tbl_name='mapping_change_proposals' AND type='index' AND name IN ('idx_mapping_change_worklist','idx_mapping_change_profile'))=2"},
       122: {
         drop: require(path.join(R, 'dist/main/migrations/v122')).V122_REVERSE_SQL,
         check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_analysis_enrichments'",

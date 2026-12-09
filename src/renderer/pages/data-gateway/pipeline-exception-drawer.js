@@ -59,7 +59,6 @@
   var _handle = null;
   var _mappingBatchId = null;
   var _mappingItems = [];
-  var _mappingImpacts = Object.create(null);
   var _mappingBusy = false;
 
   function _scroller() {
@@ -180,7 +179,7 @@
     var labels = {
       OPEN: t('待处理'),
       ASSIGNED: t('处理中'),
-      PENDING_APPROVAL: t('待管理员审批'),
+      PENDING_APPROVAL: t('待审批'),
       RESOLVED: t('已解决'),
       REJECTED: t('已驳回'),
     };
@@ -252,7 +251,7 @@
 
   function _candidateHtml(item, candidate, index) {
     var conflicts = Array.isArray(candidate.conflict_reasons) ? candidate.conflict_reasons : [];
-    var disabled = conflicts.length > 0 || item.status === 'PENDING_APPROVAL';
+    var disabled = conflicts.length > 0;
     return '<div class="data-panel" style="margin-top:6px;padding:8px 10px">' +
       '<div style="font-weight:600">' + escapeHtml(candidate.field_name || t('未命名字段')) + '</div>' +
       '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' +
@@ -263,7 +262,7 @@
         escapeHtml(conflicts.join('；')) + '</div>' : '') +
       (!disabled ? '<button class="gw-btn gw-btn-sm" style="margin-top:6px" ' +
         gwAction('ps.excProposeCandidate', item.exception_id, String(index)) + '>' +
-        escapeHtml(t('选择此候选并提交审批')) + '</button>' : '') +
+        escapeHtml(t('预览此候选的影响')) + '</button>' : '') +
       '</div>';
   }
 
@@ -273,25 +272,9 @@
       ? t('负责人：{name}', { name: item.assigned_to_name })
       : t('尚未指派负责人');
     var noteId = 'psExcNote-' + item.exception_id;
-    var governance = '';
-    if (item.status === 'PENDING_APPROVAL' && _isAdmin()) {
-      var impact = _mappingImpacts[item.exception_id];
-      governance = '<div class="data-panel" style="margin-top:8px;padding:8px 10px">' +
-        (impact ? '<div>' + escapeHtml(t('影响预览：变更 {tags} 个位号，涉及 {receipts} 个历史回执', {
-          tags: impact.impact_scope.changed_raw_tags.length,
-          receipts: impact.impact_scope.affected_receipt_ids.length,
-        })) + '</div>' : '') +
-        '<input class="gw-input" id="psExcSummary-' + escapeHtml(item.exception_id) +
-        '" maxlength="1000" placeholder="' + escapeHtml(t('变更摘要')) + '" style="margin-top:6px">' +
-        '<textarea class="form-textarea" id="psExcReason-' + escapeHtml(item.exception_id) +
-        '" maxlength="2000" placeholder="' + escapeHtml(t('审批理由')) + '" style="margin-top:6px"></textarea>' +
-        '<div style="margin-top:6px"><button class="gw-btn gw-btn-sm" ' +
-        gwAction('ps.excPreviewRule', item.exception_id) + '>' + escapeHtml(t('预览发布影响')) + '</button>' +
-        (impact ? '<button class="gw-btn gw-btn-sm primary" style="margin-left:6px" ' +
-          gwAction('ps.excApproveRule', item.exception_id) + '>' + escapeHtml(t('审批并发布新映射版本')) + '</button>' : '') +
-        '</div></div>';
-    }
-    var adminActions = _isAdmin() && item.status !== 'RESOLVED' && item.status !== 'REJECTED'
+    var governance = item.status === 'PENDING_APPROVAL' ?
+      '<p>'+escapeHtml(t('请查看映射提议了解审批进度；旧记录没有新提议时，请重新预览候选。'))+'</p>' : '';
+    var adminActions = _isAdmin() && item.status !== 'RESOLVED' && item.status !== 'REJECTED' && item.status !== 'PENDING_APPROVAL'
       ? '<div style="margin-top:8px"><button class="gw-btn gw-btn-sm" ' +
         gwAction('ps.excClaim', item.exception_id) + '>' + escapeHtml(t('由我负责')) + '</button>' +
         '<button class="gw-btn gw-btn-sm" style="margin-left:6px" ' +
@@ -321,8 +304,9 @@
     var body = document.getElementById('psExcBody');
     if (!body) return;
     _captureDrafts();
+    var queueBtn='<button class="gw-btn" '+gwAction('ps.mappingProposals')+'>'+escapeHtml(t('查看映射提议'))+'</button>';
     if (!result || !result.ok) {
-      body.innerHTML = gwEmpty({
+      body.innerHTML = queueBtn + gwEmpty({
         icon: 'alert',
         title: t('读取映射例外失败'),
         desc: t('请刷新后重试；队列状态不会只保存在当前页面。'),
@@ -330,19 +314,19 @@
       return;
     }
     if (!_mappingItems.length && _materializeError) {
-      body.innerHTML = gwEmpty({ icon: 'alert', title: t('整理本回执的映射例外失败'), desc: _materializeError + '；' + t('列表为空不代表没有例外，请关闭后重新打开重试。') });
+      body.innerHTML = queueBtn + gwEmpty({ icon: 'alert', title: t('整理本回执的映射例外失败'), desc: _materializeError + '；' + t('列表为空不代表没有例外，请关闭后重新打开重试。') });
       return;
     }
     if (!_mappingItems.length) {
-      body.innerHTML = gwEmpty({
+      body.innerHTML = queueBtn + gwEmpty({
         icon: 'check',
         title: t('当前没有未解决的映射例外'),
         desc: t('已解决和已驳回记录仍保留在数据库与审计中。'),
       });
       return;
     }
-    body.innerHTML = '<div style="margin-bottom:8px;color:var(--text-secondary)">' +
-      escapeHtml(t('共 {n} 项未解决例外；人工选择只形成待审批规则，管理员发布后才会用于后续文件。', {
+    body.innerHTML = queueBtn + '<div style="margin-bottom:8px;color:var(--text-secondary)">' +
+      escapeHtml(t('共 {n} 项未解决例外。选择候选先看影响，只有授权批准后才会改变映射。', {
         n: _mappingItems.length,
       })) + '</div>' + _mappingItems.map(_mappingItemHtml).join('');
     _restoreDrafts();
@@ -362,22 +346,12 @@
     var index = parseInt(String(indexValue), 10);
     var candidate = item && isFinite(index) && item.candidates ? item.candidates[index] : null;
     var note = _noteValue(exceptionId);
-    if (!item || !candidate || !note) {
-      showToast(t('请选择候选并填写处理意见'), 'error');
-      return;
-    }
-    var r = await window.api.mappingException.proposeRule({
-      exception_id: item.exception_id,
-      expected_row_revision: item.row_revision,
-      field_code: candidate.field_code,
-      scale_factor: 1,
-      offset_value: 0,
-      source_unit: item.source_unit,
-      target_unit: candidate.field_unit,
-      resolution_note: note,
-    });
-    if (!r || !r.ok) showToast(gwApiErr(r, t('提交待审批规则失败')), 'error');
-    else showToast(t('已提交管理员审批；规则尚未生效。'), 'success');
+    if (!item || !candidate || (candidate.conflict_reasons || []).length) return;
+    var result=await window.GwMappingChangeReview.open({
+      entry:'EXCEPTION', exception_id:item.exception_id, expected_row_revision:item.row_revision,
+      rule:{field_code:candidate.field_code,scale_factor:1,offset_value:0,source_unit:item.source_unit,target_unit:candidate.field_unit}
+    },note);
+    if (result && result.status==='APPROVED' && window.GwPipelineShell) await window.GwPipelineShell.notifyMutation();
     await _reloadMappingQueue();
   }
 
@@ -403,56 +377,9 @@
     await _reloadMappingQueue();
   }
 
-  async function _previewRule(exceptionId) {
-    var item = _mappingItem(exceptionId);
-    if (!item || !_isAdmin()) return;
-    var detail = await window.api.mappingException.get({ exception_id: item.exception_id });
-    if (!detail || !detail.ok || !detail.data) {
-      showToast(gwApiErr(detail, t('读取映射例外失败')), 'error');
-      return;
-    }
-    item = detail.data;
-    _mappingItems = _mappingItems.map(function (current) {
-      return current.exception_id === item.exception_id ? item : current;
-    });
-    var r = await window.api.mappingException.previewRuleImpact({
-      exception_id: item.exception_id,
-      expected_row_revision: item.row_revision,
-    });
-    if (!r || !r.ok) showToast(gwApiErr(r, t('预览发布影响失败')), 'error');
-    else _mappingImpacts[exceptionId] = r.data;
-    _paintMappingQueue({ ok: true });
-  }
-
-  async function _approveRule(exceptionId) {
-    var item = _mappingItem(exceptionId);
-    var impact = _mappingImpacts[exceptionId];
-    if (!item || !impact || !_isAdmin()) return;
-    var summaryEl = document.getElementById('psExcSummary-' + exceptionId);
-    var reasonEl = document.getElementById('psExcReason-' + exceptionId);
-    var summary = summaryEl ? String(summaryEl.value || '').trim() : '';
-    var reason = reasonEl ? String(reasonEl.value || '').trim() : '';
-    if (!summary || !reason) {
-      showToast(t('请填写变更摘要和审批理由'), 'error');
-      return;
-    }
-    var token = await _mappingToken();
-    if (!token) return;
-    var r = await window.api.mappingException.approveRule({
-      exception_id: item.exception_id,
-      expected_row_revision: item.row_revision,
-      idempotency_key: ['mapexc', item.exception_id, item.row_revision].join('-'),
-      expected_mapping_revision: impact.impact_scope.base_mapping_revision,
-      expected_impact_scope_sha256: impact.impact_scope_sha256,
-      change_summary: summary,
-      approval_reason: reason,
-    }, token);
-    if (!r || !r.ok) showToast(gwApiErr(r, t('审批映射规则失败')), 'error');
-    else {
-      showToast(t('新映射版本已发布，历史回执的补齐与重算已自动安排。'), 'success');
-      delete _mappingImpacts[exceptionId];
-      if (window.GwPipelineShell) await window.GwPipelineShell.notifyMutation();
-    }
+  async function _showProposals() {
+    var result=await window.GwMappingChangeReview.list();
+    if (result && result.status==='APPROVED' && window.GwPipelineShell) await window.GwPipelineShell.notifyMutation();
     await _reloadMappingQueue();
   }
 
@@ -518,16 +445,14 @@
     };
   }
   var _actExc = {
-    propose: _guarded(_proposeCandidate), claim: _guarded(_claim), preview: _guarded(_previewRule),
-    approve: _guarded(_approveRule), finish: _guarded(_finish),
+    propose: _guarded(_proposeCandidate), claim: _guarded(_claim), list: _guarded(_showProposals), finish: _guarded(_finish),
   };
 
   gwRegisterActions({
     'ps.openException': function (kind) { open(kind, null); },
     'ps.excProposeCandidate': function (exceptionId, index) { _actExc.propose(exceptionId, index); },
     'ps.excClaim': function (exceptionId) { _actExc.claim(exceptionId); },
-    'ps.excPreviewRule': function (exceptionId) { _actExc.preview(exceptionId); },
-    'ps.excApproveRule': function (exceptionId) { _actExc.approve(exceptionId); },
+    'ps.mappingProposals': function () { return _actExc.list(); },
     'ps.excFinish': function (exceptionId, outcome) { _actExc.finish(exceptionId, outcome); },
   });
 

@@ -1,3 +1,4 @@
+import { registerMappingChangeHandlers } from './mapping-change';
 import { dialog, ipcMain } from 'electron';
 import path from 'path';
 import { z } from 'zod';
@@ -16,7 +17,6 @@ import {
   MappingRevisionRepositoryError,
 } from '../../repositories/mapping-revision-repository';
 import {
-  GovernedPublishSourceMappingRevisionSchema,
   ResolveExactMappingsSchema,
   SaveSourceProfileDraftSchema,
   SourceProfileError,
@@ -31,7 +31,6 @@ import { TagListError, TagListService } from '../../services/tag-list-service';
 import { supportedExtensions } from '../../services/file-adapters';
 import {
   ConfirmOperatorMappingsSchema,
-  ChangeColumnMappingSchema,
   OperatorMappingConfirmationService,
   OperatorMappingConfirmationError,
 } from '../../services/operator-mapping-confirmation-service';
@@ -111,6 +110,7 @@ function requireAdminWrite(ctx: IpcContext, capabilityToken?: string) {
 }
 
 export function registerSourceProfileHandlers(ctx: IpcContext): void {
+  registerMappingChangeHandlers(ctx);
   ipcMain.handle('sourceProfile:listMappingRevocations', (_event, raw: unknown) => {
     const parsed = parseIpcInput(ListMappingRevocationsSchema, raw);
     if (!parsed.ok) return parsed.result;
@@ -329,19 +329,7 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('fieldMapping:publishRevision', (_event, raw: unknown, capabilityToken?: string) => {
-    const parsed = parseIpcInput(GovernedPublishSourceMappingRevisionSchema, raw);
-    if (!parsed.ok) return parsed.result;
-    const auth = requireAdminWrite(ctx, capabilityToken);
-    if (auth) return auth;
-    try {
-      const published = service().publishMappingRevision(parsed.data, actor(ctx));
-      kickRebindJobs();
-      return ipcOk(published);
-    } catch (error) {
-      return sourceError(error, 'SOURCE_MAPPING_PUBLISH_FAILED');
-    }
-  });
+  ipcMain.handle('fieldMapping:publishRevision', () => ipcErr('R59_APPROVAL_REQUIRED','请先预览并提交映射变更提议；原入口不能直接生效。'));
 
   ipcMain.handle('fieldMapping:resolveExact', (_event, raw: unknown) => {
     const parsed = parseIpcInput(ResolveExactMappingsSchema, raw);
@@ -387,24 +375,8 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
     try { authorizeReceipt(parsed.data.batch_id); return ipcOk(receiptColumnCandidates(getDatabase(), parsed.data.batch_id, parsed.data.raw_tag)); }
     catch (error) { return sourceError(error, 'RECEIPT_MAPPING_CANDIDATES_FAILED'); }
   });
-  ipcMain.handle('sourceProfile:changeColumnMapping', (_event, raw: unknown, capabilityToken?: string) => {
-    const parsed = parseIpcInput(ChangeColumnMappingSchema, raw);
-    if (!parsed.ok) return parsed.result;
-    try {
-      authorizeReceipt(parsed.data.batch_id);
-      capabilityManager.verify(capabilityToken || '', 'historian.import', { reusable: true });
-      const db = getDatabase(), repo = new MappingRevisionRepository(db);
-      const revisions = new MappingRevisionService(repo, { write(event) {
-        auditRepository.writeAuditLog({ action_code: event.actionCode, action_target_type: event.targetType, action_target_uuid: event.targetId,
-          operator_name: event.actor.operatorName, detail_json: JSON.stringify(event.detail) });
-      } });
-      const confirmation = new OperatorMappingConfirmationService(db, service(), revisions);
-      const decisions = new AutomaticMappingDecisionService(db);
-      const result = confirmation.changeColumnMapping(parsed.data, (column, pc) => decisions.changeCandidates(column, pc), actor(ctx));
-      kickRebindJobs();
-      return ipcOk(result);
-    } catch (error) { return sourceError(error, 'RECEIPT_MAPPING_CHANGE_FAILED'); }
-  });
+  ipcMain.handle('sourceProfile:changeColumnMapping', () => ipcErr('R59_APPROVAL_REQUIRED','请先预览并提交映射变更提议；原入口不能直接生效。'));
+
   ipcMain.handle('sourceProfile:rebindJob', (_event, raw: unknown) => {
     const parsed = parseIpcInput(JobRefSchema, raw);
     if (!parsed.ok) return parsed.result;

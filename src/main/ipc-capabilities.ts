@@ -147,6 +147,7 @@ export const HIGH_RISK_OPS = new Set([
   'audit:deleteDesensitizationRule', // 问题#14①：删除脱敏规则（影响数据外发脱敏，需二次确认）
   'audit:manageStrategyTemplate',
   'audit:upsertRuleForField',
+  'mapping.change.approve', // R59 approval is not an import grant; single-use token.
   'historian.import',    // P0-B1：历史数据导入网关写操作（导入/删批次/映射/确认稳态窗）
   'pack.import',         // G0：行业包导入（整段写入十余张行业知识表，高危）
   'sandbox.wipe',        // H6：退出沙箱并清空沙箱目录（破坏性，删除整个沙箱数据，需二次确认）
@@ -228,6 +229,7 @@ export const SECURITY_PROFILE_SETTING_KEY = 'security_profile';
  * 不能把这里的任何一条放开。
  */
 export const ALWAYS_STEP_UP_OPS: ReadonlySet<string> = new Set([
+  'mapping.change.approve',
   'model:enqueue',
   // ① 破坏性且不可逆
   'setting.clearDatabase',        // 一键清库

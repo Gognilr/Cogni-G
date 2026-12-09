@@ -9,7 +9,7 @@ var _dgActiveTab = 'pipeline';
 var _dgCachedToken = null;
 // ── 基础 / 高级 分层（降低门槛）：基础=导入/映射/浏览；高级=稳态/越限/化验/时滞 ──
 var _dgAdvancedMode = false;
-var DG_BASIC_TABS = ['pipeline', 'exceptions'];
+var DG_BASIC_TABS = ['pipeline', 'exceptions', 'mapping-proposals'];
 var DG_ADVANCED_TABS = ['onboarding', 'import', 'browse', 'quality', 'steady', 'violation', 'pairing'];
 function _dgIsAdmin() {
   return typeof currentUserInfo !== 'undefined' && !!currentUserInfo && currentUserInfo.role === 'admin';
@@ -189,6 +189,7 @@ async function renderDataGateway() {
       '<div class="audit-tabs" style="display:flex;align-items:center;flex-wrap:wrap;flex-shrink:0">' +
         _dgTabBtn('pipeline', t('导入流水线')) +
         _dgTabBtn('exceptions', t('例外队列')) +
+        (!isAdmin ? _dgTabBtn('mapping-proposals', t('映射变更提议')) : '') +
         (isAdmin ? '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" ' + gwAction(_dgAdvancedMode ? 'dg.hideAdvanced' : 'dg.showAdvanced') + ' title="' + escapeHtml(t('展开或收起跨回执映射、质量诊断、稳态管理等管理员工具')) + '">' + escapeHtml(_dgAdvancedMode ? t('收起高级数据工具') : t('高级数据工具')) + '</button>' : '') +
         (isAdmin && _dgAdvancedMode ?
           _dgTabBtn('onboarding', t('数据源接入配置')) +
@@ -233,7 +234,7 @@ window.dgSwitchTab = function (key) {
 function _dgLoadTab(key) {
   if (key === 'pipeline') _dgRenderPipelineTab();
   else if (key === 'exceptions') _dgRenderExceptionsTab();
-  else if (key === 'onboarding') _dgRenderOnboardingTab();
+  else if (key === 'onboarding' || key === 'mapping-proposals') _dgRenderOnboardingTab();
   else if (key === 'import') _dgRenderImportTab();
   else if (key === 'steady') _dgRenderSteadyTab();
   else if (key === 'browse') _dgRenderBrowseTab();
@@ -247,7 +248,7 @@ function _dgContent() { return document.getElementById('dgTabContent'); }
 function _dgRenderOnboardingTab() {
   var el = _dgContent();
   if (!el) return;
-  if (!_dgIsAdmin() || !window.GwSourceOnboarding) {
+  if (!window.GwSourceOnboarding || (!_dgIsAdmin() && _dgActiveTab !== 'mapping-proposals')) {
     _dgActiveTab = 'pipeline';
     _dgRenderPipelineTab();
     return;

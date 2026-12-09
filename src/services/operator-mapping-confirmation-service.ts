@@ -372,107 +372,93 @@ export class OperatorMappingConfirmationService {
    * 在来源档案当前映射版本基础上改这一列并发布新版本（署名、治理与首次确认相同），同一事务排重算作业：
    * 该档案名下全部回执按新版本重算受影响字段。候选由服务端从本回执保存的原值现算，渲染层只回传选择。
    */
+  /** Read-only canonical preparation; no revision, audit, choice or job is written. */
+  planColumnMapping(
+    input: ChangeColumnMappingInput,
+    candidatesFor: (column: { raw_tag: string; source_unit: null; declared_unit: string | null; description: string | null; sample_values: number[] }, processCode: string) => AutomaticMappingDecision,
+      ) {
+    const parsedInput = ChangeColumnMappingSchema.parse(input);
+    const choice = parsedInput.choice;
+    const key = normalizeRawTag(choice.raw_tag);
+    const ledger = this.database.prepare(`SELECT profile_id, profile_version FROM historian_receipt_bindings
+      WHERE batch_id=? ORDER BY id DESC LIMIT 1`).get(parsedInput.batch_id) as { profile_id: string | null; profile_version: number | null } | undefined;
+    if (!ledger?.profile_id || ledger.profile_version === null) {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHANGE_NO_PROFILE', '这份回执不是按来源档案导入的（或没有保存原始读数），不能在回执上改对应；请删除后按新对应重新导入');
+    }
+    const block = readRawColumnPreview(this.database, parsedInput.batch_id, choice.raw_tag, { allowMixedUnits: choice.skip === true });
+    const profile = this.findSelectedProfile({ source_profile: { profile_id: ledger.profile_id, version: ledger.profile_version } } as AutomaticMappingPlan);
+    if (!profile || profile.status !== 'approved') {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PROFILE_INVALID', '来源档案已停用，不能改对应');
+    }
+    if (parsedInput.expected_mapping_revision !== undefined && parsedInput.expected_mapping_revision !== profile.current_mapping_revision) {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PROFILE_STALE', '映射版本已被其他人更新，请刷新后再改');
+    }
+
+    const mappings = new Map(this.readCurrentMappings(profile).map(mapping => [mapping.raw_tag_normalized, mapping]));
+    const previousIgnored = this.readIgnoredTags(profile);
+    // 把仍然生效的冻结模板对应带入新版本；显式更正/忽略/以后再说不能再被模板补回来。
+    const current = receiptBindingNow(this.database, parsedInput.batch_id);
+    const frozen = this.database.prepare('SELECT mapping_plan_json FROM historian_import_mapping_receipts WHERE batch_id=?').get(parsedInput.batch_id) as { mapping_plan_json: string } | undefined;
+    const plan = frozen ? JSON.parse(frozen.mapping_plan_json) as AutomaticMappingPlan : null;
+    for (const decision of plan?.decisions ?? []) {
+      const applied = decision.applied_mapping;
+      const tag = normalizeRawTag(decision.raw_tag);
+      const active = current?.binding.byTag.get(tag);
+      if (!applied?.template_id || !active || mappings.has(tag)) continue;
+      mappings.set(tag, {
+        raw_tag: decision.raw_tag, raw_tag_normalized: tag, field_code: active.field_code,
+        scale_factor: active.scale, offset_value: active.offset, source_unit: applied.source_unit,
+        target_unit: applied.target_unit, legacy_mapping_id: null, authority_rank: 1000, substitution_order: 0,
+      });
+    }
+    const wasIgnored = previousIgnored.some(item => item.raw_tag_normalized === key)
+      || readColumnMappingChoices(this.database, profile.profile_id, profile.version, profile.current_mapping_revision).get(key) === 'IGNORED';
+    const before = mappings.get(key);
+    let selected: StoredMapping | null = null;
+    if (choice.skip !== true && choice.defer !== true) {
+      const decision = candidatesFor({ raw_tag: block.raw_tag, source_unit: null, declared_unit: block.declared_unit, description: block.description, sample_values: block.sample_values }, profile.process_code);
+      if (decision.disposition === 'BLOCKED' || decision.candidates.length === 0) {
+        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CANDIDATE_INVALID', `列 ${block.raw_tag} 在本工艺没有可选的无冲突字段`);
+      }
+      selected = this.resolveMappedChoice({ ...decision, raw_tag: before?.raw_tag ?? block.raw_tag }, choice);
+    }
+    const unchanged = selected
+      ? Boolean(!wasIgnored && before && before.field_code === selected.field_code && before.scale_factor === selected.scale_factor && before.offset_value === selected.offset_value)
+      : choice.skip === true ? wasIgnored && !current?.binding.byTag.has(key) : (!before && !wasIgnored);
+    if (unchanged) throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHANGE_NOOP', `列 ${block.raw_tag} 的对应没有变化`);
+
+    if (selected) mappings.set(key, selected);
+    else mappings.delete(key);
+    // 已发布的映射版本要求至少一条行。混单位旧回执只剩此列时保留其历史映射，
+    // 由本次 IGNORE 选择覆盖生效映射，并照常触发撤回重算。
+    if (mappings.size === 0 && choice.skip === true && block.mixed_units && before) mappings.set(key, before);
+    if (mappings.size === 0) {
+      throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_ALL_SKIPPED', '改完以后这个来源档案一列对应都没有了；请改成别的字段，或删除回执');
+    }
+    const ignoredNext = previousIgnored.filter(item => item.raw_tag_normalized !== key);
+    const skipped = choice.skip === true ? [{ raw_tag: block.raw_tag, raw_tag_normalized: key }] : [];
+    const proposed = [...mappings.values()]
+      .sort((a, b) => a.raw_tag_normalized.localeCompare(b.raw_tag_normalized))
+      .map(({ raw_tag_normalized: _normalized, ...mapping }) => mapping);
+    return { profile, mappings: proposed, override: { tag:key, choice: choice.skip ? 'IGNORED' as const : choice.defer ? 'DEFERRED' as const : 'MAPPED' as const },
+      retainedIgnored: [...ignoredNext,...skipped].filter(item=>!mappings.has(item.raw_tag_normalized)).map(item=>item.raw_tag_normalized),
+      beforeEnqueue: (revision:number, actor: SourceProfileActor) => {
+        this.writeIgnoredTags(profile,revision,skipped,ignoredNext,mappings,actor);
+        writeColumnMappingChoice(this.database,profile.profile_id,profile.version,revision,key,choice.skip?'IGNORED':choice.defer?'DEFERRED':'MAPPED');
+      },
+    };
+  }
+
   changeColumnMapping(
     input: ChangeColumnMappingInput,
     candidatesFor: (column: { raw_tag: string; source_unit: null; declared_unit: string | null; description: string | null; sample_values: number[] }, processCode: string) => AutomaticMappingDecision,
     actor: SourceProfileActor,
   ): { mapping_revision: number; previous_mapping_revision: number; rebind_job_id: string | null } {
-    const parsedInput = ChangeColumnMappingSchema.parse(input);
-    const choice = parsedInput.choice;
-    const key = normalizeRawTag(choice.raw_tag);
     return this.database.transaction(() => {
-      const ledger = this.database.prepare(`SELECT profile_id, profile_version FROM historian_receipt_bindings
-        WHERE batch_id=? ORDER BY id DESC LIMIT 1`).get(parsedInput.batch_id) as { profile_id: string | null; profile_version: number | null } | undefined;
-      if (!ledger?.profile_id || ledger.profile_version === null) {
-        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHANGE_NO_PROFILE', '这份回执不是按来源档案导入的（或没有保存原始读数），不能在回执上改对应；请删除后按新对应重新导入');
-      }
-      const block = readRawColumnPreview(this.database, parsedInput.batch_id, choice.raw_tag, { allowMixedUnits: choice.skip === true });
-      const profile = this.findSelectedProfile({ source_profile: { profile_id: ledger.profile_id, version: ledger.profile_version } } as AutomaticMappingPlan);
-      if (!profile || profile.status !== 'approved') {
-        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PROFILE_INVALID', '来源档案已停用，不能改对应');
-      }
-      if (parsedInput.expected_mapping_revision !== undefined && parsedInput.expected_mapping_revision !== profile.current_mapping_revision) {
-        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PROFILE_STALE', '映射版本已被其他人更新，请刷新后再改');
-      }
-
-      const mappings = new Map(this.readCurrentMappings(profile).map(mapping => [mapping.raw_tag_normalized, mapping]));
-      const previousIgnored = this.readIgnoredTags(profile);
-      // 把仍然生效的冻结模板对应带入新版本；显式更正/忽略/以后再说不能再被模板补回来。
-      const current = receiptBindingNow(this.database, parsedInput.batch_id);
-      const frozen = this.database.prepare('SELECT mapping_plan_json FROM historian_import_mapping_receipts WHERE batch_id=?').get(parsedInput.batch_id) as { mapping_plan_json: string } | undefined;
-      const plan = frozen ? JSON.parse(frozen.mapping_plan_json) as AutomaticMappingPlan : null;
-      for (const decision of plan?.decisions ?? []) {
-        const applied = decision.applied_mapping;
-        const tag = normalizeRawTag(decision.raw_tag);
-        const active = current?.binding.byTag.get(tag);
-        if (!applied?.template_id || !active || mappings.has(tag)) continue;
-        mappings.set(tag, {
-          raw_tag: decision.raw_tag, raw_tag_normalized: tag, field_code: active.field_code,
-          scale_factor: active.scale, offset_value: active.offset, source_unit: applied.source_unit,
-          target_unit: applied.target_unit, legacy_mapping_id: null, authority_rank: 1000, substitution_order: 0,
-        });
-      }
-      const wasIgnored = previousIgnored.some(item => item.raw_tag_normalized === key)
-        || readColumnMappingChoices(this.database, profile.profile_id, profile.version, profile.current_mapping_revision).get(key) === 'IGNORED';
-      const before = mappings.get(key);
-      let selected: StoredMapping | null = null;
-      if (choice.skip !== true && choice.defer !== true) {
-        const decision = candidatesFor({ raw_tag: block.raw_tag, source_unit: null, declared_unit: block.declared_unit, description: block.description, sample_values: block.sample_values }, profile.process_code);
-        if (decision.disposition === 'BLOCKED' || decision.candidates.length === 0) {
-          throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CANDIDATE_INVALID', `列 ${block.raw_tag} 在本工艺没有可选的无冲突字段`);
-        }
-        selected = this.resolveMappedChoice({ ...decision, raw_tag: before?.raw_tag ?? block.raw_tag }, choice);
-      }
-      const unchanged = selected
-        ? Boolean(!wasIgnored && before && before.field_code === selected.field_code && before.scale_factor === selected.scale_factor && before.offset_value === selected.offset_value)
-        : choice.skip === true ? wasIgnored && !current?.binding.byTag.has(key) : (!before && !wasIgnored);
-      if (unchanged) throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHANGE_NOOP', `列 ${block.raw_tag} 的对应没有变化`);
-
-      if (selected) mappings.set(key, selected);
-      else mappings.delete(key);
-      // 已发布的映射版本要求至少一条行。混单位旧回执只剩此列时保留其历史映射，
-      // 由本次 IGNORE 选择覆盖生效映射，并照常触发撤回重算。
-      if (mappings.size === 0 && choice.skip === true && block.mixed_units && before) mappings.set(key, before);
-      if (mappings.size === 0) {
-        throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_ALL_SKIPPED', '改完以后这个来源档案一列对应都没有了；请改成别的字段，或删除回执');
-      }
-      const ignoredNext = previousIgnored.filter(item => item.raw_tag_normalized !== key);
-      const skipped = choice.skip === true ? [{ raw_tag: block.raw_tag, raw_tag_normalized: key }] : [];
-      const proposed = [...mappings.values()]
-        .sort((a, b) => a.raw_tag_normalized.localeCompare(b.raw_tag_normalized))
-        .map(({ raw_tag_normalized: _normalized, ...mapping }) => mapping);
-      const impact = this.mappingRevisions.previewRevisionImpact({
-        profile_id: profile.profile_id,
-        profile_version: profile.version,
-        expected_mapping_revision: profile.current_mapping_revision,
-        proposed_mappings: proposed,
-      });
-      const target = selected ? `${selected.field_code}${selected.source_unit ? `（来源单位 ${selected.source_unit}）` : ''}` : choice.skip === true ? '不导入' : '以后再说';
-      const published = this.sourceProfiles.publishMappingRevision({
-        idempotency_key: `operator-change.${semanticHashRef('operator-mapping-change.v1', {
-          batch: parsedInput.batch_id, tag: key, choice, actor: actor.userId, base: profile.current_mapping_revision,
-        })}`,
-        profile_id: profile.profile_id,
-        profile_version: profile.version,
-        process_code: profile.process_code,
-        expected_mapping_revision: profile.current_mapping_revision,
-        mappings: proposed,
-        governance: {
-          change_summary: `操作员在回执 #${parsedInput.batch_id} 上把列 ${block.raw_tag} 的对应改为：${target}`,
-          approval_reason: parsedInput.reason
-            ?? '操作员从服务端按本回执原始读数现算的候选中选择；单位按字段规范单位与已登记换算确认，不新建字段、不写换算公式。',
-          expected_impact_scope_sha256: impact.impact_scope_sha256,
-        },
-      }, actor, {
-        forceNewRevision: true,
-        beforeEnqueue: revision => {
-          this.writeIgnoredTags(profile, revision, skipped, ignoredNext, mappings, actor);
-          writeColumnMappingChoice(this.database, profile.profile_id, profile.version, revision, key,
-            choice.skip ? 'IGNORED' : choice.defer ? 'DEFERRED' : 'MAPPED');
-        },
-      });
-      const jobId = published.rebind_job_id ?? null;
-      return { mapping_revision: published.mapping_revision, previous_mapping_revision: profile.current_mapping_revision, rebind_job_id: jobId };
+      const plan=this.planColumnMapping(input,candidatesFor), p=plan.profile;
+      const impact=this.mappingRevisions.previewRevisionImpact({profile_id:p.profile_id,profile_version:p.version,expected_mapping_revision:p.current_mapping_revision,proposed_mappings:plan.mappings});
+      const published=this.sourceProfiles.publishMappingRevision({idempotency_key:'operator-change.'+semanticHashRef('operator-mapping-change.v2',{input,actor:actor.userId,base:p.current_mapping_revision}),profile_id:p.profile_id,profile_version:p.version,process_code:p.process_code,expected_mapping_revision:p.current_mapping_revision,mappings:plan.mappings,governance:{change_summary:'回执列对应更正',approval_reason:input.reason??'由当前服务端回执原值和候选重新计算。',expected_impact_scope_sha256:impact.impact_scope_sha256}},actor,{forceNewRevision:true,beforeEnqueue:r=>plan.beforeEnqueue(r,actor)});
+      return {mapping_revision:published.mapping_revision,previous_mapping_revision:p.current_mapping_revision,rebind_job_id:published.rebind_job_id??null};
     })();
   }
 

@@ -22,6 +22,8 @@ import { VERSIONED_MIGRATIONS } from './migrations/registry';
 import { verifyV118ExperienceScope } from './migrations/v118';
 import { verifyV119CompactHistorian } from './migrations/v119';
 import { verifyV121CompletionEvidence } from './migrations/v121';
+import { verifyV123MappingChange } from './migrations/v123';
+export { V123_REVERSE_SQL,installMappingChangeProposals,verifyV123MappingChange } from './migrations/v123';
 import { verifyV122AnalysisEnrichments } from './migrations/v122';
 import { runLegacyBaseline, seedLegacyTemplateData, isLegacySchemaDatabase } from './migrations/legacy-baseline';
 import { verifyV53Schema } from './migrations/v053';
@@ -209,6 +211,7 @@ export function verifyPostMigration(database: Database.Database, appliedAny: boo
   verifyV119CompactHistorian(database);
   verifyV121CompletionEvidence(database);
   verifyV122AnalysisEnrichments(database);
+  verifyV123MappingChange(database);
 
   if (appliedAny) {
     const integrity = database.pragma('integrity_check', { simple: true }) as unknown as string;

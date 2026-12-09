@@ -25,8 +25,10 @@ const sourceServiceSource = fs.readFileSync(
 assert(/const database = getDatabase\(\)/.test(sourceIpc)
   && /new SourceProfileService\(database,[\s\S]*new MappingRevisionRepository\(database\)/.test(sourceIpc),
 'P7 正式来源档案 IPC 必须给 SourceProfileService 注入同库 MappingRevisionRepository');
-assert(/GovernedPublishSourceMappingRevisionSchema/.test(sourceIpc),
-  'P7 正式 publishRevision IPC 必须使用治理字段必填的严格 DTO');
+const governed=fs.readFileSync(path.join(root,'src','services','mapping-change-governance.ts'),'utf8');
+assert(sourceIpc.includes("ipcMain.handle('fieldMapping:publishRevision', () => ipcErr('R59_APPROVAL_REQUIRED'") &&
+  governed.includes('expected_impact_scope_sha256:plan.scopeHash') && governed.includes('approval_reason:d.reason') &&
+  governed.includes('this.profiles.publishMappingRevision('), '旧 publishRevision 须拒绝，统一审批仍向同库治理发布器交付摘要、理由与影响 hash');
 assert(/governance:\s*MappingRevisionGovernanceSchema/.test(sourceServiceSource),
   'P7 正式发布 DTO 必须强制接收 change summary、approval reason 与影响 hash');
 for (const channel of ['mappingRevision:listHistory', 'mappingRevision:getSnapshot']) {

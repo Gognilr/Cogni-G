@@ -14,14 +14,8 @@
 //  · 裁定24：新来源一次配置（来源档案首配向导），后续同来源自动复用；
 //  · 裁定25：映射必须有来源作用域（来源档案 + 工艺 + 原始位号共同确定规则）；
 //  · 裁定26：只自动应用确定性规则，歧义/冲突必须人工确认（本台不做任何"猜测式"自动归属）；
-//  · 裁定29：改规则前必须显示影响（previewImpact 强制前置，见 _confirmPublishMappingRevision），
-//    发布映射后由持久重算作业补齐，回执区仅供追溯。
-//
-// 权限边界：全部入口仅管理员可见；非管理员整个模块只渲染一行权限说明，不发起任何写请求、
-// 不渲染任何写按钮（角色判定沿用既有约定：currentUserInfo.role === 'admin'）。
-//
-// 映射 revision 不允许原地改写。回退通过“读取旧快照→影响预览→审批→发布新 revision”
-// 完成，旧版本和治理事实保持不可变；发布时后端再次校验影响范围 hash，防止预览后竞态。
+//  · 裁定29 / R59：同一只读影响预览；普通用户仅提议，单机本人确认，受控按专用权限审批。
+// 档案管理、旧映射归属与撤销保持管理员边界。普通用户仅见主进程授权的映射来源和规则。
 //
 // 用法：GwSourceOnboarding.render(container, opts)
 // ============================================================
@@ -55,12 +49,10 @@
   var _pubProfileKey = ''; // profile_id + '@' + version
   var _pubProfile = null;  // 当前选中的已审批来源档案（SourceProfileView）
   var _pubRows = [_emptyPubRow()];
-  var _pubPreview = null;            // previewRevisionImpact() 返回
-  var _pubPreviewSignature = '';     // 生成 _pubPreview 时的入参快照（JSON），用于判定是否失效
-  var _pubPreviewing = false;
-  var _pubPublishing = false;
   var _pubChangeSummary = '';
-  var _pubApprovalReason = '';
+  var _baseReady = false;
+  var _baseError = '';
+  var _sourceEpoch = 0;
   var _pubHistory = [];
   var _pubHistoryLoaded = false;
   var _pubHistoryLoading = false;
@@ -108,12 +100,17 @@
     _container = container;
     if (!container) return;
     if (!_isAdminRole()) {
-      container.innerHTML = gwEmpty({
-        icon: 'locked',
-        title: t('数据源接入配置台仅管理员可用'),
-        desc: t('普通账号无法查看或修改来源档案与映射规则；如需处理未知来源，请联系管理员。'),
-      });
-      return;
+      _section='publish'; _pubProfileKey=''; _pubProfile=null; _pubRows=[_emptyPubRow()];
+      _pubChangeSummary=''; _baseError=''; _baseReady=false; _sourceEpoch++;
+      _pubHistory=[]; _profiles=[]; _profilesLoaded=false; _dictFieldsByProcess=Object.create(null);
+      var turn=_sourceEpoch;
+      try {
+        var r=await window.api.mappingChange.sources({});
+        if(turn!==_sourceEpoch) return;
+        if(!r || !r.ok) throw Error(gwApiErr(r,t('读取来源档案失败')));
+        _profiles=r.data.items.map(function(p){return Object.assign({status:'approved'},p);}); _profilesError='';
+      } catch(e) { if(turn!==_sourceEpoch) return; _profilesError=gwApiErr(e,t('读取来源档案失败')); }
+      _paint(); return;
     }
     container.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在加载数据源接入配置台…')) + '</p></div>';
     await _ensureProcesses();
@@ -194,6 +191,7 @@
   // ── 绘制 ─────────────────────────────────────────────────────────────────
   function _paint() {
     if (!_container) return;
+    if (!_isAdminRole()) { _container.innerHTML=_publishSectionHtml(); return; }
     _container.innerHTML =
       _navHtml() +
       (_section === 'profiles' ? _profilesSectionHtml() :
@@ -549,7 +547,7 @@
     'src.pubSelectProfile': function (el) { _pubSelectProfile(el && el.value ? el.value : ''); },
     'src.pubUseHistory': function (revision) { _useHistoricalRevision(revision); },
     'src.revokeMappingRevision': function (revision) { _revokeMappingRevision(revision); },
-    'src.pubAddRow': function () { _syncPubRowsFromDom(); _pubRows.push(_emptyPubRow()); _pubPreview = null; _paint(); },
+    'src.pubAddRow': function () { _syncPubRowsFromDom(); _pubRows.push(_emptyPubRow()); _paint(); },
     'src.pubFillTargetUnits': function () { _pubFillTargetUnits(); },
     'src.pubCopyTargetUnit': function () { _pubCopyTargetUnit(); },
     'src.pubRemoveRow': function (idxStr) {
@@ -557,11 +555,13 @@
       var idx = parseInt(idxStr, 10);
       if (isFinite(idx) && idx >= 0 && idx < _pubRows.length) _pubRows.splice(idx, 1);
       if (!_pubRows.length) _pubRows.push(_emptyPubRow());
-      _pubPreview = null;
+     
       _paint();
     },
-    'src.previewMappingImpact': function () { _loadPubBaselineTags().then(_previewMappingImpact); },
-    'src.confirmPublishMappingRevision': function () { _confirmPublishMappingRevision(); },
+    'src.previewMappingImpact': function () { return _previewMappingImpact().catch(function(e){showToast(gwApiErr(e,t('预览影响失败')),'error');}); },
+    'src.mappingProposals': function () { return _reviewExisting().catch(function(e){showToast(gwApiErr(e,t('读取或提交失败，请重试')),'error');}); },
+    'src.pubRetryBase': function () { return _loadCurrentMappings(_pubProfileKey,null); },
+    'src.reloadSources': function () { return render(_container); },
 
     'src.bfSwitchScope': function (el) { _bfSwitchScope(el && el.value ? el.value : 'SCOPED'); },
     'src.bfLoadReceipts': function () { _bfLoadReceipts(); },
@@ -760,7 +760,7 @@
       var blank = _pubRows.length === 1 && !_pubRows[0].raw_tag && !_pubRows[0].field_code;
       if (blank) { _pubRows[0] = item; } else { _pubRows.push(item); }
     });
-    _pubPreview = null;
+   
     _section = 'publish';
   }
 
@@ -787,7 +787,7 @@
       if (!unit) { missing += 1; return; }
       if (row.target_unit !== unit) { row.target_unit = unit; filled += 1; }
     });
-    _pubPreview = null;
+   
     return { filled: filled, missing: missing };
   }
 
@@ -820,7 +820,7 @@
       if (!row.target_unit) { blank += 1; return; }
       if (row.source_unit !== row.target_unit) { row.source_unit = row.target_unit; copied += 1; }
     });
-    _pubPreview = null;
+   
     if (blank) {
       showToast(t('已声明 {n} 行源单位；另有 {m} 行目标单位为空，请先补齐目标单位', { n: copied, m: blank }), 'info');
     } else {
@@ -849,7 +849,7 @@
   }
 
   // ══════════════════════════════════════════════════════════════════════
-  // 区④：映射规则发布（previewImpact 强制前置，见 _confirmPublishMappingRevision）
+  // 区④：映射提议（共享影响预览，不直接发布）
   // ══════════════════════════════════════════════════════════════════════
 
   function _approvedProfileOptions() {
@@ -859,9 +859,11 @@
   }
 
   function _publishSectionHtml() {
-    var head = '<div class="data-panel" style="padding:12px 14px;margin-bottom:10px">' +
+    var queue='<button class="gw-btn" '+gwAction('src.mappingProposals')+'>'+escapeHtml(t('查看映射提议'))+'</button>';
+    if (_profilesError) return queue+'<p role="alert">'+escapeHtml(_profilesError)+'</p><button class="gw-btn" '+gwAction('src.reloadSources')+'>'+escapeHtml(t('重试'))+'</button>';
+    var head = queue + '<div class="data-panel" style="padding:12px 14px;margin-bottom:10px">' +
       '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
-        escapeHtml(t('为某个已发布来源档案编辑精确位号映射规则。发布前必须先成功预览一次本次改动的影响；预览之后如果又修改了映射内容，必须重新预览才能发布。')) +
+        escapeHtml(t('从当前规则开始编辑。提交提议并不会发布；批准前须核对相同的影响预览。')) +
       '</div>' +
       '<div style="margin-top:8px">' + gwSelect({ id: 'srcPubProfileSelect', value: _pubProfileKey, options: _approvedProfileOptions(), placeholder: t('请选择已发布的来源档案'), attrs: gwAction.on('change', 'src.pubSelectProfile') }) + '</div>' +
     '</div>';
@@ -874,6 +876,7 @@
       });
     }
 
+    if (!_baseReady) return head + (_baseError ? '<p role="alert">'+escapeHtml(_baseError)+'</p><button class="gw-btn" '+gwAction('src.pubRetryBase')+'>'+escapeHtml(t('重试'))+'</button>' : '<p role="status">'+escapeHtml(t('正在读取当前规则…'))+'</p>');
     var infoCard = '<div class="data-panel" style="padding:10px 14px;margin-bottom:10px;display:flex;gap:16px;flex-wrap:wrap;font-size:calc(12px*var(--font-scale))">' +
       '<span>' + escapeHtml(t('工艺')) + ': <span class="mono">' + escapeHtml(_pubProfile.process_code) + '</span></span>' +
       '<span>' + escapeHtml(t('版本')) + ': <span class="mono">v' + escapeHtml(String(_pubProfile.version)) + '</span></span>' +
@@ -915,111 +918,8 @@
       escapeHtml(t('源单位必须由你声明：导入会用它证明数值与目标字段量纲一致，缺了就整份文件阻断。若这份导出的单位与字段字典完全一致，用上面的按钮一次声明；不一致的行逐条改。')) +
     '</div>';
 
-    var governance = '<div class="data-panel" style="padding:12px 14px;margin-top:12px">' +
-      '<div style="font-size:calc(12px*var(--font-scale));font-weight:600;margin-bottom:8px">' + escapeHtml(t('发布审批说明')) + '</div>' +
-      '<label style="display:block;font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin-bottom:4px">' + escapeHtml(t('变更摘要')) + '</label>' +
-      gwInput({ id: 'srcPubChangeSummary', value: _pubChangeSummary, placeholder: t('说明本次新增、纠正或回退的映射范围') }) +
-      '<label style="display:block;font-size:calc(11px*var(--font-scale));color:var(--text-secondary);margin:8px 0 4px">' + escapeHtml(t('审批理由')) + '</label>' +
-      gwInput({ id: 'srcPubApprovalReason', value: _pubApprovalReason, placeholder: t('说明证据来源、核验结论和发布理由') }) +
-      '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' +
-        escapeHtml(t('发布时会把审批说明与最新影响范围哈希在同一事务内写入治理记录；影响范围变化会阻断发布。')) +
-      '</div></div>';
-
-    var previewBtn = '<button class="gw-btn primary" ' + (_pubPreviewing ? 'disabled' : '') + ' ' + gwAction('src.previewMappingImpact') + '>' +
-      escapeHtml(_pubPreviewing ? t('预览中…') : t('预览影响')) + '</button>';
-    var publishBtn = '<button class="gw-btn" ' + (_pubPublishing ? 'disabled' : '') + ' ' + gwAction('src.confirmPublishMappingRevision') + '>' +
-      escapeHtml(_pubPublishing ? t('发布中…') : t('确认发布映射版本')) + '</button>';
-
-    return head + infoCard + _pubHistoryHtml() + table + governance +
-      '<div style="margin-top:14px;display:flex;gap:8px;align-items:center">' + previewBtn + publishBtn + '</div>' +
-      '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('必须先成功预览影响，且预览之后未再改动映射内容，才能发布；否则发布会被拒绝并提示重新预览。')) + '</div>' +
-      '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('已发布的映射版本不可原地改写；如需纠正，可选择历史快照，经影响预览和审批后发布新的映射版本。')) + '</div>' +
-      _pubPreviewHtml();
-  }
-
-  /**
-   * V6.7 K11：把服务端的 `changed_raw_tags` 拆成新增 / 移除 / 修改三档**用于显示**。
-   *
-   * 服务端把三者合并成一个扁平列表，界面原样显示为「变化的原始位号：N 个」。
-   * 于是"本次会删掉 14 条已发布映射"和"本次新增 14 条"在界面上**长得一模一样**，
-   * 而前者是不可逆的数据治理动作。
-   *
-   * 这里**只做显示层的差集**，不碰 `impact_scope` 本身，也不碰
-   * `impact_scope_sha256`——那是发布时服务端要逐位复核的契约，动它就是动证据链。
-   * 基线映射集来自 `getSnapshot`（读接口），与发布走的是同一份权威数据。
-   */
-  var _pubBaselineTags = null; // 基线版本的位号集合（规范化后），仅供预览显示用
-
-  function _normTag(tag) { return String(tag || '').normalize('NFKC').trim().toUpperCase(); }
-
-  async function _loadPubBaselineTags() {
-    _pubBaselineTags = null;
-    if (!_pubProfile || !_pubProfile.current_mapping_revision) return;
-    try {
-      var r = await window.api.mappingRevision.getSnapshot({
-        profile_id: _pubProfile.profile_id,
-        profile_version: _pubProfile.version,
-        mapping_revision: _pubProfile.current_mapping_revision,
-      });
-      if (r && r.ok && r.data && Array.isArray(r.data.mappings)) {
-        _pubBaselineTags = r.data.mappings.map(function (m) { return _normTag(m.raw_tag); });
-      }
-    } catch (e) { _pubBaselineTags = null; }
-  }
-
-  function _pubPreviewHtml() {
-    if (!_pubPreview) return '';
-    var scope = _pubPreview.impact_scope;
-    var changed = scope.changed_raw_tags || [];
-    var affected = scope.affected_receipt_ids || [];
-    return '<div class="data-panel" style="margin-top:12px;padding:12px 14px;border-left:3px solid var(--accent,var(--color-legacy-2563eb))">' +
-      '<div style="font-weight:600;font-size:calc(12px*var(--font-scale));margin-bottom:6px">' + escapeHtml(t('影响预览（发布前必读）')) + '</div>' +
-      '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.8">' +
-        escapeHtml(t('本次将从映射版本 {base} 变为 {next}', { base: scope.base_mapping_revision, next: scope.proposed_mapping_revision })) + '<br>' +
-        escapeHtml(t('变化的原始位号：{n} 个', { n: changed.length })) + (changed.length ? '<span class="mono">（' + escapeHtml(changed.slice(0, 20).join(', ')) + (changed.length > 20 ? ' …' : '') + '）</span>' : '') + '<br>' +
-        _pubChangeBreakdownHtml(changed) +
-        escapeHtml(t('已核对的历史导入回执：{n} 份，其中受影响 {m} 份', { n: scope.receipt_count_examined, m: affected.length })) +
-        (affected.length ? '<span class="mono">（' + escapeHtml(affected.slice(0, 20).join(', ')) + (affected.length > 20 ? ' …' : '') + '）</span>' : '') +
-      '</div>' +
-      (affected.length ? '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' +
-        escapeHtml(t('发布后系统会自动安排这些回执的补齐与重算，进度可在回执列表查看，无需另行回灌。')) + '</div>' : '') +
-    '</div>';
-  }
-
-  /** K11：新增 / 移除 / 修改三档，**移除必须被单独、显著地讲出来**。 */
-  function _pubChangeBreakdownHtml(changed) {
-    if (!changed.length) return '';
-    if (!_pubBaselineTags) {
-      // 读不到基线就如实说读不到，绝不猜——猜错的方向恰好是"少报删除"。
-      return '<span style="color:var(--warning,var(--color-legacy-d97706))">' +
-        escapeHtml(t('（未能读取当前版本用于比对，无法区分新增与移除，请自行核对）')) + '</span><br>';
-    }
-    var baseline = {};
-    _pubBaselineTags.forEach(function (tag) { baseline[tag] = true; });
-    var proposed = {};
-    _pubRows.forEach(function (row) { if (row && row.raw_tag) proposed[_normTag(row.raw_tag)] = true; });
-    var added = [];
-    var removed = [];
-    var modified = [];
-    changed.forEach(function (tag) {
-      var key = _normTag(tag);
-      if (!baseline[key]) { added.push(tag); return; }
-      if (!proposed[key]) { removed.push(tag); return; }
-      modified.push(tag);
-    });
-    var line = function (label, list, color) {
-      if (!list.length) return '';
-      return '<span style="color:' + color + '">' + escapeHtml(label + '：' + list.length + ' 个') + '</span>' +
-        '<span class="mono">（' + escapeHtml(list.slice(0, 12).join(', ')) + (list.length > 12 ? ' …' : '') + '）</span><br>';
-    };
-    return line(t('新增'), added, 'var(--success,var(--color-legacy-16a34a))') +
-      line(t('修改'), modified, 'var(--text-secondary)') +
-      line(t('移除'), removed, 'var(--danger,var(--color-legacy-dc2626))') +
-      (removed.length
-        ? '<span style="color:var(--danger,var(--color-legacy-dc2626));font-weight:600">' +
-          escapeHtml(t('发布后这 {n} 个位号将不再有映射规则，后续导入会按未映射处理。若只是想新增，请先用「以当前版本为基础继续编辑」把现有规则带进来。', { n: removed.length })) +
-          '</span><br>'
-        : '');
+    return head+infoCard+(_isAdminRole() ? _pubHistoryHtml() : '')+table+
+      '<button class="gw-btn primary" '+gwAction('src.previewMappingImpact')+'>'+escapeHtml(t('预览影响'))+'</button>';
   }
 
   function _pubHistoryHtml() {
@@ -1091,10 +991,6 @@
       if (srcUnit !== undefined) _pubRows[i].source_unit = srcUnit;
       if (tgtUnit !== undefined) _pubRows[i].target_unit = tgtUnit;
     }
-    var changeSummary = document.getElementById('srcPubChangeSummary');
-    var approvalReason = document.getElementById('srcPubApprovalReason');
-    if (changeSummary) _pubChangeSummary = String(changeSummary.value || '');
-    if (approvalReason) _pubApprovalReason = String(approvalReason.value || '');
   }
 
   // 读取并校验当前映射行；返回 { errors:[], rows:[规范化后的 proposed mapping] }
@@ -1120,17 +1016,12 @@
         source_unit: String(raw.source_unit || '').trim() || null,
         target_unit: String(raw.target_unit || '').trim() || null,
         legacy_mapping_id: legacyId,
+        ...(raw.authority_rank !== undefined ? {authority_rank:raw.authority_rank} : {}),
+        ...(raw.substitution_order !== undefined ? {substitution_order:raw.substitution_order} : {}),
       });
     }
     if (!rows.length && !errors.length) errors.push(t('至少需要一行有效映射'));
     return { errors: errors, rows: rows };
-  }
-
-  function _pubSignature(rows) {
-    if (!_pubProfile) return '';
-    return JSON.stringify({
-      p: _pubProfile.profile_id, v: _pubProfile.version, r: _pubProfile.current_mapping_revision, rows: rows,
-    });
   }
 
   /** 待发布行里是否有真内容（空白模板行不算）。 */
@@ -1162,24 +1053,30 @@
     var carried = (!_pubProfileKey && _pubHasContent()) ? _pubRows.slice() : null;
     _pubProfileKey = key;
     _pubProfile = _profileByKey(key);
-    _pubRows = carried || [_emptyPubRow()];
-    _pubPreview = null;
-    _pubPreviewSignature = '';
-    _pubChangeSummary = '';
-    _pubApprovalReason = '';
-    _pubHistory = [];
-    _pubHistoryLoaded = false;
-    _pubRevocations = [];
-    _paint();
-    if (_pubProfile) {
-      _ensureDictFields(_pubProfile.process_code).then(function () {
-        // K7 + K8：带入发生在选档案之前时，`_legacyToPubRow` 还拿不到字段字典，
-        // 目标单位只能等到这里补。补的是目标字段自己登记的单位，仍不碰源单位。
-        if (carried) _pubFillTargetUnitsSilently();
-        _paint();
+    _pubRows = [_emptyPubRow()]; _pubChangeSummary=''; _baseReady=false; _baseError='';
+    _pubHistory=[]; _pubHistoryLoaded=false; _pubRevocations=[]; _paint();
+    if (_pubProfile) return _loadCurrentMappings(key,carried);
+    _sourceEpoch++;
+  }
+
+  async function _loadCurrentMappings(key,carried) {
+    var profile=_pubProfile, epoch=++_sourceEpoch; if (!profile) return;
+    _baseReady=false; _baseError=''; _paint();
+    try {
+      var r=await window.api.mappingChange.source({profile_id:profile.profile_id,version:profile.version});
+      if (epoch!==_sourceEpoch || key!==_pubProfileKey) return;
+      if (!r || !r.ok || !Array.isArray(r.data.mappings)) throw Error(gwApiErr(r,t('读取映射版本快照失败')));
+      var rows=r.data.mappings.map(function(m){return Object.assign({},m);});
+      (carried||[]).forEach(function(m){var k=String(m.raw_tag).trim().normalize('NFKC').toUpperCase();
+        var i=rows.findIndex(function(row){return String(row.raw_tag).trim().normalize('NFKC').toUpperCase()===k;});
+        if(i<0)rows.push(m);else rows[i]=Object.assign({},rows[i],m);
       });
-      _loadPubHistory();
-    }
+      await _ensureDictFields(profile.process_code);
+      if(epoch!==_sourceEpoch || key!==_pubProfileKey) return;
+      _pubRows=rows.length ? rows : [_emptyPubRow()]; _baseReady=true;
+      if(carried) _pubFillTargetUnitsSilently(); _paint();
+      if (_isAdminRole()) await _loadPubHistory();
+    } catch(e){if(epoch===_sourceEpoch){_baseError=gwApiErr(e,t('读取映射版本快照失败'));_paint();}}
   }
 
   async function _loadPubHistory() {
@@ -1288,99 +1185,28 @@
         source_unit: mapping.source_unit || '',
         target_unit: mapping.target_unit || '',
         legacy_mapping_id: mapping.legacy_mapping_id,
+        authority_rank:mapping.authority_rank, substitution_order:mapping.substitution_order,
       };
     });
-    _pubPreview = null;
-    _pubPreviewSignature = '';
     _pubChangeSummary = t('恢复映射版本 {r} 的规则快照', { r: mappingRevision });
-    _pubApprovalReason = '';
     showToast(t('旧版本快照已带入编辑区；请核对、预览影响并填写审批理由后发布新版本。'), 'info');
     _paint();
   }
 
   async function _previewMappingImpact() {
-    if (_pubPreviewing || !_pubProfile) return;
-    var parsed = _readPubRowsNormalized();
-    if (parsed.errors.length) { showToast(parsed.errors.join('；'), 'error'); return; }
-    _pubPreviewing = true;
-    _paint();
-    var r = null;
-    try {
-      r = await window.api.mappingRevision.previewImpact({
-        profile_id: _pubProfile.profile_id,
-        profile_version: _pubProfile.version,
-        expected_mapping_revision: _pubProfile.current_mapping_revision,
-        proposed_mappings: parsed.rows,
-      });
-    } catch (e) { r = null; }
-    _pubPreviewing = false;
-    if (!r || !r.ok) {
-      showToast(gwApiErr(r, t('预览影响失败')), 'error');
-      _pubPreview = null;
-      _pubPreviewSignature = '';
-      _paint();
-      return;
-    }
-    _pubPreview = r.data;
-    _pubPreviewSignature = _pubSignature(parsed.rows);
-    _paint();
+    if (!_pubProfile || !_baseReady) return;
+    var parsed=_readPubRowsNormalized(); if(parsed.errors.length){showToast(parsed.errors.join('；'),'error');return;}
+    var p=await window.GwMappingChangeReview.open({entry:'STUDIO',profile_id:_pubProfile.profile_id,
+      profile_version:_pubProfile.version,expected_mapping_revision:_pubProfile.current_mapping_revision,mappings:parsed.rows},_pubChangeSummary);
+    if (p && p.status==='APPROVED') await _refreshAfterReview();
   }
-
-  // previewImpact 是发布的强制前置：本函数是发布映射版本的唯一入口，
-  // 发布前必须已有一次与当前映射内容逐字节一致（同一 profile/revision/rows 签名）的成功预览，
-  // 否则直接拒绝并提示重新预览——没有第二条能跳过这一检查的调用路径。
-  async function _confirmPublishMappingRevision() {
-    if (_pubPublishing || !_pubProfile) return;
-    var parsed = _readPubRowsNormalized();
-    if (parsed.errors.length) { showToast(parsed.errors.join('；'), 'error'); return; }
-    var currentSignature = _pubSignature(parsed.rows);
-    if (!_pubPreview || currentSignature !== _pubPreviewSignature) {
-      showToast(t('映射内容尚未预览或已发生变化，请先点击"预览影响"确认无误后再发布'), 'error');
-      return;
-    }
-    var changeSummary = String(_pubChangeSummary || '').trim();
-    var approvalReason = String(_pubApprovalReason || '').trim();
-    if (!changeSummary || !approvalReason) {
-      showToast(t('请填写变更摘要和审批理由'), 'error');
-      return;
-    }
-    var token = await _requestToken();
-    if (!token) return;
-    _pubPublishing = true;
-    _paint();
-    var r = null;
-    try {
-      r = await window.api.fieldMapping.publishRevision({
-        idempotency_key: _idemKey('srcmap'),
-        profile_id: _pubProfile.profile_id,
-        profile_version: _pubProfile.version,
-        process_code: _pubProfile.process_code,
-        expected_mapping_revision: _pubProfile.current_mapping_revision,
-        mappings: parsed.rows,
-        governance: {
-          change_summary: changeSummary,
-          approval_reason: approvalReason,
-          expected_impact_scope_sha256: _pubPreview.impact_scope_sha256,
-        },
-      }, token);
-    } catch (e) { r = null; }
-    _pubPublishing = false;
-    if (!r || !r.ok) { showToast(gwApiErr(r, t('发布映射版本失败')), 'error'); _paint(); return; }
-    showToast(t('映射版本已发布，共 {n} 条规则', { n: r.data.mapping_count }) + (r.data.rebind_job_id ? '；' + t('补齐与重算已安排，可在回执列表查看进度') : ''), 'success');
-    _pubRows = [_emptyPubRow()];
-    _pubPreview = null;
-    _pubPreviewSignature = '';
-    _pubChangeSummary = '';
-    _pubApprovalReason = '';
-    await _ensureProfiles(true);
-    // V6.7 J9：发布映射版本会把「旧映射待归属」里的行归属到本作用域（服务端
-    // `listLegacyExactMappings()` 是实时 JOIN 现算的，库里当场就对）。但这里只重拉了
-    // profiles，legacy 列表还挂着发布前的缓存 ⇒ 用户切回去看到的仍是「待归属」「-」，
-    // 于是无法确认这批映射到底归属成功没有，容易重复引用或误判失败。**数据对、显示旧**。
-    await _ensureLegacy(true);
-    _pubProfile = _profileByKey(_pubProfileKey);
-    await _loadPubHistory();
-    _paint();
+  async function _reviewExisting() {
+    var p=await window.GwMappingChangeReview.list(); if(p && p.status==='APPROVED') await _refreshAfterReview();
+  }
+  async function _refreshAfterReview() {
+    if (!_isAdminRole()) {await render(_container);return;}
+    await _ensureProfiles(true); await _ensureLegacy(true); _pubProfile=_profileByKey(_pubProfileKey);
+    if(_pubProfile) await _loadCurrentMappings(_pubProfileKey,null); else _paint();
   }
 
   // ══════════════════════════════════════════════════════════════════════

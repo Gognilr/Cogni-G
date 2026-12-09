@@ -1,5 +1,4 @@
 import { ipcMain } from 'electron';
-import { kickRebindJobs } from '../rebind-scheduler';
 import type { IpcContext } from '../ipc-context';
 import { capabilityManager } from '../ipc-capabilities';
 import { getDatabase } from '../database';
@@ -15,7 +14,6 @@ import {
   MappingRevisionRepositoryError,
 } from '../../repositories/mapping-revision-repository';
 import {
-  ApproveExceptionRuleSchema,
   AssignMappingExceptionSchema,
   FinishMappingExceptionSchema,
   MappingExceptionGetSchema,
@@ -24,7 +22,6 @@ import {
   MappingExceptionServiceError,
   MaterializeReceiptExceptionsSchema,
   PreviewExceptionRuleImpactSchema,
-  ProposeMappingRuleSchema,
   SubmitMappingExceptionSchema,
   type MappingExceptionActor,
 } from '../../services/mapping-exception-service';
@@ -157,16 +154,7 @@ export function registerMappingExceptionHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('mappingException:proposeRule', (_event, raw: unknown) => {
-    const parsed = parseIpcInput(ProposeMappingRuleSchema, raw);
-    if (!parsed.ok) return parsed.result;
-    try {
-      ctx.requireAuth();
-      return ipcOk(service().proposeRule(parsed.data, actor(ctx)));
-    } catch (error) {
-      return errorResult(error, 'MAPPING_EXCEPTION_PROPOSE_FAILED');
-    }
-  });
+  ipcMain.handle('mappingException:proposeRule',()=>ipcErr('R59_APPROVAL_REQUIRED','请通过统一影响预览提交例外规则。'));
 
   ipcMain.handle('mappingException:previewRuleImpact', (_event, raw: unknown) => {
     const parsed = parseIpcInput(PreviewExceptionRuleImpactSchema, raw);
@@ -194,22 +182,7 @@ export function registerMappingExceptionHandlers(ctx: IpcContext): void {
     },
   );
 
-  ipcMain.handle(
-    'mappingException:approveRule',
-    (_event, raw: unknown, capabilityToken?: string) => {
-      const parsed = parseIpcInput(ApproveExceptionRuleSchema, raw);
-      if (!parsed.ok) return parsed.result;
-      const auth = requireAdminWrite(ctx, capabilityToken);
-      if (auth) return auth;
-      try {
-        const approved = service().approveRule(parsed.data, actor(ctx));
-        kickRebindJobs();
-        return ipcOk(approved);
-      } catch (error) {
-        return errorResult(error, 'MAPPING_EXCEPTION_APPROVE_FAILED');
-      }
-    },
-  );
+  ipcMain.handle('mappingException:approveRule',()=>ipcErr('R59_APPROVAL_REQUIRED','请在统一映射审批中确认提议。'));
 
   ipcMain.handle(
     'mappingException:finish',

@@ -128,6 +128,14 @@ function resolveTask(id: EntityId): EntityResolution | null {
   };
 }
 
+/** R59 impact counts can cover other owners. Project names only for already-owned/assigned
+ * tasks, including for admins; opening the task itself continues to use the audited guard.
+ * This SELECT-only projection intentionally does not call auditRefusal/admin-bypass on hidden rows. */
+export function canProjectTaskName(actor:CurrentUser,id:number):boolean{
+  const resolution=resolveTask(id);
+  return !!resolution && !!nonAdminGrantReason(actor,'task',resolution,'read');
+}
+
 function resolveTaskRelation(
   sql: string,
   id: EntityId | Array<EntityId | null>,

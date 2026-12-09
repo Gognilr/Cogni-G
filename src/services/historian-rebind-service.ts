@@ -73,6 +73,18 @@ export function bindingFromProfileRevision(
   mappingRevision: number,
   frozenPlan?: unknown,
 ): ReceiptBinding {
+  if (mappingRevision <= 0) return plannedBinding([],[],new Map(),frozenPlan);
+  const choices = readColumnMappingChoices(db, profileId, profileVersion, mappingRevision);
+  const rows = db.prepare(`SELECT raw_tag_normalized, field_code, scale_factor, offset_value FROM source_profile_mappings
+    WHERE profile_id=? AND profile_version=? AND mapping_revision=?`).all(profileId, profileVersion, mappingRevision) as Array<{
+    raw_tag_normalized: string; field_code: string; scale_factor: number; offset_value: number;
+  }>;
+  const ignored = hasTable(db,'source_profile_ignored_tags') ? db.prepare('SELECT raw_tag_normalized FROM source_profile_ignored_tags WHERE profile_id=? AND profile_version=? AND mapping_revision=?').all(profileId,profileVersion,mappingRevision) as Array<{raw_tag_normalized:string}> : [];
+  return plannedBinding(rows,ignored.map(x=>x.raw_tag_normalized),choices,frozenPlan);
+}
+
+type BindingRow = {raw_tag_normalized:string;field_code:string;scale_factor:number;offset_value:number};
+function plannedBinding(rows:BindingRow[], ignored:string[], choices:ReadonlyMap<string,string>, frozenPlan:unknown):ReceiptBinding {
   const binding: ReceiptBinding = { byTag: new Map(), ignored: new Set() };
   const plan = frozenPlan as { decisions?: Array<{ raw_tag: string; disposition: string; applied_mapping: { field_code: string; scale_factor: number; offset_value: number; template_id?: string | null } | null }> } | undefined;
   for (const decision of plan?.decisions ?? []) {
@@ -81,23 +93,10 @@ export function bindingFromProfileRevision(
       binding.byTag.set(normalizeRawTag(decision.raw_tag), { field_code: applied.field_code, scale: applied.scale_factor, offset: applied.offset_value });
     }
   }
-  if (mappingRevision <= 0) return binding;
-  const choices = readColumnMappingChoices(db, profileId, profileVersion, mappingRevision);
-  const rows = db.prepare(`SELECT raw_tag_normalized, field_code, scale_factor, offset_value FROM source_profile_mappings
-    WHERE profile_id=? AND profile_version=? AND mapping_revision=?`).all(profileId, profileVersion, mappingRevision) as Array<{
-    raw_tag_normalized: string; field_code: string; scale_factor: number; offset_value: number;
-  }>;
   for (const row of rows) {
     binding.byTag.set(normalizeRawTag(row.raw_tag_normalized), { field_code: row.field_code, scale: row.scale_factor, offset: row.offset_value });
   }
-  if (hasTable(db, 'source_profile_ignored_tags')) {
-    const ignored = db.prepare(`SELECT raw_tag_normalized FROM source_profile_ignored_tags
-      WHERE profile_id=? AND profile_version=? AND mapping_revision=?`).all(profileId, profileVersion, mappingRevision) as Array<{ raw_tag_normalized: string }>;
-    for (const row of ignored) {
-      const key = normalizeRawTag(row.raw_tag_normalized);
-      if (!binding.byTag.has(key)) binding.ignored.add(key);
-    }
-  }
+  for (const key of ignored.map(normalizeRawTag)) if(!binding.byTag.has(key)) binding.ignored.add(key);
   for (const [tag, choice] of choices) {
     if (choice === 'MAPPED') {
       if (!rows.some(row => normalizeRawTag(row.raw_tag_normalized) === tag)) binding.byTag.delete(tag);
@@ -109,6 +108,7 @@ export function bindingFromProfileRevision(
   }
   return binding;
 }
+
 
 function frozenPlanOf(db: Database.Database, batchId: number): unknown | null {
   const row = db.prepare('SELECT mapping_plan_json FROM historian_import_mapping_receipts WHERE batch_id=?').get(batchId) as { mapping_plan_json: string } | undefined;
@@ -168,6 +168,21 @@ function receiptsOfProfile(db: Database.Database, profileId: string, profileVers
     JOIN historian_import_batches h ON h.batch_id=r.batch_id
     WHERE r.profile_id=? AND r.profile_version=?`).all(profileId, profileVersion) as Array<{ batch_id: number }>) ids.add(Number(row.batch_id));
   return [...ids].sort((a, b) => a - b);
+}
+
+/** The dry-run and the job read the very same receipt union, frozen template and binding semantics. */
+export function previewRebind(db:Database.Database, profileId:string, profileVersion:number, rows:BindingRow[], ignored:string[], choices:ReadonlyMap<string,string>) {
+  const scanned=receiptsOfProfile(db,profileId,profileVersion), affected:number[]=[], unavailable:number[]=[];
+  const fields=new Set<string>();
+  for (const id of scanned) {
+    const raw=db.prepare('SELECT 1 FROM historian_raw_blocks WHERE batch_id=? LIMIT 1').get(id) || readLabRawRecords(db,id).length>0;
+    const current=raw ? receiptBindingNow(db,id) : null;
+    if(!current){unavailable.push(id);continue;}
+    const target=plannedBinding(rows,ignored,choices,frozenPlanOf(db,id));
+    const diff=diffBindings(current.binding,target);
+    if(diff.changed||hasStaleUnmappedRows(db,id,target)){affected.push(id);for(const field of diff.fields)fields.add(field);}
+  }
+  return {scanned,affected,unavailable,fields:[...fields].sort()};
 }
 
 /**

@@ -76,12 +76,12 @@ capabilityManager.bindActorUserIdResolver(() => _currentUser?.id ?? null);
 // 读不到（库未初始化/该行不存在）即退到 `DEFAULT_SECURITY_PROFILE`（单机专家档），
 // 与产品默认值一致，不会出现"因为读设置失败而突然变严格"的意外摩擦。
 bindSecurityProfileResolver(() => {
-  try {
-    const raw = (settingsRepository.get(SECURITY_PROFILE_SETTING_KEY) || '').trim();
-    return raw === 'controlled' ? 'controlled' : DEFAULT_SECURITY_PROFILE;
-  } catch {
-    return DEFAULT_SECURITY_PROFILE;
-  }
+  // A missing setting uses the documented installation default. Unknown/corrupt values are not a self-approval grant.
+  // Let read errors reach the two policy accessors: authorization fails closed, ordinary step-up retains its own fallback.
+  const raw=settingsRepository.get(SECURITY_PROFILE_SETTING_KEY);
+  if(raw==null||raw==='')return DEFAULT_SECURITY_PROFILE;
+  if(raw==='single_user'||raw==='controlled')return raw;
+  throw new Error('无法确认安全档位');
 });
 
 // DR-4：敏感 IPC 令牌桶限流器（30 次/分钟，整窗口共享）
