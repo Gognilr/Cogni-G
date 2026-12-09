@@ -366,7 +366,17 @@ async function main() {
     }
 
     // 显式回归（普查抓到过的缺陷，按「修复退回必红」写死）
-    // R1：DXF 预览候选节点未入库，面板不得给出写操作（曾点「开始新周期」报 node_id 不能为空）
+    // R1：候选面板只准编辑内存预览；普通节点的持久化操作仍然禁止。
+    const graphRows = () => app.evaluate((_electronModule, distDir) => {
+      const req = process.mainModule.require;
+      const db = req(distDir + '/main/database').getDatabase();
+      const digest = req('crypto').createHash('sha256');
+      for (const table of ['cp_graph_nodes', 'cp_graph_edges']) {
+        const rows = db.prepare('SELECT * FROM ' + table).all().map(row => JSON.stringify(row)).sort();
+        digest.update(table + JSON.stringify(rows));
+      }
+      return digest.digest('hex');
+    }, path.join(ROOT, 'dist').replace(/\\/g, '/'));
     await restoreBase(inEditThen(async () => {
       await win.evaluate((pc) => { const s = document.getElementById('pgProcessFilter'); if (s && s.value !== pc) { s.value = pc; s.dispatchEvent(new Event('change', { bubbles: true })); } }, 'fcc');
       await win.waitForTimeout(900);
@@ -379,12 +389,44 @@ async function main() {
       g.trigger('node:click', { node: n, cell: n, e: { shiftKey: false } });
       return n.id;
     });
-    if (!candidate) failures.push('R1 前提不成立：DXF 预览没有产生候选节点');
-    else {
-      await win.waitForTimeout(800);
-      const writeCtl = await win.evaluate(() => Array.from(document.querySelectorAll('#pgDetailInner [data-action]')).map(e => e.getAttribute('data-action')).filter(a => a !== 'pg.closeDetail'));
-      if (writeCtl.length) failures.push(`R1 DXF 候选节点的面板给出了写操作：${writeCtl.join(', ')}`);
-    }
+    assert.ok(candidate, 'R1：夹具未产生 DXF 候选节点');
+    const inspector = win.locator('#pgDetailInner');
+    const nameBox = inspector.locator('#pgDxfCandName');
+    await nameBox.waitFor({ state: 'visible' });
+    const actions = await inspector.locator('[data-action]').evaluateAll(els => els.map(el => el.dataset.action).sort());
+    assert.deepStrictEqual(actions, ['pg.closeDetail', 'pg.dxfRemoveCandidate', 'pg.dxfRenameCandidate'], 'R1：只允许关闭和两项内存操作');
+    const snapshot = () => win.evaluate(id => {
+      const node = window._pgGraph.getCellById(id);
+      const candidates = window._pgDxfCandidateNodes;
+      const item = candidates.find(c => c.temp_id === id);
+      return { name: item && item.display_name, ids: candidates.map(c => c.temp_id),
+        canvasName: node && node.getData().display_name, drawn: node && node.attr('label/text'),
+        hasCell: !!node, edges: window._pgDxfCandidateEdges.filter(e => e.from_node_temp_id === id || e.to_node_temp_id === id).length };
+    }, candidate);
+    const before = await snapshot();
+    const persisted = await graphRows();
+    const clickPanel = async action => {
+      await inspector.locator('[data-action="' + action + '"]').click();
+      clicked.set(action, (clicked.get(action) || 0) + 1);
+    };
+    await nameBox.fill('  ');
+    await clickPanel('pg.dxfRenameCandidate');
+    assert.strictEqual((await snapshot()).name, before.name, 'R1：空名称不能改动候选');
+    const renamed = '普查 A&B 候选';
+    await nameBox.fill(renamed);
+    await clickPanel('pg.dxfRenameCandidate');
+    const afterRename = await snapshot();
+    assert.deepStrictEqual([afterRename.name, afterRename.canvasName, afterRename.drawn], [renamed, renamed, renamed], 'R1：候选、画布和标签必须同步改名');
+    assert.strictEqual(await graphRows(), persisted, 'R1：确认前改名不得写入图谱库');
+    await clickPanel('pg.dxfRemoveCandidate');
+    const afterRemove = await snapshot();
+    assert.deepStrictEqual(afterRemove.ids, before.ids.filter(id => id !== candidate), 'R1：仅剔除所选候选');
+    assert.ok(!afterRemove.hasCell && afterRemove.edges === 0, 'R1：剔除后不得保留画布节点或悬空连线');
+    assert.strictEqual(await graphRows(), persisted, 'R1：确认前剔除不得写入图谱库');
+    await win.locator('#pgDxfBanner [data-action="pg.dxfCancelImport"]').click();
+    await win.waitForFunction(() => !document.getElementById('pgDxfBanner') && !window._pgDxfCandidateNodes.length &&
+      !window._pgDxfCandidateEdges.length && window._pgGraph.getNodes().some(n => (n.getData() || {}).node_id));
+    assert.strictEqual(await graphRows(), persisted, 'R1：取消后恢复原图谱，数据库必须保持不变');
     // R2：恢复默认编号规则后，已打开的编辑器必须显示默认规则（曾只提示成功、表单不变）
     await restoreBase(at('config', async () => { await enterEdit(); await clickIfVisible('pg.openCodeRuleEditor'); await win.waitForTimeout(600); }));
     const defaultPattern = await win.evaluate(() => (window._PG_DEFAULT_CODE_RULE || {}).pattern || null);
