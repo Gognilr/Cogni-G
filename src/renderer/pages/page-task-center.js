@@ -3049,6 +3049,57 @@ window.outboundPreviewCountdown = function(expiresAtMs, nowMs, maxExpiresAtMs) {
     }).join('');
   }
 
+  // 只读主进程对本次最终出境内容提供的结构化证据，不从提示词、映射表或本地上下文反推。
+  function materialBalanceEvidenceHtml(evidence, canSend) {
+    var start = '<details open data-outbound-material-balance style="margin-bottom:8px">' +
+      '<summary style="cursor:pointer;font-weight:600">' + escapeHtml(t('出境物料衡算证据')) + '</summary>';
+    var end = '</details>';
+    function note(message) {
+      return start + '<p style="color:var(--text-muted)">' + escapeHtml(message) + '</p>' + end;
+    }
+    if (!canSend) return note(t('外发已阻断，未展示物料衡算证据'));
+    if (evidence === undefined) return note(t('当前请求不含物料衡算证据'));
+
+    var conclusions = {
+      PASSED: t('物料衡算通过'),
+      INSTRUMENT_SUSPECT: t('发现疑似仪表粗差'),
+      PROCESS_IMBALANCE: t('工艺失衡'),
+      NOT_OBSERVABLE: t('不可观测，无法判定是否平衡'),
+    };
+    var allowedKeys = ['conclusion', 'suspect_points', 'precision_basis', 'imbalance_ratio_pct'];
+    if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence) ||
+        Object.keys(evidence).some(function(key) { return !allowedKeys.includes(key); }) ||
+        !Object.hasOwn(evidence, 'conclusion') || typeof evidence.conclusion !== 'string' ||
+        !Object.hasOwn(conclusions, evidence.conclusion) ||
+        !Object.hasOwn(evidence, 'precision_basis') ||
+        (evidence.precision_basis !== 'DECLARED' && evidence.precision_basis !== 'DEFAULT_ADVISORY') ||
+        !Object.hasOwn(evidence, 'suspect_points') || !Array.isArray(evidence.suspect_points)) {
+      return note(t('物料衡算证据格式无效，无法预览'));
+    }
+    for (var alias of evidence.suspect_points) {
+      if (typeof alias !== 'string' || alias.length !== 22 || !/^F_[0-9A-Fa-f]{20}$/.test(alias)) {
+        return note(t('物料衡算证据格式无效，无法预览'));
+      }
+    }
+    var hasRatio = Object.hasOwn(evidence, 'imbalance_ratio_pct');
+    var ratio = evidence.imbalance_ratio_pct;
+    if (hasRatio && (!Number.isFinite(ratio) || ratio < 0 || ratio > 100)) {
+      return note(t('物料衡算证据格式无效，无法预览'));
+    }
+
+    function row(label, value) {
+      return '<tr><th scope="row">' + escapeHtml(label) + '</th>' +
+        '<td style="overflow-wrap:anywhere">' + escapeHtml(value) + '</td></tr>';
+    }
+    return start + '<table class="data-table"><tbody>' +
+      row(t('衡算结论'), conclusions[evidence.conclusion]) +
+      row(t('疑似测点代号'), evidence.suspect_points.length ? evidence.suspect_points.join(', ') : t('未包含疑似测点代号')) +
+      row(t('失衡率'), hasRatio ? String(ratio) + '%' : t('未提供')) +
+      row(t('精度依据'), evidence.precision_basis === 'DEFAULT_ADVISORY'
+        ? t('部分测点按默认精度，结论仅作提示') : t('已声明的测点精度')) +
+      '</tbody></table>' + end;
+  }
+
   function render(request) {
     var requestId = String(request.preview_id || '');
     var taskId = Number(request.task_id);
@@ -3098,6 +3149,7 @@ window.outboundPreviewCountdown = function(expiresAtMs, nowMs, maxExpiresAtMs) {
       '</div>' +
       '<div role="status" data-experience-scope-exclusions style="margin-bottom:10px">' + escapeHtml(t('因未指定适用范围排除了 {n} 条手工经验。', { n: Number.isSafeInteger(request.excluded_unscoped_experience_count) && request.excluded_unscoped_experience_count >= 0 ? request.excluded_unscoped_experience_count : 0 })) + '</div>' +
       bindingNotice + coverageHtml +
+      materialBalanceEvidenceHtml(request.material_balance_evidence, request.can_send === true && coverageIssues.length === 0) +
       '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('完整出境请求体') + '</summary>' +
         '<pre style="max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:var(--bg-tertiary);border-radius:6px;color:var(--text-primary)">' + escapeHtml(request.outbound_body) + '</pre></details>' +
       '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('发送头（凭据值已隐藏）') + '</summary>' +
