@@ -81,7 +81,9 @@ def test_worker_real_pls_fold_receipt(tmp_path,monkeypatch,chain):
         'validation_time_field':'_when','validation_folds':3,'baselines':{'y':{'type':'linear','features':['x']}},
         'config_revision':1,'window_feature_schema':{'version':training._WF_SCHEMA_VERSION,'hash':training._WF_SCHEMA_HASH}}
     if chain: cfg.update(label_cols=['y','later'],chained_targets=True)
-    te._train_worker('pool',training_run_id='synthetic-fold-evidence',schema_snapshot=cfg)
+    canonical=te.set_schema(**cfg)
+    assert canonical['ok'] and canonical['config_revision']==1
+    te._train_worker('pool',training_run_id='synthetic-fold-evidence',schema_snapshot=te._schema_override)
     assert te._status==te.STATUS_DONE,te._message
     assert te._training_coverage['rows_excluded']==30 and te._training_coverage['rows_included']==120
     m=te._last_metrics['y'];assert m['validation_available'] and m['preprocessing_fit']=='training_partition_only'

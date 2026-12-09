@@ -3884,6 +3884,7 @@ class TrainingEngine:
                 next_schema = {
                     'feature_cols': feature_cols,
                     'label_cols': label_cols,
+                    'config_revision':config_revision,
                     'model_type': model_type,
                     'monotonic': monotonic or {},
                     'hyperparam_search': bool(hyperparam_search),
