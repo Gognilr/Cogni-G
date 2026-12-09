@@ -131,9 +131,15 @@ window.trainingEnterSandbox = function() {
   }
 };
 
+function _trainingReadFailure(title) {
+  return gwEmpty({ icon: 'alert', title: title, desc: title === t('读取失败') ? '' : t('读取失败'),
+    action: '<button class="gw-btn" ' + gwAction('training.refresh') + '>' + escapeHtml(t('重试')) + '</button>' });
+}
+
 function _trainingRenderStart(tasks) {
-  var taskOptions = '<option value="">' + escapeHtml(t('选择演练任务')) + '</option>';
-  (tasks || []).forEach(function(task) {
+  if (tasks === null) return _trainingReadFailure(t('选择演练任务'));
+  var taskOptions = '<option value="">' + escapeHtml(tasks.length ? t('选择演练任务') : t('暂无可用任务')) + '</option>';
+  tasks.forEach(function(task) {
     var id = String(task.id);
     taskOptions += '<option value="' + escapeHtml(id) + '"' + (_trainingTaskId === id ? ' selected' : '') + '>' +
       escapeHtml((task.task_code || ('#' + id)) + ' · ' + (task.task_name || '')) +
@@ -143,7 +149,7 @@ function _trainingRenderStart(tasks) {
     '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
       '<select class="gw-select" style="width:300px" ' + gwAction.on('change', 'training.taskSelectChange') + '>' + taskOptions + '</select>' +
       '<input class="gw-input" style="width:180px" placeholder="' + escapeHtml(t('学员标识')) + '" value="' + escapeHtml(_trainingTrainee) + '" ' + gwAction.on('change', 'training.traineeChange') + '>' +
-      '<button class="gw-btn primary" ' + gwAction('training.start') + '>' + icon('play', { size: 14 }) + ' ' + escapeHtml(t('开始沙盘演练')) + '</button>' +
+      '<button class="gw-btn primary" ' + (tasks.length ? gwAction('training.start') : 'disabled') + '>' + icon('play', { size: 14 }) + ' ' + escapeHtml(t('开始沙盘演练')) + '</button>' +
       '<button class="gw-btn-outline" ' + gwAction('training.refresh') + '>' + icon('refresh-cw', { size: 14 }) + ' ' + escapeHtml(t('刷新')) + '</button>' +
     '</div>' +
   '</div>';
@@ -242,8 +248,9 @@ function _trainingRenderSession() {
 }
 
 function _trainingRenderHistory() {
-  var rows = Array.isArray(_trainingSessions) ? _trainingSessions : [];
-  if (!rows.length) return '';
+  if (_trainingSessions === null) return _trainingReadFailure(t('最近演练'));
+  var rows = _trainingSessions;
+  if (!rows.length) return gwEmpty({ icon: 'list', title: t('最近演练'), desc: t('暂无数据') });
   var html = '<div class="gw-card" style="padding:14px">' +
     '<div style="font-weight:800;margin-bottom:10px">' + escapeHtml(t('最近演练')) + '</div>' +
     '<div class="table-wrapper" style="max-height:220px;overflow:auto"><table class="gw-table w-full text-left"><thead><tr>' +
@@ -265,24 +272,34 @@ function _trainingRenderHistory() {
   return html;
 }
 
+var _trainingRenderGeneration = 0;
 async function renderTrainingCenter() {
   var el = getPageContentEl();
   if (!el) return;
+  var generation = ++_trainingRenderGeneration;
   if (!el.querySelector('.gw-card')) showSkeleton(el, 4);
   try { await ensureFieldMeta(); } catch (_e) { /* 字段名称失败时 fieldText 安全回退编码 */ }
   var sandbox = null;
   try { sandbox = _trainingUnwrap(await window.api.sandbox.getStatus()); } catch (e) { sandbox = null; }
-  if (!sandbox || !sandbox.active) {
+  if (generation !== _trainingRenderGeneration || getPageContentEl() !== el) return;
+  if (!sandbox || typeof sandbox.active !== 'boolean') {
+    el.innerHTML = _trainingReadFailure(t('读取失败'));
+    return;
+  }
+  if (!sandbox.active) {
     el.innerHTML = _trainingRenderLocked();
     return;
   }
 
-  var tasks = [];
-  try {
-    var tr = await window.api.task.list({ limit: 200, offset: 0 });
-    tasks = tr && tr.tasks ? tr.tasks : (Array.isArray(tr) ? tr : []);
-  } catch (e) { tasks = []; }
-  try { _trainingSessions = _trainingUnwrap(await window.api.training.listSessions(30)) || []; } catch (e) { _trainingSessions = []; }
+  var reads = await Promise.allSettled([
+    Promise.resolve().then(function() { return window.api.task.list({ limit: 200, offset: 0 }); }),
+    Promise.resolve().then(function() { return window.api.training.listSessions(30); }),
+  ]);
+  if (generation !== _trainingRenderGeneration || getPageContentEl() !== el) return;
+  var tr = reads[0].status === 'fulfilled' ? _trainingUnwrap(reads[0].value) : null;
+  var tasks = tr && Array.isArray(tr.tasks) ? tr.tasks : (Array.isArray(tr) ? tr : null);
+  var sessions = reads[1].status === 'fulfilled' ? _trainingUnwrap(reads[1].value) : null;
+  _trainingSessions = Array.isArray(sessions) ? sessions : null;
 
   el.innerHTML = '<div class="page-container flex-col h-full" style="gap:12px">' +
     _trainingWorkflowHtml() +
@@ -297,7 +314,7 @@ window.trainingGoSandboxSettings = function() {
 };
 
 window.trainingRefresh = function() {
-  renderTrainingCenter();
+  return renderTrainingCenter();
 };
 
 window.trainingStart = async function() {
@@ -376,7 +393,7 @@ gwRegisterActions({
   'training.taskSelectChange': function (el) { _trainingTaskId = el.value; },
   'training.traineeChange': function (el) { _trainingTrainee = el.value; },
   'training.start': function () { trainingStart(); },
-  'training.refresh': function () { trainingRefresh(); },
+  'training.refresh': function () { return trainingRefresh(); },
   'training.runAction': function () { trainingRunAction(); },
   'training.finish': function () { trainingFinish(); },
   'training.setOverride': function (fieldCode, el) { trainingSetOverride(fieldCode, el.value); },

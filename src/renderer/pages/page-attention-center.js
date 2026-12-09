@@ -36,9 +36,12 @@ async function renderAttentionCenter() {
   await _renderAttentionList();
 }
 
+var _attnReadGeneration = 0;
 async function _renderAttentionList() {
   var host = document.getElementById('attnContent');
   if (!host) return;
+  var generation = ++_attnReadGeneration;
+  var data = null;
   try {
     var res = await window.api.attention.getOutstanding({
       limit: _attnFilter.pageSize,
@@ -46,13 +49,24 @@ async function _renderAttentionList() {
       severity: _attnFilter.severity,
       showMuted: _attnFilter.showMuted,
     });
-    _attnCache = (res && res.ok !== false) ? (res.data || res) : { findings: [], counts: {} };
-  } catch (e) {
-    _attnCache = { findings: [], counts: {} };
+    data = (res && res.ok !== false) ? (res.ok === true ? res.data : res) : null;
+  } catch (e) { /* 失败不是空列表 */ }
+  if (generation !== _attnReadGeneration || document.getElementById('attnContent') !== host) return;
+  var countsValid = data && data.counts && ['total', 'critical', 'high', 'medium', 'muted'].every(function (key) {
+    return Number.isInteger(data.counts[key]) && data.counts[key] >= 0;
+  });
+  if (!countsValid || !Array.isArray(data.findings) || !Number.isInteger(data.total) || data.total < 0) {
+    _attnCache = null;
+    var toolbar = document.getElementById('attnToolbarHost');
+    if (toolbar) toolbar.innerHTML = '';
+    host.innerHTML = gwEmpty({ icon: 'alert', title: t('读取失败'),
+      action: '<button class="gw-btn" ' + gwAction('attn.retryRead') + '>' + escapeHtml(t('重试')) + '</button>' });
+    return;
   }
-  var findings = (_attnCache && _attnCache.findings) || [];
-  var filteredTotal = Number((_attnCache && _attnCache.total) || 0);
-  var counts = (_attnCache && _attnCache.counts) || { total: 0, critical: 0, high: 0, medium: 0, muted: 0 };
+  _attnCache = data;
+  var findings = data.findings;
+  var filteredTotal = data.total;
+  var counts = data.counts;
 
   if (!findings.length && _attnFilter.page > 1 && filteredTotal <= (_attnFilter.page - 1) * _attnFilter.pageSize) {
     _attnFilter.page--;
@@ -272,6 +286,7 @@ async function _attnSetAck(findingKey, state) {
 
 // P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）
 gwRegisterActions({
+  'attn.retryRead': function () { return _renderAttentionList(); },
   'attn.setSeverity': function (val) { _attnSetSeverity(val); },
   'attn.bulkHandle': function () { _attnBulkHandleCurrent(); },
   'attn.bulkHandlePage': function () { _attnBulkHandlePage(); },

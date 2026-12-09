@@ -514,14 +514,21 @@ async function _dgRenderExceptionsTab() {
   el.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在汇总例外队列…')) + '</p></div>';
   var process = _dgProcess;
   var results = await Promise.allSettled([
-    window.api.historian.listUnmappedTags(process || undefined), window.api.historian.listWindows(undefined, 'candidate', process || undefined),
-    window.api.dataQuality.dashboard({ processCode: process || null }),
-    window.api.batchAlignment.listTaskReviews({ process_code: process || undefined, limit: 200 })
-  ]);
+    function () { return window.api.historian.listUnmappedTags(process || undefined); },
+    function () { return window.api.historian.listWindows(undefined, 'candidate', process || undefined); },
+    function () { return window.api.dataQuality.dashboard({ processCode: process || null }); },
+    function () { return window.api.batchAlignment.listTaskReviews({ process_code: process || undefined, limit: 200 }); }
+  ].map(function (read) { return Promise.resolve().then(read); }));
   if (!el.isConnected || process !== _dgProcess || _dgActiveTab !== 'exceptions') return;
-  var data = results.map(function (result) { return result.status === 'fulfilled' && result.value && result.value.ok ? result.value.data : null; });
-  var unmapped = data[0], windows = data[1], dash = data[2], taskBatchReviews = data[3];
-  var qualityCount = dash && dash.anomalies ? ((dash.anomalies.critical || 0) + (dash.anomalies.major || 0)) : null;
+  var data = results.map(function (result) {
+    return result.status === 'fulfilled' && result.value && result.value.ok === true ? result.value.data : null;
+  });
+  var unmapped = Array.isArray(data[0]) ? data[0] : null;
+  var windows = Array.isArray(data[1]) ? data[1] : null;
+  var anomalies = data[2] && data[2].anomalies;
+  var taskBatchReviews = Array.isArray(data[3]) ? data[3] : null;
+  var qualityCount = anomalies && Number.isInteger(anomalies.critical) && anomalies.critical >= 0 &&
+    Number.isInteger(anomalies.major) && anomalies.major >= 0 ? anomalies.critical + anomalies.major : null;
   var alignmentExceptions = _dgPipelineAlignmentResult ? (_dgPipelineAlignmentResult.exceptions || []) : [];
   var taskReviewRows = (taskBatchReviews || []).map(function (review) {
     return '<tr><td class="mono">' + escapeHtml(review.task_code || String(review.task_id)) + '</td><td>' + escapeHtml(review.task_name || '') + '</td><td class="mono">' + escapeHtml(review.process_code || '') + '</td><td class="mono">' + escapeHtml((review.window_start || '') + ' ~ ' + (review.window_end || '')) + '</td><td class="mono">' + escapeHtml((review.candidate_batch_ids || []).join(', ') || '-') + '</td></tr>';

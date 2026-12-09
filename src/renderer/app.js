@@ -1936,27 +1936,37 @@ async function loadOperatorName() {
 }
 
 // B1：刷新顶栏「分析发现」徽标计数 + 严重度配色。任务派生静态快照，进页/处置后调用，非轮询。
-window.refreshAttentionBadge = function() {
-  (async function() {
-    var badge = document.getElementById('attnBadge');
-    var cntEl = document.getElementById('attnBadgeCount');
-    if (!badge || !cntEl) return;
-    try {
-      var res = await window.api.attention.getOutstanding();
-      var data = (res && res.ok !== false) ? (res.data || res) : null;
-      var c = (data && data.counts) || { total: 0, critical: 0, high: 0 };
-      cntEl.textContent = c.total > 99 ? '99+' : String(c.total || 0);
-      // 多通道：徽标整体类承载严重度（最高优先级决定色），文字数字恒在
-      badge.classList.remove('attn-sev-critical', 'attn-sev-high', 'attn-sev-medium', 'is-clear');
-      if (!c.total) badge.classList.add('is-clear');
-      else if (c.critical) badge.classList.add('attn-sev-critical');
-      else if (c.high) badge.classList.add('attn-sev-high');
-      else badge.classList.add('attn-sev-medium');
-    } catch (e) {
-      cntEl.textContent = '0';
-      badge.classList.add('is-clear');
-    }
-  })();
+var _attentionBadgeReadGeneration = 0;
+window.refreshAttentionBadge = async function() {
+  var badge = document.getElementById('attnBadge');
+  var cntEl = document.getElementById('attnBadgeCount');
+  if (!badge || !cntEl) return;
+  var generation = ++_attentionBadgeReadGeneration;
+  var title = t('分析发现待办');
+  badge.classList.remove('attn-sev-critical', 'attn-sev-high', 'attn-sev-medium', 'is-clear');
+  cntEl.textContent = '—';
+  var counts = null;
+  try {
+    var res = await window.api.attention.getOutstanding();
+    var data = (res && res.ok !== false) ? (res.ok === true ? res.data : res) : null;
+    if (data && data.counts && ['total', 'critical', 'high'].every(function (key) {
+      return Number.isInteger(data.counts[key]) && data.counts[key] >= 0;
+    })) counts = data.counts;
+  } catch (e) { /* 未知，不显示无待办 */ }
+  if (generation !== _attentionBadgeReadGeneration || document.getElementById('attnBadge') !== badge) return;
+  if (!counts) {
+    badge.title = title + ' · ' + t('读取失败');
+    badge.setAttribute('aria-label', badge.title);
+    return;
+  }
+  badge.title = title;
+  badge.removeAttribute('aria-label');
+  cntEl.textContent = counts.total > 99 ? '99+' : String(counts.total);
+  // 只有成功读取后才显示清零或风险颜色，点击仍进入驾驶舱待办。
+  if (!counts.total) badge.classList.add('is-clear');
+  else if (counts.critical) badge.classList.add('attn-sev-critical');
+  else if (counts.high) badge.classList.add('attn-sev-high');
+  else badge.classList.add('attn-sev-medium');
 };
 
 // 全局：刷新状态栏动态项（提示词模板数量 + 运行模式标签），登录后和语言切换后调用
