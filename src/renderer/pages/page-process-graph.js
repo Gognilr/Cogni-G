@@ -3977,7 +3977,7 @@ window.pgMetricInspectState = async function(nodeId, fieldCode, processCode) {
     Array.isArray(selection.reasons) && (selection.state === 'ABSENT' || Number.isFinite(selection.value));
   var failed = !fieldOk || !gateOk || !selectionOk || !Array.isArray(exceptions);
   var fieldName = fieldOk ? (field.field_name || t('未命名测点')) : t('读取失败');
-  var evidenceLabels = { MEASURED: '实测', RECONCILED: '协调值', DERIVED: '派生', MANUAL: '人工录入', ABSENT: '无证据' };
+  var evidenceLabels = { MEASURED: t('实测'), RECONCILED: t('协调值'), DERIVED: t('派生'), MANUAL: t('人工录入'), ABSENT: t('无证据') };
   var selectedValue = selectionOk && selection.state === 'VALID' ? String(selection.value) : t('无可消费值');
   var fail = '<span role="status">' + escapeHtml(t('读取失败')) + '</span>';
   var body = '<div style="font-size:calc(12px * var(--font-scale));line-height:1.7">' +
@@ -3991,7 +3991,7 @@ window.pgMetricInspectState = async function(nodeId, fieldCode, processCode) {
     '<div style="margin-top:8px;padding:8px;border-radius:6px;background:var(--color-bg-subtle)">' +
       '<div>' + t('消费结果') + '：' + (selectionOk
         ? '<strong>' + escapeHtml(selection.state === 'VALID' ? t('有效') : t('无观测值')) + '</strong> · ' +
-          escapeHtml(t(evidenceLabels[selection.evidence_grade] || '未知')) : fail) + '</div>' +
+          escapeHtml(evidenceLabels[selection.evidence_grade] || t('未知')) : fail) + '</div>' +
       (selectionOk ? '<div>' + t('值 / 来源') + '：' + escapeHtml(selectedValue) + ' / ' + escapeHtml(selection.source_profile_id || t('无')) + '</div>' +
         '<div style="color:var(--text-muted)">' + t('原因') + '：' + escapeHtml(_pgGateReasonsText(selection.reasons, '、', t('无'))) + '</div>' : '') +
     '</div>' +
