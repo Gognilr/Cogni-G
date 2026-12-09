@@ -83,7 +83,7 @@ export class MappingChangeGovernance {
     if(!row)fail('R59_SCOPE','来源范围不可用');this.session.process(row.process_code);
     return {mappings:new MappingRevisionRepository(this.db).readMappings(data.profile_id,data.version,row.current_mapping_revision).map(({raw_tag_normalized:_,...m})=>m)};
   }
-  list(raw:unknown){const {before,limit}=z.object({before:z.string().datetime().optional(),limit:z.number().int().min(1).max(100).default(100),cursor:z.string().uuid().optional()}).strict().parse(raw);
+  list(raw:unknown){const {before,limit,cursor}=z.object({before:z.string().datetime().optional(),limit:z.number().int().min(1).max(100).default(100),cursor:z.string().uuid().optional()}).strict().parse(raw);
     const actor=this.actor(),items:MappingProposal[]=[]; // Keyset over authorized results; another plant's pending rows cannot starve this worklist.
     const rows=this.db.prepare(`SELECT * FROM mapping_change_proposals WHERE (? IS NULL OR created_at<? OR (created_at=? AND proposal_id<?)) ORDER BY created_at DESC,proposal_id DESC`).iterate(before??null,before??null,before??null,cursor??'') as Iterable<Row>;
     for(const row of rows){try{this.access(row);}catch(e){if(accessDenied(e))continue;throw e;}items.push(this.view(row,actor));if(items.length>=limit)break;}
