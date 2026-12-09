@@ -13,11 +13,7 @@ const log = makeLogger('Rebind');
 export function kickRebindJobs(): void {
   scheduleRebindJobs(getDatabase, error => log.error(`重算作业调度失败：${error.message}`), job => {
     const db = getDatabase();
-    for (const batchId of job.progress.done) {
-      try { historianImportService.runImportQualityAssessment(batchId, '对应更正重算'); }
-      catch (error) { log.error(`回执 #${batchId} 更正后的质量评估失败：${(error as Error).message}`); }
-    }
     const profile = db.prepare('SELECT process_code FROM source_profiles WHERE profile_id=? AND version=?').get(job.profile_id, job.profile_version) as { process_code: string } | undefined;
     if (profile) mlEngineOrchestrator.nudge(profile.process_code, 'historian_import');
-  });
+  }, batchId => historianImportService.runImportQualityAssessment(batchId, '对应更正重算'));
 }

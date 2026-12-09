@@ -93,7 +93,7 @@ export function resolveQualityEvents(
 /** 只读：按处理状态列出质量例外（供处理入口选择，不做程序猜测）。 */
 export function listQualityEvents(
   db: Database.Database,
-  options: { resolved?: boolean; severities?: string[]; limit?: number } = {},
+  options: { resolved?: boolean; severities?: string[]; limit?: number; batchIds?: string[]; processCode?: string } = {},
 ): Array<{
   id: string;
   assessment_id: string | null;
@@ -106,28 +106,46 @@ export function listQualityEvents(
   resolved_by: string | null;
   resolved_at: string | null;
   created_at: string;
+  /** Q-125：所属生产批次的批号与工艺，供处理抽屉显示事件归属（无批次绑定的事件为 null） */
+  batch_no: string | null;
+  process_code: string | null;
 }> {
   const where: string[] = [];
   const params: unknown[] = [];
   if (options.resolved !== undefined) {
-    where.push('resolved = ?');
+    where.push('e.resolved = ?');
     params.push(options.resolved ? 1 : 0);
   }
   const severities = (options.severities || []).map(value => String(value).trim()).filter(Boolean);
   if (severities.length > 0) {
-    where.push(`severity IN (${severities.map(() => '?').join(',')})`);
+    where.push(`e.severity IN (${severities.map(() => '?').join(',')})`);
     params.push(...severities);
+  }
+  // Q-125：范围过滤。给了批次就只列这些生产批次的事件；给了工艺就只列该工艺批次的事件。
+  // 范围为空数组也是范围（回执没有关联批次 → 一条都不列，不退回全库）。
+  if (options.batchIds !== undefined) {
+    const ids = options.batchIds.map(value => String(value).trim()).filter(Boolean);
+    if (ids.length === 0) where.push('1 = 0');
+    else {
+      where.push(`e.batch_id IN (${ids.map(() => '?').join(',')})`);
+      params.push(...ids);
+    }
+  }
+  if (options.processCode) {
+    where.push('pb.process_code = ?');
+    params.push(options.processCode);
   }
   const limit = Number.isInteger(options.limit) && (options.limit as number) > 0
     ? Math.min(options.limit as number, 500)
     : 200;
-  return db.prepare(`SELECT id,assessment_id,batch_id,field_code,event_type,severity,message,
-    resolved,resolved_by,resolved_at,created_at
-    FROM data_quality_events
+  return db.prepare(`SELECT e.id,e.assessment_id,e.batch_id,e.field_code,e.event_type,e.severity,e.message,
+    e.resolved,e.resolved_by,e.resolved_at,e.created_at,pb.batch_no AS batch_no,pb.process_code AS process_code
+    FROM data_quality_events e
+    LEFT JOIN production_batches pb ON pb.id = e.batch_id
     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
     -- Z1 D1：按严重度优先再按时间——只按时间倒序截前 N 条时，未处理例外一多，早先的阻断级会被截掉、界面看不见
-    ORDER BY resolved,
-      CASE severity WHEN 'critical' THEN 0 WHEN 'major' THEN 1 WHEN 'minor' THEN 2 ELSE 3 END,
-      created_at DESC, id
+    ORDER BY e.resolved,
+      CASE e.severity WHEN 'critical' THEN 0 WHEN 'major' THEN 1 WHEN 'minor' THEN 2 ELSE 3 END,
+      e.created_at DESC, e.id
     LIMIT ${limit}`).all(...params) as ReturnType<typeof listQualityEvents>;
 }

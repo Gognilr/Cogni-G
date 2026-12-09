@@ -520,7 +520,7 @@ export class MappingExceptionService {
           mapping_revision: published.mapping_revision,
           snapshot_sha256: published.snapshot_sha256,
           selected_receipt_ids: [],
-          note: '规则发布不自动回灌；历史回执必须另行显式选择',
+          note: '规则发布后由持久重算作业自动补齐历史回执',
           row_revision: updated.row_revision,
         },
       });

@@ -15,6 +15,7 @@ import type { OutboundMessage, ProviderCompletion } from './cdp-core';
 // 出站点只有 index.ts 一处，外发白名单门据此锁定。下面是注入所需的最小结构类型。
 interface StreamResponse {
   statusCode?: number;
+  headers?: Record<string, string | string[] | undefined>;
   on(event: string, listener: (...args: any[]) => void): unknown;
 }
 interface StreamClientRequest {
@@ -75,17 +76,27 @@ export class ChatStreamAggregator {
   private sawEvent = false;
   private sawDone = false;
 
+  constructor(private format: 'auto' | 'json' | 'sse' = 'auto') {}
+
   get receivedChars(): number { return this.chars; }
 
   push(chunk: string): void {
     this.buffer += chunk;
+    if (this.format === 'auto') {
+      const first = this.buffer.trimStart()[0];
+      if (first) this.format = first === '{' || first === '[' ? 'json' : 'sse';
+    }
+    if (this.format !== 'sse') {
+      if (this.buffer.length > MAX_STREAM_TEXT_CHARS * 4) throw new Error('模型响应格式异常：JSON 超过上限');
+      return;
+    }
     let nl = this.buffer.indexOf('\n');
     while (nl !== -1) {
       this.handleLine(this.buffer.slice(0, nl));
       this.buffer = this.buffer.slice(nl + 1);
       nl = this.buffer.indexOf('\n');
     }
-    // 没有换行的超长残段只可能是整段 JSON（非流式回包），留给 finish() 处理；这里只防无限增长。
+    // 限制没有换行的 SSE 残段，防止半个事件持续增长。
     if (this.buffer.length > MAX_STREAM_TEXT_CHARS * 4) throw new Error('模型响应格式异常：单行超过上限');
   }
 
@@ -124,7 +135,7 @@ export class ChatStreamAggregator {
   finish(): ProviderCompletion {
     const rest = this.buffer.trim();
     this.buffer = '';
-    if (!this.sawEvent && rest && !rest.startsWith('data:')) {
+    if (this.format === 'json' && rest) {
       // 服务端无视 stream:true，回了整段非流式 JSON
       let json: Record<string, unknown>;
       try { json = JSON.parse(rest) as Record<string, unknown>; }
@@ -216,7 +227,11 @@ export function requestChatCompletionStream(opts: StreamRequestOptions): Promise
       }
 
       if (opts.onProgress) opts.onProgress(`已连接，正在接收模型输出... (HTTP ${status})`);
-      const agg = new ChatStreamAggregator();
+      const header = res.headers?.['content-type'];
+      const mime = (Array.isArray(header) ? header[0] : header)?.split(';')[0]?.trim().toLowerCase();
+      const format = mime === 'text/event-stream' ? 'sse'
+        : (mime === 'application/json' || mime?.endsWith('+json')) ? 'json' : 'auto';
+      const agg = new ChatStreamAggregator(format);
       let raw = 0;
       let lastReport = Date.now();
       res.on('data', (chunk: Buffer) => {

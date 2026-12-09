@@ -885,6 +885,7 @@ export class AuditRepository {
     diagnosis_json?: string | null;
     // G7：LLM 工具调用轨迹 JSON（每轮调了什么工具、回了什么，供决策中心审查）
     tool_trace_json?: string | null;
+    completion_json?: string | null;
   }): void {
     const db = getDatabase();
     db.prepare(`
@@ -892,8 +893,8 @@ export class AuditRepository {
         (snapshot_id, task_id, desens_version, prompt_template_code, prompt_version_no,
          rule_version, ml_model_version, ood_status, confidence_score,
          raw_input_hash, physics_corrected_value, triggered_rules, llm_explanation,
-         diagnosis_json, tool_trace_json, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         diagnosis_json, tool_trace_json, completion_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
     `).run(
       params.snapshot_id,
       params.task_id,
@@ -910,6 +911,7 @@ export class AuditRepository {
       params.llm_explanation ?? null,
       params.diagnosis_json ?? null,
       params.tool_trace_json ?? null,
+      params.completion_json ?? null,
     );
   }
 

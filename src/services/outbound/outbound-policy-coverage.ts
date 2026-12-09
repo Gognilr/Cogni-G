@@ -10,7 +10,7 @@ export interface OutboundPolicyCoverageIssue {
 
 const SUPPORTED_FIELD_STRATEGIES = new Set([
   'P0_BLOCK', 'P1_DEVIATION', 'P2_AFFINE', 'P3_PASS', 'P3_ALIAS', 'STAT_PERTURB',
-  'DIMENSIONLESS', 'BUCKINGHAM_PI', 'FPE_PSEUDONYM', 'HMAC_PSEUDONYM',
+  'DIMENSIONLESS', 'BUCKINGHAM_PI', 'FPE_PSEUDONYM', 'HMAC_PSEUDONYM', 'RANGE_CLIP',
 ]);
 const REQUIRED_ROLE = '系统管理员（维护字段分级与脱敏策略）';
 
@@ -133,11 +133,11 @@ function inspectRawValueEgress(
     }
   };
   collect('task_process_metric_values', 'field_code', 'field_name',
-    ['actual_value', 'setpoint_value', 'average_value', 'current_value', 'value_t_minus_1', 'value_t_minus_2']);
+    ['actual_value', 'setpoint_value', 'average_value', 'min_value', 'max_value', 'current_value', 'value_t_minus_1', 'value_t_minus_2']);
   collect('task_raw_material_metric_values', 'field_code', 'field_name', ['value_number']);
-  collect('task_stage_result_values', 'result_code', 'result_name', ['current_value_number', 'target_value_number']);
+  collect('task_stage_result_values', 'result_code', 'result_name', ['current_value_number', 'target_value_number', 'deviation_value']);
   collect('task_product_result_values', 'field_code', 'field_name',
-    ['current_value_number', 'actual_value_number', 'target_value_number']);
+    ['current_value_number', 'actual_value_number', 'target_value_number', 'deviation_value']);
 
   // V6.8 S4-2b：放大推演任务——起始级的原始数值也是「不得出境」的原值。
   //   · 基准任务四张值表里的原值（含没有已确认映射、根本没进任务的起始级字段）：正文出现即阻断；

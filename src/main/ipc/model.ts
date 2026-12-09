@@ -162,7 +162,7 @@ export function registerModelHandlers(ctx: IpcContext): void {
         return ipcErr('PROVIDER_ONLINE_UNAVAILABLE', '所选模型在线不可用，请检查启用状态和凭据');
       }
     }
-    return mqEnqueue(taskId, operatorName, _pids.length ? _pids : undefined);
+    return mqEnqueue(taskId, operatorName, _pids.length ? _pids : undefined, true);
   });
   ipcMain.handle('model:queueStatus', () => mqGetStatus());
 
@@ -304,7 +304,7 @@ export function registerModelHandlers(ctx: IpcContext): void {
       if(taskRepository.getTaskById(taskId)?.task_status!==TaskStatus.READY_FOR_REVIEW || !taskStateMachine.transition(taskId,TaskStatus.AWAITING_OFFLINE_RESULT,operator))
         throw new Error('任务状态不允许离线导出，请刷新后重试');
       try {
-        const result = await cdpExportService.exportTaskToPath(taskId, filePath, options || {}, operator);
+        const result = await cdpExportService.exportTaskToPath(taskId, filePath, options || {}, operator, true);
         return { ok: true, filePath: result.filePath, fileHash: result.fileHash };
       } catch(error) {
         taskStateMachine.transition(taskId,TaskStatus.READY_FOR_REVIEW,operator);

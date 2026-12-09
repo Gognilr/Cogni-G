@@ -61,8 +61,13 @@ app.whenReady().then(() => {
     const read = fieldCode => createProcessHistorianReader(db, { processCode, purpose: 'training' })
       .readFieldSeries({ fieldCode, start: sampledAt, end: sampledAt, pageSize: 10 });
     assert.equal(read('fcc_cat_to_oil').points.length, 0, '旧 A 窗更正后，A 字段训练点必须排除');
-    assert.equal(read('fcc_stab_pressure').points.length, 0, '旧 A 窗更正后，同时间 B 字段也仍在更正覆盖期内');
-    pass('G8_OLD_CORRECTED_WINDOW_EXCLUDES_BOTH_SAME_TIME_FIELDS');
+    assert.equal(read('fcc_stab_pressure').points.length, 1, '旧 A 窗更正只排除 A，B 的同期独立读数应可用');
+    pass('G8_OLD_CORRECTED_WINDOW_EXCLUDES_ONLY_STALE_RECEIPT');
+
+    const oldBWindowId = insertWindow(receiptB, sampledAt, endAt);
+    db.prepare(`INSERT INTO historian_corrected_windows(window_id,batch_id,job_id,corrected_at)
+      VALUES (?,?,?,?)`).run(oldBWindowId, receiptB, jobId, correctedAt);
+    assert.equal(read('fcc_stab_pressure').points.length, 0, 'B 自己的窗更正后才排除 B');
 
     // 只为 A 的同一回执新增、更晚且未标更正的确认窗。
     const freshWindowId = insertWindow(receiptA, sampledAt, endAt);

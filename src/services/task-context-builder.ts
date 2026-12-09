@@ -16,6 +16,7 @@ import { eventRepository } from '../repositories/event-repository';
 import { evaluateComputeExpr } from './prop-correlation-service';
 import { goldenBatchComparisonService, GoldenDeltaBlock } from './golden-batch-comparison-service';
 import { createEffectiveBoundsResolver, applyEffectiveBounds } from './effective-bounds';
+import { analysisEnrichmentService } from './analysis-enrichment-service';
 import {
   resolveTaskEvidenceWindow, expandEvidenceWindow, type TaskEvidenceWindow,
 } from './task-evidence-window';
@@ -451,6 +452,14 @@ export class TaskContextBuilder {
     // （质量等级/值性质/核验状态三维 + 泛化 source_class），真实位号/系统名永不进入外发对象。
     this.attachOutboundProvenance(contextPkg);
 
+    // V7.0 W3-4 底座：后台增强证据（物料衡算 / 反推 / 灵敏度 …）由异步入口在 build() 之前
+    // `await analysisEnrichmentService.ensure()` 落库；这里只同步读当前输入哈希的 READY 行，
+    // 装成顶层块（块名见 ENRICHMENT_BLOCK_KEYS）。块内是本地原始值，出境前由 context-projection
+    // 的注册投影函数逐块投影，未注册投影函数的块整键删除。读取失败按无证据构建，不阻断。
+    for (const enrichment of analysisEnrichmentService.getReadyEnrichments(t.id, taskDetail)) {
+      (contextPkg as unknown as Record<string, unknown>)[enrichment.blockKey] = enrichment.payload;
+    }
+
     return contextPkg;
   }
 
@@ -558,11 +567,12 @@ export class TaskContextBuilder {
    */
   private injectComputedFields(contextPkg: TaskContextPackage, taskDetail: TaskDetail): void {
     try {
+      if (!taskDetail.task.process_code) return;
       const db = getDatabase();
       const computedFields = db.prepare(
         `SELECT field_code, field_name, unit, compute_expr FROM field_dictionary
-          WHERE is_computed = 1 AND compute_expr IS NOT NULL AND compute_expr != ''`
-      ).all() as Array<{ field_code: string; field_name: string; unit: string | null; compute_expr: string }>;
+          WHERE process_code = ? AND is_computed = 1 AND compute_expr IS NOT NULL AND compute_expr != ''`
+      ).all(taskDetail.task.process_code) as Array<{ field_code: string; field_name: string; unit: string | null; compute_expr: string }>;
 
       if (computedFields.length === 0) return;
 

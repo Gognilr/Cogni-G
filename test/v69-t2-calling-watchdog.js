@@ -13,9 +13,10 @@ if (variant === 'startup') source = source.replace('options.startup ? options.st
 if (variant === 'periodic') source = source.replace('schedule(check, 60_000)', 'schedule(() => {}, 60_000)');
 if (variant === 'queue') source = source.replace('options.activeTaskIds ?? []', '[]');
 const moduleExports = {};
+class TestDate extends Date { static now() { return now; } }
 vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
-  { exports: moduleExports, require, setInterval, Date, Number, JSON });
-const { resetInterruptedCalls, scheduleCallingWatchdog, callingInterruptionReason } = moduleExports;
+  { exports: moduleExports, require, setInterval, Date: TestDate, Number, JSON, AbortController });
+const { resetInterruptedCalls, scheduleCallingWatchdog, callingInterruptionReason, runWatchedModelCall, trackModelHttpAttempt } = moduleExports;
 const db = new Database(':memory:');
 db.exec(`CREATE TABLE analysis_tasks(id INTEGER PRIMARY KEY, task_code TEXT, task_status TEXT, updated_at TEXT);
   CREATE TABLE external_call_audits(id INTEGER PRIMARY KEY, task_id INTEGER, call_status TEXT, error_message TEXT);
@@ -53,10 +54,39 @@ check('T2_BOOTSTRAP_QUEUE_STATUS_WIRED', () => {
     settingsRepository:{get:()=> '60000'},mqGetStatus:()=>{queueReads++;return {processing:{taskId:41},waiting:[{taskId:42}]};},
     resetInterruptedCalls:(_db,options)=>{seen.push(options);return 0;},auditRepository:{writeAuditLog(){}},watchdogLog:{warn(){}}};
   vm.runInNewContext(code,env);env.exports.runCallingModelWatchdog(false);
-  assert.deepEqual(Array.from(seen[0].activeTaskIds),[41,42]);assert.equal(queueReads,1);
+  assert.deepEqual(Array.from(seen[0].activeTaskIds),[42]);assert.equal(queueReads,1);
   env.exports.runCallingModelWatchdog(true);assert.equal(queueReads,1,'startup must not read runtime queue');
   assert.equal(seen[1].activeTaskIds.length,0);
 });
 check('T2_AUDIT_FAILURE_ATOMIC_ROLLBACK', () => { add(3,-60_000); assert.throws(()=>resetInterruptedCalls(db,{startedAt,now,startup:true,timeoutMs:60_000},()=>{throw new Error('synthetic audit failure');})); assert.equal(status(3),'calling_model'); assert.equal(db.prepare('SELECT call_status FROM external_call_audits WHERE id=3').get().call_status,'sending'); });
-db.close();
-app.exit(failed ? 1 : 0);
+
+async function testWatchedCall() {
+  now = startedAt + 2_000;
+  activeTaskIds = [12];
+  add(11, 0); add(12, 0);
+  let attempt;
+  const running = runWatchedModelCall(11, async () => {
+    attempt = trackModelHttpAttempt(11, { firstByteMs: 100_000, chunkGapMs: 100_000, overallMs: 1_800_000 });
+    return new Promise(() => {});
+  });
+  const rejected = assert.rejects(running, /MODEL_CALL_STALLED/);
+  for (let elapsed = 90_000; elapsed <= 810_000; elapsed += 90_000) {
+    now = startedAt + elapsed;
+    attempt.heartbeat();
+    run(false);
+    assert.equal(status(11), 'calling_model');
+  }
+  now += 160_001;
+  run(false);
+  await rejected;
+  assert.equal(status(11), 'analysis_failed');
+  assert.equal(status(12), 'calling_model');
+  assert.equal(attempt.signal.aborted, true);
+  assert.equal(callingInterruptionReason(db, 11), 'MODEL_CALL_STALLED');
+  assert.equal(await runWatchedModelCall(11, async () => 42), 42, '恢复后应释放活动槽');
+  console.log('PASS Q215_HEARTBEAT_AND_STALLED_CALL_ABORT');
+}
+testWatchedCall().catch(error => { failed++; console.error('FAIL Q215_HEARTBEAT_AND_STALLED_CALL_ABORT', error); }).finally(() => {
+  db.close();
+  app.exit(failed ? 1 : 0);
+});

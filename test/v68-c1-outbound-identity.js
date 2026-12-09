@@ -138,18 +138,19 @@ app.whenReady().then(() => {
       assert((direct.match(/executeGuardedOutboundAttempt\(/g) || []).length >= 5,
         '首次、诊断、工具轮与修正请求都必须使用最终扫描包装器');
       const projectedAt = cdp.indexOf('projectOutboundIdentityPayload(taskId, payload)');
-      const guardedAt = cdp.indexOf("assertNoOutboundIdentityLeaks(taskId, projectedPayload, 'cdp')");
       const serializedAt = cdp.indexOf('JSON.stringify(projectedPayload, null, 2)');
-      assert(projectedAt >= 0 && projectedAt < guardedAt && guardedAt < serializedAt,
-        'CDP 必须先投影、扫描，再序列化与计算完整性摘要');
+      const approvedAt = cdp.indexOf('await this.confirmExport(');
+      const checksumAt = cdp.indexOf("crypto.createHash('sha256').update(utf8).digest()");
+      assert(projectedAt >= 0 && projectedAt < serializedAt && serializedAt < approvedAt && approvedAt < checksumAt);
+      assert(cdp.includes("inspectAuthorizedOutboundBody(taskId, body, 'cdp')"), 'CDP 必须扫描实际待写入正文');
     });
 
     test('T3_ALL_NARRATIVE_FIELDS_RESTORE_AND_EXPERIENCE_DRAFT_ZERO_ALIASES', () => {
-      const {legacyMaterialAliases,assertNoOutboundAliases}=require('../dist/services/outbound/legacy-material-aliases');
-      const material=legacyMaterialAliases(db,taskId).find(row=>row.name===`${ids}催化原料`);
-      assert.ok(material);
+      const {assertNoOutboundAliases}=require('../dist/services/outbound/legacy-material-aliases');
+      const material = projection.projectOutboundIdentityText(taskId, `${ids}催化原料`);
+      assert.match(material, /^物料_[A-F0-9]{20}$/);
       const fieldAlias=projection.projectOutboundIdentityPayload(taskId,{field_code:fieldCode}).field_code;
-      const text=`降低${material.alias}硫含量，核对${fieldAlias}`;
+      const text=`降低${material}硫含量，核对${fieldAlias}`;
       const restored=projection.restoreOutboundIdentityPayload(taskId,{goal:{goal_text:text},objective:text,risk_notes:text,constraint_notes:text,evidence:{summary:text},explanations:[text]});
       assert.ok(restored.goal.goal_text.includes(`${ids}催化原料`),'T3_GOAL_TEXT_RESTORED');
       assertNoOutboundAliases(restored);
@@ -162,6 +163,9 @@ app.whenReady().then(() => {
       const saved=drafts.confirm(pending[0].draft_id,'C1 回归操作员');
       assertNoOutboundAliases(db.prepare('SELECT experience_title,experience_body FROM expert_experiences WHERE id=?').get(saved.experience_id));
       assert.throws(()=>assertNoOutboundAliases({goal:'MAT_9999'}),/仍含未还原/,'T3_UNKNOWN_ALIAS_REFUSES_SAVE');
+      for (const alias of ['F_0001', 'UNIT_21', '区域3', '工段7', '单元_8', '物料9', 'ACTOR_AB123456CD789012EFAA']) {
+        assert.throws(() => assertNoOutboundAliases({ goal: alias }), /仍含未还原/, alias);
+      }
     });
     console.log(failed === 0 ? 'TC68-C1-OUTBOUND-IDENTITY 全部通过' : `TC68-C1-OUTBOUND-IDENTITY 失败 ${failed} 项`);
   } catch (error) {

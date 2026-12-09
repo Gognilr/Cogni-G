@@ -33,7 +33,8 @@ export function receiptColumnMappings(db: Database.Database, batchId: number) {
 /** 只解码该列首块的候选样例；候选内容与排序仍由更正服务在提交时重新计算。 */
 export function receiptColumnCandidates(db: Database.Database, batchId: number, rawTag: string) {
   const scope = receiptMappingScope(db, batchId);
-  const column = readRawColumnPreview(db, batchId, rawTag);
+  const { mixed_units, ...column } = readRawColumnPreview(db, batchId, rawTag, { allowMixedUnits: true });
+  if (mixed_units) return { ...scope, decision: { raw_tag: column.raw_tag, candidates: [], allow_skip_only: true } };
   return { ...scope, decision: new AutomaticMappingDecisionService(db).changeCandidates(column, scope.process_code) };
 }
 

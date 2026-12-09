@@ -221,7 +221,14 @@
         "safe_range_min": 1200,
         "safe_range_max": 1500,
         "description": "气化炉操作温度，决定碳转化率与灰渣熔融状态",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_gasifier_pressure",
@@ -233,7 +240,14 @@
         "safe_range_min": 3,
         "safe_range_max": 8,
         "description": "气化炉操作压力",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "PRESSURE",
+        "canonical_unit": "MPa",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_o2_coal_ratio",
@@ -245,7 +259,14 @@
         "safe_range_min": 0.5,
         "safe_range_max": 0.9,
         "description": "氧气与煤质量比，控制气化温度与组成",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_steam_coal_ratio",
@@ -257,7 +278,14 @@
         "safe_range_min": 0.1,
         "safe_range_max": 0.5,
         "description": "蒸汽与煤比，调节 H2/CO 比",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_syngas_co_h2",
@@ -269,7 +297,14 @@
         "safe_range_min": 0.8,
         "safe_range_max": 2,
         "description": "合成气 CO 与 H2 摩尔比",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_carbon_conversion",
@@ -281,7 +316,14 @@
         "safe_range_min": 95,
         "safe_range_max": 99.5,
         "description": "煤碳转化率",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_cold_gas_efficiency",
@@ -293,7 +335,14 @@
         "safe_range_min": 70,
         "safe_range_max": 85,
         "description": "冷煤气效率（合成气化学能/煤化学能）",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_quench_water_ph",
@@ -305,7 +354,14 @@
         "safe_range_min": 6,
         "safe_range_max": 9,
         "description": "激冷水酸碱度（监控腐蚀）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_shift_co_conv",
@@ -317,7 +373,14 @@
         "safe_range_min": 80,
         "safe_range_max": 98,
         "description": "CO 变换反应转化率",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_shift_outlet_temp",
@@ -329,7 +392,14 @@
         "safe_range_min": 200,
         "safe_range_max": 400,
         "description": "CO 变换反应器出口温度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_rm_coal_ash",
@@ -341,7 +411,14 @@
         "safe_range_min": 5,
         "safe_range_max": 25,
         "description": "原料煤灰分",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_rm_coal_calorific",
@@ -353,7 +430,14 @@
         "safe_range_min": 18,
         "safe_range_max": 30,
         "description": "原料煤低位发热量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "MJ/kg",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_rm_coal_moisture",
@@ -365,7 +449,14 @@
         "safe_range_min": 5,
         "safe_range_max": 30,
         "description": "原料煤水分含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_rm_coal_volatile",
@@ -377,7 +468,14 @@
         "safe_range_min": 20,
         "safe_range_max": 40,
         "description": "原料煤挥发分",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_rm_coal_slurry_conc",
@@ -389,7 +487,14 @@
         "safe_range_min": 58,
         "safe_range_max": 68,
         "description": "水煤浆固体浓度（湿法）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_rm_o2_purity",
@@ -401,7 +506,14 @@
         "safe_range_min": 95,
         "safe_range_max": 99.6,
         "description": "气化用氧气纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_prod_syngas_co",
@@ -413,7 +525,14 @@
         "safe_range_min": 30,
         "safe_range_max": 60,
         "description": "合成气 CO 含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_prod_syngas_h2",
@@ -425,7 +544,14 @@
         "safe_range_min": 25,
         "safe_range_max": 45,
         "description": "合成气 H2 含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_prod_syngas_co2",
@@ -437,7 +563,14 @@
         "safe_range_min": 5,
         "safe_range_max": 20,
         "description": "合成气 CO2 含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_prod_slag_carbon",
@@ -449,7 +582,14 @@
         "safe_range_min": 0,
         "safe_range_max": 5,
         "description": "气化灰渣残碳含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_raw_rm_cg_coal_amount",
@@ -462,7 +602,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_raw_rm_cg_o2_amount",
@@ -475,7 +622,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm³",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_product_prod_cg_syngas_amount",
@@ -488,7 +642,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm³",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_product_prod_cg_slag_amount",
@@ -501,7 +662,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_energy_electricity_amount",
@@ -514,7 +682,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "ENERGY",
+        "canonical_unit": "kWh",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_energy_steam_amount",
@@ -527,7 +702,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "cg_energy_fuel_gas_amount",
@@ -540,7 +722,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm3",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       }
     ],
     "field_classification": [
@@ -1567,7 +1756,7 @@
     },
     "expression_rules": [
       {
-        "name": "演示·气化炉温度应高于汽煤比",
+        "name": "演示·气化炉温度应高于CO 变换出口温度",
         "process_code": "coal_gasification",
         "severity": "soft",
         "enabled": 0,
@@ -1580,11 +1769,23 @@
           },
           "r": {
             "t": "field",
-            "code": "cg_steam_coal_ratio"
+            "code": "cg_shift_outlet_temp"
           }
         }
       }
+    ],
+    "instrument_precision_defaults": [
+      {
+        "instrument_class": "FLOW",
+        "relative_precision": 0.01,
+        "note": "流量计类默认相对精度 ±1%"
+      },
+      {
+        "instrument_class": "WEIGHING",
+        "relative_precision": 0.005,
+        "note": "称重/计量类默认相对精度 ±0.5%"
+      }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:221c5689a8847273bb772797c3e4aedd68a931fe7a76dd859c322ea7831a8d14"
+  "sha256": "semantic-sha256:v1:pack.content:6720857b68228a0de3d595229426fe6036ed1db0cf11088f8f4cd7a75845dc5d"
 }

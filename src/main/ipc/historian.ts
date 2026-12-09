@@ -164,6 +164,8 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
           adapter_kind: report.adapterKind,
           total_rows: report.totalDataRows,
           inserted: report.insertedSamples,
+          conflict_samples: report.conflictSamples,
+          collapsed_samples: report.collapsedSamples,
           unmapped_tags: report.unmappedTags.length,
           bad_rows: report.badRows,
           source_declared_by: report.sourceDeclaredBy,
@@ -214,7 +216,12 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
         return { ...row, field_name: meta?.field_name ?? '' };
       });
       const unmapped = (db.prepare('SELECT COUNT(*) AS n FROM historian_unmapped_rows WHERE batch_id = ?').get(id) as { n: number } | undefined)?.n ?? 0;
-      return ipcOk({ batch, fields, unmapped_count: unmapped });
+      const conflicts = (db.prepare(`SELECT COUNT(*) AS n FROM historian_observation_conflicts c
+        JOIN historian_import_batches a ON a.batch_id=c.existing_batch
+        JOIN historian_import_batches b ON b.batch_id=c.incoming_batch
+        WHERE c.status='OPEN' AND (c.existing_batch=? OR c.incoming_batch=?)
+          AND a.process_code=? AND b.process_code=?`).get(id, id, processCode, processCode) as { n: number }).n;
+      return ipcOk({ batch, fields, unmapped_count: unmapped, conflict_samples: conflicts });
     } catch (e) {
       return ipcErr('DETAIL_FAILED', (e as Error).message);
     }
@@ -252,9 +259,10 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('historian:listUnmappedTags', () => {
+  ipcMain.handle('historian:listUnmappedTags', (_event, processCode?: unknown) => {
     try {
-      return ipcOk(historianImportService.listUnmappedTags());
+      const scope = typeof processCode === 'string' && processCode.trim() ? processCode.trim().slice(0, 128) : null;
+      return ipcOk(historianImportService.listUnmappedTags(scope));
     } catch (e) {
       return ipcErr('LIST_FAILED', (e as Error).message);
     }
@@ -357,14 +365,14 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
 
   // ── 稳态窗 ────────────────────────────────────────────────────────────────
 
-  ipcMain.handle('historian:detectWindows', (_event, batchId: number, opts: SteadyWindowOptions | undefined, capabilityToken?: string, processScope?: string | null) => {
+  ipcMain.handle('historian:detectWindows', async (_event, batchId: number, opts: SteadyWindowOptions | undefined, capabilityToken?: string, processScope?: string | null) => {
     const authErr = requireImportToken(capabilityToken);
     if (authErr) return authErr;
     const id = parseInt(String(batchId), 10);
     if (!id || id <= 0) return ipcErr('INVALID_PARAM', 'batchId 无效');
     try {
       productionBatchAccessService.assertImportBatch(_ctx.currentUser(), id);
-      return ipcOk(historianImportService.detectSteadyWindows(id, opts, processScope ?? null));
+      return ipcOk(await historianImportService.detectSteadyWindowsInBackground(id, opts, processScope ?? null));
     } catch (e) {
       return ipcErr('DETECT_FAILED', (e as Error).message);
     }
@@ -494,29 +502,36 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     }
   });
 
-  /** 从越限摘要一键生成 review_diagnosis 草稿任务（不需要 token，仅创建 draft） */
+  const ViolationTaskInput = z.object({
+    task_name: z.string().trim().min(1).max(256),
+    target_summary: z.string().max(100_000).optional(),
+    process_code: z.string().trim().min(1).max(64),
+  }).strict();
+  /** 从已授权的工艺越限摘要创建复盘草稿。 */
   ipcMain.handle('historian:createViolationTask', (_event, params: unknown) => {
-    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
-    const p = params as { task_name?: string; target_summary?: string; creator_name?: string };
-    if (!p.task_name) return ipcErr('INVALID_PARAM', 'task_name 不能为空');
-    // P0-#2：归属一律服务端权威——user_id 主键 + display_name 展示（不信任渲染进程传入）
-    const cu = (() => { try { return _ctx.currentUser(); } catch { return null; } })();
+    const parsed = parseIpcInput(ViolationTaskInput, params);
+    if (!parsed.ok) return parsed.result;
     try {
+      _ctx.requireAuth();
+      const user = _ctx.currentUser();
+      productionBatchAccessService.assertProcessScope(user, parsed.data.process_code);
       const task = taskRepository.createTask({
-        task_name: String(p.task_name),
+        task_name: parsed.data.task_name,
         task_type: TaskType.REVIEW_DIAGNOSIS,
         task_source: TaskSource.MANUAL_CREATE,
         confidentiality_level: ConfidentialityLevel.SENSITIVE,
-        target_summary: p.target_summary ? String(p.target_summary) : '',
+        target_summary: parsed.data.target_summary ?? '',
         constraint_summary: '',
         expert_note: '',
-        creator_name: cu?.display_name || (p.creator_name ? String(p.creator_name) : 'system'),
-        creator_user_id: cu?.id ?? null,
+        creator_name: user.display_name || user.username,
+        creator_user_id: user.id,
+        process_code: parsed.data.process_code,
         forced_routing_policy: null,
       });
       return ipcOk(task);
     } catch (e) {
-      return ipcErr('CREATE_TASK_FAILED', (e as Error).message);
+      const error = e as Error & { errorCode?: string };
+      return ipcErr(error.errorCode ?? 'CREATE_TASK_FAILED', error.message);
     }
   });
 
@@ -532,7 +547,10 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
   });
 
   // 提交配对（写数据池 + label_pairings）：需 Capability Token（同历史导入写操作语义）
-  ipcMain.handle('historian:commitLabelPairing', async (_event, capabilityToken?: string, selected?: Array<{ field_code: string; sampled_at: string }>) => {
+  const PairingSelection = z.array(z.object({ field_code: z.string().trim().min(1).max(128), sampled_at: z.string().min(1).max(64) }).strict()).min(1);
+  ipcMain.handle('historian:commitLabelPairing', async (_event, capabilityToken?: string, selection?: unknown) => {
+    const parsed = parseIpcInput(PairingSelection, selection);
+    if (!parsed.ok) return parsed.result;
     const authErr = requireImportToken(capabilityToken);
     if (authErr) return authErr;
     try {
@@ -542,7 +560,7 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
       // 模型晋级的职责分离判据只好拿注册人顶替训练者。
       const cu = (() => { try { return _ctx.currentUser(); } catch { return null; } })();
       const res = await historianImportService.pairLabelsWithFeatures({
-        commit: true, selected,
+        commit: true, selected: parsed.data,
         actor: { userId: cu?.id ?? null, name: cu?.display_name || cu?.username || undefined },
       });
       auditRepository.writeAuditLog({

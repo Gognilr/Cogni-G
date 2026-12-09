@@ -5,6 +5,7 @@
   --gw-bg-3:        #1e2533;
   --gw-border:      #2a3347;
   --gw-accent:      #3b82f6;
+  --gw-primary:     var(--gw-accent);
   --gw-accent-dim:  #1d4ed8;
   --gw-success:     #22c55e;
   --gw-warning:     #f59e0b;
@@ -17,6 +18,17 @@
   --gw-shadow:      0 4px 24px rgba(0,0,0,0.4);
 }
 
+.gw-preview-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 20rem;
+  overflow-y: auto;
+  margin-top: 8px;
+  padding: 8px;
+  border-radius: var(--gw-radius);
+  background: var(--gw-bg-3);
+}
+
 /* ── 亮色主题变量 ─────────────────────────────────────────────────────────── */
 .light-theme {
   --gw-bg:          #f8fafc;
@@ -24,6 +36,7 @@
   --gw-bg-3:        #f1f5f9;
   --gw-border:      #cbd5e1;
   --gw-accent:      #2563eb;
+  --gw-primary:     var(--gw-accent);
   --gw-accent-dim:  #1d4ed8;
   --gw-success:     #16a34a;
   --gw-warning:     #d97706;

@@ -39,6 +39,14 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      122: {
+        drop: require(path.join(R, 'dist/main/migrations/v122')).V122_REVERSE_SQL,
+        check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_analysis_enrichments'",
+      },
+      121: {
+        drop: require(path.join(R, 'dist/main/migrations/v121')).V121_REVERSE_SQL,
+        check: "SELECT 1 WHERE EXISTS(SELECT 1 FROM pragma_table_info('recommendations') WHERE name='completion_truncated') AND EXISTS(SELECT 1 FROM pragma_table_info('decision_snapshots') WHERE name='completion_json')",
+      },
       120: {
         drop: require(path.join(R, 'dist/main/migrations/v120')).V120_REVERSE_SQL,
         check: "SELECT 1 WHERE (SELECT group_concat(name, ',') FROM (SELECT name FROM pragma_index_info('idx_op_cycles_node') ORDER BY seqno)) = 'node_id,started_at'",

@@ -146,6 +146,7 @@ export const HIGH_RISK_OPS = new Set([
   'rule:markCaseAsGoldenTask',   // P0-A：黄金案例会进入知识复用，需管理员二次确认
   'audit:deleteDesensitizationRule', // 问题#14①：删除脱敏规则（影响数据外发脱敏，需二次确认）
   'audit:manageStrategyTemplate',
+  'audit:upsertRuleForField',
   'historian.import',    // P0-B1：历史数据导入网关写操作（导入/删批次/映射/确认稳态窗）
   'pack.import',         // G0：行业包导入（整段写入十余张行业知识表，高危）
   'sandbox.wipe',        // H6：退出沙箱并清空沙箱目录（破坏性，删除整个沙箱数据，需二次确认）
@@ -227,6 +228,7 @@ export const SECURITY_PROFILE_SETTING_KEY = 'security_profile';
  * 不能把这里的任何一条放开。
  */
 export const ALWAYS_STEP_UP_OPS: ReadonlySet<string> = new Set([
+  'model:enqueue',
   // ① 破坏性且不可逆
   'setting.clearDatabase',        // 一键清库
   'backup:restore',               // 恢复备份＝整库被覆盖
@@ -243,6 +245,7 @@ export const ALWAYS_STEP_UP_OPS: ReadonlySet<string> = new Set([
   'desensitization:restore',      // 还原脱敏＝在界面上暴露原始敏感值
   'audit:deleteDesensitizationRule', // 删脱敏规则＝此后外发不再脱敏
   'audit:manageStrategyTemplate',    // 修改或删除外发脱敏策略模板
+  'audit:upsertRuleForField',
 
   // ③ 改变全局安全/证据边界
   'setting.setSuperDevPassword',  // 超级开发者密码，控制清库权限

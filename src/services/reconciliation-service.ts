@@ -985,6 +985,8 @@ export class ReconciliationService {
         const isVolume = exp.m === 0 && exp.n === 0 && exp.l === 3 && exp.t === 0;
 
         if (isVolume) {
+          // Q-011：静态体积 base 为升，统一折成立方米后再参与标准体积换算/乘密度
+          q = industrialQuantityService.toCubicMeters(q, this.db());
           const volumeBasis = loaded.semantic.basis.actual_or_standard;
           if (!volumeBasis) throw new BalanceNormalizationError(RECONCILIATION_DIAGNOSTIC_CODES.STANDARD_STATE_MISSING, '体积字段未声明实际/标准状态', term.field_code);
           if (definition.target_basis === 'VOLUME') {

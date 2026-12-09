@@ -9,6 +9,7 @@ import { IpcContext } from '../ipc-context';
 import { capabilityManager } from '../ipc-capabilities';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { getDatabase } from '../database';
+import { invalidateQuantityMetadataCaches } from '../../services/quantity-cache-epoch';
 
 /** 单位归一（与 database.ts:normUnitCode / llm-tool-registry.ts:normUnit 同口径）。 */
 function normUnitCode(u: string): string {
@@ -150,6 +151,7 @@ export function registerUnitHandlers(_ctx: IpcContext): void {
         }
       });
       tx();
+      invalidateQuantityMetadataCaches(); // Q-013：单位/换算表写入后失效量纲换算缓存
       return ipcOk({ unit_code: code, display_label: display, group_label: group, convertible });
     } catch (e) {
       return ipcErr('ADD_FAILED', (e as Error).message);
@@ -172,6 +174,7 @@ export function registerUnitHandlers(_ctx: IpcContext): void {
         db.prepare(`DELETE FROM unit_conversions WHERE from_unit = ? AND pack_id = 'user'`).run(code);
       });
       tx();
+      invalidateQuantityMetadataCaches(); // Q-013
       return ipcOk({ unit_code: code, deleted: true });
     } catch (e) {
       return ipcErr('DELETE_FAILED', (e as Error).message);

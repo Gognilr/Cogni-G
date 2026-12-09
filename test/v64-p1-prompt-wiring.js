@@ -176,6 +176,8 @@ async function main() {
 
   // ── ② 两条渲染路径都不得残留占位符 ──────────────────────────────────────
   const detail = makeTaskDetail();
+  db.prepare(`INSERT INTO analysis_tasks (id, task_code, task_name, task_type, task_source, creator_name, target_summary)
+    VALUES (?,?,?,?,'manual','P1 fixture',?)`).run(detail.task.id, detail.task.task_code, detail.task.task_name, detail.task.task_type, detail.task.target_summary);
   const targetVersion = promptTemplateRepository.getPromptTemplateVersionDetail('target_achievement', 'v1');
   assert.ok(targetVersion, '取不到 target_achievement v1');
 

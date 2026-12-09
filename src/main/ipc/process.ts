@@ -154,15 +154,18 @@ export function registerProcessHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('process:createRawMaterialCatalog', (_event, data: any) => {
+    ctx.requireAdmin(); // Q-186：原料目录是全局字典，写入须管理员
     return processRepository.createRawMaterialCatalog(data);
   });
 
   ipcMain.handle('process:updateRawMaterialCatalog', (_event, id: number, data: any) => {
+    ctx.requireAdmin();
     processRepository.updateRawMaterialCatalog(id, data);
     return true;
   });
 
   ipcMain.handle('process:deleteRawMaterialCatalog', (_event, id: number) => {
+    ctx.requireAdmin();
     processRepository.deleteRawMaterialCatalog(id);
     return true;
   });
@@ -173,10 +176,12 @@ export function registerProcessHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('process:createCatalogMetric', (_event, data: any) => {
+    ctx.requireAdmin();
     return processRepository.createCatalogMetric(data);
   });
 
   ipcMain.handle('process:deleteCatalogMetric', (_event, id: number) => {
+    ctx.requireAdmin();
     processRepository.deleteCatalogMetric(id);
     return true;
   });

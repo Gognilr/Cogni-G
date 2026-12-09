@@ -5,6 +5,7 @@
  */
 import { settingsRepository } from '../../repositories/settings-repository';
 import { normalizeProviderResponseText } from './provider-protocol';
+import { trackModelHttpAttempt } from '../calling-model-watchdog';
 
 export const MAX_RESPONSE_BYTES = 50 * 1024 * 1024; // 50 MB — 防止超大响应 OOM
 /**
@@ -100,7 +101,8 @@ export async function executeHttpAttempt(
     headers: Record<string, string>,
     body: string,
     timeoutMs: number,
-    timeoutOverrides?: Partial<{ firstByteMs: number; chunkGapMs: number; overallMs: number }>
+    timeoutOverrides?: Partial<{ firstByteMs: number; chunkGapMs: number; overallMs: number }>,
+    watchdogTaskId?: number,
   ): Promise<{
     ok: boolean;
     httpStatus: number | null;
@@ -142,6 +144,10 @@ export async function executeHttpAttempt(
 
     let didTimeout = false;
     const controller = new AbortController();
+    const watch = watchdogTaskId === undefined ? null : trackModelHttpAttempt(watchdogTaskId, diag.timeouts);
+    const abortWatchedRequest = () => controller.abort(watch?.signal.reason);
+    if (watch?.signal.aborted) abortWatchedRequest();
+    watch?.signal.addEventListener('abort', abortWatchedRequest, { once: true });
 
     const overallTimer = setTimeout(() => {
       didTimeout = true;
@@ -157,6 +163,7 @@ export async function executeHttpAttempt(
 
     let chunkGapTimer: ReturnType<typeof setTimeout> | null = null;
     const resetChunkGap = () => {
+      watch?.heartbeat();
       if (chunkGapTimer) clearTimeout(chunkGapTimer);
       chunkGapTimer = setTimeout(() => {
         didTimeout = true;
@@ -170,6 +177,29 @@ export async function executeHttpAttempt(
       if (firstByteTimer) { clearTimeout(firstByteTimer); firstByteTimer = null; }
       if (chunkGapTimer) { clearTimeout(chunkGapTimer); chunkGapTimer = null; }
     };
+    const receiveChunk = (value: Uint8Array): void => {
+      resetChunkGap();
+      diag.chunkCount++;
+      diag.totalResponseBytes += value.byteLength;
+      if (diag.totalResponseBytes > MAX_RESPONSE_BYTES) {
+        controller.abort();
+        throw new Error(`响应体过大（超过 ${MAX_RESPONSE_BYTES / 1024 / 1024} MB），已中止流读取`);
+      }
+    };
+    const readText = async (response: Response): Promise<string> => {
+      if (!response.body) return response.text();
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      const parts: string[] = [];
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        receiveChunk(value);
+        parts.push(decoder.decode(value, { stream: true }));
+      }
+      parts.push(decoder.decode());
+      return parts.join('');
+    };
 
     diag.failureStage = 'connecting';
 
@@ -181,9 +211,14 @@ export async function executeHttpAttempt(
         signal: controller.signal,
       });
 
+      // 响应头与每个分块均更新活动窗口，包含非流式 JSON 和错误正文。
+      if (firstByteTimer) { clearTimeout(firstByteTimer); firstByteTimer = null; }
+      diag.failureStage = 'first_byte';
+      diag.ttfbMs = Date.now() - startMs;
+      resetChunkGap();
+
       if (!httpResponse.ok) {
-        clearAllTimers();
-        const errText = await httpResponse.text().catch(() => '');
+        const errText = await readText(httpResponse);
         diag.durationMs = Date.now() - startMs;
         return {
           ok: false,
@@ -196,12 +231,6 @@ export async function executeHttpAttempt(
           completion: { finishReason: null, contentChars: 0, reasoningChars: 0, usage: null },
         };
       }
-
-      // 已收到响应头，清除首字节计时器，启动 chunk-gap 计时器
-      if (firstByteTimer) { clearTimeout(firstByteTimer); firstByteTimer = null; }
-      diag.failureStage = 'first_byte';
-      diag.ttfbMs = Date.now() - startMs;
-      resetChunkGap();
 
       if (!httpResponse.body) {
         // 不支持流式读取，fallback 到 text()
@@ -235,8 +264,7 @@ export async function executeHttpAttempt(
       // the application's existing OpenAI-compatible internal envelope.
       const responseContentType = String(httpResponse.headers.get('content-type') || '').toLowerCase();
       if (responseContentType.includes('application/json') && !responseContentType.includes('text/event-stream')) {
-        const text = await httpResponse.text();
-        diag.totalResponseBytes = Buffer.byteLength(text, 'utf-8');
+        const text = await readText(httpResponse);
         if (diag.totalResponseBytes > MAX_RESPONSE_BYTES) {
           throw new Error(`响应体过大（超过 ${MAX_RESPONSE_BYTES / 1024 / 1024} MB），已拒绝`);
         }
@@ -316,15 +344,7 @@ export async function executeHttpAttempt(
         const { done, value } = await reader.read();
         if (done) break;
 
-        resetChunkGap();
-        diag.chunkCount++;
-        diag.totalResponseBytes += value.byteLength;
-
-        if (diag.totalResponseBytes > MAX_RESPONSE_BYTES) {
-          reader.cancel().catch(() => undefined);
-          clearAllTimers();
-          throw new Error(`响应体过大（超过 ${MAX_RESPONSE_BYTES / 1024 / 1024} MB），已中止流读取`);
-        }
+        receiveChunk(value);
 
         buffer += decoder.decode(value, { stream: true });
 
@@ -377,10 +397,14 @@ export async function executeHttpAttempt(
         responseText: null,
         thrownError: err as Error,
         isTimeout,
-        isRetryable: true,
+        isRetryable: !watch?.signal.aborted,
         diag,
         completion: { finishReason: null, contentChars: 0, reasoningChars: 0, usage: null },
       };
+    } finally {
+      clearAllTimers();
+      watch?.signal.removeEventListener('abort', abortWatchedRequest);
+      watch?.finish();
     }
   }
 

@@ -864,6 +864,18 @@ function _pgEnumText(domain, value, fallback) {
   var labels = window.HumanLabels;
   return labels && typeof labels.enumLabel === 'function' ? labels.enumLabel(domain, value) : String(value);
 }
+// Q-089：计量门原因码 → 人话（未登记的原样保留，由人语门兜底）
+function _pgGateReasonsText(reasons, sep, emptyText) {
+  if (!Array.isArray(reasons) || !reasons.length) return emptyText;
+  return reasons.map(function(code) { return _pgEnumText('measureGate', code, String(code)); }).join(sep);
+}
+// Q-089：测点语义保存失败的服务端报错里夹带的列名（snake_case）→ 中文字段名
+var _PG_MEASURE_COL_LABEL = {'instrument_range_min': '仪表量程下限', 'instrument_range_max': '仪表量程上限', 'sampling_period_s': '采样周期', 'calibration_valid_from': '标定有效起始', 'calibration_valid_until': '标定有效至', 'installation_position': '安装位置', 'instrument_role': '仪表角色', 'measurement_status': '计量状态', 'mapping_status': '映射状态', 'mapping_confidence': '映射置信度'};
+function _pgHumanizeMeasureErr(message) {
+  var out = String(message == null ? '' : message);
+  Object.keys(_PG_MEASURE_COL_LABEL).forEach(function(col) { out = out.split(col).join(t(_PG_MEASURE_COL_LABEL[col])); });
+  return out;
+}
 function _pgInstrumentRoleLabel(value) {
   var labels = { PV: '过程变量（测量值）', SP: '设定值', OP: '控制输出', MODE: '运行模式', NONE: '无仪表角色' };
   return labels[value] ? t(labels[value]) : t('待确认');
@@ -1016,8 +1028,8 @@ function _pgClearReplayPanel(message) {
 function _pgRootCauseEvidenceLinkHtml(link, blockedCodes) {
   var strength = link && link.strength != null ? String(link.strength) : t('未声明');
   var lag = _pgRcaLagText(link, blockedCodes);
-  return '<tr><td>' + escapeHtml(String(link.evidence_type || '')) + '</td>' +
-    '<td>' + escapeHtml(String(link.claim_level || '')) + '</td>' +
+  return '<tr><td>' + escapeHtml(_pgEnumText('rcaEvidenceType', link.evidence_type, '')) + '</td>' +
+    '<td>' + escapeHtml(_pgEnumText('rcaClaimLevel', link.claim_level, '')) + '</td>' +
     '<td>' + escapeHtml(strength + ' · ' + String(link.strength_semantics || '')) + '</td>' +
     '<td>' + escapeHtml(lag) + '</td>' +
     '<td>' + escapeHtml(String(link.evidence_count == null ? 0 : link.evidence_count)) + '</td>' +
@@ -1039,27 +1051,28 @@ function _pgRenderRootCausePath(result) {
     var links = Array.isArray(path.evidence_links) ? path.evidence_links : [];
     var nodeLine = nodes.map(function(node) { return escapeHtml(String(node.display_name || node.ref || '')); }).join(' → ');
     return '<div style="border:1px solid var(--color-border-subtle);border-radius:4px;padding:7px;margin-top:7px">' +
-      '<div style="font-weight:600;margin-bottom:4px">' + escapeHtml(String(index + 1) + ' · ' + String(path.direction || '')) +
-        ' <span style="font-weight:400;color:var(--color-text-muted,#5C6A7F)">[' + escapeHtml(String(path.claim_level || '')) + ']</span></div>' +
+      '<div style="font-weight:600;margin-bottom:4px">' + escapeHtml(String(index + 1) + ' · ' + _pgEnumText('rcaDirection', path.direction, '')) +
+        ' <span style="font-weight:400;color:var(--color-text-muted,#5C6A7F)">[' + escapeHtml(_pgEnumText('rcaClaimLevel', path.claim_level, '')) + ']</span></div>' +
       '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-secondary,#94A1B5);margin-bottom:5px">' + nodeLine + '</div>' +
       '<table class="data-table" style="font-size:calc(10px * var(--font-scale));width:100%"><thead><tr><th>' + t('证据类型') + '</th><th>' + t('等级') + '</th><th>' + t('强度') + '</th><th>' + t('时滞') + '</th><th>' + t('证据数') + '</th><th>' + t('解释') + '</th></tr></thead><tbody>' +
         links.map(function (link) { return _pgRootCauseEvidenceLinkHtml(link, blockedCodes); }).join('') + '</tbody></table>' +
       '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-top:5px">' + escapeHtml(String(path.statement || '')) + '</div></div>';
   }).join('');
   var eventRows = (Array.isArray(data.events) ? data.events : []).map(function(event) {
-    return '<tr><td>' + escapeHtml(String(event.start || '')) + '</td><td>' + escapeHtml(String(event.type || '')) + '</td><td>' + escapeHtml(String(event.severity || '')) + '</td><td>' + escapeHtml(String(event.source || '')) + '</td><td>' + escapeHtml(String(event.claim_level || '')) + '</td></tr>';
+    return '<tr><td>' + escapeHtml(String(event.start || '')) + '</td><td>' + escapeHtml(_pgEnumText('processEventType', event.type, '')) + '</td><td>' + escapeHtml(_pgEnumText('severity', event.severity, '')) + '</td><td>' + escapeHtml(String(event.source || '')) + '</td><td>' + escapeHtml(_pgEnumText('rcaClaimLevel', event.claim_level, '')) + '</td></tr>';
   }).join('');
   var modelRows = (Array.isArray(data.model_attributions) ? data.model_attributions : []).map(function(item) {
-    return '<tr><td>' + escapeHtml(String(item.feature_ref || '')) + '</td><td>' + escapeHtml(String(item.feature_name || '')) + '</td><td>' + escapeHtml(String(item.shap_value == null ? t('未声明') : item.shap_value)) + '</td><td>' + escapeHtml(String(item.direction || '')) + '</td><td>' + escapeHtml(String(item.claim_level || '')) + '</td><td>' + escapeHtml(String(item.statement || '')) + '</td></tr>';
+    return '<tr><td>' + escapeHtml(String(item.feature_ref || '')) + '</td><td>' + escapeHtml(String(item.feature_name || '')) + '</td><td>' + escapeHtml(String(item.shap_value == null ? t('未声明') : item.shap_value)) + '</td><td>' + escapeHtml(_pgEnumText('rcaDirection', item.direction, '')) + '</td><td>' + escapeHtml(_pgEnumText('rcaClaimLevel', item.claim_level, '')) + '</td><td>' + escapeHtml(String(item.statement || '')) + '</td></tr>';
   }).join('');
   var causalRows = (Array.isArray(data.causal_evidence) ? data.causal_evidence : []).map(function (link) { return _pgRootCauseEvidenceLinkHtml(link, blockedCodes); }).join('');
   // G2：把路径画到图上（静态高亮 + 序号），并把 field→node 落图普查摊开。
   var highlighted = _pgApplyRootCausePathHighlight(data);
   var census = _pgRcaMappingCensus(data, _pgOverlayData);
   var blocked = (Array.isArray(data.blocked_reasons) ? data.blocked_reasons : []).map(function(reason) {
-    return '<li>' + escapeHtml(String(reason.code || '')) + '：' + escapeHtml(String(reason.message || '')) + '</li>';
+    // Q-089：阻断原因只显示服务端给的整句说明；内部原因码（RCA_*）不上屏
+    return '<li>' + escapeHtml(String(reason.message || t('未说明原因'))) + '</li>';
   }).join('');
-  if (status) status.textContent = String(data.status || '') + ' · ' + t('快照 {snapshot} · 锚点 {anchor}', { snapshot: data.snapshot_ref && data.snapshot_ref.id || '', anchor: data.anchor && (data.anchor.display_name || data.anchor.node_id) || '' });
+  if (status) status.textContent = _pgEnumText('rcaStatus', data.status, '') + ' · ' + t('快照 {snapshot} · 锚点 {anchor}', { snapshot: data.snapshot_ref && data.snapshot_ref.id || '', anchor: data.anchor && (data.anchor.display_name || data.anchor.node_id) || '' });
   host.innerHTML =
     '<div style="font-size:calc(10px * var(--font-scale));color:var(--color-text-secondary,#94A1B5);margin-bottom:6px">' +
       escapeHtml(t('结构边 {structural} · 事件 {events} · 规则 {rules} · SHAP {model} · 统计 {statistical} · 待验证因果 {causal} · 已验证因果 {validated}', { structural: summary.structural_links || 0, events: summary.observed_events || 0, rules: summary.related_rules || 0, model: summary.model_attributions || 0, statistical: summary.statistical_links || 0, causal: summary.causal_hypotheses || 0, validated: summary.causal_validated || 0 })) +
@@ -1127,7 +1140,7 @@ window.pgRunRootCausePath = async function () {
     _pgRenderRootCausePath(response);
   } catch (error) {
     if (generation !== _pgRootCauseRequestGeneration) return;
-    var failure = t('根因证据路径加载失败：') + String(error);
+    var failure = t('根因证据路径加载失败：') + gwApiErr(error, t('未知错误'));
     _pgClearRootCausePath(failure);
     showToast(failure, 'error');
   }
@@ -1153,7 +1166,7 @@ async function _pgLoadReplayTimeline(snapshotId) {
   } catch (e) {
     var currentGeneration = _pgReplayRequestGeneration;
     if (generation !== currentGeneration) return;
-    _pgClearReplayPanel(t('时间轴回放加载失败：') + String(e));
+    _pgClearReplayPanel(t('时间轴回放加载失败：') + gwApiErr(e, t('未知错误')));
   }
 }
 window.pgLoadDataOverlay = async function (snapshotIdArg) {
@@ -1183,7 +1196,7 @@ window.pgLoadDataOverlay = async function (snapshotIdArg) {
     var status = document.getElementById('pgStatsLabel'); if (status) status.textContent = _pgOverlaySummary(data, rendered);
     _pgRenderOverlayDetails(data);
     _pgShowTaskDataBar(data); _pgApplyFlowAnim();
-  } catch (e) { if (generation !== _pgOverlayRequestGeneration) return; var error = t('证据快照叠加加载失败：') + String(e); _pgOverlayStatus(error); showToast(error, 'error'); }
+  } catch (e) { if (generation !== _pgOverlayRequestGeneration) return; var error = t('证据快照叠加加载失败：') + gwApiErr(e, t('未知错误')); _pgOverlayStatus(error); showToast(error, 'error'); }
 };
 window.pgClearDataOverlay = function () { _pgInvalidateOverlayRequest(); _pgInvalidateReplayRequest(); _pgClearUncertaintyBadges(); _pgClearRootCausePathHighlight(); _pgOverlayData = null; _pgOverlaySnapshotId = null; _pgHideTaskDataBar(); var detail = document.getElementById('pgOverlayDetails'); if (detail) { detail.innerHTML = ''; detail.style.display = 'none'; } _pgClearReplayPanel(); _pgClearRootCausePath(); _pgLoadAndRender().then(_pgRefitSoon); };
 
@@ -1606,7 +1619,7 @@ function _pgBuildEdgeConfig(ed) {
     id:     ed.edge_id,
     source: ed.from_node,
     target: ed.to_node,
-    data:   { edge_type: ed.edge_type },   // Q10：供「流向动画」就地切换识别物料边
+    data:   Object.assign({}, ed, { edge_type: ed.edge_type }),   // Q10：供「流向动画」识别物料边；Q-150：带全量边数据，编辑端口 / 类型时才能回显与重建标签
     zIndex: 5,
     // 正交布线：直角拐弯（manhattan 自动避让节点）+ 交叉处跳线（jumpover），
     // 让连线呈工程图样式而非斜对角线。能量/信号虚线、回流红线样式不受影响（在 lineAttrs）。
@@ -1694,6 +1707,14 @@ async function _pgSelectNode(nodeId) {
       '</div>' +
       '<div style="font-size:calc(12px * var(--font-scale));line-height:1.7;color:var(--color-text-regular,#94A1B5)">' +
         t('该节点来自 DXF 图纸预览，尚未写入图谱。请先点击上方「确认入库」，入库后才能编辑属性、绑定测点或开始操作周期。') +
+      '</div>' +
+      '<div style="margin-top:12px">' +
+        '<label style="display:block;font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-bottom:2px">' + t('候选节点名称') + '</label>' +
+        '<input class="form-input" id="pgDxfCandName" maxlength="80" value="' + escapeHtml(nd.display_name || '') + '">' +
+        '<div style="margin-top:8px;display:flex;gap:8px">' +
+          '<button class="btn btn-outline btn-xs" ' + gwAction('pg.dxfRenameCandidate', nodeId) + '>' + t('改名') + '</button>' +
+          '<button class="btn btn-outline btn-xs" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48)" ' + gwAction('pg.dxfRemoveCandidate', nodeId) + '>' + t('剔除此候选') + '</button>' +
+        '</div>' +
       '</div>';
     var candPanel = document.getElementById('pgDetailPanel');
     if (candPanel) candPanel.style.width = '300px';
@@ -2170,6 +2191,9 @@ window.pgEnterEditMode = async function () {
   _pgGraph.on('node:moved', function (params) {
     var node = params.node;
     if (!node) return;
+    // Q-149：DXF 候选节点用的是临时标识、尚未入库——拖动只改画布位置（确认入库时从画布读），
+    // 不能记成待保存变更或撤销步骤，否则入库后「保存变更」会拿临时标识逐个更新失败，还会挡住下一次导入。
+    if (_pgDxfCandidateNodes.some(function (c) { return c.temp_id === node.id; })) return;
     var pos = node.getPosition();
     var nd = node.getData() || {};
     var prevX = nd.x != null ? nd.x : pos.x;
@@ -2490,8 +2514,7 @@ window.pgAddNodeFromDrop = async function(nodeType, graphX, graphY) {
     var nd = result.data;
     if (_pgGraph) {
       _pgGraph.addNode(_pgBuildNodeConfig(nd));
-      _pgUndoStack.push({ type: 'addNode', nodeId: nd.node_id, nodeData: nd });
-      if (_pgUndoStack.length > 20) _pgUndoStack.shift();
+      // Q-104：添加节点已即时写库，撤销只会改画面不改库，故不入撤销栈
       // 选中新节点
       setTimeout(function() { _pgSelectNode(nd.node_id); }, 50);
     }
@@ -2681,8 +2704,7 @@ window._pgDoAddNodeFromDialog = async function () {
           var nd = result.data;
           if (_pgGraph) {
             _pgGraph.addNode(_pgBuildNodeConfig(nd));
-            _pgUndoStack.push({ type: 'addNode', nodeId: nd.node_id, nodeData: nd });
-            if (_pgUndoStack.length > 20) _pgUndoStack.shift();
+            // Q-104：同上，不入撤销栈
           }
           showToast(t('节点已添加：') + name.trim(), 'success');
           _pgRefreshSaveBtn();
@@ -2803,9 +2825,21 @@ window.pgCtxEditEdgePorts = async function (edgeId) {
   var flowFieldHtml = _pgFlowFieldSelectHtml('pgEditFlowField', ed.linked_flow_field_code || '', _flowFields);
   var token = await _pgRequestEditToken();
   if (!token) return;
+  // Q-150：边类型与反馈回路标记建线后也能改（此前选错只能删除重连，已填设计参数随之丢失）
+  var _edTypeHtml =
+    '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('边类型') + '</label>' +
+      '<select id="pgEditEdgeType" class="form-select" style="margin-top:4px">' +
+        [['material', t('物料流（实线绿）')], ['energy', t('能量流（虚线黄）')], ['signal', t('信号流（点线蓝）')]].map(function(p) {
+          return '<option value="' + p[0] + '"' + ((ed.edge_type || 'material') === p[0] ? ' selected' : '') + '>' + p[1] + '</option>';
+        }).join('') +
+      '</select></div>' +
+    '<div style="display:flex;align-items:center;gap:8px">' +
+      '<input type="checkbox" id="pgEditFeedback"' + (ed.is_feedback_loop ? ' checked' : '') + '>' +
+      '<label for="pgEditFeedback" style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5);cursor:pointer">' + t('标记为反馈回路（红色加粗）') + '</label>' +
+    '</div>';
   showModal(t('编辑连线端口与流量字段'),
     '<div style="display:flex;flex-direction:column;gap:10px;padding:4px 0">' +
-      (fromPortHtml || '') + (toPortHtml || '') + flowFieldHtml +
+      (fromPortHtml || '') + (toPortHtml || '') + flowFieldHtml + _edTypeHtml +
     '</div>',
     '<button class="btn btn-primary" ' + gwAction('pg.saveEdgePorts', edgeId, JSON.stringify(token)) + '>' + t('保存') + '</button>' +
     '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('取消') + '</button>',
@@ -2819,18 +2853,29 @@ window._pgSaveEdgePorts = async function (edgeId, tokenStr) {
   var fromPort = ((document.getElementById('pgEditFromPort') || {}).value || '') || null;
   var toPort   = ((document.getElementById('pgEditToPort')   || {}).value || '') || null;
   var flowField = ((document.getElementById('pgEditFlowField') || {}).value || '') || null;
-  var res = await window.api.graph.updateEdge(edgeId, { fromPort: fromPort, toPort: toPort, linkedFlowFieldCode: flowField }, token);
-  if (!res || !res.ok) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
-  // 更新 X6 边数据 + 标签
-  var edge = _pgGraph && _pgGraph.getCellById(edgeId);
-  if (edge) {
-    var ed = Object.assign({}, edge.getData() || {}, { from_port: fromPort, to_port: toPort, linked_flow_field_code: flowField });
-    edge.setData(ed);
-    var cfg = _pgBuildEdgeConfig(ed);
-    edge.setLabels(cfg.labels || []);
+  var edgeTypeSel = ((document.getElementById('pgEditEdgeType') || {}).value || '') || undefined;
+  var feedbackEl = document.getElementById('pgEditFeedback');
+  var patchParams = { fromPort: fromPort, toPort: toPort, linkedFlowFieldCode: flowField };
+  if (edgeTypeSel) patchParams.edgeType = edgeTypeSel;
+  if (feedbackEl) patchParams.isFeedbackLoop = !!feedbackEl.checked;
+  try {
+    var res = await window.api.graph.updateEdge(edgeId, patchParams, token);
+    if (!res || !res.ok) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
+    // 更新 X6 边：类型 / 反馈改变了线型与颜色，直接重建这条边
+    var edge = _pgGraph && _pgGraph.getCellById(edgeId);
+    if (edge) {
+      var ed = Object.assign({}, edge.getData() || {}, { from_port: fromPort, to_port: toPort, linked_flow_field_code: flowField });
+      if (patchParams.edgeType) ed.edge_type = patchParams.edgeType;
+      if (feedbackEl) ed.is_feedback_loop = patchParams.isFeedbackLoop ? 1 : 0;
+      _pgGraph.removeCell(edge);
+      _pgGraph.addEdge(_pgBuildEdgeConfig(ed));
+    }
+    closeModal();
+    showToast(t('已保存'), 'success');
+  } catch (e) {
+    // Q-150：调用抛错时给出提示（此前弹窗不关也没有任何反应）
+    showToast(t('保存失败：') + gwApiErr(e, t('未知错误')), 'error');
   }
-  closeModal();
-  showToast(t('已保存'), 'success');
 };
 
 window.pgCtxDeleteEdge = async function (edgeId) {
@@ -2839,7 +2884,7 @@ window.pgCtxDeleteEdge = async function (edgeId) {
   var edge = _pgGraph.getCellById(edgeId);
   if (!edge) return;
   var ed = edge.getData() || {};
-  showConfirmModal(t('确认删除此连线？'), async function () {
+  showConfirmModal(t('确认删除此连线？删除后无法撤销。'), async function () {
     var _delEdgeTok = await _pgRequestEditToken();
     if (!_delEdgeTok) { showToast(t('需要二次验证才能删除连线'), 'error'); return; }
     try {
@@ -2848,8 +2893,7 @@ window.pgCtxDeleteEdge = async function (edgeId) {
         showToast(t('删除连线失败：') + gwApiErr(result, t('未知错误')), 'error');
         return;
       }
-      _pgUndoStack.push({ type: 'deleteEdge', edgeId: edgeId, edgeData: ed });
-      if (_pgUndoStack.length > 20) _pgUndoStack.shift();
+      // Q-104：删除连线已即时写库，不入撤销栈（确认框已写明不可撤销）
       _pgGraph.removeCell(edge);
       _pgRefreshSaveBtn();
       showToast(t('连线已删除'), 'success');
@@ -2892,7 +2936,7 @@ window.pgCtxDeleteNode = function (nodeId) {
   var node = _pgGraph.getCellById(nodeId);
   if (!node) return;
   var nd = node.getData() || {};
-  var _delMsg = t('确认删除节点「') + (nd.display_name || nodeId) + t('」？\n关联的边也将同时删除。');
+  var _delMsg = t('确认删除节点「') + (nd.display_name || nodeId) + t('」？\n关联的边也将同时删除。') + t('删除后无法撤销，节点上的测点绑定也会一并解除。');
   showConfirmModal(_delMsg, async function () {
     var _delNodeTok = await _pgRequestEditToken();
     if (!_delNodeTok) { showToast(t('需要二次验证才能删除节点'), 'error'); return; }
@@ -2910,8 +2954,7 @@ window.pgCtxDeleteNode = function (nodeId) {
       connEdges.forEach(function (e) { _pgGraph.removeCell(e); });
       _pgGraph.removeCell(node);
 
-      _pgUndoStack.push({ type: 'deleteNode', nodeId: nodeId, nodeData: nd });
-      if (_pgUndoStack.length > 20) _pgUndoStack.shift();
+      // Q-104：删除节点已即时写库（含测点绑定），不入撤销栈（确认框已写明不可撤销）
       delete _pgPendingChanges[nodeId];
       _pgRefreshSaveBtn();
       showToast(t('节点已删除'), 'success');
@@ -2946,6 +2989,13 @@ window.pgCtxConnectMode = async function (fromNodeId) {
   var _flowFields = await _pgLoadFlowFields();
   var flowFieldHtml = _pgFlowFieldSelectHtml('pgConnFlowField', '', _flowFields);
 
+  // Q-150：流量单位与「编辑设计参数」一致，只能从单位字典里选，不再是自由文本
+  var _pgConnUnitOptions = '<option value="">' + escapeHtml(t('— 不指定 —')) + '</option>';
+  try {
+    var _connUnits = (typeof _pgbLoadUnits === 'function') ? await _pgbLoadUnits() : [];
+    if (typeof _pgbUnitOptions === 'function') _pgConnUnitOptions = _pgbUnitOptions(_connUnits || [], '', '');
+  } catch (_ue) { /* 单位列表读不到时仍可只建线不填流量 */ }
+
   var html =
     '<div style="display:flex;flex-direction:column;gap:12px;padding:4px 0">' +
       '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('目标节点') + '</label>' +
@@ -2958,10 +3008,10 @@ window.pgCtxConnectMode = async function (fromNodeId) {
           '<option value="energy">' + t('能量流（虚线黄）') + '</option>' +
           '<option value="signal">' + t('信号流（点线蓝）') + '</option>' +
         '</select></div>' +
-      '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('流量值（可选）') + '</label>' +
-        '<input id="pgConnFlow" class="form-input" type="number" placeholder="' + t('设计流量数值') + '" style="margin-top:4px"></div>' +
-      '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('流量单位（可选）') + '</label>' +
-        '<input id="pgConnUnit" class="form-input" placeholder="' + t('如 kg/h') + '" style="margin-top:4px"></div>' +
+      '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('设计流量（可选，不能为负）') + '</label>' +
+        '<input id="pgConnFlow" class="form-input" type="number" min="0" step="any" placeholder="' + t('设计流量数值') + '" style="margin-top:4px"></div>' +
+      '<div><label style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' + t('流量单位（填了流量必须选）') + '</label>' +
+        '<select id="pgConnUnit" class="form-select" style="margin-top:4px">' + _pgConnUnitOptions + '</select></div>' +
       flowFieldHtml +
       '<div style="display:flex;align-items:center;gap:8px">' +
         '<input type="checkbox" id="pgConnFeedback">' +
@@ -2990,7 +3040,8 @@ window._pgDoConnect = async function () {
   var fromNodeId = window._pgConnFromNodeId;
   var toNode    = (document.getElementById('pgConnTarget')   || {}).value;
   var edgeType  = (document.getElementById('pgConnType')     || {}).value;
-  var flow      = parseFloat((document.getElementById('pgConnFlow') || {}).value);
+  var flowRaw   = ((document.getElementById('pgConnFlow') || {}).value || '').trim();
+  var flow      = flowRaw === '' ? NaN : parseFloat(flowRaw);
   var unit      = ((document.getElementById('pgConnUnit')    || {}).value || '').trim();
   var isFb      = (document.getElementById('pgConnFeedback') || {}).checked;
   // P0-A2：端口（仅当下拉存在且有选值时附带）
@@ -3000,6 +3051,10 @@ window._pgDoConnect = async function () {
   var flowField = ((document.getElementById('pgConnFlowField') || {}).value || '') || null;
 
   if (!toNode) { showToast(t('请选择目标节点'), 'error'); return; }
+  // Q-150：与「编辑设计参数」同口径——填了就必须是非负数字，且有流量必须选单位
+  if (flowRaw !== '' && !isFinite(flow)) { showToast(t('设计流量必须是数值'), 'error'); return; }
+  if (isFinite(flow) && flow < 0) { showToast(t('设计流量不能为负数'), 'error'); return; }
+  if (isFinite(flow) && !unit) { showToast(t('填写了设计流量，请同时选择流量单位'), 'error'); return; }
 
   var _addEdgeTok = await _pgRequestEditToken();
   if (!_addEdgeTok) { showToast(t('需要二次验证才能添加连线'), 'error'); return; }
@@ -3009,7 +3064,7 @@ window._pgDoConnect = async function () {
       fromNode: fromNodeId,
       toNode: toNode,
       edgeType: edgeType,
-      flowQuantity: isNaN(flow) ? null : flow,
+      flowQuantity: isFinite(flow) ? flow : null,
       flowUnit: unit || null,
       isFeedbackLoop: isFb,
       fromPort: fromPort,
@@ -3038,6 +3093,8 @@ function _pgPhysicsCheckHtml(data) {
   data = data || {};
   var mv   = data.mass_violations  || [];
   var hw   = data.head_warnings    || [];
+  var checkedNodes = typeof data.mass_checked_nodes === 'number' ? data.mass_checked_nodes : null;
+  var incomparable = data.mass_incomparable_nodes || [];
 
   // ── 构建结果 HTML ──
   var html = '<div style="font-size:calc(13px * var(--font-scale));line-height:1.7">';
@@ -3053,8 +3110,10 @@ function _pgPhysicsCheckHtml(data) {
   html += '<div style="font-weight:600;color:var(--color-text-primary,#DDE3EC);margin-bottom:8px">' +
     t('质量守恒验证（ΔF/F_in ≤ 5% 为合格）') +
   '</div>';
-  if (mv.length === 0) {
-    html += '<div style="display:flex;align-items:center;gap:6px;color:var(--success,#10B981);margin-bottom:16px">' + icon('check',{size:13,color:'var(--success,#10B981)'}) + ' ' + t('全部中间节点质量守恒，无违规') + '</div>';
+  if (mv.length === 0 && checkedNodes === 0) {
+    html += '<div style="color:var(--color-text-muted,#5C6A7F);margin-bottom:16px">' + t('没有可检查的节点（需要同一节点既有带流量的物料入边又有出边，且单位一致）；这不代表物料守恒。') + '</div>';
+  } else if (mv.length === 0) {
+    html += '<div style="display:flex;align-items:center;gap:6px;color:var(--success,#10B981);margin-bottom:16px">' + icon('check',{size:13,color:'var(--success,#10B981)'}) + ' ' + t('已检查 ') + escapeHtml(String(checkedNodes == null ? '' : checkedNodes)) + t(' 个中间节点，质量守恒，无违规') + '</div>';
   } else {
     html += '<table style="width:100%;border-collapse:collapse;margin-bottom:16px">' +
       '<thead><tr>' +
@@ -3074,6 +3133,11 @@ function _pgPhysicsCheckHtml(data) {
       '</tr>';
     });
     html += '</tbody></table>';
+  }
+
+  if (incomparable.length > 0) {
+    html += '<div style="padding:8px 12px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.25);border-radius:6px;margin-bottom:12px;font-size:calc(12px * var(--font-scale))">' + icon('alert',{color:'var(--warning,#F59E0B)'}) + ' ' + t('以下节点入出流单位不一致，无法比较：') +
+      incomparable.map(function (n) { return '<strong>' + escapeHtml(n.display_name || n.node_id) + '</strong>（' + escapeHtml((n.units || []).join(' / ')) + '）'; }).join('、') + '</div>';
   }
 
   // 液压头
@@ -3175,9 +3239,9 @@ window.pgRunConfigCheck = async function () {
   if (!window.api || !window.api.graph || !window.api.graph.getReadiness || !window.api.graph.validatePhysics) { showToast(t('组态检查不可用'), 'error'); return; }
   var results;
   try {
-    results = await Promise.all([window.api.graph.getReadiness(_pgCurrentProcessCode), window.api.graph.validatePhysics()]);
+    results = await Promise.all([window.api.graph.getReadiness(_pgCurrentProcessCode), window.api.graph.validatePhysics(_pgCurrentProcessCode)]);
   } catch (e) {
-    showToast(t('组态检查请求失败：') + String(e), 'error');
+    showToast(t('组态检查请求失败：') + gwApiErr(e, t('未知错误')), 'error');
     return;
   }
   var readiness = results[0], physics = results[1];
@@ -3311,7 +3375,11 @@ window.pgImportDxf = async function () {
     showToast(t('打开文件对话框失败：') + gwApiErr(e, t('未知错误')), 'error');
     return;
   }
-  if (!pickResult || !pickResult.ok || pickResult.data.canceled) return;
+  if (!pickResult || pickResult.ok === false) {
+    showToast(t('选择 DXF 文件失败：') + gwApiErr(pickResult, t('未知错误')), 'error');
+    return;
+  }
+  if (!pickResult.ok || pickResult.data.canceled) return;
   var fileHandle = pickResult.data.file_handle;
 
   // 2. 解析 DXF
@@ -3381,7 +3449,7 @@ function _pgRenderDxfCandidates(nodes, edges, fileHandle, expectedFileSha256, co
       width: 80,
       height: 36,
       shape: 'rect',
-      label: escapeHtml(n.display_name),
+      label: n.display_name, // Q-149：X6 的标签是 SVG 文本，不是 HTML——预先转义会让「A&B」显示成「A&amp;B」
       attrs: {
         body: {
           fill: 'rgba(245,158,11,0.08)',
@@ -3456,17 +3524,48 @@ function _pgShowDxfConfirmBanner(nodeCount, edgeCount) {
   banner.innerHTML =
     '<span style="display:inline-flex;align-items:center;gap:6px;font-size:calc(13px * var(--font-scale));color:var(--warning,#F59E0B);font-weight:600">' + icon('check', { size: 14 }) + t('DXF 自动解析完毕') + '</span>' +
     '<span style="font-size:calc(12px * var(--font-scale));color:var(--color-text-regular,#94A1B5)">' +
-      t('已识别 ') + nodeCount + t(' 个图块节点 + ') + edgeCount + t(' 条管道连接。请在画布上微调后点击「确认入库」。') +
+      t('已识别 ') + nodeCount + t(' 个图块节点 + ') + edgeCount + t(' 条管道连接。可在画布上拖动调整位置；点击节点可改名或剔除识别错的图块。「确认入库」是追加到当前图谱，不会替换已有节点。') +
     '</span>' +
     '<div style="flex:1"></div>' +
     '<button class="btn btn-outline btn-sm" style="border-color:var(--warning,#F59E0B);color:var(--warning,#F59E0B)" ' + gwAction('pg.dxfCancelImport') + ' title="' + t('放弃此次导入，恢复原始图谱') + '">' + t('✕ 取消') + '</button>' +
-    '<button class="btn btn-primary btn-sm" id="pgDxfConfirmBtn" style="background:var(--warning,#F59E0B);border-color:var(--warning,#F59E0B);color:var(--color-legacy-0e1116)" ' + gwAction('pg.dxfConfirmImport') + ' title="' + t('将候选节点/边写入图谱库') + '">' + t('✔ 确认入库 (') + nodeCount + t(' 节点)') + '</button>';
+    '<button class="btn btn-primary btn-sm" id="pgDxfConfirmBtn" style="background:var(--warning,#F59E0B);border-color:var(--warning,#F59E0B);color:var(--color-legacy-0e1116)" ' + gwAction('pg.dxfConfirmImport') + ' title="' + t('将画布上保留的候选节点/边追加写入图谱库（不替换已有内容）') + '">' + t('✔ 确认入库 (') + nodeCount + t(' 节点)') + '</button>';
 
   // 相对定位父容器
   var parent = canvasEl.parentNode;
   parent.style.position = 'relative';
   parent.insertBefore(banner, canvasEl);
 }
+
+/** Q-149：候选阶段（含确认/取消之后）不得残留待保存变更与撤销步骤。 */
+function _pgDxfClearPendingState() {
+  _pgPendingChanges = {};
+  _pgUndoStack = [];
+  if (typeof _pgRefreshSaveBtn === 'function') _pgRefreshSaveBtn();
+}
+
+/** Q-149：候选节点改名（画布标签与候选清单同步；确认入库时以画布为准）。 */
+window.pgDxfRenameCandidate = function (tempId) {
+  var input = document.getElementById('pgDxfCandName');
+  var name = input ? (input.value || '').trim() : '';
+  if (!name) { showToast(t('名称不能为空'), 'error'); return; }
+  var cell = _pgGraph && _pgGraph.getCellById(tempId);
+  if (!cell) { showToast(t('该候选已不在画布上'), 'error'); return; }
+  cell.setData(Object.assign({}, cell.getData() || {}, { display_name: name }));
+  cell.attr('label/text', name);
+  _pgDxfCandidateNodes.forEach(function (c) { if (c.temp_id === tempId) c.display_name = name; });
+  showToast(t('候选名称已更新'), 'success');
+};
+
+/** Q-149：剔除识别错的候选图块（连带其候选连线），入库时不再写入。 */
+window.pgDxfRemoveCandidate = function (tempId) {
+  var cell = _pgGraph && _pgGraph.getCellById(tempId);
+  if (cell) _pgGraph.removeCell(cell);
+  _pgDxfCandidateNodes = _pgDxfCandidateNodes.filter(function (c) { return c.temp_id !== tempId; });
+  _pgDxfCandidateEdges = _pgDxfCandidateEdges.filter(function (e) { return e.from_node_temp_id !== tempId && e.to_node_temp_id !== tempId; });
+  if (typeof window.pgCloseDetail === 'function') window.pgCloseDetail();
+  _pgShowDxfConfirmBanner(_pgDxfCandidateNodes.length, _pgDxfCandidateEdges.length);
+  showToast(t('已剔除该候选，剩余 {n} 个', { n: _pgDxfCandidateNodes.length }), 'info');
+};
 
 /**
  * 用户点击「✕ 取消」：恢复原始图谱，移除提示条。
@@ -3487,6 +3586,7 @@ window.pgDxfCancelImport = async function () {
   _pgDxfConfirmationNonce = '';
   _pgDxfConfirmationVersion = 0;
   _pgDxfProcessCode = '';
+  _pgDxfClearPendingState();
   var banner = document.getElementById('pgDxfBanner');
   if (banner && banner.parentNode) banner.parentNode.removeChild(banner);
   // 重新加载真实图谱
@@ -3513,13 +3613,18 @@ window.pgDxfConfirmImport = async function () {
   }
 
   // 从 X6 画布读取最新节点位置（用户可能已拖动）
+  // Q-149：入库内容以画布为准——被剔除的候选不入库，改名后的名称生效
   var nodePayload = [];
+  var keptTempIds = {};
   _pgDxfCandidateNodes.forEach(function (n) {
     var cell = _pgGraph.getCellById(n.temp_id);
-    var pos = cell ? cell.getPosition() : { x: n.x, y: n.y };
+    if (!cell) return; // 已从画布剔除
+    keptTempIds[n.temp_id] = true;
+    var pos = cell.getPosition();
+    var cellData = cell.getData() || {};
     nodePayload.push({
       temp_id:        n.temp_id,
-      display_name:    n.display_name,
+      display_name:    cellData.display_name || n.display_name,
       node_type:       n.node_type,
       x:               Math.round(pos.x),
       y:               Math.round(pos.y),
@@ -3529,7 +3634,13 @@ window.pgDxfConfirmImport = async function () {
     });
   });
 
-  var edgePayload = _pgDxfCandidateEdges.map(function (e) {
+  if (nodePayload.length === 0) {
+    showToast(t('画布上已没有候选节点，请取消本次导入或重新选择文件'), 'error');
+    return;
+  }
+  var edgePayload = _pgDxfCandidateEdges.filter(function (e) {
+    return keptTempIds[e.from_node_temp_id] && keptTempIds[e.to_node_temp_id];
+  }).map(function (e) {
     return {
       from_temp_id: e.from_node_temp_id,
       to_temp_id:   e.to_node_temp_id,
@@ -3565,6 +3676,7 @@ window.pgDxfConfirmImport = async function () {
     _pgDxfConfirmationNonce = '';
     _pgDxfConfirmationVersion = 0;
     _pgDxfProcessCode = '';
+    _pgDxfClearPendingState();
 
     await _pgLoadAndRender();
     showToast(
@@ -3778,7 +3890,7 @@ function _pgMetricBadgeHtml(m, nodeId, isEditing) {
       : '';
   var measurementGateHtml = '';
   if (m.measurement_gate_allowed === false) {
-    var gateReasons = Array.isArray(m.measurement_gate_reasons) ? m.measurement_gate_reasons.join(', ') : t('契约未完成');
+    var gateReasons = Array.isArray(m.measurement_gate_reasons) ? _pgGateReasonsText(m.measurement_gate_reasons, '、', t('契约未完成')) : t('契约未完成');
     measurementGateHtml = '<span class="gw-tag" style="font-size:calc(9px * var(--font-scale));color:var(--danger,#E11D48)" title="' + escapeHtml(gateReasons) + '">' + t('计量阻断') + '</span>';
   } else if (m.measurement_gate_allowed === true) {
     measurementGateHtml = '<span class="gw-tag" style="font-size:calc(9px * var(--font-scale));color:var(--success,#10B981)" title="' + t('安装、量程、标定、来源和质量消费门已就绪') + '">' + t('计量就绪') + '</span>';
@@ -3829,8 +3941,8 @@ window.pgMetricInspectState = async function(nodeId, fieldCode, processCode) {
     var exceptions = exceptionResult && exceptionResult.data ? exceptionResult.data : [];
     var field = fieldResult && fieldResult.data ? fieldResult.data : {};
     var fieldName = field.field_name || t('未命名测点');
-    var gateReasons = Array.isArray(gate.reasons) && gate.reasons.length ? gate.reasons.join('、') : t('无');
-    var selectionReasons = Array.isArray(selection.reasons) && selection.reasons.length ? selection.reasons.join('、') : t('无');
+    var gateReasons = _pgGateReasonsText(gate.reasons, '、', t('无'));
+    var selectionReasons = _pgGateReasonsText(selection.reasons, '、', t('无'));
     var selectedValue = selection.value == null ? t('无可消费值') : String(selection.value);
     var selectedSource = selection.source_profile_id || t('无');
     var body =
@@ -3862,10 +3974,13 @@ window.pgMetricSetCalibration = function(nodeId, fieldCode, currentDate) {
   var cur = (currentDate || '').slice(0, 10);
   var body =
     '<div class="form-group">' +
-      '<label class="form-label">' + t('标定 / 校验日期') + '</label>' +
+      '<label class="form-label">' + t('参考标定 / 校验日期（仅供经验检索）') + '</label>' +
       '<input type="date" class="form-input" id="pgCalibDate" value="' + escapeHtml(cur) + '">' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:6px">' +
         t('清空日期并确认即可删除标定记录。') +
+      '</div>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-top:6px">' +
+        t('注意：这个日期不参与「计量就绪 / 计量阻断」判定；计量门看的是「维护测点语义」里的标定有效起始与有效至，请在那里填写。') +
       '</div>' +
     '</div>';
   showModal(t('设置标定日期'), body,
@@ -3886,12 +4001,23 @@ window.pgMetricSaveCalibration = async function(nodeId, fieldCode) {
   await _pgLoadInspectorMetrics(nodeId);
 };
 
+/** Q-145：库内标定有效期是 UTC ISO 串，回显到本地时间输入框必须按本地时区格式化（不能截取前 16 位）。 */
+function _pgIsoToDatetimeLocal(iso) {
+  if (!iso) return '';
+  var d = new Date(iso);
+  if (!isFinite(d.getTime())) return '';
+  var pad = function(n) { return String(n).padStart(2, '0'); };
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+    'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+}
+
 /** V6.2 I3：管理员维护测点语义与计量状态；事实只写入 field_dictionary 语义修订链。 */
 window.pgMetricEditMeasurement = async function(nodeId, fieldCode) {
   try {
     var res = await window.api.measurement.get({ field_code: fieldCode });
     var m = res && res.data ? res.data : null;
     if (!m) { showToast(t('读取测点语义失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
+    window._pgMeasureWasApproved = m.mapping_status === 'APPROVED';
     var roles = ['PV', 'SP', 'OP', 'MODE', 'NONE'];
     var statuses = ['ACTIVE', 'MAINTENANCE', 'OUT_OF_SERVICE', 'UNKNOWN'];
     var roleOpts = roles.map(function(role) { return '<option value="' + role + '"' + (m.instrument_role === role ? ' selected' : '') + '>' + escapeHtml(_pgInstrumentRoleLabel(role)) + '</option>'; }).join('');
@@ -3909,10 +4035,12 @@ window.pgMetricEditMeasurement = async function(nodeId, fieldCode) {
       '</div>' +
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">' +
         '<div class="form-group"><label class="form-label">' + t('采样周期（秒）') + '</label><input type="number" min="0.001" step="any" class="form-input" id="pgMeasurePeriod" value="' + (m.sampling_period_s == null ? '' : escapeHtml(String(m.sampling_period_s))) + '"></div>' +
-        '<div class="form-group"><label class="form-label">' + t('标定有效至') + '</label><input type="datetime-local" class="form-input" id="pgMeasureCalUntil" value="' + escapeHtml((m.calibration_valid_until || '').slice(0, 16)) + '"></div>' +
+        '<div class="form-group"><label class="form-label">' + t('标定有效至') + '</label><input type="datetime-local" class="form-input" id="pgMeasureCalUntil" value="' + escapeHtml(_pgIsoToDatetimeLocal(m.calibration_valid_until)) + '"></div>' +
       '</div>' +
-      '<div class="form-group"><label class="form-label">' + t('标定有效起始') + '</label><input type="datetime-local" class="form-input" id="pgMeasureCalFrom" value="' + escapeHtml((m.calibration_valid_from || '').slice(0, 16)) + '"></div>' +
-      '<div style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-top:6px">' + t('缺失任一契约项会在绑定与消费时阻断；系统不会自动补零或猜测。') + '</div>';
+      '<div class="form-group"><label class="form-label">' + t('标定有效起始') + '</label><input type="datetime-local" class="form-input" id="pgMeasureCalFrom" value="' + escapeHtml(_pgIsoToDatetimeLocal(m.calibration_valid_from)) + '"></div>' +
+      '<div class="form-group"><label class="form-label" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="pgMeasureMapApproved"' + (m.mapping_status === 'APPROVED' ? ' checked' : '') + '> ' + t('确认映射') + '</label>' +
+        '<div style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)">' + t('勾选表示已核对该测点与字段字典的对应关系无误；取消勾选则退回为待确认。') + '</div></div>' +
+      '<div style="font-size:calc(11px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);margin-top:6px">' + t('缺失任一契约项会在消费时标「计量阻断」；系统不会自动补零或猜测。') + '</div>';
     showModal(t('维护测点语义与计量状态') + ' · ' + escapeHtml(m.field_name || t('未命名测点')), body,
       '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('取消') + '</button>' +
       '<button class="btn btn-primary" ' + gwAction('pg.metricSaveMeasurement', fieldCode, nodeId) + '>' + t('保存修订') + '</button>');
@@ -3921,7 +4049,7 @@ window.pgMetricEditMeasurement = async function(nodeId, fieldCode) {
 
 window.pgMetricSaveMeasurement = async function(fieldCode, nodeId) {
   var read = function(id) { var el = document.getElementById(id); return el ? (el.value || '').trim() : ''; };
-  var numberOrNull = function(value) { if (!value) return null; var n = Number(value); return isFinite(n) ? n : null; };
+  var numberOrNull = function(value) { if (!value) return null; var n = parseFloat(value); return isFinite(n) ? n : null; };
   var patch = {
     installation_position: read('pgMeasureInstallation') || null,
     instrument_role: read('pgMeasureRole') || 'NONE',
@@ -3932,6 +4060,13 @@ window.pgMetricSaveMeasurement = async function(fieldCode, nodeId) {
     calibration_valid_from: read('pgMeasureCalFrom') ? new Date(read('pgMeasureCalFrom')).toISOString() : null,
     calibration_valid_until: read('pgMeasureCalUntil') ? new Date(read('pgMeasureCalUntil')).toISOString() : null,
   };
+  var approvedEl = document.getElementById('pgMeasureMapApproved');
+  if (approvedEl && approvedEl.checked) {
+    patch.mapping_status = 'APPROVED';
+    patch.mapping_confidence = 1;
+  } else if (approvedEl && window._pgMeasureWasApproved) {
+    patch.mapping_status = 'DRAFT';
+  }
   var token = await _pgRequestEditToken();
   if (!token) { showToast(t('需要二次验证才能维护测点语义'), 'error'); return; }
   try {
@@ -3940,11 +4075,11 @@ window.pgMetricSaveMeasurement = async function(fieldCode, nodeId) {
       patch: patch,
       change_reason: '图谱管理员维护测点计量契约',
     }, token);
-    if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
+    if (!res || res.ok === false) { showToast(t('保存失败：') + _pgHumanizeMeasureErr(gwApiErr(res, t('未知错误'))), 'error'); return; }
     closeModal();
     showToast(t('测点语义修订已保存'), 'success');
     await _pgLoadInspectorMetrics(nodeId);
-  } catch (e) { showToast(t('保存失败：') + gwApiErr(e, t('未知错误')), 'error'); }
+  } catch (e) { showToast(t('保存失败：') + _pgHumanizeMeasureErr(gwApiErr(e, t('未知错误'))), 'error'); }
 };
 
 /**
@@ -4279,10 +4414,12 @@ window.pgDoResetBaseline = async function(nodeId) {
   var atEl = document.getElementById('pgBaselineAt');
   var tpEl = document.getElementById('pgBaselineThroughput');
   var baselineAt = (atEl && atEl.value) ? new Date(atEl.value).toISOString() : new Date().toISOString();
-  var throughput;
+  // Q-186：留空 = 显式清空累计处理量（传 null）；传 undefined 后端会忽略、旧值残留
+  var throughput = null;
   if (tpEl && tpEl.value !== '') {
     var parsed = parseFloat(tpEl.value);
-    if (isFinite(parsed)) throughput = parsed;
+    if (!isFinite(parsed) || parsed < 0) { showToast(t('累计处理量须为不小于 0 的数字，或留空以清空'), 'error'); return; }
+    throughput = parsed;
   }
 
   var tok = await _pgRequestEditToken();
@@ -5715,7 +5852,7 @@ window.pgDictSaveAreaEditor = async function() {
   if (!code || !name) { showToast(t('编码和名称不能为空'), 'error'); return; }
   var token = await _pgRequestEditToken();
   if (!token) return;
-  var res = await window.api.graph.upsertAreaDef({ area_code: code, area_name: name, area_segment: seg }, token);
+  var res = await window.api.graph.upsertAreaDef({ area_code: code, area_name: name, area_segment: seg, process_code: _pgCurrentProcessCode || null }, token);
   if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   closeModal();
   _pgAreaEditCode = null;
@@ -5807,7 +5944,7 @@ window.pgDictSaveStageEditor = async function() {
   if (!code || !name) { showToast(t('编码和名称不能为空'), 'error'); return; }
   var token = await _pgRequestEditToken();
   if (!token) return;
-  var res = await window.api.graph.upsertStageDef({ stage_code: code, stage_name: name, area_code: area }, token);
+  var res = await window.api.graph.upsertStageDef({ stage_code: code, stage_name: name, area_code: area, process_code: _pgCurrentProcessCode || null }, token);
   if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   closeModal();
   _pgStageEditCode = null;
@@ -5925,7 +6062,8 @@ window.pgDictSaveRawEditor = async function() {
 window.pgDictDeleteRaw = function(id) {
   showConfirmModal(t('确认删除该原料？其所有检验指标也将删除。'), async function() {
     try {
-      await window.api.process.deleteRawMaterialCatalog(id);
+      var delRes = await window.api.process.deleteRawMaterialCatalog(id);
+      if (delRes && delRes.ok === false) { showToast(t('删除失败：') + gwApiErr(delRes, t('未知错误')), 'error'); return; }
       showToast(t('已删除'), 'success');
       await _pgDictLoadRaw();
     } catch (e) { showToast(t('删除失败：') + gwApiErr(e, t('未知错误')), 'error'); }
@@ -6006,7 +6144,8 @@ window.pgDictAddRawMetric = async function(catalogId) {
 window.pgDictDeleteRawMetric = function(id, catalogId) {
   showConfirmModal(t('确认删除该检验指标？'), async function() {
     try {
-      await window.api.process.deleteCatalogMetric(id);
+      var delMetricRes = await window.api.process.deleteCatalogMetric(id);
+      if (delMetricRes && delMetricRes.ok === false) { showToast(t('删除失败：') + gwApiErr(delMetricRes, t('未知错误')), 'error'); return; }
       showToast(t('已删除'), 'success');
       var r2 = await window.api.process.listCatalogMetrics(catalogId);
       _pgDictRenderRawMetrics(catalogId, Array.isArray(r2) ? r2 : ((r2 && r2.data) ? r2.data : []));
@@ -6291,6 +6430,11 @@ function _pgDictRenderFieldPanel() {
       '</td>' +
       '<td style="padding:4px 5px;font-size:calc(10px * var(--font-scale));color:var(--color-text-secondary,#6B7280);white-space:nowrap">' + escapeHtml(f.unit || '—') + '</td>' +
       '<td style="padding:4px 5px;font-size:calc(10px * var(--font-scale));color:var(--color-text-secondary,#6B7280);white-space:nowrap">' + escapeHtml(t(CAT_LABEL[f.field_category]) || f.field_category || '—') + '</td>' +
+      '<td style="padding:4px 5px;font-size:calc(10px * var(--font-scale));color:var(--color-text-secondary,#6B7280);white-space:nowrap">' +
+        ((f.safe_range_min != null || f.safe_range_max != null)
+          ? escapeHtml((f.safe_range_min != null ? f.safe_range_min : '—') + ' ~ ' + (f.safe_range_max != null ? f.safe_range_max : '—')) +
+            ' <span style="color:var(--color-text-muted,#5C6A7F)">(' + (f.constraint_type === 'hard' ? t('拦截') : t('仅提示')) + ')</span>'
+          : '—') + '</td>' +
       '<td style="padding:4px 5px;font-size:calc(9px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);white-space:nowrap">' +
         (f.precision_abs != null ? '±' + f.precision_abs : '') +
         (f.test_method ? '<br>' + escapeHtml(f.test_method.slice(0, 12)) : '') +
@@ -6323,6 +6467,7 @@ function _pgDictRenderFieldPanel() {
           '<tr style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F)">' +
             '<th style="text-align:left;padding:6px 5px">' + t('编码') + '</th><th style="text-align:left;padding:6px 5px">' + t('名称') + '</th>' +
             '<th style="text-align:left;padding:6px 5px">' + t('单位') + '</th><th style="text-align:left;padding:6px 5px">' + t('分类') + '</th>' +
+            '<th style="text-align:left;padding:6px 5px" title="' + t('安全区间；括号内为越界时的处理方式（拦截 / 仅提示）') + '">' + t('安全区间') + '</th>' +
             '<th style="text-align:left;padding:6px 5px" title="' + t('精度/检测方法') + '">' + t('精度/方法') + '</th>' +
             '<th style="text-align:center;padding:6px 5px" title="' + t('参与稳态窗判定的关键字段（数据导入中心识别稳态时使用）') + '">' + t('稳态') + '</th>' +
             '<th style="text-align:center;padding:6px 5px" title="' + t('单调影响：本特征对预测目标的单调方向约束') + '">' + t('单调') + '</th>' +
@@ -6410,6 +6555,12 @@ function _pgDictFieldFormHtml(entry) {
         '<input class="form-input" id="pgDictFldSafeMin" type="number" step="any" placeholder="—" value="' + (e.safe_range_min != null ? e.safe_range_min : '') + '" style="font-size:calc(11px * var(--font-scale))"></div>' +
       '<div style="flex:1">' + _pgDictLabel(t('安全上界（可选）')) +
         '<input class="form-input" id="pgDictFldSafeMax" type="number" step="any" placeholder="—" value="' + (e.safe_range_max != null ? e.safe_range_max : '') + '" style="font-size:calc(11px * var(--font-scale))"></div>' +
+      '<div style="flex:1">' + _pgDictLabel(t('越界时')) +
+        '<select class="form-select" id="pgDictFldConstraint" title="' + escapeHtml(t('拦截：数值越出安全区间时按硬约束处理；仅提示：只给出提醒，不拦截')) + '" style="font-size:calc(11px * var(--font-scale))">' +
+          [['soft', t('仅提示')], ['hard', t('拦截')]].map(function(p) {
+            return '<option value="' + p[0] + '"' + ((e.constraint_type || 'soft') === p[0] ? ' selected' : '') + '>' + p[1] + '</option>';
+          }).join('') +
+        '</select></div>' +
       '<div style="flex:1">' + _pgDictLabel(t('敏感度')) +
         '<select class="form-select" id="pgDictFldSens" style="font-size:calc(11px * var(--font-scale))">' +
           [['low', t('低')], ['medium', t('中')], ['high', t('高')], ['critical', t('极敏感')]].map(function(p) {
@@ -6593,6 +6744,7 @@ window.pgDictSaveFieldEditor = async function() {
   var sMinRaw = parseFloat(((document.getElementById('pgDictFldSafeMin') || {}).value || '').trim());
   var sMaxRaw = parseFloat(((document.getElementById('pgDictFldSafeMax') || {}).value || '').trim());
   var sens = ((document.getElementById('pgDictFldSens') || {}).value || 'medium');
+  var constraintType = ((document.getElementById('pgDictFldConstraint') || {}).value || 'soft') === 'hard' ? 'hard' : 'soft';
   // V6.0 D1：变量语义（枚举下拉，禁手打编码；数值走 parseFloat，不隐式转换）
   var varType = ((document.getElementById('pgDictFldVarType') || {}).value || '').trim() || null;
   var varRole = ((document.getElementById('pgDictFldVarRole') || {}).value || '').trim() || null;
@@ -6606,10 +6758,23 @@ window.pgDictSaveFieldEditor = async function() {
   var normMaxRaw = parseFloat(((document.getElementById('pgDictFldNormMax') || {}).value || '').trim());
   var maxStepRaw = parseFloat(((document.getElementById('pgDictFldMaxStep') || {}).value || '').trim());
 
+  // Q-088：保存前先在填写处校验区间关系（服务端同口径再拦一次）
+  var _pgHasS = !isNaN(sMinRaw), _pgHasS2 = !isNaN(sMaxRaw);
+  if (_pgHasS !== _pgHasS2) { showToast(t('安全区间须同时填写下界和上界，或者都留空'), 'error'); return; }
+  if (_pgHasS && !(sMinRaw < sMaxRaw)) { showToast(t('安全下界必须小于安全上界'), 'error'); return; }
+  var _pgHasN = !isNaN(normMinRaw), _pgHasN2 = !isNaN(normMaxRaw);
+  if (_pgHasN !== _pgHasN2) { showToast(t('正常区间须同时填写下界和上界，或者都留空'), 'error'); return; }
+  if (_pgHasN && normMinRaw > normMaxRaw) { showToast(t('正常区间下界不能大于上界'), 'error'); return; }
+  if (_pgHasN && _pgHasS && (normMinRaw < sMinRaw || normMaxRaw > sMaxRaw)) { showToast(t('正常区间必须落在安全区间之内'), 'error'); return; }
+  if (!isNaN(maxStepRaw) && maxStepRaw < 0) { showToast(t('单步最大变化量不能为负数'), 'error'); return; }
+  if (!isNaN(maxStepRaw) && _pgHasS && maxStepRaw > sMaxRaw - sMinRaw) { showToast(t('单步最大变化量不能超过安全区间的宽度'), 'error'); return; }
+
   var token = await _pgRequestEditToken();
   if (!token) return;
   var params = {
     field_code: code, field_name: name, unit: unit, field_category: cat,
+    constraint_type: constraintType,
+    confirm_unit_change: !!(document.getElementById('pgDictFldUnitConfirm') || {}).checked,
     precision_abs: isNaN(precRaw) ? null : precRaw,
     test_method: method,
     repeatability_r: repRaw,
@@ -6635,6 +6800,23 @@ window.pgDictSaveFieldEditor = async function() {
   // #38-A：仅新建时归属当前工艺（编辑不改 process_code，避免误改归属）
   if (!isEdit) params.process_code = _pgCurrentProcessCode || null;
   var res = await window.api.dict.upsertField(params, token);
+  if (res && res.ok === false && res.errorCode === 'UNIT_CHANGE_NEEDS_CONFIRM') {
+    // Q-088：已有历史读数的字段改单位——在表单里就地给出确认勾选，勾选后再点保存才放行（不丢已填内容）
+    var _uBox = document.getElementById('pgDictFldUnitConfirmBox');
+    if (!_uBox) {
+      var _uEl = document.getElementById('pgDictFldUnit');
+      var _uHost = _uEl && _uEl.parentNode;
+      if (_uHost) {
+        _uBox = document.createElement('label');
+        _uBox.id = 'pgDictFldUnitConfirmBox';
+        _uBox.style.cssText = 'display:block;margin-top:4px;font-size:calc(10px * var(--font-scale));color:var(--warning,#F59E0B)';
+        _uBox.innerHTML = '<input type="checkbox" id="pgDictFldUnitConfirm"> ' + escapeHtml(t('我确认修改单位：已有历史读数不会被换算，需自行核对'));
+        _uHost.appendChild(_uBox);
+      }
+    }
+    showToast(gwApiErr(res, t('该字段已有历史读数，修改单位需要确认')), 'error');
+    return;
+  }
   if (!res || res.ok === false) { showToast(t('保存失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
   var savedCode = (res.data && res.data.field_code) || code;
   // 经济系数二次落库（独立副表；用命名空间化后的返回码，C 级机密失败不阻断主字段）
@@ -6652,14 +6834,16 @@ window.pgDictSaveFieldEditor = async function() {
   var bindCtx = _pgFieldEditorBindCtx;
   _pgFieldEditorBindCtx = null;
   var didBind = false;
+  var bindFailMsg = '';
   // 一致性：从节点「新建并绑定」打开 → 新建成功后绑定到该节点 + 刷新 picker 缓存
   if (bindCtx && bindCtx.bindNodeId && !isEdit) {
     try {
       var br = await window.api.measurement.bind({ node_id: bindCtx.bindNodeId, field_code: savedCode }, token);
-      didBind = !(br && br.ok === false);
-    } catch (_be) { /* 绑定失败不阻断字段已建 */ }
+      didBind = !!br && br.ok !== false;
+      if (!didBind) bindFailMsg = gwApiErr(br, t('未知错误'));
+    } catch (_be) { bindFailMsg = gwApiErr(_be, t('未知错误')); }
     try { var rr = await window.api.dict.listFields(); window._pgPickerAllFields = (rr && rr.data) ? rr.data : (Array.isArray(rr) ? rr : []); } catch (_le) {}
-    if (window._pgPickerBoundCodes) { try { window._pgPickerBoundCodes.add(savedCode); } catch (_se) {} }
+    if (didBind && window._pgPickerBoundCodes) { try { window._pgPickerBoundCodes.add(savedCode); } catch (_se) {} }
   }
   closeModal();
   _pgFieldEditCode = null;
@@ -6667,6 +6851,8 @@ window.pgDictSaveFieldEditor = async function() {
     showToast(t('字段已添加：与其它工艺存在同名字段「') + code + t('」，已按当前工艺命名为「') + savedCode + t('」（互不影响）'), 'success');
   } else if (didBind) {
     showToast(t('字段 ') + savedCode + t(' 已创建并绑定'), 'success');
+  } else if (bindCtx && bindCtx.bindNodeId && !isEdit) {
+    showToast(t('字段已添加，但绑定到节点失败：') + bindFailMsg, 'error');
   } else {
     showToast(isEdit ? t('字段已更新') : t('字段已添加'), 'success');
   }
@@ -7073,6 +7259,8 @@ gwRegisterActions({
   // ── DXF 导入 ────────────────────────────────────────────────────────────
   'pg.dxfCancelImport': function () { pgDxfCancelImport(); },
   'pg.dxfConfirmImport': function () { pgDxfConfirmImport(); },
+  'pg.dxfRenameCandidate': function (tempId) { pgDxfRenameCandidate(tempId); },
+  'pg.dxfRemoveCandidate': function (tempId) { pgDxfRemoveCandidate(tempId); },
 
   // ── 测点标定 / 绑定 ─────────────────────────────────────────────────────
   'pg.metricInspectState': function (nodeId, fieldCode, processCode) { pgMetricInspectState(nodeId, fieldCode, processCode); },

@@ -110,9 +110,9 @@ if (mutation) {
       assert.equal(mutated.split(anchor).length - 1, 1, 'G8_DEMO_MUTATION_CORRECTION_ANCHOR');
       mutated = mutated.replace(anchor, "new Set(['training', 'grouping'])");
     } else if (mutation === 'fresh-window-exclusion' && normalized.endsWith(`${path.sep}historian-field-read-compact-adapter.js`)) {
-      const anchor = " || purpose === 'demo_training'";
-      assert.equal(mutated.split(anchor).length - 1, 2, 'G8_DEMO_MUTATION_FRESH_WINDOW_ANCHORS');
-      mutated = mutated.replaceAll(anchor, '');
+      const anchor = " || filter.purpose === 'demo_training'";
+      assert.equal(mutated.split(anchor).length - 1, 1, 'G8_DEMO_MUTATION_FRESH_WINDOW_ANCHOR');
+      mutated = mutated.replace(anchor, '');
     }
     if (((mutation === 'modeguard' || mutation === 'pack-filter') && normalized.endsWith(`${path.sep}authorized-historian-reader.js`)) ||
         (mutation === 'corrected-exclusion' && normalized.endsWith(`${path.sep}historian-field-read-service.js`)) ||

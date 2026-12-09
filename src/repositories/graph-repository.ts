@@ -287,6 +287,43 @@ export interface UpsertFieldParams {
   normal_range_max?: number | null;
   /** V6.0 D1：单步最大允许变化量（供约束优化 max_step_change 裁剪，隔离更新） */
   max_step_change?: number | null;
+  /** Q-088：已有历史读数的字段改单位须显式确认（不是列，不落库） */
+  confirm_unit_change?: boolean;
+}
+
+/**
+ * Q-088：字段字典区间校验（产品入口 dict:upsertField 调用）。
+ * - 安全区间要么两端都填、要么都不填（约束编译器对单边区间一律判 FIELD_SAFE_RANGE_INVALID 并阻断），且下界必须小于上界；
+ * - 正常区间若两端都填须下界不大于上界，且落在安全区间之内；
+ * - 单步最大变化量必须是非负有限数，且不超过安全区间宽度；
+ * - 约束类型只能是 hard / soft。
+ * 返回人话错误串；通过返回 null。未出现在 params 里的列不校验（隔离更新语义）。
+ */
+export function validateFieldDictionaryRanges(params: UpsertFieldParams): string | null {
+  const num = (v: unknown): number | null | 'bad' => {
+    if (v === undefined || v === null || v === '') return null;
+    const n = typeof v === 'number' ? v : Number.NaN;
+    return Number.isFinite(n) ? n : 'bad';
+  };
+  const sMin = num(params.safe_range_min), sMax = num(params.safe_range_max);
+  const nMin = num(params.normal_range_min), nMax = num(params.normal_range_max);
+  const step = num(params.max_step_change);
+  if ([sMin, sMax, nMin, nMax, step].includes('bad')) return '区间和步长必须是有限数字';
+  if ((sMin === null) !== (sMax === null)) return '安全区间须同时填写下界和上界，或者都留空（只填一端会让该字段在流水线里被判为配置无效）';
+  if (sMin !== null && sMax !== null && !((sMin as number) < (sMax as number))) return '安全下界必须小于安全上界';
+  if ((nMin === null) !== (nMax === null)) return '正常区间须同时填写下界和上界，或者都留空';
+  if (nMin !== null && nMax !== null) {
+    if ((nMin as number) > (nMax as number)) return '正常区间下界不能大于上界';
+    if (sMin !== null && sMax !== null && ((nMin as number) < (sMin as number) || (nMax as number) > (sMax as number))) return '正常区间必须落在安全区间之内';
+  }
+  if (step !== null) {
+    if ((step as number) < 0) return '单步最大变化量不能为负数';
+    if (sMin !== null && sMax !== null && (step as number) > (sMax as number) - (sMin as number)) return '单步最大变化量不能超过安全区间的宽度';
+  }
+  if (params.constraint_type !== undefined && params.constraint_type !== null && !['hard', 'soft'].includes(params.constraint_type)) {
+    return '约束类型只能是「拦截（hard）」或「仅提示（soft）」';
+  }
+  return null;
 }
 
 /** V6.0 D1：variable_type 建议枚举（§4.1），非法值直接阻断（不仅警告）。 */
@@ -524,10 +561,16 @@ export class GraphRepository {
    */
   softDeleteNode(nodeId: string): boolean {
     const db = getDatabase();
-    const result = db.prepare(
-      "UPDATE cp_graph_nodes SET is_active = 0, updated_at = datetime('now') WHERE node_id = ?"
-    ).run(nodeId);
-    return result.changes > 0;
+    // Q-147：同事务清掉该节点的测点绑定，否则字段会永远显示「已被其他节点占用」且无处解绑
+    return db.transaction(() => {
+      const result = db.prepare(
+        "UPDATE cp_graph_nodes SET is_active = 0, updated_at = datetime('now') WHERE node_id = ?"
+      ).run(nodeId);
+      if (result.changes > 0) {
+        db.prepare('DELETE FROM cp_graph_node_metrics WHERE node_id = ?').run(nodeId);
+      }
+      return result.changes > 0;
+    })();
   }
 
   /**
@@ -650,6 +693,14 @@ export class GraphRepository {
       `UPDATE cp_graph_edges SET ${sets.join(', ')} WHERE edge_id = ? AND is_active = 1`
     ).run(...vals as Parameters<typeof db.prepare>);
     return result.changes > 0;
+  }
+
+  /** Q-150：查同端点同方向同类型的活动边（建线查重 / 改类型查重）。 */
+  findActiveEdge(fromNode: string, toNode: string, edgeType: string): GraphEdge | null {
+    const db = getDatabase();
+    return (db.prepare(
+      'SELECT * FROM cp_graph_edges WHERE from_node = ? AND to_node = ? AND edge_type = ? AND is_active = 1 LIMIT 1'
+    ).get(fromNode, toNode, edgeType) as GraphEdge | undefined) ?? null;
   }
 
   /**
@@ -1126,6 +1177,17 @@ export class GraphRepository {
   }
 
   /** 删除字段字典条目（同时解绑所有节点的该字段）。 */
+  /** Q-088：字段的规范历史读数条数（改单位前判断「是否已有历史」）。 */
+  countFieldHistoryReadings(fieldCode: string): number {
+    const db = getDatabase();
+    try {
+      return Number((db.prepare(`
+        SELECT COUNT(*) AS n FROM historian_observations o
+        JOIN historian_field_keys k ON k.field_id = o.field_id WHERE k.field_code = ?
+      `).get(fieldCode) as { n: number } | undefined)?.n ?? 0);
+    } catch { return 0; }
+  }
+
   deleteField(fieldCode: string): boolean {
     const db = getDatabase();
     db.transaction(() => {
@@ -1146,21 +1208,30 @@ export class GraphRepository {
   bindMetric(params: BindMetricParams): GraphNodeMetric {
     const db = getDatabase();
     const now = new Date().toISOString();
-    db.prepare(`
-      INSERT INTO cp_graph_node_metrics (node_id, field_code, sort_order, is_external_send, calibration_date, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(node_id, field_code) DO UPDATE SET
-        sort_order       = excluded.sort_order,
-        is_external_send = excluded.is_external_send,
-        calibration_date = COALESCE(excluded.calibration_date, cp_graph_node_metrics.calibration_date)
-    `).run(
-      params.node_id,
-      params.field_code,
-      params.sort_order ?? 0,
-      params.is_external_send ?? 1,
-      params.calibration_date ?? null,
-      now,
-    );
+    // Q-146：覆盖写按「传了才改」处理——
+    //   · calibration_date：undefined=保留旧值，null/空串=显式清空，字符串=设置；
+    //   · sort_order / is_external_send：未传则保留旧值（旧写法把排序号悄悄改回 0、外发标记改回 1）。
+    db.transaction(() => {
+      const existing = db.prepare('SELECT id FROM cp_graph_node_metrics WHERE node_id = ? AND field_code = ?')
+        .get(params.node_id, params.field_code);
+      if (!existing) {
+        db.prepare(`
+          INSERT INTO cp_graph_node_metrics (node_id, field_code, sort_order, is_external_send, calibration_date, created_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(params.node_id, params.field_code, params.sort_order ?? 0, params.is_external_send ?? 1,
+          params.calibration_date || null, now);
+        return;
+      }
+      const sets: string[] = [];
+      const vals: unknown[] = [];
+      if (params.sort_order !== undefined) { sets.push('sort_order = ?'); vals.push(params.sort_order); }
+      if (params.is_external_send !== undefined) { sets.push('is_external_send = ?'); vals.push(params.is_external_send); }
+      if (params.calibration_date !== undefined) { sets.push('calibration_date = ?'); vals.push(params.calibration_date || null); }
+      if (sets.length === 0) return;
+      vals.push(params.node_id, params.field_code);
+      db.prepare(`UPDATE cp_graph_node_metrics SET ${sets.join(', ')} WHERE node_id = ? AND field_code = ?`)
+        .run(...vals as Parameters<typeof db.prepare>);
+    })();
     return this._getNodeMetricRow(params.node_id, params.field_code);
   }
 
@@ -1202,7 +1273,7 @@ export class GraphRepository {
   listAllBoundFieldCodes(): Array<{ field_code: string; node_id: string }> {
     const db = getDatabase();
     return db.prepare(
-      'SELECT field_code, node_id FROM cp_graph_node_metrics'
+      'SELECT m.field_code, m.node_id FROM cp_graph_node_metrics m JOIN cp_graph_nodes n ON n.node_id = m.node_id WHERE n.is_active = 1'
     ).all() as Array<{ field_code: string; node_id: string }>;
   }
 
@@ -1210,7 +1281,7 @@ export class GraphRepository {
   listNodesByField(fieldCode: string): string[] {
     const db = getDatabase();
     const rows = db.prepare(
-      'SELECT node_id FROM cp_graph_node_metrics WHERE field_code = ?'
+      'SELECT m.node_id FROM cp_graph_node_metrics m JOIN cp_graph_nodes n ON n.node_id = m.node_id WHERE m.field_code = ? AND n.is_active = 1'
     ).all(fieldCode) as Array<{ node_id: string }>;
     return rows.map(r => r.node_id);
   }

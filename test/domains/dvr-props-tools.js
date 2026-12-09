@@ -160,6 +160,9 @@ async function run(ctx) {
         assertEq(p.lag_minutes, 180, 'lag=180');
         assertEq(p.label_value, 5.5, '标签值=5.5');
         const tFeat = Date.parse(p.t_feat), ws = Date.parse(p.win_start), we = Date.parse(p.win_end);
+        for (const time of [p.t_feat, p.feature_window_start, p.feature_window_end]) {
+          assert(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(time), '配对特征坐标与源窗同为本地秒级时间');
+        }
         assert(tFeat >= ws && tFeat <= we, 't_feat 应落在命中窗 [win_start, win_end] 内');
         const center = (ws + we) / 2;
         const diffMin = (Date.parse(LAB_T_HIT) - center) / 60000;
@@ -360,7 +363,9 @@ async function run(ctx) {
 
       // S46-2: mass_balance_check 结果绝不含 f_in/f_out 绝对流量（安全形状不变量）
       await t('S46-2 mass_balance_check 仅暴露无量纲残差，绝不含 f_in/f_out', () => {
-        const r = toolReg.executeTool('mass_balance_check', {}, { taskId: 999999, isLocalProvider: false });
+        const task = taskRepo.createTask({ task_type: 'current_optimization', task_source: 'manual_create',
+          task_name: 'S46空衡算', creator_name: 'tester', confidentiality_level: 'normal', target_summary: 'S46' });
+        const r = toolReg.executeTool('mass_balance_check', {}, { taskId: task.id, isLocalProvider: false });
         assert(r.ok, `应成功返回（空数据返回空 imbalanced），实为 ${JSON.stringify(r)}`);
         const s = JSON.stringify(r.result);
         assert(s.indexOf('f_in') < 0 && s.indexOf('f_out') < 0, `结果不得包含 f_in/f_out 绝对流量：${s}`);
@@ -386,9 +391,15 @@ async function run(ctx) {
         assert(local.ok && local.result.space === 'real', `本地应返回真实空间，实为 ${JSON.stringify(local)}`);
         const realP50 = local.result.p50;
 
-        // 云端：经 a·x+b 脱敏
-        const cloud = toolReg.executeTool('hist_stats', { field: FC }, { taskId, isLocalProvider: false });
+        // 云端：用实际外发代号反查当前任务字段，经 a·x+b 脱敏。
+        const { projectOutboundIdentityPayload } = require(path.join(R, 'dist/services/outbound/outbound-identity-projection'));
+        const alias = projectOutboundIdentityPayload(taskId, { field_code: FC }).field_code;
+        const cloudContext = { taskId, isLocalProvider: false, allowedEvidenceFieldCodes: [alias] };
+        const cloud = toolReg.executeTool('hist_stats', { field: alias }, cloudContext);
         assert(cloud.ok && cloud.result.space === 'desensitized', `云端应脱敏，实为 ${JSON.stringify(cloud)}`);
+        assertEq(cloud.result.field, alias, '回灌结果沿用出境别名');
+        assert(!toolReg.executeTool('hist_stats', { field: FC }, cloudContext).ok, '云端不得使用本地真实字段码');
+        assert(!toolReg.executeTool('hist_stats', { field: alias }, { ...cloudContext, allowedEvidenceFieldCodes: [] }).ok, '未登记别名不得查询');
         const expected = a * realP50 + b;
         assert(Math.abs(cloud.result.p50 - expected) < 1e-3, `云端 p50 应=${expected}（a·${realP50}+b），实为 ${cloud.result.p50}`);
         // 云端值绝不等于真实值（已变换）

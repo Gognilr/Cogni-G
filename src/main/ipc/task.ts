@@ -31,6 +31,11 @@ import { isProductionMode } from '../../services/runtime-mode-service';
 import { TaskType, ConfidentialityLevel } from '../../shared/enums';
 import { callingInterruptionReason } from '../../services/calling-model-watchdog';
 import { processOutboundCompletion } from '../../services/outbound/outbound-completion-processor';
+import { readOfflineRestorationSnapshot, type OfflineRestorationSnapshot } from '../../services/outbound/offline-restoration-snapshot';
+import { graphRecommendationPhysics } from '../../services/outbound/graph-recommendation-physics';
+import { restoreOutboundIdentityPayload } from '../../services/outbound/outbound-identity-projection';
+import { contextRetrievalService } from '../../services/context-retrieval-service';
+import { graphRagService } from '../../services/graph-rag-service';
 
 export function registerTaskHandlers(ctx: IpcContext): void {
 
@@ -429,6 +434,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       }
       let allRecs: Parameters<typeof recommendationRepository.saveRecommendations>[1] = [];
       const sourceFiles: Array<Record<string, unknown>> = [];
+      let hasTruncatedCompletion = false;
       const decisionEvidenceSnapshots: Array<{ ml_status: 'passed' | 'not_used'; first_rule_status: 'passed' | 'violated' | 'not_applicable'; reason_codes: string[] }> = [];
       let globalIdx = 0;
       const exportHashes = new Set(taskRepository.listExportLogs(taskId)
@@ -447,6 +453,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       };
 
       for (const jsonText of texts) {
+        const fileStart = allRecs.length;
         // T2：离线结果 Schema 基础校验 — 确保是有效 JSON 对象，且 recommendations 字段（若存在）为数组
         let parsed: Record<string, unknown>;
         try { parsed = JSON.parse(jsonText) as Record<string, unknown>; }
@@ -475,7 +482,10 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           return rejectEvidence('SOURCE_HASH_MISMATCH', '输入 Manifest Hash 与本任务已导出的 CDP 记录不匹配', ['OFFLINE_SOURCE_HASH_MISMATCH'], { input_manifest_sha256: inputHash });
         }
         const payloadSha256 = crypto.createHash('sha256').update(jsonText, 'utf8').digest('hex');
-        sourceFiles.push({ payload_sha256: payloadSha256, input_manifest_sha256: inputHash, model_name: modelName, model_version: modelVersion, generated_at: parsed.generated_at ?? null });
+        const sourceFile = { payload_sha256: payloadSha256, input_manifest_sha256: inputHash, model_name: modelName,
+          model_version: modelVersion, generated_at: parsed.generated_at ?? null, finish_reason: parsed.finish_reason ?? null };
+        sourceFiles.push(sourceFile);
+        const reportedTruncation = parsed.finish_reason === 'length';
         // ── 回包解析：走主程序自己那套，与直连同一实现 ──────────────────────────
         //
         // 2026-09-18 之前，网关**自己**解析模型响应（找 JSON、校验 recommendations
@@ -509,8 +519,20 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           canonical_hash?: string | null;
           decision_evidence?: Record<string, unknown>;
           process_binding?: { local_process_code: string; exported_process_code: string };
+          restoration_version?: number;
+          restoration_snapshot?: unknown;
         } = {};
-        try { c5Saved = exportCtxRow.c5_context_json ? JSON.parse(exportCtxRow.c5_context_json) : {}; } catch { c5Saved = {}; }
+        let restorationSnapshot: OfflineRestorationSnapshot | undefined;
+        try {
+          c5Saved = exportCtxRow.c5_context_json ? JSON.parse(exportCtxRow.c5_context_json) : {};
+          if (c5Saved.restoration_version !== undefined) {
+            if (c5Saved.restoration_version !== 1) throw new Error('离线导出还原快照版本不受支持');
+            restorationSnapshot = readOfflineRestorationSnapshot(c5Saved.restoration_snapshot, taskId);
+          }
+        } catch (snapshotError) {
+          return rejectEvidence('OFFLINE_EXPORT_CONTEXT_INVALID', (snapshotError as Error).message,
+            ['OFFLINE_EXPORT_CONTEXT_INVALID'], { input_manifest_sha256: inputHash });
+        }
         // DEF-4：工艺归属取本机按任务 + 完整导出指纹认领的冻结绑定。
         // 网关只搬运出境别名，不能让网关获知真实工艺编码，也不能任意接受 PROC_ 前缀。
         const processBinding = c5Saved.process_binding;
@@ -579,9 +601,14 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           }
           if (decrypted) {
           const dirMap: Record<string, string> = { INCREASE: 'increase', DECREASE: 'decrease', HOLD: 'hold' };
+          const scopedGraph = contextRetrievalService.retrieve({ processCode: _task.process_code!, budget: { max_nodes: 5000, max_edges: 10000 } });
+          const physics = graphRecommendationPhysics(decrypted.target_node_restored,
+            graphRagService.validateMassBalance(scopedGraph.nodes, scopedGraph.edges),
+            graphRagService.validateHydraulicHead(scopedGraph.nodes, scopedGraph.edges));
           allRecs.push({
+            ...physics,
             task_id: taskId,
-            recommendation_code: `OFFLINE_GR_${taskId}_${Date.now()}`,
+            recommendation_code: `OFFLINE_GR_${taskId}_${globalIdx + 1}_${Date.now()}`,
             recommendation_type: 'process_adjustment' as never,
             goal_type: 'stability_target' as never,
             goal_text: _task.target_summary ?? '图谱逆向溯因分析',
@@ -592,14 +619,15 @@ export function registerTaskHandlers(ctx: IpcContext): void {
             suggested_range_min: null,
             suggested_range_max: null,
             unit: null,
-            priority_level: 1 as never,
+            priority_level: 'high' as never,
+            completion_truncated: reportedTruncation ? 1 : 0,
             risk_level: 'medium' as never,
             constraint_notes: '来源：图拓扑感知脱敏网关（经外发网关离线搬运）',
             risk_notes: null,
             evidence_rules_json: null as unknown as string,
             evidence_experiences_json: null as unknown as string,
             evidence_cases_json: null as unknown as string,
-            model_reasoning_summary: `[${modelName}] ${decrypted.reasoning_chain_restored}`,
+            model_reasoning_summary: `[${modelName}] ${restoreOutboundIdentityPayload(taskId, decrypted.reasoning_chain_restored, restorationSnapshot?.identities)}`,
             confidence_level: 'medium' as never,
             expert_decision_status: 'pending' as never,
             final_execution_value: null as never,
@@ -617,6 +645,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           c5AllowedEvidenceFieldCodes: c5Saved.allowed_evidence_field_codes ?? [],
           c5EvidenceRefs: (c5Saved.evidence_refs ?? []) as never,
           c5ContextHash: c5Saved.canonical_hash ?? null,
+          restorationSnapshot,
           requestId: `offline-import-${inputHash.slice(0, 16)}`,
           operatorName,
         });
@@ -624,13 +653,17 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           return rejectEvidence(processed.reasonCode, processed.message, ['OFFLINE_' + processed.reasonCode]);
         }
         // 图谱覆盖层已经落了建议时，V2 链为空不算失败（直连同理：两条是叠加关系）。
-        if (processed.empty && allRecs.length === 0) {
+        if (processed.empty && allRecs.length === fileStart) {
           return rejectEvidence('OFFLINE_COMPLETION_UNPARSEABLE',
             `模型回包解析不出结构化结果（finish_reason=${parsed.finish_reason ?? '未知'}）。若它是 length，说明输出预算被思维链吃光了，不是格式问题。`,
             ['OFFLINE_COMPLETION_UNPARSEABLE'],
             { finish_reason: parsed.finish_reason ?? null, usage: parsed.usage ?? null });
         }
           rawRecs = processed.recommendations as unknown as Record<string, unknown>[];
+          const truncated = reportedTruncation || processed.responsePayload?.truncated === true;
+          hasTruncatedCompletion ||= truncated;
+          if (truncated && allRecs.length > fileStart) allRecs[fileStart].completion_truncated = 1;
+          for (const rec of rawRecs) rec.completion_truncated = truncated ? 1 : 0;
         }
         // 图谱分支已直接把还原后的建议塞进 allRecs，rawRecs 留空；
         // 标准 V2 分支则在这里逐条过"离线额外三件事"。
@@ -745,6 +778,13 @@ export function registerTaskHandlers(ctx: IpcContext): void {
         const current = taskRepository.getTaskById(taskId);
         if (!current || current.task_status !== 'awaiting_offline_result') throw new Error('STATE_CONFLICT');
         recommendationRepository.saveRecommendations(taskId, allRecs);
+        if (hasTruncatedCompletion) {
+          auditRepository.createDecisionSnapshot({
+            snapshot_id: crypto.randomUUID(), task_id: taskId,
+            completion_json: JSON.stringify({ completion_state: 'partial_success', truncated: true,
+              salvaged_count: allRecs.filter(rec => rec.completion_truncated === 1).length, files: sourceFiles }),
+          });
+        }
         const manifestId = runManifestService.createOn(db, {
           entityType: 'offline_import', entityId: taskId, taskId,
           // 快照只保存来源摘要与建议内容 Hash；建议真实数值已落业务表，不在 Manifest 冗余明文。

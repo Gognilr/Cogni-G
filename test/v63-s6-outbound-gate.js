@@ -279,6 +279,24 @@ app.whenReady().then(async () => {
     const recD = outboundRepo.listByTask(taskIdD)[0];
     assert.strictEqual(recD.status, 'pending', 'S6_RED_NOT_ATOMIC：批准+消费+审计事务未在审计失败时整体回滚');
 
+    const direct = require(path.join(root, 'dist', 'services', 'external-model-call-service')).externalModelCallService;
+    const firstReview = db.prepare('UPDATE analysis_tasks SET outbound_permission=0 WHERE id=?');
+    for (const approve of [false, true]) {
+      resetCounters();
+      const id = createTask(approve ? 'Approved first outbound review' : 'Cancelled first outbound review');
+      firstReview.run(id);
+      rejectLocalPreview = !approve;
+      try {
+        const result = await direct.callExternalModel(id, 'S6 Initiator', { requestOutboundReview: true });
+        assert.strictEqual(result.success, approve, result.error_message);
+        assert.strictEqual(localPreviewApprovals, 1);
+        assert.strictEqual(networkCalls, approve ? 1 : 0);
+        assert.strictEqual(taskRepo.getTaskById(id).outbound_permission, approve);
+      } finally {
+        rejectLocalPreview = false;
+      }
+    }
+
     // E：第二审批人 IPC 通道已退役（注册表与 preload 都不再暴露）。
     for (const channel of ['outbound:approve', 'outbound:reject', 'outbound:getPending', 'outbound:listPending', 'outbound:listAudits']) {
       assert.ok(!handlers.has(channel), `S6_RED_SECOND_APPROVER_CHANNEL_ALIVE：${channel} 仍被注册`);

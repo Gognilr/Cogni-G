@@ -77,8 +77,8 @@ export interface V2ResponseRecommendation {
       action_direction: string;
     };
     magnitude: {
-      suggested_range_min: number;
-      suggested_range_max: number;
+      suggested_range_min: number | null;
+      suggested_range_max: number | null;
       unit: string;
     };
     constraints_and_risks: {
@@ -225,12 +225,7 @@ export class V2ProtocolAdapter {
     //     （对应用户反馈"测试了一个任务，大模型没有返回数据"——实为截断丢弃，而非未返回）。
     const salvaged = this.salvagePartialRecommendations(responseText);
     if (salvaged) return salvaged;
-    // 4. 兜底：模型输出纯文本（提示词未要求JSON格式），将全文作为 result_summary 保存
-    //    recommendations 为空，任务仍进入 result_generated 状态，专家可查看 result_summary
-    const trimmed = responseText.trim();
-    if (trimmed.length > 0) {
-      return this.validateAndNormalizeResponse({ result_summary: trimmed });
-    }
+    // 正式分析依赖可复核的结构化响应。纯文本拒答或报错不能生成决策快照。
     return null;
   }
 
@@ -290,7 +285,12 @@ export class V2ProtocolAdapter {
     });
   }
 
-  private validateAndNormalizeResponse(raw: Record<string, unknown>): V2ResponsePayload {
+  private validateAndNormalizeResponse(raw: Record<string, unknown>): V2ResponsePayload | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.error != null) return null;
+    const recommendations = this.filterValidRecommendations(raw.recommendations);
+    const diagnosticFindings = this.parseDiagnosticFindings(raw.diagnostic_findings);
+    const summary = typeof raw.result_summary === 'string' ? raw.result_summary.trim() : '';
+    if (!summary && !recommendations.length && !diagnosticFindings.length) return null;
     // P3-2：解析顶层 self_check 块（容错）
     const selfCheck = this.parseSelfCheck(raw.self_check);
     return {
@@ -299,12 +299,12 @@ export class V2ProtocolAdapter {
       finish_reason: typeof raw.finish_reason === 'string' ? raw.finish_reason : undefined,
       schema_version: (raw.schema_version as string) || 'v2',
       request_id: (raw.request_id as string) || '',
-      result_summary: (raw.result_summary as string) || '',
-      recommendations: this.filterValidRecommendations(raw.recommendations),
+      result_summary: summary,
+      recommendations,
       predicted_results: (raw.predicted_results as V2ResponsePredictedResult[]) || [],
       risk_analysis: (raw.risk_analysis as V2RiskAnalysis) || { overall_risk_level: 'medium', risk_items: [] },
       explanations: (raw.explanations as V2Explanations) || { key_factors: [], sensitivity_analysis: '', model_reasoning_summary: '' },
-      diagnostic_findings: this.parseDiagnosticFindings(raw.diagnostic_findings),
+      diagnostic_findings: diagnosticFindings,
       self_check: selfCheck,
       output_classification: typeof raw.output_classification === 'string'
         ? raw.output_classification as LlmOutputClassification : undefined,
@@ -401,8 +401,8 @@ export class V2ProtocolAdapter {
             action_direction: (action.action_direction as string) || 'maintain',
           },
           magnitude: {
-            suggested_range_min: (magnitude.suggested_range_min as number) ?? 0,
-            suggested_range_max: (magnitude.suggested_range_max as number) ?? 0,
+            suggested_range_min: (magnitude.suggested_range_min as number | null) ?? null,
+            suggested_range_max: (magnitude.suggested_range_max as number | null) ?? null,
             unit: (magnitude.unit as string) || '',
           },
           constraints_and_risks: {

@@ -315,7 +315,14 @@
         "safe_range_min": 3,
         "safe_range_max": 3.6,
         "description": "离子膜电解槽单槽电压，影响能耗与产能",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "V",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_current_density",
@@ -327,7 +334,14 @@
         "safe_range_min": 4,
         "safe_range_max": 7,
         "description": "电解槽电流密度，决定产量与能效",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "kA/m²",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_brine_conc",
@@ -339,7 +353,14 @@
         "safe_range_min": 300,
         "safe_range_max": 315,
         "description": "电解进料精盐水浓度",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "g/L",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_cell_temp",
@@ -351,7 +372,14 @@
         "safe_range_min": 80,
         "safe_range_max": 90,
         "description": "电解槽操作温度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_anolyte_ph",
@@ -363,7 +391,14 @@
         "safe_range_min": 2,
         "safe_range_max": 4,
         "description": "阳极液 pH，维持氯气纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_catholyte_naoh",
@@ -375,7 +410,14 @@
         "safe_range_min": 30,
         "safe_range_max": 35,
         "description": "阴极室出口碱液浓度",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_evap_naoh",
@@ -387,7 +429,14 @@
         "safe_range_min": 48,
         "safe_range_max": 50,
         "description": "蒸发器出口液碱浓度（50%烧碱产品）",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_cl2_drying_moisture",
@@ -399,7 +448,14 @@
         "safe_range_min": 0,
         "safe_range_max": 50,
         "description": "干燥后氯气含水量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "μg/g",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_rm_nacl_purity",
@@ -411,7 +467,14 @@
         "safe_range_min": 99,
         "safe_range_max": 99.9,
         "description": "精制食盐纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_rm_brine_ca_mg",
@@ -423,7 +486,14 @@
         "safe_range_min": 0,
         "safe_range_max": 20,
         "description": "盐水中钙镁总含量，超标损伤离子膜",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "μg/g",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_rm_power_dc",
@@ -435,7 +505,14 @@
         "safe_range_min": 2000,
         "safe_range_max": 2400,
         "description": "吨碱直流电耗",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "kWh/tNaOH",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_prod_naoh_purity",
@@ -447,7 +524,14 @@
         "safe_range_min": 30,
         "safe_range_max": 50,
         "description": "液碱（32%或50%）产品纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_prod_cl2_purity",
@@ -459,7 +543,14 @@
         "safe_range_min": 97,
         "safe_range_max": 99.5,
         "description": "氯气纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_prod_h2_purity",
@@ -471,7 +562,14 @@
         "safe_range_min": 99,
         "safe_range_max": 99.9,
         "description": "副产氢气纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_prod_hcl_conc",
@@ -483,7 +581,14 @@
         "safe_range_min": 30,
         "safe_range_max": 36,
         "description": "合成盐酸浓度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_raw_rm_ca_salt_amount",
@@ -496,7 +601,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_raw_rm_ca_power_amount",
@@ -509,7 +621,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "ENERGY",
+        "canonical_unit": "kWh",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_product_prod_ca_naoh_amount",
@@ -522,7 +641,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_product_prod_ca_cl2_amount",
@@ -535,7 +661,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_product_prod_ca_hcl_amount",
@@ -548,7 +681,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_product_prod_ca_h2_amount",
@@ -561,7 +701,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm³",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_energy_electricity_amount",
@@ -574,7 +721,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "ENERGY",
+        "canonical_unit": "kWh",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_energy_steam_amount",
@@ -587,7 +741,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ca_energy_fuel_gas_amount",
@@ -600,7 +761,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm3",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       }
     ],
     "field_classification": [
@@ -1663,7 +1831,7 @@
     },
     "expression_rules": [
       {
-        "name": "演示·进槽盐水浓度应高于氯气含水",
+        "name": "演示·蒸发烧碱浓度应高于阴极液 NaOH 浓度",
         "process_code": "chlor_alkali",
         "severity": "soft",
         "enabled": 0,
@@ -1672,15 +1840,27 @@
           "op": ">",
           "l": {
             "t": "field",
-            "code": "ca_brine_conc"
+            "code": "ca_evap_naoh"
           },
           "r": {
             "t": "field",
-            "code": "ca_cl2_drying_moisture"
+            "code": "ca_catholyte_naoh"
           }
         }
       }
+    ],
+    "instrument_precision_defaults": [
+      {
+        "instrument_class": "FLOW",
+        "relative_precision": 0.01,
+        "note": "流量计类默认相对精度 ±1%"
+      },
+      {
+        "instrument_class": "WEIGHING",
+        "relative_precision": 0.005,
+        "note": "称重/计量类默认相对精度 ±0.5%"
+      }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:1a02c49cf6a19a9a4705be05961a59aca26c91340bd592e9c3920898dab2251a"
+  "sha256": "semantic-sha256:v1:pack.content:d3165053cebce86ce6180c3633b113f3d67192f5f1bb1fe855bf08c96098e388"
 }

@@ -12,6 +12,7 @@ const approvalSource = fs.readFileSync(path.join(root, 'src/main/outbound-previe
 const ipc = fs.readFileSync(path.join(root, 'src/main/ipc/model.ts'), 'utf8');
 const preload = fs.readFileSync(path.join(root, 'src/main/preload.ts'), 'utf8');
 const ui = fs.readFileSync(path.join(root, 'src/renderer/pages/page-task-center.js'), 'utf8');
+const envelope = fs.readFileSync(path.join(root, 'src/services/outbound/authorized-outbound-envelope.ts'), 'utf8');
 const auditEnum = fs.readFileSync(path.join(root, 'src/shared/enums/audit.ts'), 'utf8');
 const humanLabels = fs.readFileSync(path.join(root, 'src/renderer/human-labels.js'), 'utf8');
 
@@ -124,20 +125,22 @@ async function run() {
     const wrapperEnd = service.indexOf('export interface ModelCallConfig', wrapperStart);
     assert(wrapperStart >= 0 && wrapperEnd > wrapperStart, '集中外发包装器必须存在');
     const wrapper = service.slice(wrapperStart, wrapperEnd);
-    const firstLeakScan = wrapper.indexOf("assertNoOutboundIdentityLeaks(taskId, body, 'direct')");
-    const coverageScan = wrapper.indexOf('inspectOutboundPolicyCoverage(taskId, body)');
+    const firstBodyCheck = wrapper.indexOf("inspectAuthorizedOutboundBody(taskId, body, 'direct')");
     const bindingPlan = wrapper.indexOf('planOutboundPreviewBinding(');
     const autoBoundAudit = wrapper.indexOf('AuditActionCode.OUTBOUND_PREVIEW_AUTO_BOUND');
     const prompt = wrapper.indexOf('requestOutboundPreviewApproval({');
     const approvedCheck = wrapper.indexOf('matchesOutboundRequestApproval(requestHash, preview)');
-    const secondLeakScan = wrapper.indexOf("assertNoOutboundIdentityLeaks(taskId, body, 'direct')", firstLeakScan + 1);
+    const secondBodyCheck = wrapper.indexOf("inspectAuthorizedOutboundBody(taskId, body, 'direct')", firstBodyCheck + 1);
     const policyRecheck = wrapper.indexOf('outboundPolicyVersion(previewSession) !== policyVersion');
-    const transport = wrapper.indexOf('return executeHttpAttempt(...args)');
-    assert(firstLeakScan >= 0 && firstLeakScan < prompt);
-    assert(firstLeakScan < coverageScan && coverageScan < bindingPlan && bindingPlan < autoBoundAudit);
+    const transport = wrapper.indexOf('return executeHttpAttempt(');
+    assert(firstBodyCheck >= 0 && firstBodyCheck < bindingPlan && bindingPlan < autoBoundAudit);
+    const bodyChecks = envelope.slice(envelope.indexOf('export function inspectAuthorizedOutboundBody('));
+    assert(bodyChecks.indexOf('assertNoOutboundIdentityLeaks(') >= 0);
+    assert(bodyChecks.indexOf('assertNoOutboundIdentityLeaks(') < bodyChecks.indexOf('inspectOutboundPolicyCoverage('));
     assert(bindingPlan < prompt);
-    assert(prompt < approvedCheck && approvedCheck < secondLeakScan);
-    assert(secondLeakScan < policyRecheck && policyRecheck < transport);
+    assert(prompt < approvedCheck && approvedCheck < secondBodyCheck);
+    const recordPermission = wrapper.indexOf('recordReviewedOutboundPermission(');
+    assert(secondBodyCheck < policyRecheck && policyRecheck < recordPermission && recordPermission < transport);
     assert.strictEqual((service.match(/executeHttpAttempt\(/g) || []).length, 1,
       '只有集中包装器能直接调用 HTTP 传输');
   });
@@ -160,7 +163,7 @@ async function run() {
       assert(ui.includes(token), `UI 必须展示/处理 ${token}`);
     }
     assert(ui.includes('window.confirmOutboundAndSend = window.chooseOutboundMethod'));
-    assert(ui.includes('window.api.task.update(taskId, { outbound_permission: true })'));
+    assert(!ui.includes('window.api.task.update(taskId, { outbound_permission: true })'));
     assert(!ui.includes("t('确认无误，授权外发 →')"), '选择阶段不得继续显示二次外发授权按钮');
     assert(preload.includes("ipcRenderer.invoke('model:resolveOutboundPreview'"));
     assert(preload.includes("ipcRenderer.on('model:outboundPreviewRequired'"));

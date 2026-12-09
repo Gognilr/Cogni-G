@@ -272,7 +272,7 @@ export class MlEngineOrchestrator {
   private async newCycle(pc: string, runId: number, setStage: (s: string) => void) {
     // ① 冷启动计数 + S3-3 稳态窗自动确认
     setStage('COLD_START');
-    const notes = detectPendingEngineWindows(pc);
+    const notes = await detectPendingEngineWindows(pc);
     const classification = classifyCandidateWindows(pc, { allowImportReceiptGroups: true });
     if (classification.ambiguous.length > 0) {
       notes.push(`${classification.ambiguous.length} 个稳态窗有歧义未确认（${classification.ambiguous.map(v => `#${v.window_id} ${v.detail}`).join('；')}）`);

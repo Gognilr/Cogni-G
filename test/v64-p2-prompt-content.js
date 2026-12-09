@@ -66,6 +66,9 @@ async function main() {
   const { promptTemplateRepository } = require(path.join(root, 'dist', 'repositories', 'prompt-template-repository'));
 
   const detail = makeSingleFieldTask();
+  db.prepare(`INSERT INTO analysis_tasks (id, task_code, task_name, task_type, task_source, creator_name, target_summary)
+    VALUES (?,?,?,?,'manual','P2 fixture',?)`).run(detail.task.id, detail.task.task_code, detail.task.task_name, detail.task.task_type, detail.task.target_summary);
+  db.prepare("UPDATE distillation_corpus SET task_id=? WHERE corpus_uuid='tc64-p2-corpus'").run(detail.task.id);
   const version = promptTemplateRepository.getPromptTemplateVersionDetail('target_achievement', 'v1');
   assert.ok(version, '取不到 target_achievement v1');
 

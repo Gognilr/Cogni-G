@@ -19,6 +19,8 @@ import http from 'http';
 import https from 'https';
 import { URL } from 'url';
 import type { LocalContextPack } from './local-context-builder';
+import { auditRepository } from '../repositories/audit-repository';
+import { recommendationRepository } from '../repositories/recommendation-repository';
 
 export interface LocalReportInput {
   task_id: number;
@@ -36,6 +38,7 @@ export interface LocalReportResult {
   source: 'cloud_only' | 'local_enhanced' | 'local_fallback';
   local_model_id: string | null;
   latency_ms: number;
+  completion_warning?: string;
   error?: string;
 }
 
@@ -64,7 +67,16 @@ class LocalReportService {
     const t0 = Date.now();
 
     // 构建注入 prompt
-    const userPrompt = this._buildPrompt(input);
+    const truncatedRecommendations = recommendationRepository.listRecommendationsByTask(input.task_id)
+      .filter(row => row.completion_truncated === 1).length;
+    const truncatedSnapshot = auditRepository.listDecisionSnapshotsByTask(input.task_id).some(snapshot => {
+      try { return JSON.parse(String(snapshot.completion_json ?? '{}'))?.truncated === true; }
+      catch { return false; }
+    });
+    const completionWarning = truncatedRecommendations > 0 || truncatedSnapshot
+      ? (input.language === 'en' ? 'The model output was truncated. The results may be incomplete.' : '模型输出截断，分析结果可能不完整。')
+      : undefined;
+    const userPrompt = [completionWarning, this._buildPrompt(input)].filter(Boolean).join('\n\n');
 
     try {
       const responseText = await this._callLocalLLM(
@@ -80,6 +92,7 @@ class LocalReportService {
         source: 'local_enhanced',
         local_model_id: modelName,
         latency_ms: Date.now() - t0,
+        completion_warning: completionWarning,
       };
     } catch (e) {
       // 降级：返回原始云端结果，附加降级标注
@@ -92,6 +105,7 @@ class LocalReportService {
         source: 'local_fallback',
         local_model_id: modelName,
         latency_ms: Date.now() - t0,
+        completion_warning: completionWarning,
         error: (e as Error).message?.slice(0, 200),
       };
     }

@@ -234,7 +234,14 @@
         "safe_range_min": 490,
         "safe_range_max": 530,
         "description": "重整反应器入口温度，决定芳构化深度与辛烷值",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_reactor_pressure",
@@ -246,7 +253,14 @@
         "safe_range_min": 0.3,
         "safe_range_max": 1.5,
         "description": "重整反应系统压力，低压有利于芳烃生成",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "PRESSURE",
+        "canonical_unit": "MPa",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_h2_oil_ratio",
@@ -258,7 +272,14 @@
         "safe_range_min": 3,
         "safe_range_max": 8,
         "description": "循环氢与进料摩尔比，抑制结焦",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_recycle_h2_purity",
@@ -270,7 +291,14 @@
         "safe_range_min": 80,
         "safe_range_max": 92,
         "description": "循环氢气纯度，影响反应与催化剂寿命",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_space_velocity",
@@ -282,7 +310,14 @@
         "safe_range_min": 1,
         "safe_range_max": 3,
         "description": "进料体积空速，影响转化率",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "RATIO",
+        "canonical_unit": "h⁻¹",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_stab_top_temp",
@@ -294,7 +329,14 @@
         "safe_range_min": 60,
         "safe_range_max": 120,
         "description": "稳定塔顶温度，控制重整生成油蒸气压",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_delta_t_rxn",
@@ -306,7 +348,14 @@
         "safe_range_min": 30,
         "safe_range_max": 80,
         "description": "各段反应器进出口温降，反映吸热反应深度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_ccr_regen_temp",
@@ -318,7 +367,14 @@
         "safe_range_min": 480,
         "safe_range_max": 540,
         "description": "连续催化剂再生器烧焦温度",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_chloride_ppm",
@@ -330,7 +386,14 @@
         "safe_range_min": 0.5,
         "safe_range_max": 2,
         "description": "再生催化剂氯含量，维持酸性功能",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "μg/g",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_rm_naphtha_density",
@@ -342,7 +405,14 @@
         "safe_range_min": 0.7,
         "safe_range_max": 0.78,
         "description": "重整原料石脑油密度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DENSITY",
+        "canonical_unit": "g/cm³",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_rm_naphtha_sulfur",
@@ -354,7 +424,14 @@
         "safe_range_min": 0,
         "safe_range_max": 0.5,
         "description": "原料硫含量，须深度脱硫保护催化剂",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "μg/g",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_rm_naphtha_arene_potential",
@@ -366,7 +443,14 @@
         "safe_range_min": 30,
         "safe_range_max": 60,
         "description": "芳烃潜含量，决定重整辛烷值上限",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_rm_naphtha_nitrogen",
@@ -378,7 +462,14 @@
         "safe_range_min": 0,
         "safe_range_max": 1,
         "description": "原料氮含量，须低于 1ppm 保护催化剂",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "μg/g",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_rm_naphtha_ibp",
@@ -390,7 +481,14 @@
         "safe_range_min": 60,
         "safe_range_max": 90,
         "description": "石脑油初馏点，影响轻组分含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_rm_naphtha_fbp",
@@ -402,7 +500,14 @@
         "safe_range_min": 140,
         "safe_range_max": 190,
         "description": "石脑油终馏点，过高则重芳烃/结焦风险增大",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_prod_reformate_ron",
@@ -414,7 +519,14 @@
         "safe_range_min": 90,
         "safe_range_max": 102,
         "description": "重整生成油研究法辛烷值，核心产品指标",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_prod_reformate_arene",
@@ -426,7 +538,14 @@
         "safe_range_min": 50,
         "safe_range_max": 75,
         "description": "重整生成油芳烃含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_prod_h2_purity",
@@ -438,7 +557,14 @@
         "safe_range_min": 80,
         "safe_range_max": 95,
         "description": "重整副产氢气纯度，供下游加氢装置",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_prod_benzene_precursor",
@@ -450,7 +576,14 @@
         "safe_range_min": 5,
         "safe_range_max": 15,
         "description": "重整生成油中苯/苯前驱体含量（影响下游芳烃抽提收率）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_prod_lpg_c3c4",
@@ -462,7 +595,14 @@
         "safe_range_min": 5,
         "safe_range_max": 15,
         "description": "重整副产液化气中 C3+C4 含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_raw_rm_crf_naphtha_amount",
@@ -475,7 +615,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_product_prod_crf_reformate_amount",
@@ -488,7 +635,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_product_prod_crf_h2_amount",
@@ -501,7 +655,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm³",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_product_prod_crf_lpg_amount",
@@ -514,7 +675,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_energy_electricity_amount",
@@ -527,7 +695,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "ENERGY",
+        "canonical_unit": "kWh",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_energy_steam_amount",
@@ -540,7 +715,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "crf_energy_fuel_gas_amount",
@@ -553,7 +735,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm3",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       }
     ],
     "field_classification": [
@@ -1643,7 +1832,7 @@
     },
     "expression_rules": [
       {
-        "name": "演示·重整反应器入口温度应高于重整反应压力",
+        "name": "演示·重整反应器入口温度应高于稳定塔顶温度",
         "process_code": "reforming",
         "severity": "soft",
         "enabled": 0,
@@ -1656,11 +1845,23 @@
           },
           "r": {
             "t": "field",
-            "code": "crf_reactor_pressure"
+            "code": "crf_stab_top_temp"
           }
         }
       }
+    ],
+    "instrument_precision_defaults": [
+      {
+        "instrument_class": "FLOW",
+        "relative_precision": 0.01,
+        "note": "流量计类默认相对精度 ±1%"
+      },
+      {
+        "instrument_class": "WEIGHING",
+        "relative_precision": 0.005,
+        "note": "称重/计量类默认相对精度 ±0.5%"
+      }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:29af133f70f78bd63c8e18be6d379395dad54b66ac8f89951c4a12a014979c4d"
+  "sha256": "semantic-sha256:v1:pack.content:d797e403e76fe2f5e32b7b057483e5d1d88983afcf0693d6d556bbd86b203cff"
 }

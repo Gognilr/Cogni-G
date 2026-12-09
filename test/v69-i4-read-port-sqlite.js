@@ -7,7 +7,7 @@ if(process.env.I4_READ_PORT_SQLITE_NEGATIVE_CONTROL==='foreign-correction'){
   fs.mkdirSync(scratch,{recursive:true});
   const safeService=path.join(scratch,'historian-field-read-service.js');
   fs.copyFileSync(path.join(root,'dist/services/historian-field-read-service.js'),safeService);
-  const adapterSource=fs.readFileSync(path.join(root,'dist/services/historian-field-read-sqlite-adapter.js'),'utf8');
+  const adapterSource=fs.readFileSync(path.join(root,'dist/services/historian-field-read-compact-adapter.js'),'utf8');
   const unsafeSource=adapterSource.replace(' AND b.process_code=w.process_code','');
   assert.notEqual(unsafeSource,adapterSource,'NEGATIVE_CONTROL_CORRECTION_MUTATION_APPLIED');
   const unsafeAdapter=path.join(scratch,'unsafe-correction-adapter.js');fs.writeFileSync(unsafeAdapter,unsafeSource);
@@ -72,8 +72,18 @@ const job='i4-corrected-'+process.pid;db.prepare(`INSERT INTO historian_rebind_j
 const win=db.prepare(`INSERT INTO steady_state_windows(batch_id,win_start,win_end,stats_json,status,process_code) VALUES (?,? ,?,'{}','confirmed','fcc')`).run(a,at,at).lastInsertRowid;
 db.prepare('INSERT INTO historian_corrected_windows(window_id,batch_id,job_id,corrected_at) VALUES (?,?,?,?)').run(win,a,job,new Date().toISOString());
 const taskCorrected=service.readProcessWindow({...req,purpose:'task'});assert.equal(taskCorrected.points.length,1);assert.equal(taskCorrected.points[0].correctedWindows.length,1);console.log('PASS SQLITE_CORRECTED_TASK_ANNOTATES');
-const trainingCorrected=service.readProcessWindow({...req,purpose:'training'});assert.equal(trainingCorrected.points.length,0);assert.equal(trainingCorrected.counts.excludedCorrectedWindow,1);console.log('PASS SQLITE_CORRECTED_TRAINING_EXCLUDES');
-const groupingCorrected=service.readProcessWindow({...req,purpose:'grouping'});assert.equal(groupingCorrected.points.length,0);assert.equal(groupingCorrected.counts.excludedCorrectedWindow,1);console.log('PASS SQLITE_CORRECTED_GROUPING_EXCLUDES');
+for (const purpose of ['training', 'grouping']) {
+  const healthy = service.readProcessWindow({ ...req, purpose });
+  assert.equal(healthy.points.length, 1);
+  assert.equal(healthy.points[0].winnerReceiptId, b);
+  assert.deepEqual(healthy.points[0].sources.map(source => source.receiptId), [b]);
+  const stale = service.readReceiptContribution({ ...req, purpose, batchId: a });
+  assert.equal(stale.points.length, 0);
+  assert.equal(stale.counts.excludedCorrectedWindow, 1);
+  assert.equal(service.readProcessWindow({ ...req, purpose, allowedBatchIds: [a,c] }).points.length, 0,
+    'a different-valued unaffected contribution cannot become new canonical backing');
+}
+console.log('PASS SQLITE_CORRECTION_ISOLATES_RECEIPT');
 // A real source row without a matching candidate invalidates the full key proof.
 const dangling=makeBatch();const targetKey=compactKey('fcc_cat_to_oil',at);db.prepare('INSERT INTO historian_observation_sources(field_id,sampled_second,batch_id) VALUES (?,?,?)').run(targetKey.field_id,targetKey.sampled_second,dangling);
 const damaged=service.readProcessWindow({...req,allowedBatchIds:[a,b,c,dangling]});assert.equal(damaged.points.length,0);assert.equal(damaged.counts.excludedIncompleteContributions,1);console.log('PASS SQLITE_DANGLING_SOURCE_FAIL_CLOSED');
@@ -81,4 +91,36 @@ db.prepare('DELETE FROM historian_observation_sources WHERE field_id=? AND sampl
 db.prepare("UPDATE historian_import_batches SET process_code='needle_coke' WHERE batch_id=?").run(dangling);
 db.prepare('UPDATE historian_corrected_windows SET batch_id=? WHERE window_id=?').run(dangling,win);
 const foreignCorrection=service.readProcessWindow({...req,allowedBatchIds:[a,b,c,dangling],purpose:'training'});assert.equal(foreignCorrection.points.length,1,'I4_SQLITE_CORRECTION_RECEIPT_PROCESS_SCOPE');assert.equal(foreignCorrection.points[0].correctedWindows.length,0);console.log('PASS SQLITE_CORRECTION_RECEIPT_PROCESS_SCOPE');
+assert.equal(new HistorianFieldReadSqliteAdapter(db).readPage({ ...req, allowedBatchIds: [a,b,c,dangling] }).facts[0].correctedWindows.length,
+  0, 'I4_SQLITE_CORRECTION_RECEIPT_PROCESS_SCOPE');
+// Count executions (including cached statements) on one multi-field page and its next page.
+const proxyCounts = { queries: 0 };
+const countedDb = {
+  transaction: callback => db.transaction(callback),
+  prepare: sql => {
+    const stmt = db.prepare(sql);
+    return { all: (...args) => { proxyCounts.queries++; return stmt.all(...args); } };
+  },
+};
+const countedAdapter = new HistorianFieldReadSqliteAdapter(countedDb);
+const second = '2026-10-16T12:00:01';
+raw.writeRawColumn(db,a,{tag:'PAGE',columnIndex:++column},[{sampledAt:at,value:80},{sampledAt:second,value:81}]);
+db.transaction(()=>raw.deriveReceiptFields(db,a,{byTag:new Map([['PAGE',{field_code:'fcc_feed_preheat_temp',scale:1,offset:0}]]),ignored:new Set()},new Set(['fcc_feed_preheat_temp'])))();
+for (const order of ['asc', 'desc']) {
+  proxyCounts.queries = 0;
+  const filter = { ...req, end: second, order, pageSize: 2 };
+  const page = countedAdapter.readPage(filter);
+  assert.equal(page.facts.length, 2);
+  assert.ok(page.nextCursor);
+  assert.ok(proxyCounts.queries < 15, `one multi-field page used ${proxyCounts.queries} SQL calls`);
+  console.log(`PASS SQLITE_PAGE_SQL_COUNT order=${order} calls=${proxyCounts.queries}`);
+  proxyCounts.queries = 0;
+  const next = countedAdapter.readPage({ ...filter, cursor: page.nextCursor });
+  assert.equal(next.facts.length, 1);
+  assert.equal(next.hasMore, false);
+  assert.ok(proxyCounts.queries < 15);
+  const ordered = [...page.facts, ...next.facts].map(fact => `${fact.fieldCode}:${fact.sampledAt}`);
+  const expected = [...ordered].sort();
+  assert.deepEqual(ordered, order === 'asc' ? expected : expected.reverse());
+}
 console.log('V69_I4_READ_PORT_SQLITE_GATE=PASS');db.close();app.quit();}).catch(e=>{console.error(e.stack||e);app.exit(1)});

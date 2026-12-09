@@ -63,7 +63,19 @@ async function main() {
       await page.locator('[data-action="save-model-form"]').click();
       await page.waitForFunction(() => document.getElementById('modelFormCard').style.display==='none');
     }
-    await save('合成模型甲'); await save('合成模型乙');
+    await page.evaluate(() => applyLoadedPayload('synthetic.cdp', {
+      task: { task_type: 'target_achievement' },
+      request: { messages: [{ role: 'system', content: '合成脱敏正文\n<F_1234>' }] },
+    }));
+    await page.locator('#btnTogglePreview').click();
+    assert.equal(await page.locator('#dataPreview pre').textContent(), '合成脱敏正文\n<F_1234>');
+    assert.ok(await page.locator('#noModelHint').isVisible());
+    await save('合成模型甲');
+    await page.evaluate(() => switchTab('send'));
+    assert.ok(!await page.locator('#noModelHint').isVisible());
+    assert.equal(await page.locator('#modelCheckList input:checked').count(), 1);
+    console.log('PASS Q218_PKG_MESSAGES_AND_NEW_MODEL_REFRESH');
+    await save('合成模型乙');
     assert.equal(await page.locator('.gw-mc-item').count(),2);
     await page.locator('[data-action="delete-model"]').first().click();
     await page.getByRole('button', {name:'确认删除', exact:true}).click();

@@ -202,14 +202,34 @@
     }
   }
 
+  var _materializeError = '';
+  var _drafts = Object.create(null);   // Q-127：重画前保存的输入（变更摘要、审批理由、各条处理意见）
+
+  function _captureDrafts() {
+    var els = document.querySelectorAll('#psExcBody [id^="psExc"]');
+    for (var i = 0; i < els.length; i += 1) {
+      if (els[i].tagName === 'TEXTAREA' || els[i].tagName === 'INPUT') _drafts[els[i].id] = els[i].value;
+    }
+  }
+
+  function _restoreDrafts() {
+    Object.keys(_drafts).forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el && !el.value) el.value = _drafts[id];
+    });
+  }
+
   async function _mountMappingQueue(body, batchId) {
+    _drafts = Object.create(null);
     _mappingBatchId = batchId == null ? null : parseInt(String(batchId), 10);
     body.innerHTML = '<div class="loading"><div class="spinner"></div><p>' +
       escapeHtml(t('正在读取映射例外队列…')) + '</p></div>';
     if (_mappingBatchId && isFinite(_mappingBatchId)) {
       try {
-        await window.api.mappingException.materializeReceipt({ import_batch_id: _mappingBatchId });
-      } catch (e) { /* list 会给出真实结果；materialize 错误不伪造前端条目 */ }
+        var mr = await window.api.mappingException.materializeReceipt({ import_batch_id: _mappingBatchId });
+        // Q-127：落表失败不能被吞掉，否则随后列表为空会显示成「当前没有未解决的映射例外」
+        _materializeError = mr && mr.ok === false ? gwApiErr(mr, t('整理本回执的映射例外失败')) : '';
+      } catch (e) { _materializeError = String((e && e.message) || e) || t('整理本回执的映射例外失败'); }
     }
     await _reloadMappingQueue();
   }
@@ -283,7 +303,7 @@
       '<div><strong>' + escapeHtml(_mappingTypeLabel(item.exception_type)) + '</strong>' +
       '<span class="badge" style="margin-left:6px">' + escapeHtml(_mappingStatusLabel(item.status)) + '</span></div>' +
       '<span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
-      escapeHtml(item.source_kind) + '</span></div>' +
+      escapeHtml(item.source_kind === 'DCS' ? t('DCS 历史数据') : item.source_kind === 'LIMS' ? t('化验数据') : item.source_kind === 'BACKFILL' ? t('历史回补') : t('其他来源')) + '</span></div>' +
       '<div style="margin-top:6px">' + escapeHtml(t('来源项目：{tag}', { tag: item.raw_tag })) + '</div>' +
       '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' +
       escapeHtml(assignee) + '</div>' +
@@ -300,12 +320,17 @@
   function _paintMappingQueue(result) {
     var body = document.getElementById('psExcBody');
     if (!body) return;
+    _captureDrafts();
     if (!result || !result.ok) {
       body.innerHTML = gwEmpty({
         icon: 'alert',
         title: t('读取映射例外失败'),
         desc: t('请刷新后重试；队列状态不会只保存在当前页面。'),
       });
+      return;
+    }
+    if (!_mappingItems.length && _materializeError) {
+      body.innerHTML = gwEmpty({ icon: 'alert', title: t('整理本回执的映射例外失败'), desc: _materializeError + '；' + t('列表为空不代表没有例外，请关闭后重新打开重试。') });
       return;
     }
     if (!_mappingItems.length) {
@@ -320,6 +345,7 @@
       escapeHtml(t('共 {n} 项未解决例外；人工选择只形成待审批规则，管理员发布后才会用于后续文件。', {
         n: _mappingItems.length,
       })) + '</div>' + _mappingItems.map(_mappingItemHtml).join('');
+    _restoreDrafts();
   }
 
   function _mappingItem(exceptionId) {
@@ -423,7 +449,7 @@
     }, token);
     if (!r || !r.ok) showToast(gwApiErr(r, t('审批映射规则失败')), 'error');
     else {
-      showToast(t('新映射版本已发布；历史回执不会自动回灌。'), 'success');
+      showToast(t('新映射版本已发布，历史回执的补齐与重算已自动安排。'), 'success');
       delete _mappingImpacts[exceptionId];
       if (window.GwPipelineShell) await window.GwPipelineShell.notifyMutation();
     }
@@ -479,13 +505,30 @@
     '</div>';
   }
 
+  // Q-127：五个治理动作调用抛错时必须有提示并刷新列表，不能静默
+  function _guarded(run) {
+    return function () {
+      var args = arguments;
+      function fail(e) {
+        showToast(gwApiErr(e, t('操作未完成，请稍后重试')), 'error');
+        _mappingBusy = false;
+        return _reloadMappingQueue();
+      }
+      try { return Promise.resolve(run.apply(null, args)).catch(fail); } catch (e) { return fail(e); }
+    };
+  }
+  var _actExc = {
+    propose: _guarded(_proposeCandidate), claim: _guarded(_claim), preview: _guarded(_previewRule),
+    approve: _guarded(_approveRule), finish: _guarded(_finish),
+  };
+
   gwRegisterActions({
     'ps.openException': function (kind) { open(kind, null); },
-    'ps.excProposeCandidate': function (exceptionId, index) { _proposeCandidate(exceptionId, index); },
-    'ps.excClaim': function (exceptionId) { _claim(exceptionId); },
-    'ps.excPreviewRule': function (exceptionId) { _previewRule(exceptionId); },
-    'ps.excApproveRule': function (exceptionId) { _approveRule(exceptionId); },
-    'ps.excFinish': function (exceptionId, outcome) { _finish(exceptionId, outcome); },
+    'ps.excProposeCandidate': function (exceptionId, index) { _actExc.propose(exceptionId, index); },
+    'ps.excClaim': function (exceptionId) { _actExc.claim(exceptionId); },
+    'ps.excPreviewRule': function (exceptionId) { _actExc.preview(exceptionId); },
+    'ps.excApproveRule': function (exceptionId) { _actExc.approve(exceptionId); },
+    'ps.excFinish': function (exceptionId, outcome) { _actExc.finish(exceptionId, outcome); },
   });
 
   window.GwExceptionDrawer = {

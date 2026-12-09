@@ -21,6 +21,8 @@ import { VersionedMigration, LEGACY_BASELINE_VERSION, MigrationError } from './m
 import { VERSIONED_MIGRATIONS } from './migrations/registry';
 import { verifyV118ExperienceScope } from './migrations/v118';
 import { verifyV119CompactHistorian } from './migrations/v119';
+import { verifyV121CompletionEvidence } from './migrations/v121';
+import { verifyV122AnalysisEnrichments } from './migrations/v122';
 import { runLegacyBaseline, seedLegacyTemplateData, isLegacySchemaDatabase } from './migrations/legacy-baseline';
 import { verifyV53Schema } from './migrations/v053';
 import { verifyV54Schema } from './migrations/v054';
@@ -205,6 +207,8 @@ export function verifyPostMigration(database: Database.Database, appliedAny: boo
   verifyV77DecisionProof(database);
   verifyV118ExperienceScope(database);
   verifyV119CompactHistorian(database);
+  verifyV121CompletionEvidence(database);
+  verifyV122AnalysisEnrichments(database);
 
   if (appliedAny) {
     const integrity = database.pragma('integrity_check', { simple: true }) as unknown as string;

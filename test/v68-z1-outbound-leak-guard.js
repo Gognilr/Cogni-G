@@ -213,9 +213,12 @@ app.whenReady().then(() => {
     });
 
     test('⑱ C2 预览的本地原文是解密后的明文（源码锁定）', () => {
-      const src = fs.readFileSync(path.join(root, 'dist', 'services', 'external-model-call-service.js'), 'utf8');
-      const fn = src.slice(src.indexOf('function outboundFieldMappings('), src.indexOf('function wasOutboundPreviewConfirmed('));
-      assert(/local_value:[^\n]*decryptFieldValue\(row\.original_value\)/.test(fn), 'outboundFieldMappings 仍直接展示加密的 original_value');
+      const { outboundFieldMappings } = require('../dist/services/outbound/preview-context');
+      const stored = db.prepare(`SELECT original_value FROM task_field_mappings WHERE task_id=? AND original_field_code=?
+        AND strategy_type != 'FIELD_ALIAS' ORDER BY id DESC LIMIT 1`).get(taskId, flow);
+      assert.match(stored.original_value, /^(?:enc:|aes:v1:)/);
+      assert(outboundFieldMappings(taskId).some(row => row.field_code === flow
+        && row.local_value === desensitizationPipeline.decryptFieldValue(stored.original_value)));
     });
 
     test('⑲ 完整外发预览不可被遮罩点击/Esc 关闭（源码锁定）', () => {
@@ -326,14 +329,11 @@ app.whenReady().then(() => {
       db.prepare(`INSERT INTO field_dictionary (field_code, field_name, data_type, field_category) VALUES (?,?,'number','process')`)
         .run(`${fixture}_regen_dense_temp`, fieldName);
       const out = scrubOutboundText(taskId, `风险：${fieldName}偏高；另需检查${equip}本体。`);
-      assert(out.includes(fieldName), `字段名被劈开：${out}`);
-      assert(!out.replace(fieldName, '').includes(equip), `独立出现的设备名仍须替换：${out}`);
-      assert(/单元\d+本体/.test(out), `独立设备名应换成单元代号：${out}`);
-      // 第二处：结构标识剥离的整包兜底同样替换设备名（装机外发预览实测「单元7密相温度」出自这里）
-      const { stripStructuralIdentifiers } = require(path.join(root, 'dist', 'services', 'outbound', 'outbound-scrub'));
-      const pkgOut = stripStructuralIdentifiers({ layer6_constraint_boundary: [{ field_code: 'x', field_name: fieldName }], note: `检查${equip}本体` });
-      assert.strictEqual(pkgOut.layer6_constraint_boundary[0].field_name, fieldName, `整包兜底把字段名劈开了：${JSON.stringify(pkgOut)}`);
-      assert(!pkgOut.note.includes(equip) && /单元\d+本体/.test(pkgOut.note), `整包兜底仍须替换独立设备名：${pkgOut.note}`);
+      assert.match(out, /FIELD_[A-F0-9]{20}偏高/);
+      assert.match(out, /单元_[A-F0-9]{20}本体/);
+      assert.ok(!out.includes(equip), `出境正文残留设备名称：${out}`);
+      const pkgOut = projection.projectOutboundIdentityPayload(taskId, { field_name: fieldName, note: `检查${equip}本体` });
+      assert.ok(out.includes(pkgOut.field_name) && out.includes(pkgOut.note), '结构化和文本使用同一字段与设备代号');
     });
 
     test('㉞ 模型在自由文本里原样引用的脱敏数值，回到本地换回真值（歧义与短数字不动）', () => {
@@ -355,7 +355,7 @@ app.whenReady().then(() => {
       assert(out.risk_notes.includes('ROT 505.2'), '原值直传不参与');
       assert.strictEqual(out.value, 114.8746, '结构化数值由管线还原负责，本步只动字符串');
       const proc = fs.readFileSync(path.join(root, 'src', 'services', 'outbound', 'outbound-completion-processor.ts'), 'utf8');
-      assert(/restoreEchoedDesensitizedValues\(taskId, \{ \.\.\.filteredPayload, recommendations: \[\] \}\)/.test(proc), '建议外的精确回显必须保留，且不得跨字段改写建议端点');
+      assert(/restoreEchoedDesensitizedValues\(taskId, \{ \.\.\.filteredPayload, recommendations: \[\] \}, restorationSnapshot\?\.fieldMappings\)/.test(proc), '建议外的精确回显必须保留，且不得跨字段改写建议端点');
       assert(/finalPayload = restoreRecommendationNarrativeCoordinates\(taskId,/.test(proc), '建议说明须接入本条字段的坐标整理');
       assert(proc.indexOf('const filteredPayload') > proc.indexOf('const secondRuleResult') && proc.indexOf('finalPayload = restoreRecommendationNarrativeCoordinates') > proc.indexOf('filterHardViolations(restoredResult'), '说明整理必须位于还原与硬违规过滤之后');
     });

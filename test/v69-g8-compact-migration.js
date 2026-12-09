@@ -26,7 +26,8 @@ app.whenReady().then(()=>{
     db.pragma('user_version = 119');
     assert.deepEqual(cycleIndexColumns(), [], 'V120_REVERSE_MISSING_INDEX_FIXTURE');
     finalizeMigrationBaseline(db);
-    assert.equal(db.pragma('user_version', { simple: true }), 120, 'V120_STORED_CYCLE_INDEX_UPGRADE');
+    // 从 v119 升级会一路迁到当前 head（v121 之后已不是 120）；守的是「升级后索引回补」，不是 head 数字。
+    assert.equal(db.pragma('user_version', { simple: true }), require(path.join(root, 'dist/main/db-migrations')).LATEST_MIGRATION_VERSION, 'V120_STORED_CYCLE_INDEX_UPGRADE');
     assert.deepEqual(cycleIndexColumns(), ['node_id', 'started_at'], 'V120_STORED_CYCLE_INDEX_UPGRADE');
     const invalidCycles = new (require('better-sqlite3'))(':memory:');
     try {

@@ -193,70 +193,18 @@ window.togglePreview = function() {
 };
 
 function buildPreviewHtml(payload) {
-  var html = '';
-
-  var task = payload.task || {};
-  var typeMap = {
-    target_achievement: '达标分析',
-    current_optimization: '当前工艺优化',
-    raw_material_reverse: '原料配方反推',
-    process_reverse: '工艺参数反推',
-    review_diagnosis: '异常复盘诊断',
-  };
-  html += '<div class="gw-preview-section">' +
-    '<div class="gw-preview-section-title">任务概述</div>' +
-    '<table class="gw-preview-table"><thead><tr><th>字段</th><th>值</th></tr></thead><tbody>' +
-    '<tr><td>类型</td><td>' + escapeHtml(typeMap[task.task_type] || task.task_type || '—') + '</td></tr>' +
-    '<tr><td>目标</td><td>' + userText(task.target_summary || '—') + '</td></tr>' +
-    '<tr><td>约束</td><td>' + userText(task.constraint_summary || '—') + '</td></tr>' +
-    '</tbody></table></div>';
-
-  var metrics = payload.process_metric_values || [];
-  if (metrics.length > 0) {
-    html += '<div class="gw-preview-section"><div class="gw-preview-section-title">工艺参数（' + metrics.length + ' 项）</div>' +
-      '<table class="gw-preview-table"><thead><tr><th>名称</th><th>实际值</th><th>目标值</th><th>单位</th></tr></thead><tbody>';
-    metrics.forEach(function(m) {
-      html += '<tr><td>' + userText(m.field_name || m.field_code || '—') + '</td>' +
-        '<td>' + escapeHtml(m.actual_value != null ? m.actual_value : '—') + '</td>' +
-        '<td>' + escapeHtml(m.target_value != null ? m.target_value : '—') + '</td>' +
-        '<td>' + escapeHtml(m.unit || '') + '</td></tr>';
-    });
-    html += '</tbody></table></div>';
+  var messages = payload.request && payload.request.messages;
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return '<div class="gw-empty">暂无可预览的数据</div>';
   }
-
-  var stages = payload.stage_result_values || [];
-  if (stages.length > 0) {
-    html += '<div class="gw-preview-section"><div class="gw-preview-section-title">中间检测结果（' + stages.length + ' 项）</div>' +
-      '<table class="gw-preview-table"><thead><tr><th>名称</th><th>当前值</th><th>目标值</th><th>单位</th></tr></thead><tbody>';
-    stages.forEach(function(r) {
-      html += '<tr><td>' + userText(r.result_name || r.field_code || '—') + '</td>' +
-        '<td>' + escapeHtml(r.current_value_number != null ? r.current_value_number : '—') + '</td>' +
-        '<td>' + escapeHtml(r.target_value_number != null ? r.target_value_number : '—') + '</td>' +
-        '<td>' + escapeHtml(r.unit || '') + '</td></tr>';
-    });
-    html += '</tbody></table></div>';
-  }
-
-  var products = payload.product_result_values || [];
-  if (products.length > 0) {
-    html += '<div class="gw-preview-section"><div class="gw-preview-section-title">产品质量指标（' + products.length + ' 项）</div>' +
-      '<table class="gw-preview-table"><thead><tr><th>名称</th><th>实际值</th><th>目标值</th><th>单位</th></tr></thead><tbody>';
-    products.forEach(function(p) {
-      html += '<tr><td>' + userText(p.metric_name || p.field_code || '—') + '</td>' +
-        '<td>' + escapeHtml(p.actual_value != null ? p.actual_value : '—') + '</td>' +
-        '<td>' + escapeHtml(p.target_value != null ? p.target_value : '—') + '</td>' +
-        '<td>' + escapeHtml(p.unit || '') + '</td></tr>';
-    });
-    html += '</tbody></table></div>';
-  }
-
-  if (!html) {
-    html = '<div class="gw-empty"><div class="gw-empty-icon">📭</div>暂无可预览的数据</div>';
-  }
-
-  return html;
+  var labels = { system: '系统消息', user: '用户消息', assistant: '助手消息', tool: '工具消息', developer: '开发者消息' };
+  return messages.map(function(message) {
+    if (!message || typeof message.content !== 'string') return '';
+    return '<section class="gw-preview-section"><div class="gw-preview-section-title">' +
+      escapeHtml(labels[message.role] || String(message.role || '')) +
+      '</div><pre class="gw-preview-message">' + userText(message.content) + '</pre></section>';
+  }).join('');
 }
-
 /* ── 神经突触联动 Logo ────────────────────────────────────────────────────── */
 function startNeuralSync() {
   var svg = document.getElementById('gwLogoSvg');
@@ -594,11 +542,11 @@ window.exportResult = async function() {
   }
 };
 
-// 批量导出：每个成功模型一个 JSON 文件，选择目录后全部写入
+// 批量导出：每个成功模型一个 CDPR 文件，选择目录后全部写入
 window.exportMultiResults = async function() {
   var succeeded = currentMultiResults.filter(function(r) { return r.ok; });
   if (!succeeded.length) { showToast('没有可导出的成功结果', 'error'); return; }
-  var toExport = succeeded.map(function(r) { return r.result; });
+  var toExport = succeeded.map(function(r) { return { modelId: r.modelId, result: r.result }; });
   var res = await window.api.cdp.exportMultiResults(toExport);
   if (res.ok) {
     showToast('已导出 ' + res.files.length + ' 个文件至：' + res.dir, 'success');
@@ -702,8 +650,19 @@ function renderModelList() {
   }).join('');
 }
 
-async function persistModels() {
-  await window.api.config.saveModels(configuredModels);
+async function persistModels(models) {
+  try {
+    var result = await window.api.config.saveModels(models);
+    if (!result?.ok) {
+      showToast(result?.error || '保存失败', 'error');
+      return false;
+    }
+    configuredModels = await window.api.config.getModels();
+    return true;
+  } catch (_) {
+    showToast('保存失败', 'error');
+    return false;
+  }
 }
 
 // preset 为 { id, name, baseUrl, defaultModel } 或 null（自定义）
@@ -741,7 +700,7 @@ window.editModel = function(idx) {
   document.getElementById('modelFormTitle').textContent = '编辑模型';
   document.getElementById('cfgLabel').value   = m.label   || '';
   document.getElementById('cfgBaseUrl').value = m.baseUrl || '';
-  document.getElementById('cfgApiKey').value  = m.apiKey  || '';
+  document.getElementById('cfgApiKey').value  = '';
   document.getElementById('cfgModel').value   = m.model   || '';
   document.getElementById('cfgTimeout').value = m.timeout || 120;
   document.getElementById('cfgPreset').value  = '';
@@ -757,8 +716,9 @@ window.deleteModel = async function(idx) {
   showConfirmToast('确认删除「' + label + '」？', async function() {
     var currentIndex = configuredModels.indexOf(m);
     if (currentIndex < 0) return;
-    configuredModels.splice(currentIndex, 1);
-    await persistModels();
+    var remaining = configuredModels.slice();
+    remaining.splice(currentIndex, 1);
+    if (!await persistModels(remaining)) return;
     renderModelList();
     // 同步刷新步骤二的勾选列表（若文件已加载）
     if (currentPayload) renderModelCheckList();
@@ -773,23 +733,27 @@ window.saveModelForm = async function() {
   var model   = document.getElementById('cfgModel').value.trim();
   var timeout = parseInt(document.getElementById('cfgTimeout').value) || 120;
   if (!baseUrl || !model) { showToast('请填写接口地址和模型名称', 'error'); return; }
-  var entry = { label: label || model, baseUrl, apiKey, model, timeout };
   var editIdx = parseInt(document.getElementById('cfgEditIndex').value);
+  var entry = { label: label || model, baseUrl, apiKey, model, timeout, credentialRef: configuredModels[editIdx]?.credentialRef };
   var duplicateIdx = configuredModels.findIndex(function(existing, idx) {
     return idx !== editIdx && existing.baseUrl.replace(/\/+$/, '') === baseUrl.replace(/\/+$/, '') && existing.model === model && existing.label === entry.label;
   });
+  var next = configuredModels.slice();
   if (duplicateIdx >= 0) {
-    configuredModels[duplicateIdx] = entry;
-    if (editIdx >= 0) configuredModels.splice(editIdx, 1);
-    showToast('已更新已有的同名模型配置', 'info');
+    entry.credentialRef ||= next[duplicateIdx].credentialRef;
+    next[duplicateIdx] = entry;
+    if (editIdx >= 0) next.splice(editIdx, 1);
   } else
   if (editIdx >= 0) {
-    configuredModels[editIdx] = entry;
+    next[editIdx] = entry;
   } else {
-    configuredModels.push(entry);
+    next.push(entry);
   }
-  await persistModels();
+  if (!await persistModels(next)) return;
+  if (duplicateIdx >= 0) showToast('已更新已有的同名模型配置', 'info');
+  document.getElementById('cfgApiKey').value = '';
   renderModelList();
+  if (currentPayload) renderModelCheckList();
   hideModelForm();
   showToast('保存成功', 'success');
 };
@@ -805,13 +769,15 @@ window.applyPreset = function(presetId) {
 };
 
 window.testConnectionForm = async function() {
+  var editIdx = parseInt(document.getElementById('cfgEditIndex').value);
   var cfg = {
     baseUrl: document.getElementById('cfgBaseUrl').value.trim(),
     apiKey:  document.getElementById('cfgApiKey').value.trim(),
     model:   document.getElementById('cfgModel').value.trim(),
+    credentialRef: configuredModels[editIdx]?.credentialRef,
     timeout: 15,
   };
-  if (!cfg.baseUrl || !cfg.apiKey || !cfg.model) {
+  if (!cfg.baseUrl || (!cfg.apiKey && !cfg.credentialRef) || !cfg.model) {
     showToast('请先填写接口地址、Key 和模型名', 'error'); return;
   }
   var btnTest  = document.getElementById('btnTest');
@@ -852,9 +818,6 @@ async function loadPresets() {
  */
 var PROMPT_TAB_RETIRED_MSG = '提示词由主程序生成并随 .cdp 下发，网关不再持有模板';
 
-window.savePrompt = async function() { showToast(PROMPT_TAB_RETIRED_MSG, 'info'); };
-window.resetPrompt = async function() { showToast(PROMPT_TAB_RETIRED_MSG, 'info'); };
-
 async function loadPromptTemplate() {
   var el = document.getElementById('promptEditor');
   if (!el) return;
@@ -881,7 +844,8 @@ window.refreshAudit = async function() {
     var html = '<table class="gw-table" style="width:100%;font-size:11px">' +
       '<thead><tr><th>时刻</th><th>目标</th><th>模型</th><th>任务</th><th>耗时</th><th>结果</th></tr></thead><tbody>';
     rows.forEach(function(r) {
-      var okText = r.ok
+      var confirmed = r.event === 'confirmed';
+      var okText = confirmed ? '已确认' : r.ok
         ? '成功' + (r.finish_reason ? '（' + escapeHtml(r.finish_reason) + '）' : '') +
           (r.response_chars != null ? ' · ' + r.response_chars + ' 字' : '')
         : '失败：' + escapeHtml(String(r.error || '未知'));
@@ -891,8 +855,8 @@ window.refreshAudit = async function() {
         '<td>' + userText(String(r.label || r.model || '')) + '</td>' +
         '<td>' + userText(String(r.task_code || '')) +
           (r.input_manifest_prefix ? '<br><span style="color:var(--gw-text-muted)">' + escapeHtml(r.input_manifest_prefix) + '…</span>' : '') + '</td>' +
-        '<td>' + (r.duration_ms != null ? Math.round(r.duration_ms / 100) / 10 + ' s' : '—') + '</td>' +
-        '<td style="color:' + (r.ok ? 'var(--gw-success,#27ae60)' : 'var(--gw-danger,#e74c3c)') + '">' + okText + '</td>' +
+        '<td>' + (!confirmed && r.duration_ms != null ? Math.round(r.duration_ms / 100) / 10 + ' s' : '—') + '</td>' +
+        '<td style="color:' + (confirmed ? 'var(--gw-accent)' : r.ok ? 'var(--gw-success,#27ae60)' : 'var(--gw-danger,#e74c3c)') + '">' + okText + '</td>' +
         '</tr>';
     });
     host.innerHTML = html + '</tbody></table>';
@@ -985,8 +949,6 @@ function initEventDelegation() {
       case 'save-model-form':  saveModelForm(); break;
       case 'test-connection':  testConnectionForm(); break;
       case 'refresh-audit':    refreshAudit(); break;
-      case 'reset-prompt':     resetPrompt(); break;
-      case 'save-prompt':      savePrompt(); break;
       case 'reset-file':       resetFile(); break;
       case 'edit-model':       editModel(parseInt(target.dataset.idx, 10)); break;
       case 'delete-model':     deleteModel(parseInt(target.dataset.idx, 10)); break;

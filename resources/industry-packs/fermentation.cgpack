@@ -249,7 +249,14 @@
         "safe_range_min": 28,
         "safe_range_max": 37,
         "description": "发酵罐培养温度，菌种最适生长温度窗口",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_ph",
@@ -261,7 +268,14 @@
         "safe_range_min": 5.5,
         "safe_range_max": 7.5,
         "description": "发酵液 pH，影响菌种代谢与产物稳定性",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_do",
@@ -273,7 +287,14 @@
         "safe_range_min": 20,
         "safe_range_max": 60,
         "description": "溶解氧饱和度，好氧发酵核心控制参数",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_agitation",
@@ -285,7 +306,14 @@
         "safe_range_min": 500,
         "safe_range_max": 5000,
         "description": "搅拌功率密度，影响氧传质与菌体分散",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "POWER",
+        "canonical_unit": "W/m³",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_aeration",
@@ -297,7 +325,14 @@
         "safe_range_min": 0.3,
         "safe_range_max": 2,
         "description": "体积通气比（体积空气/体积培养液/分钟）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "RATIO",
+        "canonical_unit": "vvm",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_feed_rate",
@@ -309,7 +344,14 @@
         "safe_range_min": 0,
         "safe_range_max": 15,
         "description": "碳源补料速率（Fed-batch），防止底物抑制",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "g/L/h",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_pressure",
@@ -321,7 +363,14 @@
         "safe_range_min": 0.03,
         "safe_range_max": 0.1,
         "description": "发酵罐正压（维持无菌环境）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "PRESSURE",
+        "canonical_unit": "MPa",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_rm_glucose_conc",
@@ -333,7 +382,14 @@
         "safe_range_min": 400,
         "safe_range_max": 700,
         "description": "补料葡萄糖/糖蜜浓度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "g/L",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_rm_nitrogen_source",
@@ -345,7 +401,14 @@
         "safe_range_min": 5,
         "safe_range_max": 30,
         "description": "硫酸铵/酵母粉等氮源浓度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "g/L",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_rm_sterility",
@@ -357,7 +420,14 @@
         "safe_range_min": 15,
         "safe_range_max": 30,
         "description": "灭菌效果（121℃等效时间 F₀）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DURATION",
+        "canonical_unit": "min",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_prod_titer",
@@ -369,7 +439,14 @@
         "safe_range_min": 0.5,
         "safe_range_max": 200,
         "description": "产物浓度/效价，核心产出指标",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "g/L",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_prod_purity",
@@ -381,7 +458,14 @@
         "safe_range_min": 95,
         "safe_range_max": 99.9,
         "description": "精制后产品纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_prod_cell_density",
@@ -393,7 +477,14 @@
         "safe_range_min": 10,
         "safe_range_max": 200,
         "description": "发酵终点菌体光密度 OD600",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_prod_yield",
@@ -405,7 +496,14 @@
         "safe_range_min": 0.1,
         "safe_range_max": 0.5,
         "description": "产物/底物质量转化率",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "RATIO",
+        "canonical_unit": "g/g",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_raw_rm_ferm_carbon_amount",
@@ -418,7 +516,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_raw_rm_ferm_nitrogen_amount",
@@ -431,7 +536,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "kg",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_product_prod_ferm_product_amount",
@@ -444,7 +556,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_product_prod_ferm_biomass_amount",
@@ -457,7 +576,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "kg",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_energy_electricity_amount",
@@ -470,7 +596,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "ENERGY",
+        "canonical_unit": "kWh",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_energy_steam_amount",
@@ -483,7 +616,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "ferm_energy_fuel_gas_amount",
@@ -496,7 +636,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm3",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       }
     ],
     "field_classification": [
@@ -1242,7 +1389,7 @@
         "node_id": "ferm-sp01",
         "field_code": "ferm_prod_titer",
         "sort_order": 1,
-        "is_external_send": 1
+        "is_external_send": 0
       },
       {
         "node_id": "ferm-sp01",
@@ -1435,7 +1582,7 @@
     },
     "expression_rules": [
       {
-        "name": "演示·搅拌功率应高于补料速率",
+        "name": "演示·补料糖浓度应高于氮源浓度",
         "process_code": "fermentation",
         "severity": "soft",
         "enabled": 0,
@@ -1444,15 +1591,27 @@
           "op": ">",
           "l": {
             "t": "field",
-            "code": "ferm_agitation"
+            "code": "ferm_rm_glucose_conc"
           },
           "r": {
             "t": "field",
-            "code": "ferm_feed_rate"
+            "code": "ferm_rm_nitrogen_source"
           }
         }
       }
+    ],
+    "instrument_precision_defaults": [
+      {
+        "instrument_class": "FLOW",
+        "relative_precision": 0.01,
+        "note": "流量计类默认相对精度 ±1%"
+      },
+      {
+        "instrument_class": "WEIGHING",
+        "relative_precision": 0.005,
+        "note": "称重/计量类默认相对精度 ±0.5%"
+      }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:930fd2ac7c9a5dca8dc28951fc44f567d3ab60a9444e3c804ab9d40c3214ec11"
+  "sha256": "semantic-sha256:v1:pack.content:3c6fbf8500a72c4a30ba16b0a0216a6e2017cd616bc3d9ecaace4cc8a0183131"
 }

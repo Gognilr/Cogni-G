@@ -114,6 +114,48 @@ app.whenReady().then(async () => {
     const write = (name, content) => { const f = path.join(dir, name); fs.writeFileSync(f, content); return f; };
     const insertedFor = report => report.insertedSamples + report.duplicateSamples;
 
+    await test('Q189 越限复盘草稿使用所选工艺和主进程登录人', () => {
+      const create = handlers.get('historian:createViolationTask');
+      const input = { process_code: pc, task_name: '隔离越限复盘', target_summary: '合成越限摘要' };
+      const result = create({}, input);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      assert.deepStrictEqual(db.prepare('SELECT process_code,creator_user_id,creator_name FROM analysis_tasks WHERE id=?').get(result.data.id),
+        { process_code: pc, creator_user_id: uid, creator_name: '合成管理员' });
+      assert.strictEqual(create({}, { ...input, creator_name: '渲染进程自报' }).ok, false);
+      assert.strictEqual(create({}, { task_name: '未提交工艺' }).ok, false);
+    });
+
+    await test('Q198 流式 CSV 的转义引号允许跨 64 KiB 边界', async () => {
+      const { csvRows } = require('../dist/services/file-adapters/csv-rows');
+      const lead = 'A,"some';
+      const padding = 65535 - Buffer.byteLength(lead);
+      const body = 'p\n'.repeat(Math.floor(padding / 2)) + (padding % 2 ? '\n' : '') + lead + '""more",B\r\n';
+      assert.equal(body.indexOf('""'), 65535);
+      let last;
+      for await (const row of csvRows(write('q198-quotes.csv', body), 'utf8')) last = row;
+      assert.deepStrictEqual(last, ['A', 'some"more', 'B']);
+    });
+
+    await test('Q198 数字前缀位号按长表识别', () => {
+      const { inferLayout } = require('../dist/services/file-adapters/shared');
+      assert.equal(inferLayout({ headerRowIndex: 0, rows: [['时间', '位号', '数值'],
+        ['2026-11-26 00:00:00', '100-TI-1001', 20], ['2026-11-26 00:00:01', '100-TI-1001', 21]] }), 'long');
+    });
+
+    await test('Q198 Excel 稀疏表头保留第一条读数', async () => {
+      const XLSX = require('xlsx');
+      const { excelFileAdapter } = require('../dist/services/file-adapters/excel-adapter');
+      const book = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
+        ['时间', 'TICA', '', ''], ['2026-11-26 00:00:00', 10, 20, 30], ['2026-11-26 00:00:01', 11, 21, 31],
+      ]), 'Data');
+      const file = path.join(dir, 'q198-blank-header.xlsx');
+      XLSX.writeFile(book, file);
+      const parsed = await excelFileAdapter.parseLocalFile(file);
+      assert.equal(parsed.headerRowIndex, 0);
+      assert.equal(parsed.dataRowCount, 2);
+    });
+
     // ── F0 / F1 ────────────────────────────────────────────────────────────
     nextDay();
     const plainLines = ['time,v69r_temp,v69r_pres', ...rowsFrom(iso)];

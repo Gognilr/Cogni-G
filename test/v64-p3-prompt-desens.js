@@ -58,6 +58,9 @@ async function main() {
   database.initDatabase(':memory:');
   require(path.join(root, 'dist', 'services', 'seed-data')).initializeSeedData();
   const db = database.getDatabase();
+  const { task } = makeTask();
+  db.prepare(`INSERT INTO analysis_tasks (id, task_code, task_name, task_type, task_source, process_code, creator_name, target_summary)
+    VALUES (?,?,?,?,'manual',?,'P3 fixture',?)`).run(task.id, task.task_code, task.task_name, task.task_type, task.process_code, task.target_summary);
   db.prepare(`INSERT OR REPLACE INTO industrial_limits (param_code,param_name,min_value,max_value,unit,enabled)
               VALUES ('c101_top_temp','塔顶温度',100,200,'℃',1)`).run();
 

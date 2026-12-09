@@ -275,6 +275,46 @@
       INVALID_REFERENCE: '黄金批次引用无效', PROCESS_MISMATCH: '黄金批次工艺不一致',
       NOT_APPLICABLE_FILE_EVIDENCE: '文件来源证据不适用',
     },
+    // Q-089：根因证据面板——路径方向 / 结论等级 / 证据类型 / 整体状态 / 事件类型，此前整串英文枚举直接上屏
+    rcaDirection: { UPSTREAM: '上游追溯', DOWNSTREAM: '下游传播', POSITIVE: '正向', NEGATIVE: '负向', NEUTRAL: '无方向', UNKNOWN: '未知' },
+    rcaClaimLevel: { VALIDATED: '已验证因果', INFERRED: '模型推断·未验证', RELATED: '仅关联·未验证', OBSERVED: '事件观察', STRUCTURAL: '物理流向·不是因果' },
+    rcaEvidenceType: {
+      PHYSICAL_FLOW: '物料/能量流向', CONTROL_RELATION: '控制回路关系', MECHANISM_ASSERTION: '机理断言', STATISTICAL_ASSOCIATION: '统计关联',
+      CAUSAL_HYPOTHESIS: '因果假设·待验证', CAUSAL_VALIDATED: '因果·已验证', EVENT_OBSERVATION: '事件观察', MODEL_ATTRIBUTION: 'SHAP 模型归因',
+    },
+    rcaStatus: { AVAILABLE: '可用', PARTIAL: '部分可用', BLOCKED: '已阻断' },
+    // Q-089：计量门原因码（measurement-state MEASUREMENT_GATE_CODES），徽标提示与证据弹窗不再上屏 MEASURE_* 内部码
+    measureGate: {
+      MEASURE_FIELD_NOT_FOUND: '字段不存在',
+      MEASURE_PROCESS_MISMATCH: '字段不属于当前工艺',
+      MEASURE_MAPPING_NOT_APPROVED: '映射未确认',
+      MEASURE_LOW_CONFIDENCE: '映射置信度偏低',
+      MEASURE_INSTRUMENT_ROLE_MISSING: '未声明仪表角色',
+      MEASURE_INSTALLATION_MISSING: '缺安装位置',
+      MEASURE_RANGE_MISSING: '缺仪表量程',
+      MEASURE_RANGE_INVALID: '仪表量程无效',
+      MEASURE_SAMPLING_PERIOD_MISSING: '缺采样周期',
+      MEASURE_CALIBRATION_MISSING: '缺标定信息',
+      MEASURE_CALIBRATION_NOT_YET_VALID: '标定尚未生效',
+      MEASURE_CALIBRATION_EXPIRED: '标定已过期',
+      MEASURE_STATUS_NOT_ACTIVE: '仪表未在用',
+      MEASURE_SOURCE_POLICY_MISSING: '缺来源优先级策略',
+      MEASURE_SOURCE_POLICY_INVALID: '来源优先级策略无效',
+      MEASURE_QUALITY_MISSING: '缺质量码',
+      MEASURE_QUALITY_BAD: '质量码为坏值',
+      MEASURE_QUALITY_UNKNOWN: '质量码未知',
+      MEASURE_SOURCE_CONFLICT_OPEN: '多来源冲突未处理',
+      MEASURE_STALE: '数据已过期',
+      MEASURE_FUTURE: '数据时间在未来',
+      MEASURE_VALUE_INVALID: '数值无效',
+      MEASURE_VALUE_OUT_OF_RANGE: '数值超出量程',
+      MEASURE_ABSENT: '无观测值',
+    },
+    // 工况事件类型（process_events.event_type）
+    processEventType: {
+      drum_switch: '换塔', feed_change: '进料切换', steam_adjust: '蒸汽调整', quench: '急冷', power_dip: '电压骤降',
+      shutdown: '停车', startup: '开车', instrument_fault: '仪表故障', mode_change: '模式切换', grade_change: '牌号切换', other: '其他',
+    },
     // 外部模型调用结果（external_call_audits.call_status）
     callStatus: { success: '成功', failed: '失败', timeout: '超时', pending: '进行中' },
     // 受控事实文件（模板 02/05/06）的「本次数据来源」——服务端只收 ASCII 受控编码，
@@ -567,6 +607,8 @@
   // ══ 英文词条（由 npm run human:label-sync-i18n 写进 locales/en.js）══════════
   // 只登记本文件新引入的中文；早已在 en.js 里的旧词条不重复列。
   var EN = {
+    // Q-089：根因面板枚举
+    '上游追溯': 'Upstream trace', '下游传播': 'Downstream propagation', '无方向': 'No direction', '换塔': 'Drum switch', '进料切换': 'Feed change', '蒸汽调整': 'Steam adjustment', '电压骤降': 'Power dip', '模式切换': 'Mode change', '牌号切换': 'Grade change',
     // V6.7 J65：审计写入收口后被动作码普查照出来的两条（此前藏在裸 SQL 里，扫不到）。
     '任务归属回填完成': 'Task ownership backfill completed',
     '生产模式阻断：数据来源缺失': 'Production mode blocked: data provenance missing',

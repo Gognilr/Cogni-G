@@ -177,8 +177,8 @@ async function main() {
   const templateDir = path.join(tempDir, 'templates');
   fs.mkdirSync(templateDir);
   const exported = handoverTemplateService.generateAll(templateDir);
-  assert.strictEqual(exported.files.length, HANDOVER_TEMPLATE_DEFINITIONS.length,
-    '001: 模板包必须导出全部定义的模板');
+  assert.deepStrictEqual(exported.files.map(file => path.basename(file).slice(0, 2)), ['01', '02', '03', '05', '06', '07'],
+    '001: 只导出有入库实现的六张模板');
   for (const file of exported.files) {
     assert(fs.existsSync(file) && fs.statSync(file).size > 0, `001: 模板文件必须真实落盘 ${file}`);
   }

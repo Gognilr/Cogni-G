@@ -106,10 +106,30 @@ app.whenReady().then(async () => {
       const extra = svc.receiptColumnCandidates(db, receipt.batchId, '留存项目');
       const extraIndex = extra.decision.candidates.findIndex(c => c.field_code === oldField);
       const restored = confirmation.changeColumnMapping({ batch_id: receipt.batchId, choice: { raw_tag: '留存项目', candidate_index: extraIndex, source_unit: 'f', unit_action: 'CONVERT' } }, (column, pc) => decisions.changeCandidates(column, pc), actor);
+      const pendingTask = db.prepare('SELECT field_codes_json FROM task_binding_corrections WHERE task_id=? AND batch_id=? AND job_id=?')
+        .get(oldTask.task_id, receipt.batchId, restored.rebind_job_id);
+      assert.ok(JSON.parse(pendingTask?.field_codes_json || '[]').includes(oldField), 'IGNORED 转 MAPPED 的目标字段须在排队时标记');
       assert.strictEqual(rebind.runRebindJob(db, restored.rebind_job_id).status, 'DONE');
       const restoredValue = db.prepare(`SELECT candidate_value AS value FROM historian_observation_contributions c
         JOIN historian_field_keys f USING(field_id) WHERE c.batch_id=? AND f.field_code=?`).get(receipt.batchId, oldField);
       assert.ok(Math.abs(restoredValue.value - ((940-32)*5/9)) < 1e-6, '不导入的化验项目更正后可从血缘原值恢复');
+
+      // 用隔离夹具模拟旧版本已经写入的同名混单位回执。
+      const legacy = db.prepare(`SELECT id FROM data_lineage_records WHERE import_batch_id=?
+        AND json_extract(original_value_json,'$.originalValue.itemName')='温度甲'
+        AND json_extract(original_value_json,'$.originalValue.reboundFrom') IS NULL ORDER BY rowid LIMIT 1`).get(receipt.batchId);
+      db.prepare(`UPDATE data_lineage_records SET original_value_json=json_set(original_value_json,'$.originalValue.unit','℃') WHERE id=?`).run(legacy.id);
+      assert.deepStrictEqual(svc.receiptColumnCandidates(db, receipt.batchId, '温度甲').decision,
+        { raw_tag: '温度甲', candidates: [], allow_skip_only: true });
+      assert.throws(() => confirmation.changeColumnMapping({ batch_id: receipt.batchId,
+        choice: { raw_tag: '温度甲', candidate_index: nextIndex, source_unit: 'f', unit_action: 'CONVERT' } },
+      (column, pc) => decisions.changeCandidates(column, pc), actor), /多个来源单位/);
+      const skipped = confirmation.changeColumnMapping({ batch_id: receipt.batchId, choice: { raw_tag: '温度甲', skip: true } },
+        (column, pc) => decisions.changeCandidates(column, pc), actor);
+      const skippedJob = rebind.runRebindJob(db, skipped.rebind_job_id);
+      assert.strictEqual(skippedJob.status, 'DONE', skippedJob.error);
+      assert.ok(values(receipt.batchId).every(row => row.field_code !== newField));
+      assert.strictEqual(svc.receiptColumnMappings(db, receipt.batchId).columns.find(row => row.raw_tag === '温度甲').disposition, 'IGNORED');
     });
     exitCode = failed ? 1 : 0;
   } catch (e) { console.error(e); }

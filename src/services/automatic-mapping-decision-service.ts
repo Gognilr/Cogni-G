@@ -17,7 +17,7 @@ import type {
   AutomaticMappingReasonCode,
   AutomaticMappingSourceProfileRef,
 } from '../shared/types/automatic-mapping';
-import { descriptionSimilarity, readTagListMappings, type TagListEntry } from './tag-list-registry';
+import { descriptionSimilarity, readTagListMappings, sameTagConversion, type TagListEntry } from './tag-list-registry';
 import { industrialQuantityService } from './industrial-quantity-service';
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
@@ -725,12 +725,15 @@ export class AutomaticMappingDecisionService {
         context.graphNodesByField,
       );
       // V6.9 I2：位号表与报表此前确认的对应不一致——停下列出，不自动择一
-      if (context.tagEntry && context.tagEntry.field_code !== deterministicRule.field_code) {
+      if (context.tagEntry && (context.tagEntry.field_code !== deterministicRule.field_code
+          || !sameTagConversion(context.tagEntry.scale, context.tagEntry.offset, deterministicRule.scale_factor, deterministicRule.offset_value))) {
         const listed = fields.find(item => item.field_code === context.tagEntry!.field_code);
         return this.blockedDecision(column, [candidate], 'TAG_LIST_CONFLICT', [
           ...candidate.evidence,
           evidence('MAPPING_REVISION', '工厂位号表登记的对应', listed ? `${listed.field_name}（${listed.field_code}）` : context.tagEntry.field_code,
             `${context.tagEntry.profile_id}@${context.tagEntry.profile_version}#${context.tagEntry.mapping_revision}`),
+          evidence('MAPPING_REVISION', '报表与工厂位号表的单位换算系数、偏移',
+            `${deterministicRule.scale_factor}, ${deterministicRule.offset_value} / ${context.tagEntry.scale}, ${context.tagEntry.offset}`),
         ], deterministicRule.method);
       }
       if (candidate.conflicts.length > 0) {

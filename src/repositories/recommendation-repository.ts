@@ -187,9 +187,9 @@ export class RecommendationRepository {
         self_check_flag, self_check_violation,
         template_version_id, citations_json,
         source_provider_id, source_model_name,
-        current_value_at_proposal, current_value_unit_at_proposal, current_value_source_table_at_proposal,
+        current_value_at_proposal, current_value_unit_at_proposal, current_value_source_table_at_proposal, completion_truncated,
         created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertMany = db.transaction((items: typeof validatedRecommendations) => {
       for (const r of items) {
@@ -221,6 +221,7 @@ export class RecommendationRepository {
           r.current_value_at_proposal ?? null,
           r.current_value_unit_at_proposal ?? null,
           r.current_value_source_table_at_proposal ?? null,
+          r.completion_truncated ?? null,
           now, now
         );
       }

@@ -32,8 +32,9 @@
  */
 import type Database from 'better-sqlite3';
 import { createDemoHistorianReader, createProcessHistorianReader } from './authorized-historian-reader';
+import { formatLocalIso } from './file-adapters/shared';
 
-/** 契约里允许的聚合口径（与 `steady-alignment-service.LagPolicy['aggregation']` 同域）。 */
+/** `window_mean` 是历史配置别名，与 `mean` 同为时滞时段内的均值。 */
 export type LabelFeatureAggregation = 'mean' | 'median' | 'nearest' | 'window_mean';
 
 export interface LabelFeatureWindow {
@@ -204,8 +205,8 @@ export class SteadyWindowSampleIndex {
     const toMs = input.labelSampledAtMs - lagMin * 60_000;
     const window: LabelFeatureWindow = {
       fromMs, toMs,
-      fromIso: new Date(fromMs).toISOString(),
-      toIso: new Date(toMs).toISOString(),
+      fromIso: formatLocalIso(new Date(fromMs)),
+      toIso: formatLocalIso(new Date(toMs)),
     };
     const features = new Map<string, LabelFeatureValue>();
     let expected = 0;

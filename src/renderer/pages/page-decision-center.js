@@ -628,15 +628,26 @@ function renderDecisionNarrative(value) {
   return html;
 }
 
-function renderPartialCompletionWarning(logs, taskId) {
-  var calls=(logs || []).filter(function(log){return log.action_code==='MODEL_CALL_SUCCEEDED' || log.action_code==='MODEL_CALL_FAILED';})
-    .sort(function(a,b){return b.id-a.id;});
-  if (!calls.length) return '';
-  var detail;
-  try { detail=JSON.parse(calls[0].detail_json || '{}'); } catch(error) { return ''; }
-  if (detail.completion_state!=='partial_success' || !detail.truncated) return '';
+function renderPartialCompletionWarning(logs, taskId, recs, snapshots) {
+  var marked = (recs || []).filter(function(row) { return row.completion_truncated === 1; });
+  var structured = (snapshots || []).flatMap(function(snapshot) {
+    try { return snapshot.completion_json ? [JSON.parse(snapshot.completion_json)] : []; }
+    catch (error) { return []; }
+  }).filter(Boolean);
+  var partial = structured.filter(function(row) { return row.truncated === true; });
+  var count = marked.length || partial.reduce(function(n, row) { return n + (Number(row.salvaged_count) || 0); }, 0);
+  if (!marked.length && !partial.length) {
+    if (structured.length || (recs || []).some(function(row) { return row.completion_truncated === 0; })) return '';
+    // 旧任务可能只有审计留痕。新任务直接使用已落库的建议和分析快照。
+    var calls = (logs || []).filter(function(log) { return log.action_code === 'MODEL_CALL_SUCCEEDED'; });
+    var legacy = calls.flatMap(function(log) {
+      try { return [JSON.parse(log.detail_json || '{}')]; } catch (error) { return []; }
+    }).filter(function(detail) { return detail && detail.completion_state === 'partial_success' && detail.truncated === true; });
+    if (!legacy.length) return '';
+    count = legacy.reduce(function(n, row) { return n + (Number(row.salvaged_count) || 0); }, 0);
+  }
   return '<div class="gw-card" role="alert" style="border-color:var(--warning);margin-bottom:12px">' +
-    '<strong>'+escapeHtml(t('本次模型输出被截断，只收到 {n} 条完整建议，可能不全',{n:detail.salvaged_count || 0}))+'</strong> ' +
+    '<strong>'+escapeHtml(t('本次模型输出被截断，只收到 {n} 条完整建议，可能不全',{n:count}))+'</strong> ' +
     '<button class="gw-btn" '+gwAction('dec.cloneTask',taskId)+'>'+escapeHtml(t('重新分析'))+'</button></div>';
 }
 
@@ -1337,7 +1348,7 @@ window.viewDecisionDetail = async function(taskId) {
 
     el.innerHTML =
       '<div class="page-container flex-col h-full">' +
-      renderPartialCompletionWarning(_decisionAuditLogs, taskId) +
+      renderPartialCompletionWarning(_decisionAuditLogs, taskId, recs, Array.isArray(_snapshots) ? _snapshots : []) +
       // ── 沉浸式顶栏（sticky，含返回 + 任务信息 + 决策完成按钮）──
       '<div style="position:sticky;top:0;z-index:20;background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin-bottom:10px;box-shadow:0 2px 8px color-mix(in srgb, black 12%, transparent);flex-shrink:0">' +
         '<div style="display:flex;align-items:center;gap:10px;flex-wrap:nowrap;min-width:0">' +

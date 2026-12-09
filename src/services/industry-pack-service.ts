@@ -18,6 +18,7 @@ import crypto from 'crypto';
 import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import type Database from 'better-sqlite3';
 import { invalidateQuantityMetadataCaches } from './quantity-cache-epoch';
+import { normalizeUnitCode } from './industrial-quantity-service';
 import { validateExprAst, type ExprNode } from './expression-ast';
 import { canonicalBindingJson, parseBinding } from './constraint-rule-binding';
 
@@ -46,7 +47,35 @@ export interface PackProduct {
   default_unit: string | null; description?: string | null; sort_order: number;
   metrics: PackProductMetric[];
 }
-export interface PackFieldDict {
+/**
+ * Q-206：字段字典的语义 / 计量 / 可调（MV）扩展列。导出再导入必须全列保真。
+ * 只列「随字段定义走」的列；source_profile_id / source_tag / asset_id 属现场来源绑定，不进包。
+ */
+export const PACK_FIELD_EXT_COLUMNS = [
+  'variable_type', 'variable_role', 'is_manipulable', 'can_ml_input', 'can_econ_input',
+  'normal_range_min', 'normal_range_max', 'max_step_change', 'is_steady_required', 'lag_minutes',
+  'fluid', 'phase_hint', 'is_computed', 'compute_expr',
+  'quantity_kind', 'canonical_unit', 'value_semantics', 'instrument_role', 'decision_role', 'medium', 'phase',
+  'basis_mass_or_molar', 'basis_dry_or_wet', 'basis_actual_or_standard', 'basis_ref_temperature_c', 'basis_ref_pressure_kpa',
+  'sampling_period_s', 'expected_lag_min_s', 'expected_lag_max_s', 'control_relation',
+  'mapping_status', 'mapping_confidence',
+  'installation_position', 'instrument_range_min', 'instrument_range_max',
+  'calibration_valid_from', 'calibration_valid_until', 'measurement_status',
+] as const;
+const PACK_FIELD_EXT_TEXT_COLUMNS: ReadonlySet<string> = new Set([
+  'variable_type', 'variable_role', 'fluid', 'phase_hint', 'compute_expr', 'quantity_kind', 'canonical_unit', 'value_semantics',
+  'instrument_role', 'decision_role', 'medium', 'phase', 'basis_mass_or_molar', 'basis_dry_or_wet', 'basis_actual_or_standard',
+  'control_relation', 'mapping_status', 'installation_position', 'calibration_valid_from', 'calibration_valid_until', 'measurement_status',
+]);
+/** 这些列在库里是 NOT NULL（带默认值），包里写 null 时忽略。 */
+const PACK_FIELD_EXT_NOT_NULL_COLUMNS: ReadonlySet<string> = new Set([
+  'is_manipulable', 'can_ml_input', 'can_econ_input', 'is_steady_required', 'lag_minutes', 'is_computed',
+  'quantity_kind', 'value_semantics', 'instrument_role', 'decision_role', 'phase', 'control_relation',
+  'mapping_status', 'mapping_confidence', 'measurement_status',
+]);
+export type PackFieldExt = Partial<Record<typeof PACK_FIELD_EXT_COLUMNS[number], string | number | null>>;
+
+export interface PackFieldDict extends PackFieldExt {
   field_code: string; field_name: string; unit: string | null; data_type?: string;
   field_category: string | null; standard_field_type: string | null; sensitivity_level: string;
   masking_required?: number; safe_range_min: number | null; safe_range_max: number | null;
@@ -64,8 +93,21 @@ export interface PackConstraintRule {
   /** V6.8 H18：结构化绑定（禁调 / 聚合量上下限 / 偏差限）；缺省 = 旧的纯文本规则。包里存对象，导入时规整为 binding_json。 */
   binding_form?: 'forbidden' | 'aggregate' | 'deviation' | null;
   binding?: Record<string, unknown> | null;
+  /** Q-206：规则启停状态；缺省 = 启用（旧包形态）。 */
+  enabled?: number;
 }
-export interface PackIndustrialLimit { param_code: string; param_name: string; min_value: number; max_value: number; unit: string | null; }
+export interface PackIndustrialLimit { param_code: string; param_name: string; min_value: number; max_value: number; unit: string | null; enabled?: number; }
+
+/**
+ * R55：仪表类别默认相对精度（流量计类 ±1%、称重/计量类 ±0.5%）。字典 precision_abs 未配的流量/称重测点，
+ * 后台物料衡算才取这里的默认值，结论只作提示证据。relative_precision 为小数（0.01 = ±1%）。
+ */
+export type InstrumentPrecisionClass = 'FLOW' | 'WEIGHING';
+export interface PackInstrumentPrecisionDefault {
+  instrument_class: InstrumentPrecisionClass;
+  relative_precision: number;
+  note?: string | null;
+}
 /**
  * D2：表达式约束段。`expr_json` 存**已解析的 AST 对象**（不是字符串）——payload 本身
  * 已是 JSON，没有理由把它再转义成一层字符串；导入时才序列化回 `expression_rules.expr_json`
@@ -157,6 +199,8 @@ export interface PackPayload {
   graph_nodes?: PackNode[];
   graph_edges?: PackEdge[];
   node_metrics?: PackNodeMetric[];
+  // R55：仪表类别默认相对精度（可选段；老包缺段 = 无默认精度）
+  instrument_precision_defaults?: PackInstrumentPrecisionDefault[];
   // 前向兼容段（无专属表，存 app_settings JSON）
   unit_enums?: unknown;
   baseline_formulas?: unknown[];
@@ -191,6 +235,8 @@ export interface ImportResult { ok: boolean; sections: Record<string, SectionSta
 const SETTING_UNIT_ENUMS = 'pack_unit_enums';
 const SETTING_BASELINE_FORMULAS = 'pack_baseline_formulas';
 const SETTING_LAG_DEFAULTS = 'pack_lag_defaults';
+// R55：按工艺存放仪表类别默认精度：{ [process_code]: PackInstrumentPrecisionDefault[] }
+const SETTING_INSTRUMENT_PRECISION = 'pack_instrument_precision_defaults';
 // 旧 D2 全局模板键：I1 之后不再写入；仅在单工艺旧库导入老包时保守迁移。
 const SETTING_SCALEUP_TEMPLATE = 'pack_scaleup_template';
 // B4：领域提示词块已从全局键迁移到 process_defs.prompt_domain_block（按工艺隔离），
@@ -245,9 +291,12 @@ export function parsePackFile(text: string): CgpackFile {
   if (!f.payload || typeof f.payload !== 'object') throw new Error('行业包缺少 payload');
   const m = f.manifest as Partial<PackManifest>;
   if (!m.pack_id || !m.pack_name) throw new Error('行业包 manifest 缺少 pack_id/pack_name');
-  // sha256 校验（防篡改 / 传输损坏）
+  // sha256 校验（防篡改 / 传输损坏）。Q-206：摘要缺失不放行——缺了就等于没有防篡改，旧/手写包须补哈希。
   const expect = computePackHash(f.payload as PackPayload);
-  if (f.sha256 && f.sha256 !== expect) {
+  if (!f.sha256 || typeof f.sha256 !== 'string') {
+    throw new Error('行业包缺少内容散列（sha256），无法校验完整性；请用「导出行业包」重新生成');
+  }
+  if (f.sha256 !== expect) {
     throw new Error('行业包校验失败：内容散列不匹配（文件可能被篡改或损坏）');
   }
   return { manifest: m as PackManifest, payload: f.payload as PackPayload, sha256: expect };
@@ -401,6 +450,26 @@ export function cloneWithProcessPrefix(pack: IndustryPack, newProcessCode: strin
     (c == null || c === '') ? c : prefix + c;
 
   const clone: IndustryPack = JSON.parse(JSON.stringify(pack));
+  // Q-206：内嵌在 JSON 文本 / 非前缀段里的字段码也要同步改名。先记下改名前本包的全部字段码。
+  const origCodes = new Set<string>(((clone.payload || {}).field_dictionary || []).map(f => f.field_code));
+  const renameDeep = (value: unknown): unknown => {
+    if (typeof value === 'string') return origCodes.has(value) ? prefix + value : value;
+    if (Array.isArray(value)) return value.map(renameDeep);
+    if (value && typeof value === 'object') {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[origCodes.has(k) ? prefix + k : k] = renameDeep(v);
+      return out;
+    }
+    return value;
+  };
+  const renameJsonText = (text: string | null | undefined): string | null | undefined => {
+    if (!text) return text;
+    try { return JSON.stringify(renameDeep(JSON.parse(text))); } catch { return text; }
+  };
+  const renameExprText = (text: string | null | undefined): string | null | undefined => {
+    if (!text) return text;
+    return text.replace(/[A-Za-z_][A-Za-z0-9_]*/g, token => (origCodes.has(token) ? prefix + token : token));
+  };
   const m = clone.manifest;
   m.process_code = newProcessCode;
   m.pack_name = newProcessName || m.pack_name;
@@ -409,7 +478,13 @@ export function cloneWithProcessPrefix(pack: IndustryPack, newProcessCode: strin
 
   (p.area_defs || []).forEach(a => { a.area_code = pfReq(a.area_code); a.process_code = newProcessCode; });
   (p.stage_defs || []).forEach(s => { s.stage_code = pfReq(s.stage_code); s.area_code = pfOpt(s.area_code) ?? null; s.process_code = newProcessCode; });
-  (p.field_dictionary || []).forEach(f => { f.field_code = pfReq(f.field_code); f.process_code = newProcessCode; });
+  (p.field_dictionary || []).forEach(f => {
+    f.field_code = pfReq(f.field_code); f.process_code = newProcessCode;
+    // 单调先验 {feature: {target: ±1}}、别名表、派生式（compute_expr）都内嵌了同包字段码
+    f.monotonic_json = renameJsonText(f.monotonic_json) ?? null;
+    f.aliases_json = renameJsonText(f.aliases_json) ?? null;
+    if (typeof f.compute_expr === 'string') f.compute_expr = renameExprText(f.compute_expr) ?? null;
+  });
   (p.field_classification || []).forEach(f => { f.field_code = pfReq(f.field_code); });
   (p.industrial_limits || []).forEach(l => { l.param_code = pfReq(l.param_code); });
   // 约束规则：rule_code 必前缀；target_scope_code 仅在指向工艺私有码的 scope 类型下前缀
@@ -440,6 +515,9 @@ export function cloneWithProcessPrefix(pack: IndustryPack, newProcessCode: strin
     n.parent_area_code = pfOpt(n.parent_area_code);
     n.parent_stage_code = pfOpt(n.parent_stage_code);
     n.linked_field_code = pfOpt(n.linked_field_code);
+    // 设备物理约束 JSON 以字段码为键（{字段码: {min,max,unit}}），类属性 JSON 也可能引用字段码
+    n.physical_constraints_json = renameJsonText(n.physical_constraints_json) ?? null;
+    n.class_attrs_json = renameJsonText(n.class_attrs_json) ?? null;
     n.process_code = newProcessCode;
     // equipment_class 不前缀（指向共享设备类目）
   });
@@ -450,8 +528,136 @@ export function cloneWithProcessPrefix(pack: IndustryPack, newProcessCode: strin
     e.linked_flow_field_code = pfOpt(e.linked_flow_field_code);
   });
   (p.node_metrics || []).forEach(nm => { nm.node_id = pfReq(nm.node_id); nm.field_code = pfReq(nm.field_code); });
+  // 经济字段关联、放大模板建议字段、时滞默认值同样按字段码引用本包字段
+  if (p.economics && Array.isArray(p.economics.field_links)) p.economics.field_links.forEach(l => { l.field_code = pfReq(l.field_code); });
+  if (p.scaleup_template && Array.isArray(p.scaleup_template.suggested_fields)) {
+    p.scaleup_template.suggested_fields = p.scaleup_template.suggested_fields.map(c => (origCodes.has(c) ? pfReq(c) : c));
+  }
+  if (Array.isArray(p.lag_defaults)) p.lag_defaults = p.lag_defaults.map(renameDeep);
   // cycle_types / equipment_classes / unit_enums 等共享段不前缀
   return clone;
+}
+
+function fieldDictionaryColumns(db: Database.Database): Set<string> {
+  try {
+    return new Set((db.prepare('PRAGMA table_info(field_dictionary)').all() as Array<{ name: string }>).map(c => c.name));
+  } catch { return new Set(); }
+}
+
+/** Q-206：把包里明确带的语义/计量/MV 列写回字段字典（只写库里真实存在的列，非法类型的值丢弃）。 */
+function applyFieldExtColumns(
+  db: Database.Database, f: PackFieldDict, isInsert: boolean, cols: Set<string>,
+): void {
+  const sets: string[] = [];
+  const vals: unknown[] = [];
+  const row = f as unknown as Record<string, unknown>;
+  for (const col of PACK_FIELD_EXT_COLUMNS) {
+    if (!cols.has(col)) continue;
+    const v = row[col];
+    if (v === undefined) continue;
+    if (v === null) {
+      if (PACK_FIELD_EXT_NOT_NULL_COLUMNS.has(col)) continue;
+      sets.push(col + '=NULL');
+      continue;
+    }
+    if (PACK_FIELD_EXT_TEXT_COLUMNS.has(col)) {
+      if (typeof v !== 'string') continue;
+      sets.push(col + '=?'); vals.push(v);
+    } else {
+      const n = typeof v === 'number' ? v : parseFloat(String(v));
+      if (!Number.isFinite(n)) continue;
+      sets.push(col + '=?'); vals.push(n);
+    }
+  }
+  // R50：随包预置字段导入默认置为「已确认映射」。包里没声明映射状态的新字段，等于包作者已核对过映射；
+  // 现场之后可在测点语义弹窗取消确认。overwrite 更新已存在字段时不动现场的确认状态。
+  if (isInsert && row.mapping_status === undefined && cols.has('mapping_status')) {
+    sets.push("mapping_status='APPROVED'");
+    if (cols.has('mapping_confidence') && row.mapping_confidence === undefined) sets.push('mapping_confidence=1');
+  }
+  if (sets.length === 0) return;
+  db.prepare('UPDATE field_dictionary SET ' + sets.join(', ') + ' WHERE field_code=?').run(...vals, f.field_code);
+}
+
+function readInstrumentPrecisionMap(db: Database.Database): Record<string, PackInstrumentPrecisionDefault[]> {
+  const parsed = safeJson<unknown>(getSetting(db, SETTING_INSTRUMENT_PRECISION), {});
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, PackInstrumentPrecisionDefault[]> : {};
+}
+
+/** 只接受 FLOW/WEIGHING + 有限的 (0,1] 相对精度；其余条目丢弃。 */
+export function sanitizeInstrumentPrecisionDefaults(value: unknown): PackInstrumentPrecisionDefault[] {
+  if (!Array.isArray(value)) return [];
+  const out: PackInstrumentPrecisionDefault[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as Record<string, unknown>;
+    const cls = r.instrument_class;
+    const rel = typeof r.relative_precision === 'number' ? r.relative_precision : parseFloat(String(r.relative_precision));
+    if ((cls !== 'FLOW' && cls !== 'WEIGHING') || !Number.isFinite(rel) || rel <= 0 || rel > 1) continue;
+    out.push({ instrument_class: cls, relative_precision: rel, note: typeof r.note === 'string' ? r.note : null });
+  }
+  return out;
+}
+
+/** 字段属于哪一类仪表（流量计 / 称重计量），无法判定返回 null。 */
+export function classifyInstrumentClass(
+  field: { unit?: string | null; standard_field_type?: string | null; quantity_kind?: string | null },
+  db?: Database.Database,
+): InstrumentPrecisionClass | null {
+  const qk = String(field.quantity_kind || '').toUpperCase();
+  if (qk === 'MASS_FLOW' || qk === 'VOLUME_FLOW' || qk === 'MOLAR_FLOW') return 'FLOW';
+  if (qk === 'MASS') return 'WEIGHING';
+  const sft = String(field.standard_field_type || '').toLowerCase();
+  if (sft === 'mass_flow' || sft === 'volume_flow' || sft === 'flow' || sft === 'molar_flow') return 'FLOW';
+  if (sft === 'mass') return 'WEIGHING';
+  const unit = normalizeUnitCode(field.unit);
+  if (!unit) return null;
+  if (db) {
+    try {
+      const row = db.prepare('SELECT dimension FROM unit_conversions WHERE from_unit = ? LIMIT 1').get(unit) as { dimension: string | null } | undefined;
+      const dim = String(row?.dimension || '').toLowerCase();
+      if (dim === 'flow' || dim === 'volume_flow' || dim === 'mass_flow' || dim === 'molar_flow') return 'FLOW';
+      if (dim === 'mass') return 'WEIGHING';
+    } catch { /* 换算表缺失：回退单位模式 */ }
+  }
+  if (/^(kg|t|g|nm3|m3|l|kmol|mol)\/(h|min|s|d)$/.test(unit)) return 'FLOW';
+  if (/^(kg|t|g)$/.test(unit)) return 'WEIGHING';
+  return null;
+}
+
+export interface DefaultInstrumentPrecision {
+  relative_precision: number;
+  instrument_class: InstrumentPrecisionClass;
+  source: 'INDUSTRY_PACK_DEFAULT';
+}
+
+/**
+ * R55：取某测点的「仪表类别默认相对精度」（同步、只读、不依赖渲染层）。
+ * - 字典 precision_abs 已配（有限正数）→ 返回 null，不覆盖已配值；
+ * - 字段不存在 / 不是流量或称重类 / 该工艺的行业包没带默认精度 → null；
+ * - 否则返回 { relative_precision（小数，0.01=±1%）, instrument_class, source: 'INDUSTRY_PACK_DEFAULT' }。
+ * 供后台物料衡算使用；用了默认值的结论只作提示证据，不计入训练样本准入降级（R55）。
+ */
+export function getDefaultInstrumentPrecision(
+  processCode: string,
+  fieldCode: string,
+  database?: Database.Database,
+): DefaultInstrumentPrecision | null {
+  const db = database ?? (require('../main/database') as typeof import('../main/database')).getDatabase();
+  let field: { unit: string | null; standard_field_type: string | null; precision_abs: number | null; quantity_kind?: string | null } | undefined;
+  try {
+    const cols = fieldDictionaryColumns(db);
+    field = db.prepare('SELECT unit, standard_field_type, precision_abs' + (cols.has('quantity_kind') ? ', quantity_kind' : '') + ' FROM field_dictionary WHERE field_code = ?')
+      .get(fieldCode) as typeof field;
+  } catch { return null; }
+  if (!field) return null;
+  const configured = typeof field.precision_abs === 'number' ? field.precision_abs : parseFloat(String(field.precision_abs));
+  if (Number.isFinite(configured) && configured > 0) return null;
+  const cls = classifyInstrumentClass(field, db);
+  if (!cls) return null;
+  const defaults = readInstrumentPrecisionMap(db)[processCode];
+  const hit = sanitizeInstrumentPrecisionDefaults(defaults).find(d => d.instrument_class === cls);
+  return hit ? { relative_precision: hit.relative_precision, instrument_class: cls, source: 'INDUSTRY_PACK_DEFAULT' } : null;
 }
 
 /**
@@ -540,6 +746,7 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
     if (p.field_dictionary && p.field_dictionary.length) {
       const s = stat('field_dictionary');
       const hasRepeatability = fieldDictionaryHasRepeatability(db);
+      const fieldExtCols = fieldDictionaryColumns(db);
       if (onlyIfEmpty && tableCount(db, 'field_dictionary') > 0) { s.skipped += p.field_dictionary.length; }
       else for (const f of p.field_dictionary) {
         const fProcessCode = f.process_code ?? pack.manifest.process_code ?? null;
@@ -565,6 +772,7 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
         // V6.8 S3-1：包里**明确带了**重复性才写（新插入或按 overwrite 覆盖时）；旧包不带这两个键，
         // 不能把现场在字典管理里改过的值冲成空。非正数 / 非有限值由 v108 触发器在库层挡住。
         const wrote = !exists || strategy === 'overwrite';
+        if (wrote) applyFieldExtColumns(db, f, !exists, fieldExtCols);
         if (hasRepeatability && wrote && (f.repeatability_r !== undefined || f.repeatability_note !== undefined)) {
           db.prepare('UPDATE field_dictionary SET repeatability_r=?, repeatability_note=? WHERE field_code=?')
             .run(normalizeRepeatability(f.repeatability_r), f.repeatability_note ?? null, f.field_code);
@@ -601,13 +809,13 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
         const exists = db.prepare('SELECT 1 FROM industrial_limits WHERE param_code = ?').get(il.param_code);
         if (exists) {
           if (strategy === 'overwrite') {
-            db.prepare(`UPDATE industrial_limits SET param_name=?, min_value=?, max_value=?, unit=?, pack_id=?, updated_at=datetime('now') WHERE param_code=?`)
-              .run(il.param_name, il.min_value, il.max_value, il.unit ?? null, packId, il.param_code);
+            db.prepare(`UPDATE industrial_limits SET param_name=?, min_value=?, max_value=?, unit=?, pack_id=?, enabled=COALESCE(?, enabled), updated_at=datetime('now') WHERE param_code=?`)
+              .run(il.param_name, il.min_value, il.max_value, il.unit ?? null, packId, il.enabled === undefined ? null : (il.enabled ? 1 : 0), il.param_code);
             s.overwritten++;
           } else { s.skipped++; }
         } else {
-          db.prepare(`INSERT INTO industrial_limits (param_code, param_name, min_value, max_value, unit, pack_id) VALUES (?, ?, ?, ?, ?, ?)`)
-            .run(il.param_code, il.param_name, il.min_value, il.max_value, il.unit ?? null, packId);
+          db.prepare(`INSERT INTO industrial_limits (param_code, param_name, min_value, max_value, unit, pack_id, enabled) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+            .run(il.param_code, il.param_name, il.min_value, il.max_value, il.unit ?? null, packId, il.enabled === undefined ? 1 : (il.enabled ? 1 : 0));
           s.inserted++;
         }
       }
@@ -629,13 +837,13 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
         const vals = [r.rule_name, r.rule_type, r.target_scope_type, r.target_scope_code, r.trigger_expression, r.lower_bound ?? null, r.upper_bound ?? null, r.priority_level || 'medium', r.hit_action || 'warn', r.rule_description ?? null, packId, bindingForm, bindingJson];
         if (exists) {
           if (strategy === 'overwrite') {
-            db.prepare(`UPDATE constraint_rules SET rule_name=?, rule_type=?, target_scope_type=?, target_scope_code=?, trigger_expression=?, lower_bound=?, upper_bound=?, priority_level=?, hit_action=?, rule_description=?, pack_id=?, binding_form=?, binding_json=? WHERE rule_code=?`)
-              .run(...vals, r.rule_code);
+            db.prepare(`UPDATE constraint_rules SET rule_name=?, rule_type=?, target_scope_type=?, target_scope_code=?, trigger_expression=?, lower_bound=?, upper_bound=?, priority_level=?, hit_action=?, rule_description=?, pack_id=?, binding_form=?, binding_json=?, enabled=COALESCE(?, enabled) WHERE rule_code=?`)
+              .run(...vals, r.enabled === undefined ? null : (r.enabled ? 1 : 0), r.rule_code);
             s.overwritten++;
           } else { s.skipped++; }
         } else {
-          db.prepare(`INSERT INTO constraint_rules (rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description, pack_id, binding_form, binding_json, rule_code, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`)
-            .run(...vals, r.rule_code);
+          db.prepare(`INSERT INTO constraint_rules (rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description, pack_id, binding_form, binding_json, rule_code, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(...vals, r.rule_code, r.enabled === undefined ? 1 : (r.enabled ? 1 : 0));
           s.inserted++;
         }
       }
@@ -873,7 +1081,26 @@ export function importPack(db: Database.Database, pack: IndustryPack, opts: Impo
           db.prepare(`INSERT OR IGNORE INTO cp_graph_node_metrics (node_id,field_code,sort_order,is_external_send,calibration_date,created_at) VALUES (?,?,?,?,?,datetime('now'))`)
             .run(m.node_id, m.field_code, m.sort_order??0, m.is_external_send??1, m.calibration_date??null);
           s.inserted++;
+          if (strategy === 'overwrite') {
+            db.prepare('UPDATE cp_graph_node_metrics SET sort_order=?, is_external_send=?, calibration_date=? WHERE node_id=? AND field_code=?')
+              .run(m.sort_order??0, m.is_external_send??1, m.calibration_date??null, m.node_id, m.field_code);
+          }
         } catch { s.skipped++; }
+      }
+    }
+
+    // —— R55：仪表类别默认相对精度（按工艺存放；只收 FLOW/WEIGHING 的有限 (0,1] 值）——
+    if (p.instrument_precision_defaults && pack.manifest.process_code) {
+      const s = stat('instrument_precision_defaults');
+      const clean = sanitizeInstrumentPrecisionDefaults(p.instrument_precision_defaults);
+      if (clean.length > 0) {
+        const map = readInstrumentPrecisionMap(db);
+        if (map[pack.manifest.process_code] && strategy !== 'overwrite') { s.skipped += clean.length; }
+        else {
+          map[pack.manifest.process_code] = clean;
+          setSetting(db, SETTING_INSTRUMENT_PRECISION, JSON.stringify(map));
+          s.inserted += clean.length;
+        }
       }
     }
 
@@ -983,12 +1210,17 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
     : q<any>('SELECT stage_code, stage_name, area_code, sort_order, process_code FROM cp_graph_stage_defs ORDER BY sort_order, stage_code'))
     .map(r => ({ stage_code: r.stage_code, stage_name: r.stage_name, area_code: r.area_code ?? null, sort_order: r.sort_order ?? 0, process_code: r.process_code ?? null }));
   // V6.8 S3-1：重复性两列只在 v108 之后的库里存在（q 出错会静默返回空数组，不能直接加列）
-  const repCols = fieldDictionaryHasRepeatability(db) ? ', repeatability_r, repeatability_note' : '';
+  const fdColsNow = fieldDictionaryColumns(db);
+  const extColsSelect = PACK_FIELD_EXT_COLUMNS.filter(c => fdColsNow.has(c));
+  const repCols = (fieldDictionaryHasRepeatability(db) ? ', repeatability_r, repeatability_note' : '')
+    + (extColsSelect.length ? ', ' + extColsSelect.join(', ') : '');
   const field_dictionary: PackFieldDict[] = (pc
     ? q<any>('SELECT field_code, field_name, unit, data_type, field_category, standard_field_type, sensitivity_level, masking_required, safe_range_min, safe_range_max, constraint_type, description, is_steady_key, precision_abs, test_method, aliases_json, monotonic_json, process_code' + repCols + ' FROM field_dictionary WHERE process_code=? ORDER BY field_code', pc)
     : q<any>('SELECT field_code, field_name, unit, data_type, field_category, standard_field_type, sensitivity_level, masking_required, safe_range_min, safe_range_max, constraint_type, description, is_steady_key, precision_abs, test_method, aliases_json, monotonic_json, process_code' + repCols + ' FROM field_dictionary ORDER BY field_code'))
     .map(r => ({ field_code: r.field_code, field_name: r.field_name, unit: r.unit ?? null, data_type: r.data_type || 'number', field_category: r.field_category ?? null, standard_field_type: r.standard_field_type ?? null, sensitivity_level: r.sensitivity_level || 'medium', masking_required: r.masking_required ?? 0, safe_range_min: r.safe_range_min ?? null, safe_range_max: r.safe_range_max ?? null, constraint_type: r.constraint_type || 'soft', description: r.description ?? null, is_steady_key: r.is_steady_key ?? 0, precision_abs: r.precision_abs ?? null, test_method: r.test_method ?? null, aliases_json: r.aliases_json ?? null, monotonic_json: r.monotonic_json ?? null, process_code: r.process_code ?? null,
-      ...(r.repeatability_r != null || r.repeatability_note != null ? { repeatability_r: r.repeatability_r ?? null, repeatability_note: r.repeatability_note ?? null } : {}) }));
+      ...(r.repeatability_r != null || r.repeatability_note != null ? { repeatability_r: r.repeatability_r ?? null, repeatability_note: r.repeatability_note ?? null } : {}),
+      // Q-206：语义/计量/MV 扩展列（非空才带，导回后与库内一致）
+      ...Object.fromEntries(extColsSelect.filter(c => r[c] !== null && r[c] !== undefined).map(c => [c, r[c]])) }));
   // #26：字段分级/物理极值/约束规则三表无 process_code 列，但 field_code/param_code 全局唯一
   // （#38 Layer2 未放宽），工艺归属经 field_dictionary.process_code 派生。按工艺导出（pc）时
   // 仅取属于本工艺的条目，避免「导出当前工艺」误打包他工艺的分级/极值/规则（跨工艺污染）。
@@ -997,22 +1229,22 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
     : q<any>('SELECT field_code, field_category, classification, notes FROM field_classification ORDER BY field_code'))
     .map(r => ({ field_code: r.field_code, field_category: r.field_category, classification: r.classification, notes: r.notes ?? null }));
   const industrial_limits: PackIndustrialLimit[] = (pc
-    ? q<any>('SELECT param_code, param_name, min_value, max_value, unit FROM industrial_limits WHERE param_code IN (SELECT field_code FROM field_dictionary WHERE process_code=?) ORDER BY param_code', pc)
-    : q<any>('SELECT param_code, param_name, min_value, max_value, unit FROM industrial_limits ORDER BY param_code'))
-    .map(r => ({ param_code: r.param_code, param_name: r.param_name, min_value: r.min_value, max_value: r.max_value, unit: r.unit ?? null }));
+    ? q<any>('SELECT param_code, param_name, min_value, max_value, unit, enabled FROM industrial_limits WHERE param_code IN (SELECT field_code FROM field_dictionary WHERE process_code=?) ORDER BY param_code', pc)
+    : q<any>('SELECT param_code, param_name, min_value, max_value, unit, enabled FROM industrial_limits ORDER BY param_code'))
+    .map(r => ({ param_code: r.param_code, param_name: r.param_name, min_value: r.min_value, max_value: r.max_value, unit: r.unit ?? null, enabled: r.enabled ?? 1 }));
   // 约束规则按 target_scope_type 分别映射工艺：metric→字段、stage→工段定义、area→区域定义、unit→节点位号。
   const constraint_rules: PackConstraintRule[] = (pc
     ? q<any>(
-        `SELECT rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description, binding_form, binding_json
+        `SELECT rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description, binding_form, binding_json, enabled
            FROM constraint_rules
           WHERE (target_scope_type='metric' AND target_scope_code IN (SELECT field_code FROM field_dictionary WHERE process_code=?))
              OR (target_scope_type='stage'  AND target_scope_code IN (SELECT stage_code FROM cp_graph_stage_defs WHERE process_code=?))
              OR (target_scope_type='area'   AND target_scope_code IN (SELECT area_code  FROM cp_graph_area_defs  WHERE process_code=?))
              OR (target_scope_type='unit'   AND target_scope_code IN (SELECT node_code  FROM cp_graph_nodes WHERE process_code=? AND node_code IS NOT NULL))
           ORDER BY rule_code`, pc, pc, pc, pc)
-    : q<any>('SELECT rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description, binding_form, binding_json FROM constraint_rules ORDER BY rule_code'))
+    : q<any>('SELECT rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, lower_bound, upper_bound, priority_level, hit_action, rule_description, binding_form, binding_json, enabled FROM constraint_rules ORDER BY rule_code'))
     .map(r => {
-      const out: PackConstraintRule = { rule_code: r.rule_code, rule_name: r.rule_name, rule_type: r.rule_type, target_scope_type: r.target_scope_type, target_scope_code: r.target_scope_code, trigger_expression: r.trigger_expression, lower_bound: r.lower_bound ?? null, upper_bound: r.upper_bound ?? null, priority_level: r.priority_level, hit_action: r.hit_action, rule_description: r.rule_description ?? null };
+      const out: PackConstraintRule = { rule_code: r.rule_code, rule_name: r.rule_name, rule_type: r.rule_type, target_scope_type: r.target_scope_type, target_scope_code: r.target_scope_code, trigger_expression: r.trigger_expression, lower_bound: r.lower_bound ?? null, upper_bound: r.upper_bound ?? null, priority_level: r.priority_level, hit_action: r.hit_action, rule_description: r.rule_description ?? null, enabled: r.enabled ?? 1 };
       // H18：带结构化绑定的规则导出绑定（无绑定则不出现这两个键，旧包形态不变）。
       if (r.binding_form && r.binding_json) { try { out.binding_form = r.binding_form; out.binding = JSON.parse(r.binding_json); } catch { /* 库里坏 JSON：不导出绑定 */ } }
       return out;
@@ -1026,14 +1258,20 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
   const cycle_types: PackCycleType[] = q<any>("SELECT code, label, applies_to_class, sort_order FROM cycle_type_defs WHERE COALESCE(pack_id, '') <> 'builtin' ORDER BY sort_order, code")
     .map(r => ({ code: r.code, label: r.label, applies_to_class: r.applies_to_class ?? null, sort_order: r.sort_order ?? 0 }));
 
-  const raw_material_catalog: PackRawMaterial[] = q<any>('SELECT id, material_code, material_name, material_category, default_unit, description, sort_order FROM raw_material_catalog ORDER BY sort_order, material_code')
+  // Q-206：按单工艺导出时，原料/产品目录按「指标字段属于本工艺」过滤，不串入他工艺条目
+  const pcFieldCodes = new Set(pc ? q<any>('SELECT field_code FROM field_dictionary WHERE process_code=?', pc).map(r => String(r.field_code)) : []);
+  const rawMaterialRows = q<any>('SELECT id, material_code, material_name, material_category, default_unit, description, sort_order FROM raw_material_catalog ORDER BY sort_order, material_code')
+    .filter(r => !pc || q<any>('SELECT field_code FROM raw_material_catalog_metrics WHERE catalog_id = ' + Number(r.id)).some(m => pcFieldCodes.has(String(m.field_code))));
+  const raw_material_catalog: PackRawMaterial[] = rawMaterialRows
     .map(r => ({
       material_code: r.material_code, material_name: r.material_name, material_category: r.material_category ?? null,
       default_unit: r.default_unit ?? null, description: r.description ?? null, sort_order: r.sort_order ?? 0,
       metrics: q<any>(`SELECT field_code, field_name, unit, sort_order, description FROM raw_material_catalog_metrics WHERE catalog_id = ${Number(r.id)} ORDER BY sort_order`)
         .map(m => ({ field_code: m.field_code, field_name: m.field_name, unit: m.unit ?? null, sort_order: m.sort_order ?? 0, description: m.description ?? null })),
     }));
-  const product_defs: PackProduct[] = q<any>('SELECT id, product_code, product_name, product_type, default_unit, description, sort_order FROM cp_graph_product_defs ORDER BY sort_order, product_code')
+  const productRows = q<any>('SELECT id, product_code, product_name, product_type, default_unit, description, sort_order FROM cp_graph_product_defs ORDER BY sort_order, product_code')
+    .filter(r => !pc || q<any>('SELECT field_code FROM cp_graph_product_metrics WHERE product_id = ' + Number(r.id)).some(m => pcFieldCodes.has(String(m.field_code))));
+  const product_defs: PackProduct[] = productRows
     .map(r => ({
       product_code: r.product_code, product_name: r.product_name, product_type: r.product_type || 'product',
       default_unit: r.default_unit ?? null, description: r.description ?? null, sort_order: r.sort_order ?? 0,
@@ -1115,6 +1353,7 @@ export function exportPack(db: Database.Database, manifest: Partial<PackManifest
     graph_nodes: graph_nodes.length ? graph_nodes : undefined,
     graph_edges: graph_edges.length ? graph_edges : undefined,
     node_metrics: node_metrics.length ? node_metrics : undefined,
+    instrument_precision_defaults: (pc && readInstrumentPrecisionMap(db)[pc]) ? sanitizeInstrumentPrecisionDefaults(readInstrumentPrecisionMap(db)[pc]) : undefined,
     unit_enums: safeJson(getSetting(db, SETTING_UNIT_ENUMS), undefined),
     baseline_formulas: safeJson(getSetting(db, SETTING_BASELINE_FORMULAS), []),
     lag_defaults: safeJson(getSetting(db, SETTING_LAG_DEFAULTS), []),

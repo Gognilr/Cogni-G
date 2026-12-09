@@ -193,7 +193,14 @@
         "safe_range_min": 180,
         "safe_range_max": 210,
         "description": "PX 液相氧化反应温度，影响转化率与燃烧损失",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_oxi_pressure",
@@ -205,7 +212,14 @@
         "safe_range_min": 1,
         "safe_range_max": 2,
         "description": "氧化反应器压力，维持液相与供氧",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "PRESSURE",
+        "canonical_unit": "MPa",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_o2_content",
@@ -217,7 +231,14 @@
         "safe_range_min": 0,
         "safe_range_max": 8,
         "description": "反应器尾气氧含量，须控制在爆炸下限以下",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_residence_time",
@@ -229,7 +250,14 @@
         "safe_range_min": 30,
         "safe_range_max": 90,
         "description": "氧化反应停留时间",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DURATION",
+        "canonical_unit": "min",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_solvent_ratio",
@@ -241,7 +269,14 @@
         "safe_range_min": 2,
         "safe_range_max": 5,
         "description": "醋酸溶剂与 PX 质量比",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_hyd_temp",
@@ -253,7 +288,14 @@
         "safe_range_min": 260,
         "safe_range_max": 290,
         "description": "CTA 加氢精制温度",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_hyd_pressure",
@@ -265,7 +307,14 @@
         "safe_range_min": 5,
         "safe_range_max": 9,
         "description": "加氢精制反应压力",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "PRESSURE",
+        "canonical_unit": "MPa",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_catalyst_co_mn",
@@ -277,7 +326,14 @@
         "safe_range_min": 0.3,
         "safe_range_max": 0.6,
         "description": "钴锰催化剂摩尔比，影响选择性",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_hbr_ratio",
@@ -289,7 +345,14 @@
         "safe_range_min": 1,
         "safe_range_max": 3,
         "description": "溴化氢助催化剂与钴比，引发自由基链",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_crystal_temp",
@@ -301,7 +364,14 @@
         "safe_range_min": 80,
         "safe_range_max": 150,
         "description": "CTA 结晶析出温度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_px_conversion",
@@ -313,7 +383,14 @@
         "safe_range_min": 95,
         "safe_range_max": 99.5,
         "description": "对二甲苯转化率",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_rm_px_purity",
@@ -325,7 +402,14 @@
         "safe_range_min": 99,
         "safe_range_max": 99.9,
         "description": "对二甲苯原料纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_rm_hac_purity",
@@ -337,7 +421,14 @@
         "safe_range_min": 95,
         "safe_range_max": 99.5,
         "description": "醋酸溶剂纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_rm_px_eth_content",
@@ -349,7 +440,14 @@
         "safe_range_min": 0,
         "safe_range_max": 0.5,
         "description": "PX 中乙苯杂质含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_rm_air_flow",
@@ -361,7 +459,14 @@
         "safe_range_min": 1000,
         "safe_range_max": 50000,
         "description": "供氧用压缩空气流量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME_FLOW",
+        "canonical_unit": "Nm³/h",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_prod_4cba",
@@ -373,7 +478,14 @@
         "safe_range_min": 0,
         "safe_range_max": 25,
         "description": "4-羧基苯甲醛杂质含量，核心质量指标（越低越好）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "μg/g",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_prod_purity",
@@ -385,7 +497,14 @@
         "safe_range_min": 99.95,
         "safe_range_max": 99.99,
         "description": "精对苯二甲酸纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_prod_b_value",
@@ -397,7 +516,14 @@
         "safe_range_min": 0,
         "safe_range_max": 2,
         "description": "PTA 色值 b*（Hunter 色度），越低越好",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_prod_hac_loss",
@@ -409,7 +535,14 @@
         "safe_range_min": 20,
         "safe_range_max": 50,
         "description": "每吨 PTA 的醋酸燃烧损失",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "kg/t",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_prod_cta_yield",
@@ -421,7 +554,14 @@
         "safe_range_min": 95,
         "safe_range_max": 98,
         "description": "粗对苯二甲酸（CTA）氧化收率",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_raw_rm_pta_px_amount",
@@ -434,7 +574,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_raw_rm_pta_hac_amount",
@@ -447,7 +594,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_product_prod_pta_pta_amount",
@@ -460,7 +614,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_energy_electricity_amount",
@@ -473,7 +634,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "ENERGY",
+        "canonical_unit": "kWh",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_energy_steam_amount",
@@ -486,7 +654,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "pta_energy_fuel_gas_amount",
@@ -499,7 +674,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm3",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       }
     ],
     "field_classification": [
@@ -1493,7 +1675,7 @@
     },
     "expression_rules": [
       {
-        "name": "演示·加氢精制温度应高于尾气氧含量",
+        "name": "演示·加氢精制温度应高于氧化反应温度",
         "process_code": "pta",
         "severity": "soft",
         "enabled": 0,
@@ -1506,11 +1688,23 @@
           },
           "r": {
             "t": "field",
-            "code": "pta_o2_content"
+            "code": "pta_oxi_temp"
           }
         }
       }
+    ],
+    "instrument_precision_defaults": [
+      {
+        "instrument_class": "FLOW",
+        "relative_precision": 0.01,
+        "note": "流量计类默认相对精度 ±1%"
+      },
+      {
+        "instrument_class": "WEIGHING",
+        "relative_precision": 0.005,
+        "note": "称重/计量类默认相对精度 ±0.5%"
+      }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:1a346a97317d4458e0c3c3b2535bdd8e2b72494a173b5134d441c5b8c134fc02"
+  "sha256": "semantic-sha256:v1:pack.content:ae336830a9fd1349933eb57903f807f03d390919b64a88ca8fc685300bf996b1"
 }

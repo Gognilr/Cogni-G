@@ -56,7 +56,7 @@
   var _tsMappingConfirming = false;
   var _tsMappingStopped = false;
   // V6.9 I0 / R31：本次会话里选了「以后再说」的列（规范化位号 → true）。这些列不对应、不忽略，
-  // 原值随导入暂存；之后在同格式文件上确认，可在数据网关「重跑映射」补进字段数据。
+  // 原值随导入暂存；同格式文件上发布新对应后会自动补进字段数据。
   var _tsDeferred = Object.create(null);
   // V6.9 I2：按位号前缀只列同类参数时，操作员点了「显示全部参数」的列
   var _tsShowAll = Object.create(null);
@@ -196,6 +196,7 @@
       _tsReport = {
         batchId: Number(batch.batch_id),
         insertedSamples: sampleCount || Number(draft.summary && draft.summary.insertedSamples) || 0,
+        conflictSamples: Number(detail.data.conflict_samples) || 0,
         unmappedTags: Array.from({ length: Math.min(unmappedCount, 1000) }, function () { return {}; }),
       };
     } else if (draft.mode === 'LIMS') {
@@ -418,7 +419,7 @@
     if (tagPrefilled) body += '<div class="text-xs">' + escapeHtml(t('已按位号表预填 {n} 列，确认一次即可；仍需选择 {m} 列', { n: tagPrefilled, m: needsConfirm.length - tagPrefilled })) + '</div>';
     if (deferredCount) {
       body += '<div style="margin:6px 0;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
-        escapeHtml(t('{n} 列选了以后再说：这次不导入到参数，原值会先保存；以后在同格式文件上确认对应后，可在数据网关点「重跑映射」补进来', { n: deferredCount })) + '</div>';
+        escapeHtml(t('{n} 列的原值将暂存。同格式文件确认新对应后，系统自动补齐，可在回执列表查看进度。', { n: deferredCount })) + '</div>';
     }
     if (s.ignored) {
       body += '<div style="margin:6px 0;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
@@ -964,6 +965,12 @@
         escapeHtml(t('入库样本点 {n} 个', { n: rep.insertedSamples == null ? t('未知') : rep.insertedSamples })) + '<br>' +
         escapeHtml(t('未映射位号 {n} 个', { n: unmapped == null ? t('未知') : unmapped })) +
       '</div>' +
+      (rep.collapsedSamples > 0 ? '<div>' + escapeHtml(t('同位号同秒保留文件末值，合并 {n} 条原值。', { n: rep.collapsedSamples })) + '</div>' : '') +
+      (rep.duplicateSamples > 0 ? '<div>' + escapeHtml(t('复用 {n} 条同值读数。', { n: rep.duplicateSamples })) + '</div>' : '') +
+      (rep.badRows > 0 ? '<div style="color:var(--warning)">' + escapeHtml(t('已跳过 {n} 行无效数据。', { n: rep.badRows })) +
+        ((rep.badRowExamples || []).length ? '<div>' + escapeHtml(rep.badRowExamples.join('；')) + '</div>' : '') + '</div>' : '') +
+      (rep.conflictSamples > 0 ? '<div style="color:var(--warning)">' + escapeHtml(t('有 {n} 条读数冲突，任务按当前规范值读取。', { n: rep.conflictSamples })) + '</div>' : '') +
+      (rep.qualityAssessmentError ? '<div style="color:var(--warning)">' + escapeHtml(t('导入后质量评估未完成：{reason}', { reason: rep.qualityAssessmentError })) + '</div>' : '') +
       (unmapped > 0
         ? '<div style="margin-top:8px"><button class="gw-btn" ' + gwAction('op.openUnmappedException', rep.batchId) + '>' +
             escapeHtml(t('处理未映射位号')) + '</button></div>'
@@ -1693,6 +1700,7 @@
         _tsReport = {
           batchId: Number(r.duplicateBatchId),
           insertedSamples: fields.reduce(function (sum, f) { return sum + (Number(f.sample_count) || 0); }, 0),
+          conflictSamples: Number(data.conflict_samples) || 0,
           unmappedTags: [],
           duplicateImportedAt: r.duplicateImportedAt || '',
         };
@@ -1708,7 +1716,13 @@
     }
     _tsReport = r.data;
     _persistReceiptDraft();
-    showToast(t('导入完成：入库 {n} 个样本点', { n: _tsReport.insertedSamples }), 'success');
+    // Q-083：有坏行 / 冲突 / 质量评估失败时不能报成纯绿色成功，提示改成提醒样式并说明排除了什么
+    var excludedBits = [];
+    if (Number(_tsReport.badRows) > 0) excludedBits.push(t('跳过 {n} 行无效数据', { n: Number(_tsReport.badRows) }));
+    if (Number(_tsReport.conflictSamples) > 0) excludedBits.push(t('{n} 条读数冲突', { n: Number(_tsReport.conflictSamples) }));
+    if (_tsReport.qualityAssessmentError) excludedBits.push(t('质量评估未完成'));
+    if (excludedBits.length) showToast(t('导入完成：入库 {n} 个样本点；', { n: _tsReport.insertedSamples }) + excludedBits.join('；'), 'warning');
+    else showToast(t('导入完成：入库 {n} 个样本点', { n: _tsReport.insertedSamples }), 'success');
     if (window.GwPipelineShell && typeof window.GwPipelineShell.refresh === 'function') window.GwPipelineShell.refresh();
     _paint();
   }

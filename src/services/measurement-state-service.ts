@@ -80,7 +80,24 @@ export interface MeasurementSelection {
   candidates: MeasurementCandidate[];
 }
 
+/**
+ * R50：离线文件导入模式下，基础图谱就绪门不再要求实时仪表级事实（安装位置、量程、采样周期、标定有效期、测点状态）。
+ * 这些缺项只影响任务级计量判定（严格模式不受影响），不挡「图谱可用于分析」。
+ */
+export const OFFLINE_FILE_RELAXED_REASONS: ReadonlySet<string> = new Set<string>([
+  MEASUREMENT_GATE_CODES.INSTALLATION_MISSING,
+  MEASUREMENT_GATE_CODES.RANGE_MISSING,
+  MEASUREMENT_GATE_CODES.RANGE_INVALID,
+  MEASUREMENT_GATE_CODES.SAMPLING_PERIOD_MISSING,
+  MEASUREMENT_GATE_CODES.CALIBRATION_MISSING,
+  MEASUREMENT_GATE_CODES.CALIBRATION_NOT_YET_VALID,
+  MEASUREMENT_GATE_CODES.CALIBRATION_EXPIRED,
+  MEASUREMENT_GATE_CODES.STATUS_NOT_ACTIVE,
+]);
+
 export interface SelectMeasurementOptions {
+  /** 离线文件导入模式：放宽实时仪表级事实，新鲜度不按采样周期判。默认 false（严格）。 */
+  offline_file_mode?: boolean;
   at?: string;
   max_age_seconds?: number;
 }
@@ -285,6 +302,8 @@ export class MeasurementStateService {
     const at = atOrNow(options.at);
     const semantic = this.get(fieldCode);
     const binding = this.evaluateBinding(fieldCode, processCode, at);
+    const offline = options.offline_file_mode === true;
+    const effectiveBindingReasons = offline ? binding.reasons.filter(r => !OFFLINE_FILE_RELAXED_REASONS.has(r)) : binding.reasons;
     const base: MeasurementSelection = {
       field_code: fieldCode,
       process_code: processCode,
@@ -297,16 +316,18 @@ export class MeasurementStateService {
       authority_rank: null,
       substitution_order: null,
       quality_code: null,
-      reasons: unique(binding.reasons),
+      reasons: unique(effectiveBindingReasons),
       candidates: [],
     };
-    if (!semantic || !binding.allowed) {
+    if (!semantic || effectiveBindingReasons.length > 0) {
       if (!base.reasons.includes(MEASUREMENT_GATE_CODES.ABSENT)) base.reasons.push(MEASUREMENT_GATE_CODES.ABSENT);
       return base;
     }
 
     const atMs = Date.parse(at);
-    const maxAge = measurementMaxAgeSeconds(semantic.sampling_period_s as number, options.max_age_seconds);
+    const maxAge = offline && !(typeof semantic.sampling_period_s === 'number' && Number.isFinite(semantic.sampling_period_s))
+      ? Number.POSITIVE_INFINITY
+      : measurementMaxAgeSeconds(semantic.sampling_period_s as number, options.max_age_seconds);
     const candidates = this.candidateRows(fieldCode, processCode).map(row => {
       const reasons: MeasurementGateCode[] = [];
       const sampledAt = String(row.sampled_at);

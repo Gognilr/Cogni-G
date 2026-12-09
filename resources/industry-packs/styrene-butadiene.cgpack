@@ -240,7 +240,14 @@
         "safe_range_min": 580,
         "safe_range_max": 640,
         "description": "乙苯脱氢反应器温度，决定苯乙烯转化率",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_eb_dehydro_pressure",
@@ -252,7 +259,14 @@
         "safe_range_min": -50,
         "safe_range_max": 50,
         "description": "脱氢反应器表压（微负/常压操作）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "PRESSURE",
+        "canonical_unit": "kPa",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_steam_eb_ratio",
@@ -264,7 +278,14 @@
         "safe_range_min": 6,
         "safe_range_max": 12,
         "description": "稀释蒸汽与乙苯摩尔比，降低分压提高转化率",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_eb_conversion",
@@ -276,7 +297,14 @@
         "safe_range_min": 60,
         "safe_range_max": 75,
         "description": "乙苯脱氢单程转化率",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_sm_selectivity",
@@ -288,7 +316,14 @@
         "safe_range_min": 92,
         "safe_range_max": 97,
         "description": "苯乙烯选择性（相对乙苯转化量）",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_sm_distill_vac",
@@ -300,7 +335,14 @@
         "safe_range_min": 3,
         "safe_range_max": 10,
         "description": "苯乙烯精馏塔真空操作压力（防聚合）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "PRESSURE",
+        "canonical_unit": "kPa(a)",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_inhibitor_dose",
@@ -312,7 +354,14 @@
         "safe_range_min": 5,
         "safe_range_max": 50,
         "description": "TBC/DNP 阻聚剂投加量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "μg/g",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_rm_eb_purity",
@@ -324,7 +373,14 @@
         "safe_range_min": 99,
         "safe_range_max": 99.9,
         "description": "乙苯原料纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_rm_bd_c4_content",
@@ -336,7 +392,14 @@
         "safe_range_min": 40,
         "safe_range_max": 60,
         "description": "裂解 C4 中丁二烯含量（抽提进料）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_prod_sm_purity",
@@ -348,7 +411,14 @@
         "safe_range_min": 99.5,
         "safe_range_max": 99.9,
         "description": "苯乙烯单体纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_prod_bd_purity",
@@ -360,7 +430,14 @@
         "safe_range_min": 99,
         "safe_range_max": 99.7,
         "description": "丁二烯产品纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_prod_toluene_byprod",
@@ -372,7 +449,14 @@
         "safe_range_min": 0,
         "safe_range_max": 5,
         "description": "脱氢副产甲苯含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_raw_rm_sbx_eb_amount",
@@ -385,7 +469,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_raw_rm_sbx_c4_amount",
@@ -398,7 +489,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_product_prod_sbx_sm_amount",
@@ -411,7 +509,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_product_prod_sbx_bd_amount",
@@ -424,7 +529,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_product_prod_sbx_tol_amount",
@@ -437,7 +549,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_energy_electricity_amount",
@@ -450,7 +569,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "ENERGY",
+        "canonical_unit": "kWh",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_energy_steam_amount",
@@ -463,7 +589,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sbx_energy_fuel_gas_amount",
@@ -476,7 +609,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm3",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       }
     ],
     "field_classification": [
@@ -1425,7 +1565,7 @@
     },
     "expression_rules": [
       {
-        "name": "演示·EB 脱氢反应温度应高于脱氢反应压力",
+        "name": "演示·苯乙烯纯度应高于苯乙烯选择性",
         "process_code": "styrene_butadiene",
         "severity": "soft",
         "enabled": 0,
@@ -1434,15 +1574,27 @@
           "op": ">",
           "l": {
             "t": "field",
-            "code": "sbx_eb_dehydro_temp"
+            "code": "sbx_prod_sm_purity"
           },
           "r": {
             "t": "field",
-            "code": "sbx_eb_dehydro_pressure"
+            "code": "sbx_sm_selectivity"
           }
         }
       }
+    ],
+    "instrument_precision_defaults": [
+      {
+        "instrument_class": "FLOW",
+        "relative_precision": 0.01,
+        "note": "流量计类默认相对精度 ±1%"
+      },
+      {
+        "instrument_class": "WEIGHING",
+        "relative_precision": 0.005,
+        "note": "称重/计量类默认相对精度 ±0.5%"
+      }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:47d2e38b7f4d3a238e247a6f72a77268b1302f4113993eee4e903014ee09dc23"
+  "sha256": "semantic-sha256:v1:pack.content:94ff56075c356275f08835ad1366f88e5c0973daca83dbcad70844d0ddb7f0ec"
 }

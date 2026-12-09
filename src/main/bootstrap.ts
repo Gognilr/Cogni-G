@@ -593,7 +593,7 @@ app.once('before-quit', () => { if (callingWatchdogTimer) clearInterval(callingW
 export function runCallingModelWatchdog(startup = false): void {
   try {
     const queue = startup ? null : mqGetStatus();
-    const activeTaskIds = queue ? [...(queue.processing ? [queue.processing.taskId] : []), ...queue.waiting.map(item => item.taskId)] : [];
+    const activeTaskIds = queue ? queue.waiting.map(item => item.taskId) : [];
     const count = resetInterruptedCalls(getDatabase(), {
       startup, startedAt: callingProcessStartedAt, now: Date.now(),
       activeTaskIds,

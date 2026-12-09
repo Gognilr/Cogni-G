@@ -23,7 +23,7 @@ import {
   AutomaticMappingDecisionService,
   AutomaticMappingError,
 } from './automatic-mapping-decision-service';
-import { limsFileAdapter, type LabItemMapping, type ParsedFile } from './file-adapters';
+import { limsFileAdapter, type LabItemMapping, type LimsMappedResult } from './file-adapters';
 import { limsImportService, LimsImportError, type LimsImportResult } from './lims-import-service';
 import { MappingRevisionService } from './mapping-revision-service';
 import {
@@ -61,56 +61,25 @@ export interface LimsOperatorPreview {
 interface ItemGroup {
   /** 同一化验项目的所有原文写法（NFKC + 大小写归一后相同的归为一组） */
   names: string[];
-  count: number;
-  unitCounts: Map<string, number>;
-  samples: Array<string | number | null>;
+  unit: string | null;
+  samples: number[];
 }
 
 function normalizeItem(name: string): string {
   return String(name).normalize('NFKC').trim().toUpperCase();
 }
 
-function cellText(value: unknown): string {
-  return String(value ?? '').trim();
-}
-
-function groupItems(parsed: ParsedFile, columns: Partial<Record<string, number>>): Map<string, ItemGroup> {
-  const itemCol = columns.itemName as number;
-  const valueCol = columns.value as number;
-  const unitCol = columns.unit;
+function groupItems(rows: LimsMappedResult['unmapped']): Map<string, ItemGroup> {
   const groups = new Map<string, ItemGroup>();
-  for (let r = parsed.headerRowIndex + 1; r < parsed.rows.length; r++) {
-    const row = parsed.rows[r];
-    if (!row || row.every(cell => cellText(cell) === '')) continue;
-    const name = cellText(row[itemCol]);
-    if (!name) continue;
-    const key = normalizeItem(name);
-    let group = groups.get(key);
-    if (!group) {
-      group = { names: [], count: 0, unitCounts: new Map(), samples: [] };
-      groups.set(key, group);
-    }
-    if (!group.names.includes(name)) group.names.push(name);
-    group.count += 1;
-    if (unitCol !== undefined) {
-      const unit = cellText(row[unitCol]);
-      if (unit) group.unitCounts.set(unit, (group.unitCounts.get(unit) ?? 0) + 1);
-    }
-    if (group.samples.length < 8) {
-      const raw = row[valueCol];
-      if (raw !== undefined && raw !== null && cellText(raw) !== '') group.samples.push(typeof raw === 'number' ? raw : cellText(raw));
-    }
+  for (const row of rows) {
+    const key = normalizeItem(row.itemName);
+    const group = groups.get(key) ?? { names: [], unit: null, samples: [] };
+    if (!group.names.includes(row.itemName)) group.names.push(row.itemName);
+    if (group.unit === null) group.unit = row.unit;
+    if (group.samples.length < 8) group.samples.push(row.value);
+    groups.set(key, group);
   }
   return groups;
-}
-
-function dominantUnit(group: ItemGroup): string | null {
-  let best: string | null = null;
-  let bestCount = 0;
-  for (const [unit, count] of group.unitCounts) {
-    if (count > bestCount && unit.length <= 64) { best = unit; bestCount = count; }
-  }
-  return best;
 }
 
 function blocked(base: Omit<LimsOperatorPreview, 'automaticMapping'>, reason: string, errorCode: string): LimsOperatorPreview {
@@ -170,13 +139,15 @@ export class LimsOperatorImportService {
         `文件里有 ${probe.badRows} 条无法解析、${probe.incompleteRecords} 条信息不全（缺化验完成时间、审核状态或检测方法）的记录，这些记录不会导入，其余记录照常导入`];
     }
     if (probe.unmapped.length === 0) return blocked(base, '未得到可导入的化验记录', 'LIMS_NO_RECORDS');
+    const mixed = probe.mixedUnitItems[0];
+    if (mixed) return blocked(base, `化验项目「${mixed.itemName}」含多个来源单位（${mixed.units.join('、')}），请按来源单位拆成不同文件后导入`, 'LIMS_ITEM_MIXED_UNITS');
     const emptyHeader = parsed.header.findIndex(header => !String(header).trim());
     if (emptyHeader >= 0) return blocked(base, `第 ${emptyHeader + 1} 列表头为空，请先修正源文件`, 'AUTOMAP_PREVIEW_UNSAFE');
 
-    const groups = groupItems(parsed, validation.columns);
+    const groups = groupItems(probe.unmapped);
     const columns = [...groups.values()].map(group => ({
       raw_tag: group.names[0],
-      source_unit: dominantUnit(group),
+      source_unit: group.unit,
       sample_values: group.samples,
     }));
     try {
@@ -257,8 +228,8 @@ export class LimsOperatorImportService {
       throw new LimsImportError('LIMS_OPERATOR_MAPPING_PENDING', '仍有化验项目没有完成确认，请先在第二步逐项确认后再导入');
     }
     const parsed = await limsFileAdapter.parseLocalFile(input.filePath);
-    const validation = limsFileAdapter.validateSchema(parsed);
-    const groups = groupItems(parsed, validation.columns);
+    if (parsed.sha256 !== preview.fileSha256) throw new LimsImportError('LIMS_FILE_CHANGED', '预览后化验文件已变化，请重新预览确认');
+    const groups = groupItems(limsFileAdapter.mapFields(parsed, new Map()).unmapped);
     const mappings: Record<string, LabItemMapping> = {};
     const ignoredItems: string[] = [];
     for (const decision of plan.decisions) {
@@ -275,6 +246,7 @@ export class LimsOperatorImportService {
     }
     return limsImportService.importFile({
       filePath: input.filePath,
+      expectedFileSha256: preview.fileSha256,
       mappings,
       operatorName: input.operatorName,
       sourceDeclaredAt: input.sourceDeclaredAt,

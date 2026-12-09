@@ -514,7 +514,7 @@ export class SourceProfileService {
    * 三种模式：
    * 1) 无 profile_id：新建 v1 draft；
    * 2) profile_id + version：以 expected_revision 更新既有 draft；
-   * 3) profile_id + base_version：从已审批版本派生下一个 draft 版本。
+   * 3) profile_id + base_version：从发布过的版本派生下一个 draft 版本。
    */
   saveDraft(raw: unknown, rawActor: SourceProfileActor): SourceProfileView {
     this.assertSchema();
@@ -552,8 +552,8 @@ export class SourceProfileService {
       } else {
         profileId = input.profile_id;
         const base = this.requireRow(profileId, input.base_version as number);
-        if (base.status !== 'approved') {
-          throw new SourceProfileError('SOURCE_PROFILE_STATE_INVALID', '只能从 approved 来源档案派生新版本');
+        if (base.status !== 'approved' && base.status !== 'disabled') {
+          throw new SourceProfileError('SOURCE_PROFILE_STATE_INVALID', '只能从发布过的来源档案派生新版本');
         }
         if (base.revision !== input.expected_revision) {
           throw new SourceProfileError('SOURCE_PROFILE_REVISION_CONFLICT', `基线 revision 已变更（current=${base.revision}）`);
@@ -848,7 +848,11 @@ export class SourceProfileService {
     return { outcome: 'MATCHED', profile: only, candidates, reason: 'APPROVED_DETERMINISTIC_MATCH' };
   }
 
-  publishMappingRevision(raw: unknown, rawActor: SourceProfileActor, options: { forceNewRevision?: boolean; rebindReason?: RebindReason } = {}): PublishedMappingRevision {
+  publishMappingRevision(raw: unknown, rawActor: SourceProfileActor, options: {
+    forceNewRevision?: boolean;
+    rebindReason?: RebindReason;
+    beforeEnqueue?: (revision: number) => void;
+  } = {}): PublishedMappingRevision {
     this.assertSchema();
     const input = parseInput(PublishSourceMappingRevisionSchema, raw);
     const actor = this.actor(rawActor);
@@ -1107,6 +1111,7 @@ export class SourceProfileService {
         throw new SourceProfileError('SOURCE_MAPPING_REVISION_CONFLICT', '映射 revision 被并发发布');
       }
       copyColumnMappingChoices(this.database, input.profile_id, input.profile_version, input.expected_mapping_revision, nextRevision);
+      options.beforeEnqueue?.(nextRevision);
       this.auditSink.write({
         actionCode: 'SOURCE_MAPPING_REVISION_PUBLISHED',
         targetType: 'source_mapping_revision',

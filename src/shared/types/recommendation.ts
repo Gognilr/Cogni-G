@@ -43,6 +43,7 @@ export interface Recommendation {
   // F 真·多模型主流程：建议来源模型维度（单发为 NULL → 决策中心维持单视图）
   source_provider_id?: string | null;
   source_model_name?: string | null;
+  completion_truncated?: 0 | 1 | null;
   // V6.2 I7：结构化动作包正文与 canonical hash。
   action_package_json?: string | null;
   action_package_sha256?: string | null;

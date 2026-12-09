@@ -56,6 +56,7 @@ export interface LimsImportPreview {
 
 export interface LimsImportInput {
   filePath: string;
+  expectedFileSha256?: string;
   /** 化验项目原文到 field_code 的受控映射；不映射的项目只能留在预览中，不能静默入库。 */
   mappings: Record<string, LabItemMapping>;
   operatorName: string;
@@ -219,25 +220,19 @@ export class LimsImportService {
     const filePath = String(input?.filePath ?? '').trim();
     if (!filePath) throw new LimsImportError('LIMS_IMPORT_INVALID', 'filePath 不能为空');
     const preview = await this.preview(filePath, input.mappings, input.processCode, input.ignoredItems);
-    if (!preview.validation.ok) throw new LimsImportError('LIMS_SCHEMA_INVALID', preview.validation.errors.join('；'));
-    if (!preview.quality.assessable || preview.quality.qualityScore === null) {
-      throw new LimsImportError('LIMS_QUALITY_UNASSESSABLE', '文件没有任何可评分的有效化验读数，已阻断正式导入');
+    if (input.expectedFileSha256 && input.expectedFileSha256 !== preview.fileSha256) {
+      throw new LimsImportError('LIMS_FILE_CHANGED', '预览后化验文件已变化，请重新预览确认');
     }
-    // V6.9 R40：部分接收。无法解析的行（适配器已排除）与五项信息不全的记录不导入、逐条列出原因，
-    // 其余有效记录照常导入（仍同一事务）。此前任何一条不全即整份拒收，使用者只能回去改源文件。
-    const missingOf = (record: LabRecord): string[] => [
-      record.testedAt ? '' : '化验完成时间',
-      record.reviewStatus ? '' : '审核状态',
-      record.methodNo ? '' : '检测方法标准号',
-    ].filter(Boolean);
-    const acceptedRecords = preview.mapped.records.filter(record => missingOf(record).length === 0);
-    const incompleteList = preview.mapped.records.filter(record => missingOf(record).length > 0);
+    if (!preview.validation.ok) throw new LimsImportError('LIMS_SCHEMA_INVALID', preview.validation.errors.join('；'));
+    const mixed = preview.mapped.mixedUnitItems[0];
+    if (mixed) throw new LimsImportError('LIMS_ITEM_MIXED_UNITS', `化验项目「${mixed.itemName}」含多个来源单位（${mixed.units.join('、')}），请按来源单位拆成不同文件后导入`);
+    const acceptedRecords = preview.mapped.records;
     const excluded = {
       badRows: preview.mapped.badRows,
-      incompleteRecords: incompleteList.length,
+      incompleteRecords: preview.mapped.incompleteRecords,
       examples: [
         ...preview.mapped.badRowExamples,
-        ...incompleteList.map(record => `第 ${record.sourceRow} 行（${record.itemName}）：缺${missingOf(record).join('、')}`),
+        ...preview.mapped.incompleteExamples,
       ].slice(0, 50),
     };
     if (preview.mapped.unmapped.length > 0) {

@@ -51,6 +51,22 @@ export function resolveProductionEligibleModel(processCode: string): MlModelElig
   return resolveModelEligibility(processCode, true);
 }
 
+/**
+ * R54 后台复活能力的「合格本厂模型」唯一入口（V7.0 W3-4 底座立桩，W4-3 交付实现）。
+ *
+ * 契约：只在本工艺存在 `QUALIFIED` 且 `active` 的本厂模型时返回其注册记录，否则返回 `null`；
+ * 绝不拿随包合成模型充数，绝不抛错（取不到即 null）。
+ * 凡依赖本地 ML 权重的后台增强提供者（W4-4 反推 / 局部增益 / What-if / GP-BO，W5-3 比选）
+ * 在 `compute()` 第一行调用它，取不到就返回 `SKIPPED(NO_QUALIFIED_MODEL)`。
+ *
+ * ⚠ W4-3 之前恒返回 `null`：后台 ML 增强一律静默跳过，这是 R54 ① 的保守默认。
+ *   W4-3 落地时只改本函数体（预计基于上方 `resolveProductionEligibleModel`），签名与位置不动。
+ */
+export function qualifiedLocalModel(processCode: string): RegisteredModelVersion | null {
+  void processCode;
+  return null;
+}
+
 /** Keep direct and offline task paths on the same process-scoped activation and qualification rule. */
 export function resolveActiveQualifiedModel(processCode: string): MlModelEligibility {
   return resolveModelEligibility(processCode, isProductionMode());

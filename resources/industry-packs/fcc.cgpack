@@ -344,7 +344,14 @@
         "safe_range_min": 200,
         "safe_range_max": 280,
         "description": "原料换热器（E-101）出口预热温度，影响提升管进料雾化",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_riser_outlet_temp",
@@ -356,7 +363,14 @@
         "safe_range_min": 500,
         "safe_range_max": 540,
         "description": "提升管反应器（R-101）出口温度（ROT），是裂化深度的核心控制参数",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_rxn_temp",
@@ -368,7 +382,14 @@
         "safe_range_min": 490,
         "safe_range_max": 530,
         "description": "反应区温度，与 ROT 联动控制产品分布",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_cat_to_oil",
@@ -380,7 +401,14 @@
         "safe_range_min": 5,
         "safe_range_max": 9,
         "description": "催化剂循环量与进料量之比，影响转化率与焦炭产率",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_regen_dense_temp",
@@ -392,7 +420,14 @@
         "safe_range_min": 680,
         "safe_range_max": 720,
         "description": "再生器（RG-101）密相床层温度，决定催化剂烧焦再生程度",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_main_frac_top_temp",
@@ -404,7 +439,14 @@
         "safe_range_min": 90,
         "safe_range_max": 130,
         "description": "主分馏塔（C-101）塔顶温度，控制汽油干点",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_stab_pressure",
@@ -416,7 +458,14 @@
         "safe_range_min": 0.8,
         "safe_range_max": 1.4,
         "description": "吸收稳定塔（T-201）操作压力，影响液化气回收率",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "PRESSURE",
+        "canonical_unit": "MPa",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_recycle_ratio",
@@ -428,7 +477,14 @@
         "safe_range_min": 0,
         "safe_range_max": 0.3,
         "description": "油浆回炼量与新鲜进料之比",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_rm_vgo_density",
@@ -443,7 +499,14 @@
         "is_steady_key": 0,
         "test_method": "GB/T 1884（密度计法，20℃）",
         "repeatability_r": 0.0005,
-        "repeatability_note": "参考值，未经化验室确认"
+        "repeatability_note": "参考值，未经化验室确认",
+        "quantity_kind": "DENSITY",
+        "canonical_unit": "g/cm³",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_rm_vgo_ccr",
@@ -458,7 +521,14 @@
         "is_steady_key": 0,
         "test_method": "GB/T 17144（微量残炭法）",
         "repeatability_r": null,
-        "repeatability_note": "按标准重复性公式取本厂常见水平，待化验室给定"
+        "repeatability_note": "按标准重复性公式取本厂常见水平，待化验室给定",
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_rm_vgo_sulfur",
@@ -473,7 +543,14 @@
         "is_steady_key": 0,
         "test_method": "GB/T 17040（能量色散 X 射线荧光）",
         "repeatability_r": null,
-        "repeatability_note": "按标准重复性公式取本厂常见水平，待化验室给定"
+        "repeatability_note": "按标准重复性公式取本厂常见水平，待化验室给定",
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_rm_vgo_metal",
@@ -488,7 +565,14 @@
         "is_steady_key": 0,
         "test_method": "ICP 法（标准号待化验室确认）",
         "repeatability_r": null,
-        "repeatability_note": "待化验室给定"
+        "repeatability_note": "待化验室给定",
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "μg/g",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_rm_air_o2",
@@ -500,7 +584,14 @@
         "safe_range_min": 18,
         "safe_range_max": 23,
         "description": "再生主风氧含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_prod_gasoline_ron",
@@ -515,7 +606,14 @@
         "is_steady_key": 0,
         "test_method": "GB/T 5487（研究法辛烷值）",
         "repeatability_r": 0.2,
-        "repeatability_note": "参考值，未经化验室确认；GB/T 5487 重复性"
+        "repeatability_note": "参考值，未经化验室确认；GB/T 5487 重复性",
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_prod_gasoline_sulfur",
@@ -530,7 +628,14 @@
         "is_steady_key": 0,
         "test_method": "SH/T 0689（紫外荧光法）",
         "repeatability_r": null,
-        "repeatability_note": "重复性随含量变化：按 SH/T 0689 重复性公式取本厂常见含量水平，待化验室给定"
+        "repeatability_note": "重复性随含量变化：按 SH/T 0689 重复性公式取本厂常见含量水平，待化验室给定",
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "μg/g",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_prod_lco_density",
@@ -545,7 +650,14 @@
         "is_steady_key": 0,
         "test_method": "GB/T 1884（密度计法）",
         "repeatability_r": 0.0005,
-        "repeatability_note": "参考值，未经化验室确认；透明样 0.0005 g/cm³，不透明样 0.0006 g/cm³"
+        "repeatability_note": "参考值，未经化验室确认；透明样 0.0005 g/cm³，不透明样 0.0006 g/cm³",
+        "quantity_kind": "DENSITY",
+        "canonical_unit": "g/cm³",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_prod_lco_cetane",
@@ -560,7 +672,14 @@
         "is_steady_key": 0,
         "test_method": "GB/T 11139（计算法十六烷指数）",
         "repeatability_r": null,
-        "repeatability_note": "由密度与馏程误差传递，待化验室给定"
+        "repeatability_note": "由密度与馏程误差传递，待化验室给定",
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_prod_lpg_c3c4",
@@ -575,7 +694,14 @@
         "is_steady_key": 0,
         "test_method": "SH/T 0230（气相色谱法）",
         "repeatability_r": null,
-        "repeatability_note": "待化验室给定"
+        "repeatability_note": "待化验室给定",
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_prod_slurry_density",
@@ -590,7 +716,14 @@
         "is_steady_key": 0,
         "test_method": "GB/T 1884（密度计法）",
         "repeatability_r": 0.0006,
-        "repeatability_note": "参考值，未经化验室确认；不透明样"
+        "repeatability_note": "参考值，未经化验室确认；不透明样",
+        "quantity_kind": "DENSITY",
+        "canonical_unit": "g/cm³",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_prod_slurry_ash",
@@ -605,7 +738,14 @@
         "is_steady_key": 0,
         "test_method": "GB/T 508（灰分）",
         "repeatability_r": null,
-        "repeatability_note": "重复性随含量分段，待化验室给定"
+        "repeatability_note": "重复性随含量分段，待化验室给定",
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_raw_rm_fcc_vgo_amount",
@@ -618,7 +758,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_raw_rm_fcc_air_amount",
@@ -631,7 +778,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm³",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_product_prod_fcc_gasoline_amount",
@@ -644,7 +798,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_product_prod_fcc_lco_amount",
@@ -657,7 +818,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_product_prod_fcc_lpg_amount",
@@ -670,7 +838,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_product_prod_fcc_slurry_amount",
@@ -683,7 +858,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_energy_electricity_amount",
@@ -696,7 +878,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "ENERGY",
+        "canonical_unit": "kWh",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_energy_steam_amount",
@@ -709,7 +898,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "fcc_energy_fuel_gas_amount",
@@ -722,7 +918,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm3",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       }
     ],
     "field_classification": [
@@ -1866,7 +2069,7 @@
     },
     "expression_rules": [
       {
-        "name": "演示·再生器密相温度应高于油浆回炼比",
+        "name": "演示·再生器密相温度应高于提升管出口温度 ROT",
         "process_code": "fcc",
         "severity": "soft",
         "enabled": 0,
@@ -1879,11 +2082,23 @@
           },
           "r": {
             "t": "field",
-            "code": "fcc_recycle_ratio"
+            "code": "fcc_riser_outlet_temp"
           }
         }
       }
+    ],
+    "instrument_precision_defaults": [
+      {
+        "instrument_class": "FLOW",
+        "relative_precision": 0.01,
+        "note": "流量计类默认相对精度 ±1%"
+      },
+      {
+        "instrument_class": "WEIGHING",
+        "relative_precision": 0.005,
+        "note": "称重/计量类默认相对精度 ±0.5%"
+      }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:764e3090c54f66ab7edda030dc8cfcf63bf5743813f66ecec5b65cb9bd85fe72"
+  "sha256": "semantic-sha256:v1:pack.content:6384e6e418f37c08e1ca2af12b66070613750918de8c18e443b8ffaf6698d562"
 }

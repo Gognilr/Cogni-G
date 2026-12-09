@@ -9,7 +9,7 @@ if(!process.versions.electron){
 }
 const {app}=require('electron'),dir=process.env.G8_REDETECTION_DIR;
 app.setPath('userData',path.join(dir,'userData'));
-app.whenReady().then(()=>{
+app.whenReady().then(async()=>{
   let database,code=1;
   try {
     process.env.COGNIG_RUNTIME_MODE='PRODUCTION';
@@ -37,7 +37,7 @@ app.whenReady().then(()=>{
     assert.equal(reader.readFieldSeries({fieldCode:field,start,end,pageSize:100}).points.length,0,'G8_OLD_CORRECTED_WINDOW_STILL_EXCLUDED_FROM_TRAINING');
     console.log('PASS G8_OLD_CORRECTED_WINDOW_STILL_EXCLUDED_FROM_TRAINING');
     let rerun;
-    try {rerun=service.detectSteadyWindows(batch,opts,'fcc');}
+    try {rerun=await service.detectSteadyWindowsInBackground(batch,opts,'fcc');}
     catch(error){assert.fail('G8_REBIND_CAN_REDETECT_CURRENT_DATA: '+error.message);}
     assert.ok(rerun.windows.length,'G8_REBIND_CAN_REDETECT_CURRENT_DATA');
     assert.ok(rerun.windows.every(row=>row.window_id!==id),'G8_REBIND_REDETECTION_DOES_NOT_REUSE_OLD_CONFIRMED_WINDOW');

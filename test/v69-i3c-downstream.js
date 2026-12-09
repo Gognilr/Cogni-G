@@ -165,7 +165,10 @@ app.whenReady().then(async () => {
         '标签来源回执更正时应立即标注其配对到的另一回执旧窗');
       assert.strictEqual(groupService.resolveImportDataGroup(db, crossWindow), null, '跨回执标签关联的 QUEUED 窗不得作为导入数据组');
       trainingPointsWhileCorrected = trainingPointCount();
-      assert.strictEqual(trainingPointsWhileCorrected, 0, '旧窗被更正标注后训练读口应排除其覆盖的规范点');
+      assert.ok(trainingPointsWhileCorrected < trainingPointsBeforeCorrection, '旧窗覆盖的原回执训练点必须排除');
+      const currentPoints = trainingReader.readProcessWindow({ start: oldWindow.win_start, end: oldWindow.win_end, pageSize: 500 }).points;
+      assert.ok(currentPoints.length > 0 && currentPoints.every(point => point.sources.every(source => source.receiptId !== batchId)),
+        '同窗保留的训练点只能由未被更正的回执支撑');
       console.log(`PASS TRAINING_READER_COUNT_BEFORE_AFTER_CORRECTION ${trainingPointsBeforeCorrection}->${trainingPointsWhileCorrected}`);
       const crossAdmission = require('../dist/services/training-admission-service').evaluateTrainingAdmission(db,
         { purpose: 'RESEARCH', entities: [{ entityType: 'steady_window', entityId: String(crossWindowId) }] });

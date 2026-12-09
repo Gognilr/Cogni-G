@@ -368,6 +368,13 @@ run('TC61-SOURCE-003 draft → approved → versioned supersession → disabled'
   assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM source_profile_operations
     WHERE operation IN ('PUBLISH','DISABLE')`).get().n, 3,
   '两次发布与一次停用均应留持久化幂等回执');
+  const recovery = save(service, 'source-003-recovery', definition({ source_system_name: 'DCS A restored' }), {
+    profile_id: disabled.profile_id, base_version: disabled.version, expected_revision: disabled.revision,
+  });
+  assert.strictEqual(recovery.version, 3);
+  assert.strictEqual(recovery.status, 'draft');
+  const v3 = publish(service, { profile_id: recovery.profile_id, version: recovery.version, expected_revision: recovery.revision }, actor);
+  assert.deepStrictEqual(service.list({ status: 'approved' }).map(row => row.version), [v3.version]);
 });
 
 run('TC61-SOURCE-004 approved deterministic matching; weak/ambiguous never auto-select', make => {

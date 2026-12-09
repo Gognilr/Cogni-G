@@ -173,7 +173,11 @@ async function renderTaskCenter() {
           }
           else if (st === 'calling_model') primary = '<span class="gw-tag tag-calling"><span class="dot"></span>' + window.t('调用中…') + '</span>';
           else if (st === 'awaiting_offline_result') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.showReceiveOfflineResultModal', tid) + '>' + window.t('导入结果') + '</button>';
-          else if (st === 'analysis_failed') primary = (t.interruption_reason === 'PREVIOUS_RUN_INTERRUPTED' ? '<span class="text-xs">' + escapeHtml(window.t('上次运行中断，请重新分析。')) + '</span> ' : '') + '<button class="gw-btn danger" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.retryCallModel', tid) + '>' + window.t('重新分析') + '</button>';
+          else if (st === 'analysis_failed') {
+            const reason = t.interruption_reason === 'PREVIOUS_RUN_INTERRUPTED' ? window.t('上次运行中断，请重新分析。')
+              : t.interruption_reason === 'MODEL_CALL_STALLED' ? window.t('分析长时间没有进展，请重新分析。') : '';
+            primary = (reason ? '<span class="text-xs">' + escapeHtml(reason) + '</span> ' : '') + '<button class="gw-btn danger" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.retryCallModel', tid) + '>' + window.t('重新分析') + '</button>';
+          }
           else if (st === 'result_generated' || st === 'awaiting_expert_decision') primary = '<button class="gw-btn primary" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.openExpertDecision', tid) + '>' + window.t('专家决策') + '</button>';
           else if (st === 'decision_finalized') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.showFeedbackModal', tid) + '>' + window.t('填写反馈') + '</button>';
           else if (st === 'awaiting_feedback') primary = '<button class="gw-btn" style="font-size:calc(12px * var(--font-scale));padding:5px 10px" ' + gwAction('task.showFeedbackModal', tid) + '>' + window.t('填写反馈') + '</button>';
@@ -1457,6 +1461,7 @@ window.openDesensPreview = async function(taskId) {
     '</span>' +
   '</div>';
 
+  var canEditGlobalPolicy = typeof currentUserInfo !== 'undefined' && currentUserInfo?.role === 'admin';
   var fieldRows = preview.fields.map(function(f) {
     var lv = f.level || 'P3';
     var clr = levelColors[lv] || 'var(--color-legacy-6c757d)';
@@ -1464,7 +1469,9 @@ window.openDesensPreview = async function(taskId) {
     var origStr = f.original_value != null ? String(f.original_value) : '—';
     var desStr  = f.desensitized_value != null ? String(f.desensitized_value) : '—';
     // 策略下拉选择器 — 用于交互修改字段脱敏级别（gwAction 参数走 JSON 序列化，无需手动转义单引号）
-    var selectHtml =
+    var selectHtml = !canEditGlobalPolicy
+      ? escapeHtml(t(levelLabels[lv] || lv))
+      :
       '<select class="form-select" ' + gwAction.on('change', 'task.changeFieldDesensLevel', f.category || '', f.field_code || '', taskId) + ' ' +
         'style="width:auto;font-size:calc(11px * var(--font-scale));padding:2px 22px 2px 6px;background-position:right 6px center;border-radius:4px;border:1px solid ' + clr + ';' +
                'background-color:transparent;color:' + clr + ';cursor:pointer;outline:none">' +
@@ -1535,11 +1542,13 @@ window.openDesensPreview = async function(taskId) {
       statsBar +
       ((preview.uncovered_count || 0) > 0
         ? '<div role="alert" style="margin-bottom:8px;padding:8px 12px;background:color-mix(in srgb, var(--danger) 10%, transparent);border-left:3px solid var(--danger,#E24B4A);border-radius:4px;font-size:calc(12px * var(--font-scale));color:var(--text-primary)">' +
-            t('{n} 项没有应用任何脱敏策略，按原值留在请求里；发送前的策略覆盖检查会整单阻断。请为这些字段设置处理策略后再发送。', { n: preview.uncovered_count }) +
+            t('{n} 项缺少有效脱敏策略。请联系管理员补齐策略，或选择本地模型。', { n: preview.uncovered_count }) +
           '</div>'
         : '') +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px;padding:0 2px">' +
-        icon('bulb',{size:12}) + ' ' + t('可通过下拉菜单调整每个字段的处理策略，修改后预览自动刷新') +
+        icon('bulb',{size:12}) + ' ' + (canEditGlobalPolicy
+          ? t('修改会更新全局字段脱敏规则，并影响使用该字段的其他任务。')
+          : t('全局字段脱敏规则由管理员维护。')) +
         (preview.source === 'pipeline' ? '<br>' + t('「发送给AI的值」取自本次真实脱敏运行；含随机噪声的策略每次重算数值会变，发送前还会逐请求展示最终正文供确认。') : '') +
       '</div>' +
       '<table class="data-table" style="font-size:calc(12px * var(--font-scale))">' +
@@ -1551,7 +1560,7 @@ window.openDesensPreview = async function(taskId) {
   // ── Tab 2：完整发送文本 ──
   var tab2Html;
   if (preview.prompt_text) {
-    var templateInfo = preview.template_name ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:8px">' + t('模板：') + escapeHtml(preview.template_name) + ' &nbsp;|&nbsp; ' + t('以下为实际发送给大模型的完整文本') + '</div>' : '';
+    var templateInfo = preview.template_name ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:8px">' + t('模板：') + escapeHtml(preview.template_name) + '</div>' : '';
     tab2Html =
       '<div style="' + _desensTabBodyOpen + '">' +
         templateInfo +
@@ -1560,7 +1569,7 @@ window.openDesensPreview = async function(taskId) {
         '</pre>' +
       '</div>';
   } else {
-    tab2Html = '<div style="' + _desensTabBodyOpen + '">' + gwEmpty({ icon: 'list', title: t('暂无可用的提示词模板'), desc: t('请先在「提示词中心」配置并启用适合此任务类型的模板') }) + '</div>';
+    tab2Html = '<div style="' + _desensTabBodyOpen + '">' + gwEmpty({ icon: 'list', title: t('无法生成脱敏请求草稿'), desc: preview.preview_error || t('请先在「提示词中心」配置并启用适合此任务类型的模板') }) + '</div>';
   }
 
   // ── Tab 3：易读摘要视图 ──
@@ -1618,11 +1627,11 @@ window.openDesensPreview = async function(taskId) {
     _twoStageNote +
     '<div style="display:flex;gap:0;border-bottom:2px solid var(--border);margin-bottom:12px">' +
       '<div id="dpTab1Btn" ' + gwAction('task.switchDesensTab', 1) + ' style="' + tabBtnActive + ';display:inline-flex;align-items:center;gap:5px">' + icon('chart') + t('字段脱敏明细') + '</div>' +
-      '<div id="dpTab2Btn" ' + gwAction('task.switchDesensTab', 2) + ' style="' + tabBtnInactive + ';display:inline-flex;align-items:center;gap:5px">' + icon('list') + t('本机分析文本（发送前草稿）') + '</div>' +
+      '<div id="dpTab2Btn" ' + gwAction('task.switchDesensTab', 2) + ' style="' + tabBtnInactive + ';display:inline-flex;align-items:center;gap:5px">' + icon('list') + t('脱敏请求草稿') + '</div>' +
       '<div id="dpTab3Btn" ' + gwAction('task.switchDesensTab', 3) + ' style="' + tabBtnInactive + ';display:inline-flex;align-items:center;gap:5px">' + icon('eye',{size:13}) + ' ' + t('数据摘要（易读）') + '</div>' +
     '</div>' +
     '<div id="dpTab1Content">' + tab1Html + '</div>' +
-    '<div id="dpTab2Content" style="display:none"><p style="color:var(--text-muted)">' + t('此草稿仍可能含本地标识；最终出境内容以发送前的完整外发预览为准。') + '</p>' + tab2Html + '</div>' +
+    '<div id="dpTab2Content" style="display:none"><p style="color:var(--text-muted)">' + t('草稿按当前默认模型和任务类型生成。实际出境内容将在发送或导出前逐项确认。') + '</p>' + tab2Html + '</div>' +
     '<div id="dpTab3Content" style="display:none">' + tab3Html + '</div>' +
     '</div>';
 
@@ -1718,6 +1727,10 @@ window.desensGoBackToEdit = async function(taskId) {
 
 // ── 交互调整字段脱敏策略 ──
 window.changeFieldDesensLevel = async function(category, fieldCode, newLevel, taskId) {
+  if (typeof currentUserInfo === 'undefined' || currentUserInfo?.role !== 'admin') {
+    showToast(t('全局字段脱敏规则由管理员维护。'), 'warning');
+    return;
+  }
   var strategyMap = {
     P0: { allow: false, strategy: 'mask' },
     P1: { allow: true,  strategy: 'statistical_perturbation' },
@@ -1725,9 +1738,17 @@ window.changeFieldDesensLevel = async function(category, fieldCode, newLevel, ta
     DIMLESS: { allow: true, strategy: 'dimensionless' }, // P4-1：无量纲化（基准来源默认 auto 级联）
     P3: { allow: true,  strategy: 'no_change' }
   };
-  var cfg = strategyMap[newLevel] || strategyMap['P1'];
+  var cfg = strategyMap[newLevel];
+  if (!cfg) return;
   try {
-    await window.api.audit.upsertRuleForField(category, fieldCode, cfg.strategy, cfg.allow);
+    var token = await requestCapabilityToken('audit:upsertRuleForField', t('修改会更新全局字段脱敏规则，并影响使用该字段的其他任务。'));
+    if (!token) { await window.openDesensPreview(taskId); return; }
+    var res = await window.api.audit.upsertRuleForField(category, fieldCode, cfg.strategy, cfg.allow, undefined, token);
+    if (!res || res.ok === false) {
+      showToast(t('更新脱敏策略失败: ') + gwApiErr(res, t('未知错误')), 'error');
+      await window.openDesensPreview(taskId);
+      return;
+    }
     // 刷新预览 Modal（重新打开即刷新内容）
     await window.openDesensPreview(taskId);
   } catch (e) {
@@ -1883,8 +1904,6 @@ window.executeSubmitTask = async function(taskId) {
     }
   }
 
-  try { await window.api.task.update(taskId, { outbound_permission: true }); }
-  catch(e) { showToast(t('外发授权记录失败，请重试: ') + gwApiErr(e, t('未知错误')), 'error'); return; }
   closeModal();
 
   if (doExport) {
@@ -2652,6 +2671,12 @@ function _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, t
   var typeLabel = t(taskTypeLabels[task.task_type] || task.task_type);  // 复用权威 taskTypeLabels（单一事实来源）
   var confLabel = t({'core':'核心','sensitive':'敏感','normal':'普通'}[task.task_confidentiality_level || task.confidentiality_level] || t('普通'));
   var statusLabel = t({'archived':'已归档','review_completed':'复盘完成','reviewing':'复盘中','feedback_completed':'反馈完成','awaiting_feedback':'待反馈','decision_finalized':'决策完成'}[task.task_status] || task.task_status);
+  var truncatedRows = (recs || []).filter(function(rec) { return rec.completion_truncated === 1; });
+  var partialRuns = (evidence && evidence.snapshots || []).flatMap(function(snapshot) {
+    try { var status = JSON.parse(snapshot.completion_json || '{}'); return status && status.truncated === true ? [status] : []; }
+    catch (error) { return []; }
+  });
+  var partialCount = truncatedRows.length || partialRuns.reduce(function(sum, row) { return sum + (Number(row.salvaged_count) || 0); }, 0);
 
   // 推荐建议区
   var recsHtml = '';
@@ -2766,6 +2791,7 @@ function _buildReportHtml(task, detail, recs, feedbacks, wmText, operatorName, t
       _buildReportEvidenceHtml(evidence) +
       // 推荐建议
       '<h2 style="font-size:calc(15px * var(--font-scale));font-weight:700;border-left:4px solid var(--color-legacy-3498db);padding-left:10px;margin:28px 0 10px">' + t('四、AI 推荐建议') + '</h2>' +
+      (truncatedRows.length || partialRuns.length ? '<p role="alert"><strong>' + escapeHtml(t('本次模型输出被截断，只收到 {n} 条完整建议，可能不全', { n: partialCount })) + '</strong></p>' : '') +
       '<div style="font-size:calc(12px * var(--font-scale));color:var(--color-legacy-888);margin-bottom:8px">' + t('共 {n} 条推荐', { n: (recs ? recs.length : 0) }) + '</div>' +
       recsHtml +
       // 执行反馈
@@ -2991,6 +3017,7 @@ window.outboundPreviewCountdown = function(expiresAtMs, nowMs, maxExpiresAtMs) {
     if (stage === 'two_stage_diagnosis') return t('两段式诊断');
     if (stage === 'two_stage_solution') return t('两段式开方');
     if (stage === 'final_solution') return t('最终分析');
+    if (stage === 'cdp') return t('离线导出确认');
     var tool = /^tool_round_(\d+)$/.exec(String(stage || ''));
     if (tool) return t('工具轮 {n}', { n: tool[1] });
     var correction = /^graph_correction_retry_(\d+)$/.exec(String(stage || ''));

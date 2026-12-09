@@ -1,15 +1,16 @@
 // ============================================================
 // 数据导入中心（P0-B1 历史数据离线文件导入网关 + P0-B3 化验报告模板解析）
-// 六个 Tab：批量入库（不建任务）/ 位号映射 / 稳态样本 / 数据浏览 / 越限回放 / 化验报告
+// 通过导入流水线接入时序和化验数据，高级工具用于核对回执和分析历史记录。
 // 鉴权：写操作 historian.import capability token（会话级缓存，
 //       离开页面清除——与工艺组态中心 graph.edit 同语义）
 // ============================================================
 
-var _dgActiveTab = 'pipeline';      // pipeline | exceptions | onboarding | import | mapping | steady | browse | violation | lab | pairing | quality
+var _dgActiveTab = 'pipeline';
 var _dgCachedToken = null;
 // ── 基础 / 高级 分层（降低门槛）：基础=导入/映射/浏览；高级=稳态/越限/化验/时滞 ──
 var _dgAdvancedMode = false;
 var DG_BASIC_TABS = ['pipeline', 'exceptions'];
+var DG_ADVANCED_TABS = ['onboarding', 'import', 'browse', 'quality', 'steady', 'violation', 'pairing'];
 function _dgIsAdmin() {
   return typeof currentUserInfo !== 'undefined' && !!currentUserInfo && currentUserInfo.role === 'admin';
 }
@@ -113,9 +114,7 @@ var _dgTemplateHeaders = '';
 var _dgPipelineHandoverPlan = null;
 var _dgPipelineTemplateExport = null;
 var _dgPipelineTemplateExporting = false;
-var _dgPipelineMesErpPreview = null;
 // G2 LIMS 预览是会话态：每次映射重跑均由后端重新解析本地文件，绝不在前端猜测字段或写库。
-var _dgPipelineLimsPreview = null;
 var _dgPipelineLimsCandidates = [];
 // G4 只读建议是会话结果：F2 尚未提供确认成批/持久化入口，不能假装已入批次事实链。
 var _dgPipelineAlignmentResult = null;
@@ -157,7 +156,7 @@ function _dgIntroCard(opts) {
 
 window.dgIntroGo = function(button) {
   var tab = button && button.dataset ? button.dataset.dgTab : '';
-  var allowedTabs = ['pipeline', 'exceptions', 'onboarding', 'import', 'mapping', 'browse', 'quality', 'steady', 'pairing', 'lab'];
+  var allowedTabs = DG_BASIC_TABS.concat(DG_ADVANCED_TABS);
   if (allowedTabs.indexOf(tab) !== -1) dgSwitchTab(tab);
 };
 
@@ -194,12 +193,10 @@ async function renderDataGateway() {
         (isAdmin && _dgAdvancedMode ?
           _dgTabBtn('onboarding', t('数据源接入配置')) +
           _dgTabBtn('import', t('批量入库（不建任务）')) +
-          _dgTabBtn('mapping', t('位号映射')) +
           _dgTabBtn('browse', t('数据浏览')) +
           _dgTabBtn('quality', t('数据质量')) +
           _dgTabBtn('steady', t('稳态样本')) +
           _dgTabBtn('violation', t('越限回放')) +
-          _dgTabBtn('lab', t('化验报告')) +
           _dgTabBtn('pairing', t('时滞配对'))
           : '') +
         _dgProcessSelectorHtml() +
@@ -217,6 +214,7 @@ function _dgTabBtn(key, label) {
 }
 
 window.dgSwitchTab = function (key) {
+  if (DG_BASIC_TABS.indexOf(key) === -1 && DG_ADVANCED_TABS.indexOf(key) === -1) key = 'pipeline';
   if (!_dgIsAdmin() && DG_BASIC_TABS.indexOf(key) === -1) key = 'pipeline';
   // V6.7 K3：切到高级 tab 时自动展开「高级数据工具」。
   // 高级 tab 的按钮条只在 `_dgAdvancedMode` 为真时渲染，而本函数原先只改 `_dgActiveTab`——
@@ -237,11 +235,9 @@ function _dgLoadTab(key) {
   else if (key === 'exceptions') _dgRenderExceptionsTab();
   else if (key === 'onboarding') _dgRenderOnboardingTab();
   else if (key === 'import') _dgRenderImportTab();
-  else if (key === 'mapping') _dgRenderMappingTab();
   else if (key === 'steady') _dgRenderSteadyTab();
   else if (key === 'browse') _dgRenderBrowseTab();
   else if (key === 'violation') _dgRenderViolationTab();
-  else if (key === 'lab') _dgRenderLabTab();
   else if (key === 'pairing') _dgRenderPairingTab();
   else if (key === 'quality') _dgRenderQualityTab();
 }
@@ -322,7 +318,7 @@ async function _dgRenderPipelineTab() {
     }) +
     '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">' +
       '<button class="gw-btn primary" ' + (_dgPipelineTemplateExporting ? 'disabled aria-busy="true" ' : '') + gwAction('dg.pipelineExportTemplates') + '>' + escapeHtml(_dgPipelineTemplateExporting ? t('正在导出…') : t('下载数据模板包')) + '</button>' +
-    '</div>' + _dgPipelineTemplateExportNoticeHtml() + _dgPipelineLimsHtml() +
+    '</div>' + _dgPipelineTemplateExportNoticeHtml() +
     _dgPipelineViewSwitchHtml() +
     (_dgPipelineView === 'operator'
       ? '<div id="dgOperatorImportHost"></div>'
@@ -418,19 +414,6 @@ window.dgPipelineExportTemplates = async function () {
   }
 };
 
-function _dgPipelineMesErpHtml() {
-  if (!_dgPipelineMesErpPreview) return '';
-  var p = _dgPipelineMesErpPreview;
-  if (!p.ok) return '<div class="data-panel" style="margin-top:12px;padding:10px 12px;color:var(--danger)">' + escapeHtml(p.error || t('MES/ERP 预览失败')) + '</div>';
-  var d = p.data || {};
-  var valid = d.validation && d.validation.ok;
-  var q = d.quality || {};
-  return '<div class="data-panel" style="margin-top:12px;padding:10px 12px">' +
-    '<div style="font-size:calc(12px*var(--font-scale));font-weight:600">' + escapeHtml(t('MES/ERP 只读预览')) + '</div>' +
-    '<div style="margin-top:5px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(valid ? t('格式通过语义校验；当前仅预览，不写入价格账或批次事实。') : t('格式未通过语义校验：{reason}', { reason: ((d.validation && d.validation.errors) || []).join('；') || t('未知原因') })) + '</div>' +
-    (valid ? '<div style="margin-top:5px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('有效记录 {n}；质量评分 {q}', { n: (d.mapped && d.mapped.rows ? d.mapped.rows.length : 0), q: q.score == null ? '-' : String(q.score) })) + '</div>' : '') +
-  '</div>';
-}
 
 // V6.8 S2-2（复审 F5 前半）：「导入时序文件」进的是三步导入视图（选文件 → 识别摘要 → 只处理例外后确认），
 // 不再掉进高级「批量入库（不建任务）」页；那一页只留在高级数据工具里给管理员批量入库用。
@@ -446,64 +429,6 @@ window.dgPipelineStartImport = function () {
   }
   renderDataGateway();
 };
-async function _dgEnsureLimsFields() {
-  if (_dgDictFields && _dgDictFields.length) return;
-  var r = await window.api.dict.listFields(undefined, _dgProcess || undefined);
-  _dgDictFields = r && r.ok && r.data ? r.data : [];
-}
-function _dgPipelineLimsMappingsFromForm() {
-  var mappings = {};
-  Array.prototype.forEach.call(document.querySelectorAll('[data-dg-lims-item]'), function (el) {
-    var item = String(el.getAttribute('data-dg-lims-item') || '').trim();
-    var fieldCode = String(el.value || '').trim();
-    if (item && fieldCode) mappings[item] = { field_code: fieldCode };
-  });
-  return mappings;
-}
-function _dgPipelineLimsHtml() {
-  if (!_dgPipelineLimsPreview) return '';
-  var session = _dgPipelineLimsPreview;
-  var p = session.data || {};
-  if (!session.ok) return '<div class="data-panel" style="margin-top:12px;padding:10px 12px;color:var(--danger)">' + escapeHtml(session.error || t('LIMS 预览失败')) + '</div>';
-  var validation = p.validation || {};
-  var mapped = p.mapped || {};
-  var quality = p.quality || {};
-  var resolution = p.mappingResolution || {};
-  var selectedMappings = session.mappings || {};
-  var unmappedRows = (mapped.unmappedItemCounts || []).map(function (item) {
-    var selected = selectedMappings[item.itemName] && selectedMappings[item.itemName].field_code;
-    var options = '<option value="">' + escapeHtml(t('— 选择字段 —')) + '</option>' + (_dgDictFields || []).map(function (f) {
-      return '<option value="' + escapeHtml(f.field_code) + '"' + (selected === f.field_code ? ' selected' : '') + '>' + escapeHtml((f.field_name || f.field_code) + ' (' + f.field_code + ')') + '</option>';
-    }).join('');
-    return '<tr><td>' + escapeHtml(item.itemName) + '</td><td class="mono-num">' + escapeHtml(String(item.count)) + '</td><td><select class="gw-select" data-dg-lims-item="' + escapeHtml(item.itemName) + '" style="min-width:220px">' + options + '</select></td></tr>';
-  }).join('');
-  var errors = (validation.errors || []).concat(mapped.badRowExamples || []).join('；');
-  var blocked = !validation.ok || (mapped.unmapped || []).length > 0 || (mapped.badRows || 0) > 0 || (mapped.incompleteRecords || 0) > 0 || !(mapped.records || []).length;
-  var blockReason = !validation.ok ? t('结构校验未通过') : ((mapped.unmapped || []).length ? t('仍有未映射化验项目') : ((mapped.badRows || 0) ? t('存在无效记录') : ((mapped.incompleteRecords || 0) ? t('五项身份信息不完整') : (!(mapped.records || []).length ? t('没有可导入记录') : ''))));
-  var mappingSummary = resolution.outcome === 'MATCHED'
-    ? t('已匹配受控来源档案 {profile}@{version}，自动应用已审批映射 revision {revision} 共 {count} 项。', {
-      profile: resolution.profileId || '-',
-      version: resolution.profileVersion == null ? '-' : resolution.profileVersion,
-      revision: resolution.mappingRevision == null ? '-' : resolution.mappingRevision,
-      count: resolution.approvedMappingsApplied || 0,
-    })
-    : (resolution.outcome === 'NO_PROCESS_SCOPE'
-      ? t('尚未选择工艺，不能匹配受控来源档案或复用已审批规则。')
-      : t('当前文件未唯一命中受控来源档案，人工映射只能作为本次导入选择，不能形成可发布规则。'));
-  return '<div class="data-panel" style="margin-top:12px;padding:12px 14px">' +
-    '<div style="font-size:calc(13px*var(--font-scale));font-weight:600">' + escapeHtml(t('LIMS 化验文件预览')) + '</div>' +
-    '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('文件：{name}；SHA-256：{sha}。未映射、无效或五项身份信息不完整时导入保持阻断。', { name: p.fileName || session.filePath || '-', sha: p.fileSha256 || '-' })) + '</div>' +
-    '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(mappingSummary) + '</div>' +
-    '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale))">' + escapeHtml(validation.ok ? t('结构校验通过') : t('结构校验未通过：{reason}', { reason: errors || t('未知原因') })) + ' · ' + escapeHtml(t('可导入 {n} 条；未映射 {u} 条；无效 {b} 条；身份不完整 {i} 条；五项齐全度 {q}%', { n: (mapped.records || []).length, u: (mapped.unmapped || []).length, b: mapped.badRows || 0, i: mapped.incompleteRecords || 0, q: Math.round((quality.fiveFieldCompleteness || 0) * 100) })) + '</div>' +
-    (unmappedRows ? '<div class="table-wrapper" style="margin-top:8px"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('化验项目原文')) + '</th><th class="col-num">' + escapeHtml(t('待映射记录')) + '</th><th>' + escapeHtml(t('人工选择字段')) + '</th></tr></thead><tbody>' + unmappedRows + '</tbody></table></div><div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('选择字段后可先提交为待审批规则，再按所选字段重新预览；只有审批发布后的规则才会被后续同来源文件自动复用。')) + '</div>' : '') +
-    '<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:10px">' +
-      '<label style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(t('来源声明时间')) + '<input id="dgLimsDeclaredAt" type="datetime-local" class="form-input" style="display:block;min-width:210px"></label>' +
-      (unmappedRows ? '<button class="gw-btn" ' + gwAction('dg.pipelineSubmitLimsRules') + '>' + escapeHtml(t('提交选中映射待审批')) + '</button>' : '') +
-      '<button class="gw-btn" ' + gwAction('dg.pipelineRefreshLimsPreview') + '>' + escapeHtml(t('按所选字段重新预览')) + '</button>' +
-      '<button class="gw-btn primary"' + (blocked ? ' disabled title="' + escapeHtml(blockReason) + '"' : '') + ' ' + gwAction('dg.pipelineImportLims') + '>' + escapeHtml(t('确认导入 LIMS 化验')) + '</button>' +
-    '</div>' + (blocked ? '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' + escapeHtml(t('当前不可导入：{reason}。请修复后重新预览。', { reason: blockReason })) + '</div>' : '') +
-  '</div>';
-}
 // V6.8 S3-5（复审 F5 后半）：「导入 LIMS 化验文件」与「导入时序文件」同一做法——进三步导入视图的化验分支
 // （选化验文件 → 看识别摘要、首次点选化验项目对应的字段 → 确认导入 → 建任务 / 补进已有任务），
 // 不再走管理员专用的另一套 LIMS 预览会话。已经在三步导入视图上再点，直接打开化验文件选择器。
@@ -518,115 +443,11 @@ window.dgPipelinePickLims = function () {
   }
   renderDataGateway();
 };
-window.dgPipelineRefreshLimsPreview = async function () {
-  if (!_dgPipelineLimsPreview || !_dgPipelineLimsPreview.filePath) return;
-  await _dgEnsureLimsFields();
-  var mappings = _dgPipelineLimsMappingsFromForm();
-  var r = await window.api.limsImport.preview({ file_path: _dgPipelineLimsPreview.filePath, mappings: mappings, process_code: _dgProcess || null });
-  _dgPipelineLimsPreview = { filePath: _dgPipelineLimsPreview.filePath, mappings: mappings, ok: !!(r && r.ok), data: r && r.ok ? r.data : null, error: r ? gwApiErr(r, t('LIMS 预览失败')) : t('LIMS 预览失败') };
-  _dgRenderPipelineTab();
-};
-window.dgPipelineSubmitLimsRules = async function () {
-  var session = _dgPipelineLimsPreview;
-  var resolution = session && session.data && session.data.mappingResolution;
-  if (!session || !resolution || resolution.outcome !== 'MATCHED' || !resolution.profileId || !resolution.profileVersion || !_dgProcess) {
-    showToast(t('当前文件未唯一命中受控来源档案，不能形成可发布规则。'), 'error');
-    return;
-  }
-  var mappings = _dgPipelineLimsMappingsFromForm();
-  var unresolved = (resolution.unresolvedItems || []).filter(function (item) { return mappings[item]; });
-  if (!unresolved.length) {
-    showToast(t('请先为至少一个未映射化验项目选择字段。'), 'error');
-    return;
-  }
-  var completed = 0;
-  for (var i = 0; i < unresolved.length; i++) {
-    var itemName = unresolved[i];
-    var selected = mappings[itemName];
-    var field = (_dgDictFields || []).find(function (candidate) { return candidate.field_code === selected.field_code; });
-    if (!field) {
-      showToast(t('所选字段已不存在，请刷新字段字典后重试。'), 'error');
-      return;
-    }
-    var submitted = await window.GwExceptionDrawer.submitMappingException({
-      source_kind: 'LIMS',
-      source_reference: String(session.data.fileSha256 || session.filePath) + ':' + itemName,
-      import_batch_id: null,
-      profile_id: resolution.profileId,
-      profile_version: resolution.profileVersion,
-      process_code: _dgProcess,
-      exception_type: 'UNMAPPED_TAG',
-      conflict_kind: 'NO_APPROVED_MAPPING',
-      raw_tag: itemName,
-      sampled_at: null,
-      candidate_value: null,
-      source_unit: null,
-      candidates: [{
-        field_code: field.field_code,
-        field_name: field.field_name || field.field_code,
-        field_unit: field.unit || null,
-        field_process_code: field.process_code || _dgProcess,
-        recommended_reason: t('操作员在 LIMS 预览中明确选择'),
-        conflict_reasons: [],
-      }],
-      reason: t('LIMS 会话人工确认，等待管理员审批后供同来源后续文件复用'),
-    });
-    if (!submitted || !submitted.ok || !submitted.data || !submitted.data.exception) {
-      showToast(gwApiErr(submitted, t('提交映射例外失败')), 'error');
-      return;
-    }
-    var exception = submitted.data.exception;
-    if (exception.status === 'OPEN' || exception.status === 'ASSIGNED') {
-      var proposed = await window.api.mappingException.proposeRule({
-        exception_id: exception.exception_id,
-        expected_row_revision: exception.row_revision,
-        field_code: field.field_code,
-        scale_factor: 1,
-        offset_value: 0,
-        source_unit: null,
-        target_unit: field.unit || null,
-        resolution_note: t('由 LIMS 预览人工选择形成的待审批规则'),
-      });
-      if (!proposed || !proposed.ok) {
-        showToast(gwApiErr(proposed, t('形成待审批规则失败')), 'error');
-        return;
-      }
-    }
-    completed++;
-  }
-  showToast(t('已提交 {count} 条 LIMS 映射待审批规则。', { count: completed }), 'success');
-  if (window.GwExceptionDrawer) window.GwExceptionDrawer.open('UNMAPPED_TAG', null);
-};
-window.dgPipelineImportLims = async function () {
-  var session = _dgPipelineLimsPreview;
-  if (!session || !session.ok || !session.data) return;
-  var declaredAt = String((document.getElementById('dgLimsDeclaredAt') || {}).value || '').trim();
-  if (!declaredAt) { showToast(t('请填写来源声明时间后再导入'), 'error'); return; }
-  var token = await _dgRequestToken();
-  if (!token) return;
-  var r = await window.api.limsImport.importFile({ file_path: session.filePath, mappings: session.mappings || _dgPipelineLimsMappingsFromForm(), source_declared_at: new Date(declaredAt).toISOString(), process_code: _dgProcess || null }, token);
-  if (!r || !r.ok) { showToast(gwApiErr(r, t('LIMS 导入失败')), 'error'); return; }
-  showToast(t('LIMS 导入完成：写入 {n} 条化验记录，血缘 {l} 条。', { n: r.data.inserted, l: r.data.lineageRecorded }), 'success');
-  _dgPipelineLimsPreview = null;
-  _dgPipelineLimsCandidates = [];
-  _dgRenderPipelineTab();
-};
 window.dgPipelineRecognizeHandover = async function () {
   var picked = await window.api.historian.pickFile();
   if (!picked || !picked.ok || !picked.data) return;
   var r = await window.api.handoverTemplate.recognize(picked.data);
   _dgPipelineHandoverPlan = r && r.ok ? r.data : { recognized: false, errors: [gwApiErr(r, t('识别失败'))] };
-  _dgRenderPipelineTab();
-};
-window.dgPipelinePreviewMesErp = async function () {
-  var kinds = ['material_lot', 'purchase_price', 'production_output', 'settlement_price'];
-  var labels = [t('原料批次'), t('采购价'), t('产量'), t('结算价')];
-  var selection = window.prompt(t('请输入文件类型序号：1 原料批次；2 采购价；3 产量；4 结算价'), '1');
-  var i = parseInt(selection || '', 10) - 1;
-  if (i < 0 || i >= kinds.length) return;
-  var picked = await window.api.mesErp.pickFile();
-  if (!picked || !picked.ok || !picked.data) return;
-  _dgPipelineMesErpPreview = await window.api.mesErp.previewFile(picked.data, kinds[i]);
   _dgRenderPipelineTab();
 };
 
@@ -690,32 +511,34 @@ async function _dgRenderExceptionsTab() {
   var el = _dgContent();
   if (!el) return;
   el.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在汇总例外队列…')) + '</p></div>';
-  var unmapped = [], windows = [], dash = null, taskBatchReviews = [];
-  try {
-    var results = await Promise.all([
-      window.api.historian.listUnmappedTags(), window.api.historian.listWindows(undefined, 'candidate', _dgProcess || undefined),
-      window.api.dataQuality.dashboard({ processCode: _dgProcess || null }),
-      window.api.batchAlignment.listTaskReviews({ process_code: _dgProcess || undefined, limit: 200 })
-    ]);
-    unmapped = results[0] && results[0].ok ? (results[0].data || []) : [];
-    windows = results[1] && results[1].ok ? (results[1].data || []) : [];
-    dash = results[2] && results[2].ok ? results[2].data : null;
-    taskBatchReviews = results[3] && results[3].ok ? (results[3].data || []) : [];
-  } catch (e) { /* 保留空队列和工具入口 */ }
-  var qualityCount = dash && dash.anomalies ? ((dash.anomalies.critical || 0) + (dash.anomalies.major || 0)) : 0;
+  var process = _dgProcess;
+  var results = await Promise.allSettled([
+    window.api.historian.listUnmappedTags(process || undefined), window.api.historian.listWindows(undefined, 'candidate', process || undefined),
+    window.api.dataQuality.dashboard({ processCode: process || null }),
+    window.api.batchAlignment.listTaskReviews({ process_code: process || undefined, limit: 200 })
+  ]);
+  if (!el.isConnected || process !== _dgProcess || _dgActiveTab !== 'exceptions') return;
+  var data = results.map(function (result) { return result.status === 'fulfilled' && result.value && result.value.ok ? result.value.data : null; });
+  var unmapped = data[0], windows = data[1], dash = data[2], taskBatchReviews = data[3];
+  var qualityCount = dash && dash.anomalies ? ((dash.anomalies.critical || 0) + (dash.anomalies.major || 0)) : null;
   var alignmentExceptions = _dgPipelineAlignmentResult ? (_dgPipelineAlignmentResult.exceptions || []) : [];
-  var taskReviewRows = taskBatchReviews.map(function (review) {
+  var taskReviewRows = (taskBatchReviews || []).map(function (review) {
     return '<tr><td class="mono">' + escapeHtml(review.task_code || String(review.task_id)) + '</td><td>' + escapeHtml(review.task_name || '') + '</td><td class="mono">' + escapeHtml(review.process_code || '') + '</td><td class="mono">' + escapeHtml((review.window_start || '') + ' ~ ' + (review.window_end || '')) + '</td><td class="mono">' + escapeHtml((review.candidate_batch_ids || []).join(', ') || '-') + '</td></tr>';
   }).join('');
   var row = function(title, count, desc, tab, button) {
-    return '<div class="data-panel" style="padding:12px 14px;margin-bottom:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><div style="font-weight:600;font-size:calc(13px*var(--font-scale))">' + escapeHtml(title) + ' <span class="mono" style="color:' + (count ? 'var(--warning,var(--color-legacy-d97706))' : 'var(--success,var(--color-legacy-16a34a))') + '">' + escapeHtml(String(count)) + '</span></div><div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(desc) + '</div></div><button class="gw-btn" ' + gwAction('dg.switchTab', tab) + '>' + escapeHtml(button) + '</button></div>';
+    var failed = count == null;
+    var action = failed ? '<button class="gw-btn" ' + gwAction('dg.switchTab', 'exceptions') + '>' + escapeHtml(t('重试')) + '</button>'
+      : !_dgIsAdmin() && tab !== 'pipeline' ? '<span>' + escapeHtml(t('需要管理员处理')) + '</span>'
+      : '<button class="gw-btn" ' + gwAction('dg.switchTab', tab) + '>' + escapeHtml(button) + '</button>';
+    return '<div class="data-panel" style="padding:12px 14px;margin-bottom:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:240px"><div style="font-weight:600;font-size:calc(13px*var(--font-scale))">' + escapeHtml(title) + ' <span class="mono" style="color:' + (failed || count ? 'var(--warning,var(--color-legacy-d97706))' : 'var(--success,var(--color-legacy-16a34a))') + '">' + escapeHtml(failed ? t('读取失败') : String(count)) + '</span></div>' +
+      (failed ? '' : '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(desc) + '</div>') + '</div>' + action + '</div>';
   };
   el.innerHTML = _dgIntroCard({ what: t('机器无法确定的数据统一在这里等待人工处理；处理后会回到导入流水线继续推进。'), input: t('未映射位号、待确认稳态窗，以及数据质量门已识别的阻断/严重质量事件。'), output: t('不在此处创建批次或绕过质量门；每项仍使用原有受控工具处理。'), next: [{ tab: 'pipeline', label: t('返回导入流水线') }] }) +
-    row(t('未映射位号'), unmapped.length, unmapped.length ? t('导入行已暂存，完成映射后可重跑，不会丢失。') : t('当前没有待补录位号。'), 'mapping', t('处理映射')) +
-    row(t('待确认稳态窗'), windows.length, windows.length ? t('稳态检测已给出候选，需要人工确认或拒绝。') : t('当前没有等待确认的稳态候选。'), 'steady', t('处理稳态窗')) +
+    row(t('未映射位号'), unmapped && unmapped.length, unmapped && unmapped.length ? t('发布新对应后，系统自动补齐暂存原值。') : t('当前没有待补录位号。'), 'onboarding', t('处理映射')) +
+    row(t('待确认稳态窗'), windows && windows.length, windows && windows.length ? t('稳态检测已给出候选，需要人工确认或拒绝。') : t('当前没有等待确认的稳态候选。'), 'steady', t('处理稳态窗')) +
     row(t('质量事件'), qualityCount, qualityCount ? t('仅统计当前范围内的阻断与严重质量事件；详情仍以质量看板为准。') : t('当前范围内没有阻断或严重质量事件。'), 'quality', t('查看质量事件')) +
     row(t('批次对齐歧义'), alignmentExceptions.length, alignmentExceptions.length ? t('本次只读批次对齐拒绝强配的化验结果，返回流水线可查看候选批次。') : t('尚未运行批次对齐，或本次对齐没有歧义。'), 'pipeline', t('查看对齐建议')) +
-    row(t('文件来源任务批次待复核'), taskBatchReviews.length, taskBatchReviews.length ? t('系统没有替操作员选择候选批次；请由数据工程人员核对时间窗和批次装配链。') : t('当前没有需要人工复核的文件来源任务批次关联。'), 'pipeline', t('查看任务批次待复核')) +
+    row(t('文件来源任务批次待复核'), taskBatchReviews && taskBatchReviews.length, taskBatchReviews && taskBatchReviews.length ? t('系统没有替操作员选择候选批次；请由数据工程人员核对时间窗和批次装配链。') : t('当前没有需要人工复核的文件来源任务批次关联。'), 'pipeline', t('查看任务批次待复核')) +
     (taskReviewRows ? '<div class="table-wrapper" style="margin-top:8px"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('任务编码')) + '</th><th>' + escapeHtml(t('任务名称')) + '</th><th>' + escapeHtml(t('工艺')) + '</th><th>' + escapeHtml(t('时间窗')) + '</th><th>' + escapeHtml(t('候选批次')) + '</th></tr></thead><tbody>' + taskReviewRows + '</tbody></table></div>' : '');
 }
 
@@ -762,7 +585,7 @@ function _dgFormatHelpHtml() {
     '</div>' +
     '<ul style="max-width:960px;margin:0 auto 16px;text-align:left;padding-left:18px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary);line-height:1.7">' +
       '<li>' + escapeHtml(t('首行均视为表头；时间戳支持 2026-06-01 08:00:00、2026/6/1 8:00、2026-06-01T08:00:00 等格式（按本地时间，不做时区换算）。')) + '</li>' +
-      '<li>' + escapeHtml(t('这里只导入表头对应已经确认过的格式；新格式请先在「导入流水线」的三步导入里确认一次。没确认的列会作为「未映射」暂存、不会丢弃，在同格式文件上补确认后可点「重跑映射」补进来。')) + '</li>' +
+      '<li>' + escapeHtml(t('新格式请先在「导入流水线」确认对应。未确认列保留原值，后续发布新对应后自动补齐。')) + '</li>' +
       '<li>' + escapeHtml(t('同一字段同一时刻的重复点会自动去重；整份文件按内容防重，重复导入会被拦截。')) + '</li>' +
     '</ul>';
 }
@@ -775,7 +598,7 @@ async function _dgRenderImportTab() {
       what: t('批量导入 DCS/PLC 历史时序数据，积累训练样本'),
       input: t('CSV / Excel（.csv / .xlsx），DCS 历史站导出，单文件上限 50 万行'),
       output: t('写入历史训练库 → 供 ML 模型训练、相似工况检索'),
-      next: [{ label: t('去位号映射'), tab: 'mapping' }]
+      next: [{ label: t('数据源接入配置'), tab: 'onboarding' }]
     }) +
     // 问题#6：把朴素的文件选择行美化为带图标的上传卡片（虚线投放区样式，更直观）
     '<div style="border:2px dashed var(--border);border-radius:12px;padding:26px 20px;text-align:center;background:var(--bg-secondary);margin-bottom:16px">' +
@@ -815,6 +638,29 @@ window.dgPickFile = async function () {
   }
 };
 
+// Q-134：把「将导入的列对应到哪个参数、单位是什么」摆在核验勾选旁边，让「已核验单位」有可核验的对象
+function _dgMappingVerifyHtml(p) {
+  var plan = p && p.automaticMapping && p.automaticMapping.plan;
+  var decisions = plan && Array.isArray(plan.decisions) ? plan.decisions : [];
+  var applied = decisions.filter(function (d) { return d.disposition === 'AUTO_APPLY' && d.applied_mapping; });
+  if (!applied.length) return '';
+  var rows = applied.map(function (d) {
+    var m = d.applied_mapping;
+    var cand = (d.candidates || []).filter(function (c) { return c.field_code === m.field_code; })[0];
+    var name = cand && cand.field_name ? cand.field_name : m.field_code;
+    var unitText = (m.source_unit || t('未标注')) + ' → ' + (m.target_unit || t('无单位'));
+    var factor = (m.scale_factor !== 1 || m.offset_value !== 0)
+      ? t('换算：×{k}，加 {b}', { k: m.scale_factor, b: m.offset_value }) : t('不换算');
+    return '<tr><td class="mono">' + escapeHtml(d.raw_tag) + '</td><td>' + escapeHtml(name) + '</td><td>' + escapeHtml(unitText) +
+      '</td><td>' + escapeHtml(factor) + '</td></tr>';
+  }).join('');
+  return '<div style="margin-top:8px"><div style="font-size:calc(12px * var(--font-scale));font-weight:600;margin-bottom:4px">' +
+    escapeHtml(t('将导入的列与对应参数（请据此核验单位）')) + '</div>' +
+    '<div class="table-wrapper" style="max-height:180px;overflow:auto;border:1px solid var(--border);border-radius:8px">' +
+    '<table class="gw-table w-full text-left"><thead class="sticky-head"><tr><th>' + escapeHtml(t('位号')) + '</th><th>' + escapeHtml(t('对应参数')) +
+    '</th><th>' + escapeHtml(t('来源单位 → 参数单位')) + '</th><th>' + escapeHtml(t('换算')) + '</th></tr></thead><tbody>' + rows + '</tbody></table></div></div>';
+}
+
 function _dgRenderPreview() {
   var area = document.getElementById('dgPreviewArea');
   if (!area || !_dgPreview) return;
@@ -845,10 +691,10 @@ function _dgRenderPreview() {
           '<input type="radio" name="dgLayout" value="long" ' + (p.inferredLayout === 'long' ? 'checked' : '') + '> ' + escapeHtml(t('长表（时间/位号/数值三列）')) +
         '</label>' +
         '<label style="font-size:calc(12px * var(--font-scale));display:flex;align-items:center;gap:4px">' + escapeHtml(t('源时区')) +
-          '<select id="dgSourceTimezone" class="form-select" style="width:auto"><option value="Asia/Shanghai">Asia/Shanghai</option><option value="Asia/Tokyo">Asia/Tokyo</option><option value="UTC">UTC</option></select>' +
+          '<select id="dgSourceTimezone" class="form-select" style="width:auto"><option value="Asia/Shanghai">' + escapeHtml(t('中国标准时间（UTC+8）')) + '</option><option value="Asia/Tokyo">' + escapeHtml(t('日本标准时间（UTC+9）')) + '</option><option value="UTC">' + escapeHtml(t('协调世界时（UTC）')) + '</option><option value="Asia/Singapore">' + escapeHtml(t('新加坡时间（UTC+8）')) + '</option><option value="Asia/Dubai">' + escapeHtml(t('海湾标准时间（UTC+4）')) + '</option><option value="Europe/Berlin">' + escapeHtml(t('中欧时间（UTC+1/+2）')) + '</option><option value="America/New_York">' + escapeHtml(t('美国东部时间（UTC-5/-4）')) + '</option></select>' +
         '</label>' +
         '<label style="font-size:calc(12px * var(--font-scale));display:flex;align-items:center;gap:4px">' + escapeHtml(t('质量码')) +
-          '<select id="dgQualityCode" class="form-select" style="width:auto"><option value="good">good</option><option value="suspect">suspect</option><option value="bad">bad</option></select>' +
+          '<select id="dgQualityCode" class="form-select" style="width:auto"><option value="good">' + escapeHtml(t('数据可信（good）')) + '</option><option value="suspect">' + escapeHtml(t('存疑（suspect）')) + '</option><option value="bad">' + escapeHtml(t('不可信（bad）')) + '</option></select>' +
         '</label>' +
         '<label style="font-size:calc(12px * var(--font-scale));display:flex;align-items:center;gap:4px"><input id="dgUnitsConfirmed" type="checkbox"> ' + escapeHtml(t('已核验源文件单位与受控映射一致')) + '</label>' +
         '<button class="gw-btn primary" id="dgImportBtn" ' + gwAction('dg.doImport') + '>' + escapeHtml(t('开始导入')) + '</button>' +
@@ -857,6 +703,7 @@ function _dgRenderPreview() {
         '<table class="gw-table w-full text-left"><thead class="sticky-head">' + headHtml + '</thead><tbody>' + bodyHtml + '</tbody></table>' +
       '</div>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-top:6px">' + escapeHtml(t('预览前 8 行。请确认布局判断正确后再导入。')) + '</div>' +
+      _dgMappingVerifyHtml(p) +
     '</div>';
 }
 
@@ -877,6 +724,9 @@ window._dgBatchImportPlan = _dgBatchImportPlan;
 
 window.dgDoImport = async function () {
   if (!_dgPreview) return;
+  // Q-134：能不能导入先判（表头对应是否已确认），不要让人输完密码、勾完核验才被告知
+  var planPre = _dgBatchImportPlan(_dgPreview);
+  if (!planPre.ok) { showToast(planPre.message, 'error'); return; }
   var token = await _dgRequestToken();
   if (!token) return;
   var layoutEl = document.querySelector('input[name="dgLayout"]:checked');
@@ -890,19 +740,24 @@ window.dgDoImport = async function () {
   var plan = _dgBatchImportPlan(_dgPreview);
   if (!plan.ok) { if (btn) { btn.disabled = false; btn.textContent = t('开始导入'); } showToast(gwApiErr({ ok: false, errorMsg: plan.message }, t('导入计划生成失败，请检查映射后重试')), 'error'); return; }
   var operator = (typeof currentOperatorName !== 'undefined' && currentOperatorName) || '';
-  var r = await window.api.historian.importFile({ filePath: _dgPreview.filePath, layout: layout, operatorName: operator, dataContract: {
-    sourceSystem: 'historian_export', sourceRecord: _dgPreview.filePath,
-    sourceTimezone: tzEl ? tzEl.value : '', qualityCode: qualityEl ? qualityEl.value : '', unitsConfirmed: true
-  }, mappingPlan: plan.plan, processCode: _dgPreview.processCode }, token);
+  var r = null;
+  try {
+    r = await window.api.historian.importFile({ filePath: _dgPreview.filePath, layout: layout, operatorName: operator, dataContract: {
+      sourceSystem: 'historian_export', sourceRecord: _dgPreview.filePath,
+      sourceTimezone: tzEl ? tzEl.value : '', qualityCode: qualityEl ? qualityEl.value : '', unitsConfirmed: true
+    }, mappingPlan: plan.plan, processCode: _dgPreview.processCode }, token);
+  } catch (e) { r = { ok: false, errorMsg: String((e && e.message) || e) }; }
+  // Q-134：调用抛错也必须恢复按钮，否则要重新选文件才能再试
   if (btn) { btn.disabled = false; btn.textContent = t('开始导入'); }
-  if (!r.ok) { showToast(gwApiErr(r, t('导入失败')), 'error'); return; }
+  if (!r || !r.ok) { showToast(gwApiErr(r, t('导入失败')), 'error'); return; }
   var rep = r.data;
   _dgPreview = null;
   var area = document.getElementById('dgPreviewArea');
   if (area) area.innerHTML = '';
   _dgRenderReport(rep);
   _dgLoadBatches();
-  showToast(t('导入完成：入库 {n} 个样本点', { n: rep.insertedSamples }), 'success');
+  if (!(Number(rep.insertedSamples) > 0)) showToast(t('导入完成，但没有入库任何样本点（可能全部重复或无法识别），请查看下方说明。'), 'warning');
+  else showToast(t('导入完成：入库 {n} 个样本点', { n: rep.insertedSamples }), 'success');
 };
 
 function _dgRenderReport(rep) {
@@ -1340,8 +1195,6 @@ async function _dgRenderSteadyTab(container) {
   var st = gwUnwrap(sr, {}) || {};
   var winH = st.steady_window_hours || '2';
   var stepM = st.steady_step_minutes || '30';
-  var slopeT = st.steady_slope_tol || '0.5';
-  var stdT = st.steady_std_tol || '1.0';
 
   el.innerHTML =
     _dgIntroCard({
@@ -1368,12 +1221,10 @@ async function _dgRenderSteadyTab(container) {
         '<select id="dgSteadyBatch" class="gw-select" style="min-width:260px" ' + gwAction.on('change', 'dg.setSteadyBatch') + '>' + (batchOpts || '<option value="">' + escapeHtml(t('暂无批次')) + '</option>') + '</select></div>' +
       _dgParamInput('dgWinHours', t('窗长(小时)'), winH) +
       _dgParamInput('dgStepMins', t('步进(分钟)'), stepM) +
-      _dgParamInput('dgSlopeTol', t('斜率容差(×MAD/h)'), slopeT) +
-      _dgParamInput('dgStdTol', t('波动容差(×MAD)'), stdT) +
       '<button class="gw-btn primary" id="dgDetectBtn" ' + gwAction('dg.detectWindows') + '>' + escapeHtml(t('识别稳态窗')) + '</button>' +
     '</div>' +
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:10px">' +
-      escapeHtml(t('判据：所有关键字段（字典管理中勾选「参与稳态判定」）窗内 |斜率| ≤ 容差×MAD 且标准差 ≤ 容差×MAD（MAD=全批次中位绝对偏差，量纲无关）。相邻稳态窗自动合并。')) +
+      escapeHtml(t('稳态窗内每个关键字段须有足够读数、通过方差比检验且无变点。相邻稳态窗自动合并。')) +
     '</div>' +
     // 二.4：未识别出稳态窗候选前，三个操作按钮 + 全选默认锁定（_dgLoadWindows 按候选数解锁）
     '<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap">' +
@@ -1400,8 +1251,6 @@ window.dgDetectWindows = async function () {
   var opts = {
     windowHours: parseFloat((document.getElementById('dgWinHours') || {}).value || '2'),
     stepMinutes: parseFloat((document.getElementById('dgStepMins') || {}).value || '30'),
-    slopeTol: parseFloat((document.getElementById('dgSlopeTol') || {}).value || '0.5'),
-    stdTol: parseFloat((document.getElementById('dgStdTol') || {}).value || '1.0'),
   };
   if (!(opts.windowHours > 0) || !(opts.stepMinutes > 0)) { showToast(t('窗长/步进必须大于 0'), 'error'); return; }
   var token = await _dgRequestToken();
@@ -1411,8 +1260,6 @@ window.dgDetectWindows = async function () {
     await window.api.settingsControl.setPreferences({
       steady_window_hours: String(opts.windowHours),
       steady_step_minutes: String(opts.stepMinutes),
-      steady_slope_tol: String(opts.slopeTol),
-      steady_std_tol: String(opts.stdTol),
     });
   } catch (e) { /* 参数持久化失败不阻断 */ }
   var btn = document.getElementById('dgDetectBtn');
@@ -1489,8 +1336,8 @@ function _dgRenderNoWindowDiagnostics(diag) {
     } else {
       rows.push({
         field: _fLabel(f.field_code),
-        reason: t('数值一直在波动：检查的 {wt} 个时间窗里有 {fv} 个没稳下来（数值忽高忽低或持续涨跌，超出容差）', { fv: f.fail_volatile, wt: diag.windows_total }),
-        action: t('把波动容差放宽，或把窗长调短（窗越短越容易找到一段平稳）')
+        reason: t('数值一直在波动：检查的 {wt} 个时间窗里有 {fv} 个没稳下来（数值忽高忽低或持续涨跌，判据不通过）', { fv: f.fail_volatile, wt: diag.windows_total }),
+        action: t('把窗长调短（窗越短越容易找到一段平稳）；稳态判据已自动适配数据，没有需要手调的容差')
       });
     }
   });
@@ -1645,10 +1492,15 @@ window.dgRejectSelected = async function () {
   if (ids.length === 0) { showToast(t('请先勾选候选稳态窗'), 'error'); return; }
   var token = await _dgRequestToken();
   if (!token) return;
+  var rejected = 0;
   for (var i = 0; i < ids.length; i++) {
-    await window.api.historian.rejectWindow(ids[i], token);
+    try {
+      var response = await window.api.historian.rejectWindow(ids[i], token);
+      if (response && response.ok) rejected++;
+    } catch (e) { /* 单窗失败，继续提交其它选中项。 */ }
   }
-  showToast(t('已拒绝 {n} 个候选窗（记录保留可复核）', { n: ids.length }), 'success');
+  if (rejected < ids.length) showToast(t('已拒绝 {n} 个候选窗，{m} 个未处理成功。', { n: rejected, m: ids.length - rejected }), 'warning');
+  else showToast(t('已拒绝 {n} 个候选窗（记录保留可复核）', { n: rejected }), 'success');
   _dgLoadWindows();
   if (window.GwPipelineShell) window.GwPipelineShell.notifyMutation();
 };
@@ -1678,7 +1530,7 @@ async function _dgRenderBrowseTab() {
     _dgIntroCard({
       what: t('查看已导入的历史时序曲线，并检索形态相似的历史工况片段'),
       input: t('已导入并绑定的字段数据，可按时间段查询'),
-      output: t('相似工况片段 → 可导入当前任务实测值，用于决策对照'),
+      output: t('在曲线上对照所选时段与相似历史工况'),
       next: [{ label: t('去稳态样本'), tab: 'steady' }]
     }) +
     // #8：曲线包进独立 gw-card
@@ -1708,6 +1560,11 @@ async function _dgRenderBrowseTab() {
   window.dgBrowseResetWindow();
 }
 
+function _dgLocalIso(d) {
+  var p = function (n) { return String(n).padStart(2, '0'); };
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+
 // #8：选字段后默认按「近 30 天」预填时间窗（以该字段数据末点为锚，确保有数据），再查询
 window.dgBrowseResetWindow = function () {
   var sel = document.getElementById('dgBrowseField');
@@ -1726,12 +1583,8 @@ window.dgBrowseResetWindow = function () {
     var df = new Date(dataFrom.replace(' ', 'T'));
     if (!isNaN(df.getTime()) && df.getTime() > start.getTime()) start = df;
   }
-  var fmt = function (d) {
-    var p = function (n) { return (n < 10 ? '0' : '') + n; };
-    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
-  };
-  fromEl.value = fmt(start);
-  toEl.value = fmt(anchor);
+  fromEl.value = _dgLocalIso(start).slice(0, 16);
+  toEl.value = _dgLocalIso(anchor).slice(0, 16);
   window.dgBrowseQuery();
 };
 
@@ -1947,6 +1800,7 @@ function _dgDrawChart(pts) {
 // ═══════════════════════════════════════════════════════════════════════════
 
 var _dgViolationReports = [];    // 当前回放结果
+var _dgViolationProcess = '';
 var _dgViolDetailField = null;   // 当前详情展开的 field_code
 
 async function _dgRenderViolationTab() {
@@ -2008,6 +1862,7 @@ window.dgVioReplay = async function () {
   summaryEl.innerHTML = '<span style="color:var(--text-secondary);font-size:calc(12px * var(--font-scale))">' + t('正在分析...') + '</span>';
   tableEl.innerHTML = '';
   _dgViolationReports = [];
+  _dgViolationProcess = '';
   _dgViolDetailField = null;
 
   var opts = {};
@@ -2018,9 +1873,11 @@ window.dgVioReplay = async function () {
   if (gapEl && gapEl.value) opts.gapMins = parseInt(gapEl.value, 10) || 60;
 
   var r = await window.api.historian.replayViolations(opts);
+  if (opts.processCode !== _dgProcess || !summaryEl.isConnected) return;
   if (!r.ok) { showToast(gwApiErr(r, t('回放失败')), 'error'); summaryEl.innerHTML = ''; return; }
 
   _dgViolationReports = r.data || [];
+  _dgViolationProcess = opts.processCode;
   _dgRenderViolationResults();
 };
 
@@ -2131,12 +1988,13 @@ async function _dgVioDrawDetail(rep) {
   if (rep.segments.length > 0) {
     // 前后各扩展 1 小时展示上下文
     var pad = 60 * 60 * 1000;
-    fromIso = new Date(new Date(rep.segments[0].start).getTime() - pad).toISOString().slice(0, 19);
-    toIso   = new Date(new Date(rep.segments[rep.segments.length - 1].end).getTime() + pad).toISOString().slice(0, 19);
+    fromIso = _dgLocalIso(new Date(new Date(rep.segments[0].start).getTime() - pad));
+    toIso   = _dgLocalIso(new Date(new Date(rep.segments[rep.segments.length - 1].end).getTime() + pad));
   }
-  if (!_dgProcess) { chartEl.style.display = 'none'; return; }
+  if (!_dgProcess || _dgViolationProcess !== _dgProcess) { chartEl.style.display = 'none'; return; }
   var qr = await window.api.historian.querySamples({ processCode: _dgProcess, fieldCode: rep.field_code,
     fromIso: fromIso, toIso: toIso, limit: 20000 });
+  if (!chartEl.isConnected || _dgViolationProcess !== _dgProcess || _dgViolDetailField !== rep.field_code) return;
   if (!qr.ok || !qr.data || qr.data.length === 0) { chartEl.style.display = 'none'; return; }
   chartEl.style.display = 'block';
 
@@ -2220,7 +2078,7 @@ async function _dgVioDrawDetail(rep) {
 
 window.dgVioCreateTask = async function () {
   var reports = _dgViolationReports;
-  if (!reports || reports.length === 0) { showToast(t('无越限数据可生成任务'), 'warn'); return; }
+  if (!_dgProcess || _dgViolationProcess !== _dgProcess || !reports.length) { showToast(t('无越限数据可生成任务'), 'warn'); return; }
 
   var hardList = reports.filter(function (r) { return r.segments.some(function (s) { return s.type === 'hard'; }); });
   var softList = reports.filter(function (r) { return !r.segments.some(function (s) { return s.type === 'hard'; }); });
@@ -2236,13 +2094,13 @@ window.dgVioCreateTask = async function () {
   }
   summaryLines.push(t('请诊断越限原因并给出优化建议。'));
 
-  var today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  var today = _dgLocalIso(new Date()).slice(0, 10).replace(/-/g, '');
   var taskName = t('历史越限诊断_') + today;
 
   var r = await window.api.historian.createViolationTask({
     task_name: taskName,
     target_summary: summaryLines.join('\n'),
-    creator_name: (window._currentUser && window._currentUser.username) || 'system',
+    process_code: _dgViolationProcess,
   });
 
   if (r.ok) {
@@ -2330,7 +2188,7 @@ async function _dgRenderPairingTab() {
       what: t('把化验值（稀疏标签）与过程值（致密特征）按时滞配对，生成完整训练样本'),
       input: t('已确认的稳态窗口 + 已导入的化验值（需 ML 服务在线）'),
       output: t('配对样本 → 写入数据池 → ML 训练飞轮'),
-      next: [{ label: t('去化验报告'), tab: 'lab' }]
+      next: [{ label: t('返回导入流水线'), tab: 'pipeline' }]
     }) +
     '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.7;margin-bottom:12px">' +
       t('把<strong>化验值（稀疏标签）</strong>与<strong>过程值（致密特征）</strong>按滞留时间错位配对：对每条带采样时间的化验值，取 <code>t_feat = 采样时间 − 时滞(lag)</code>，在<strong>已确认稳态窗</strong>中找覆盖 t_feat 的窗 → 窗特征 + 此化验值 = 一条完整训练样本入数据池。时滞在「工艺组态中心 → 字典管理 → 字段字典」为产品/中间产物字段配置（可由图谱滞留时间估算）。') +
@@ -2405,31 +2263,43 @@ function _dgPairResultHtml(r) {
 
 window.dgPairPreview = async function () {
   var area = document.getElementById('dgPairArea');
+  var process = _dgProcess;
   if (area) area.innerHTML = '<div style="color:var(--text-muted);padding:16px 0">' + t('配对计算中…') + '</div>';
   try {
     var r = await window.api.historian.previewLabelPairing();
+    if (process !== _dgProcess || (area && !area.isConnected)) return;
     _dgPairResult = (r && r.ok) ? r.data : null;
     if (!_dgPairResult) { showToast(gwApiErr(r, t('预览失败')), 'error'); return; }
     // 工艺范围过滤：仅展示所选工艺的化验字段（按字段字典 process_code 过滤；全部工艺则不过滤）。
     // 后端 commit 仍按字段工艺各自路由入对应池，前端过滤只是把视图收敛到当前工艺。
-    if (_dgProcess) {
-      try {
-        if (!_dgDictFields || _dgDictFields.length === 0) {
-          var _fp = await window.api.dict.listFields(undefined, _dgProcess); _dgDictFields = (_fp && _fp.ok && _fp.data) ? _fp.data : (_dgDictFields || []);
-        }
-        var inScope = {}; (_dgDictFields || []).forEach(function (f) { inScope[f.field_code] = true; });
-        var keep = function (x) { return inScope[x.field_code]; };
-        _dgPairResult = Object.assign({}, _dgPairResult, {
-          paired: (_dgPairResult.paired || []).filter(keep),
-          unpaired: (_dgPairResult.unpaired || []).filter(keep),
-        });
-      } catch (e) { /* 过滤失败则展示全量，不阻断 */ }
+    if (process) {
+      var fields = await window.api.dict.listFields(undefined, process);
+      if (process !== _dgProcess || (area && !area.isConnected)) return;
+      if (!fields || !fields.ok || !Array.isArray(fields.data)) {
+        _dgPairResult = null;
+        _dgPairSel = null;
+        if (area) area.textContent = t('读取失败');
+        showToast(gwApiErr(fields, t('读取失败')), 'error');
+        return;
+      }
+      var inScope = new Set(fields.data.map(function (field) { return field.field_code; }));
+      var keep = function (entry) { return inScope.has(entry.field_code); };
+      _dgPairResult = Object.assign({}, _dgPairResult, {
+        paired: (_dgPairResult.paired || []).filter(keep),
+        unpaired: (_dgPairResult.unpaired || []).filter(keep),
+      });
     }
     _dgPairedPage = 1; _dgUnpairedPage = 1;  // 新预览结果，页码归位
     _dgPairSel = null;                        // 勾选集重置 → 渲染时默认全选
     if (area) area.innerHTML = _dgPairResultHtml(_dgPairResult);
     _dgPairAfterRender();
-  } catch (e) { showToast(t('预览失败：') + gwApiErr(e, t('未知错误')), 'error'); }
+  } catch (e) {
+    if (process !== _dgProcess || (area && !area.isConnected)) return;
+    _dgPairResult = null;
+    _dgPairSel = null;
+    if (area) area.textContent = t('读取失败');
+    showToast(t('预览失败：') + gwApiErr(e, t('未知错误')), 'error');
+  }
 };
 
 window.dgPairCommit = async function () {
@@ -2438,13 +2308,11 @@ window.dgPairCommit = async function () {
   }
   var n = _dgPairSelCount();
   if (n === 0) { showToast(t('请先勾选要入池的化验值'), 'warning'); return; }
-  // 全选时传 null（= 入池全部，向后兼容）；部分选择时传具体子集
-  var selected = (n === (_dgPairResult.paired || []).length)
-    ? null
-    : (_dgPairResult.paired || []).filter(function (p) { return _dgPairSel.has(_dgPairKey(p)); })
-        .map(function (p) { return { field_code: p.field_code, sampled_at: p.label_sampled_at }; });
+  var preview = _dgPairResult;
+  var selected = preview.paired.filter(function (p) { return _dgPairSel.has(_dgPairKey(p)); })
+    .map(function (p) { return { field_code: p.field_code, sampled_at: p.label_sampled_at }; });
   var token = await requestCapabilityToken('historian.import', t('将 {n} 条配对样本写入 ML 数据池，请输入密码确认', { n: n }));
-  if (!token) return;
+  if (!token || preview !== _dgPairResult) return;
   try {
     var r = await window.api.historian.commitLabelPairing(token, selected);
     var d = (r && r.ok) ? r.data : null;
@@ -2593,6 +2461,7 @@ window.labShowBatchDetail = async function(batchId, fileName) {
       '<span>' + t('样本总数') + '：<strong style="color:var(--text-primary)">' + (batch.row_count || 0) + '</strong></span>' +
       (batch.time_from ? '<span>' + t('时间范围') + '：<strong style="color:var(--text-primary);font-family:var(--font-mono);font-size:calc(11px*var(--font-scale))">' + escapeHtml((batch.time_from || '').slice(0,16) + ' ~ ' + (batch.time_to || '').slice(0,16)) + '</strong></span>' : '') +
       (unmapped > 0 ? '<span style="color:var(--warning)">' + t('未映射行') + '：<strong>' + unmapped + '</strong></span>' : '') +
+      (d.conflict_samples > 0 ? '<span style="color:var(--warning)">' + escapeHtml(t('有 {n} 条读数冲突，任务按当前规范值读取。', { n: d.conflict_samples })) + '</span>' : '') +
     '</div>';
   var fieldRows = fields.length === 0
     ? '<tr><td colspan="5" style="text-align:center;padding:12px;color:var(--text-muted)">' + t('暂无字段样本') + '</td></tr>'
@@ -3483,11 +3352,7 @@ gwRegisterActions({
   'dg.pipelineExportTemplates': function () { window.dgPipelineExportTemplates(); },
   'dg.pipelineSwitchView': function (view) { window.dgPipelineSwitchView(view); },
   'dg.pipelinePickLims': function () { window.dgPipelinePickLims(); },
-  'dg.pipelineSubmitLimsRules': function () { window.dgPipelineSubmitLimsRules(); },
-  'dg.pipelineRefreshLimsPreview': function () { window.dgPipelineRefreshLimsPreview(); },
-  'dg.pipelineImportLims': function () { window.dgPipelineImportLims(); },
   'dg.pipelineRecognizeHandover': function () { window.dgPipelineRecognizeHandover(); },
-  'dg.pipelinePreviewMesErp': function () { window.dgPipelinePreviewMesErp(); },
   'dg.pipelineRunAlignment': function () { window.dgPipelineRunAlignment(); },
   'dg.pipelineUseLimsCandidate': function (index) { window.dgPipelineUseLimsCandidate(index); },
   'dg.switchTab': function (key) { window.dgSwitchTab(key); },
@@ -3539,7 +3404,14 @@ gwRegisterActions({
   'dg.qSetPurpose': function (el) { window.dgQSetPurpose(el.value); },
   'dg.qSetCandidate': function (el) { window.dgQSetCandidate(el.value); },
   'dg.qOpenDetail': function () { window.dgQOpenDetail(); },
-  'dg.qOpenResolve': function () { window.dgQOpenResolve(); },
+  // Q-125：从回执质量步骤进入时只处理本回执关联批次的例外；没有回执上下文时按当前工艺；都没有才是全库。
+  'dg.qOpenResolve': function () {
+    var shell = window.GwPipelineShell;
+    var ids = shell && typeof shell.linkedProductionBatchIds === 'function' ? shell.linkedProductionBatchIds() : null;
+    if (ids) window.dgQOpenResolve({ batchIds: ids, label: t('当前回执关联的 {n} 个生产批次', { n: ids.length }) });
+    else if (_dgProcess) window.dgQOpenResolve({ processCode: _dgProcess, label: t('当前工艺的生产批次') });
+    else window.dgQOpenResolve();
+  },
   'dg.qResolveConfirm': function () { window.dgQResolveConfirm(); },
   'dg.qApprove': function () { window.dgQApprove(); },
   'dg.qApproveConfirm': function () { window.dgQApproveConfirm(); },

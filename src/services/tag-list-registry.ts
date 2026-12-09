@@ -23,6 +23,11 @@ export function normalizeTagKey(value: string): string {
   return String(value ?? '').normalize('NFKC').trim().toUpperCase();
 }
 
+export function sameTagConversion(leftScale: number, leftOffset: number, rightScale: number, rightOffset: number): boolean {
+  const close = (a: number, b: number) => a === b || Math.abs(a - b) <= Math.max(Math.abs(a), Math.abs(b)) * 1e-9;
+  return close(leftScale, rightScale) && close(leftOffset, rightOffset);
+}
+
 /** 本工艺当前生效的位号表（规范化位号 → 对应）；没有位号表时返回空表。 */
 export function readTagListMappings(db: Database.Database, processCode: string): Map<string, TagListEntry> {
   const map = new Map<string, TagListEntry>();

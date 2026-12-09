@@ -23,7 +23,7 @@ interface ConstraintRule {
 }
 
 export class RuleEngineService {
-  checkMLOutput(taskId: number, mlPrediction: { predictions?: Array<{ field_code: string; predicted_value: number }> } | null): RuleCheckResult {
+  checkMLOutput(taskId: number, mlPrediction: { predictions?: Array<{ field_code: string; predicted_value: number }> } | null, record = true): RuleCheckResult {
     const constraints = this.loadConstraints(taskId);
     const violations: RuleCheckResult['violations'] = [];
     const result: RuleCheckResult = {
@@ -36,7 +36,7 @@ export class RuleEngineService {
       result.passed = false;
       result.determinate = false;
       result.summary = '无ML预测数据，跳过第一道规则拦截';
-      this.saveRuleCheckLog(taskId, 'first', result);
+      if (record) this.saveRuleCheckLog(taskId, 'first', result);
       return result;
     }
     for (const pred of mlPrediction.predictions) {
@@ -88,7 +88,7 @@ export class RuleEngineService {
     result.violations = violations;
     result.summary = violations.length === 0 ? '全部通过' : `${violations.length}项违规`;
     if (exprWarnings.length) result.summary += ` | ${exprWarnings.join('；')}`;
-    this.saveRuleCheckLog(taskId, 'first', result);
+    if (record) this.saveRuleCheckLog(taskId, 'first', result);
     return result;
   }
 
@@ -576,7 +576,7 @@ export class RuleEngineService {
    * 评估输入数据 + 图谱层面的通用元规则（G2 偏差 / G3 持续越限 / G4 物料平衡 / G5 物理合理性）。
    * G1（单次调整幅度）依赖建议值，在 checkRestoredRecommendations 第二道拦截中评估。
    */
-  evaluateGlobalConstraints(taskId: number): RuleCheckResult {
+  evaluateGlobalConstraints(taskId: number, record = true): RuleCheckResult {
     const result: RuleCheckResult = { passed: true, determinate: true, violations: [], summary: '' };
     const rules = this.loadGlobalRules();
     if (rules.size === 0) { result.summary = '无启用的全局规则'; return result; }
@@ -914,7 +914,7 @@ export class RuleEngineService {
 
       if (result.violations.some(v => v.violation_level === 'HARD_VIOLATION')) result.passed = false;
       result.summary = result.violations.length === 0 ? '通用规则全部通过' : `通用规则 ${result.violations.length} 项违规`;
-      this.saveRuleCheckLog(taskId, 'global', result);
+      if (record) this.saveRuleCheckLog(taskId, 'global', result);
     } catch {
       // 任何异常退化为通过，绝不阻断主管线
       return { passed: false, determinate: false, violations: [], summary: '通用规则评估异常，未形成通过结论' };

@@ -31,6 +31,7 @@ const ADMIN_ONLY_CAPABILITY_OPS = new Set([
   'setting.setSuperDevPassword', 'setting.clearDatabase', 'datadir.change',
   'license.revoke',
   'audit:manageStrategyTemplate',
+  'audit:upsertRuleForField',
   'settings.control.admin',
   'backup:create', 'backup:createWithStored', 'backup:setPassword', 'backup:restore',
   'rule.expression.edit', 'rule:deleteConstraintRule', 'rule:confirmDraftRule',

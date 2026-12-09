@@ -33,20 +33,21 @@ function registerGraphAreaStageHandlers(requireGraphEdit: RequireGraphEdit): voi
     } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
   });
 
-  ipcMain.handle('graph:upsertAreaDef', (_event, params: { area_code: string; area_name: string; area_segment?: number; sort_order?: number }, capabilityToken?: string) => {
+  ipcMain.handle('graph:upsertAreaDef', (_event, params: { area_code: string; area_name: string; area_segment?: number; sort_order?: number; process_code?: string | null }, capabilityToken?: string) => {
     const authErr = requireGraphEdit(capabilityToken);
     if (authErr) return authErr;
     if (!params?.area_code || !params?.area_name) return ipcErr('INVALID_PARAM', 'area_code 和 area_name 不能为空');
     try {
       const db = getDatabase();
       db.prepare(`
-        INSERT INTO cp_graph_area_defs (area_code, area_name, area_segment, sort_order)
-        VALUES (?, ?, ?, ?)
+        INSERT INTO cp_graph_area_defs (area_code, area_name, area_segment, sort_order, process_code)
+        VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(area_code) DO UPDATE SET
           area_name    = excluded.area_name,
           area_segment = excluded.area_segment,
-          sort_order   = excluded.sort_order
-      `).run(params.area_code, params.area_name, params.area_segment ?? 1, params.sort_order ?? 0);
+          sort_order   = excluded.sort_order,
+          process_code = COALESCE(excluded.process_code, cp_graph_area_defs.process_code)
+      `).run(params.area_code, params.area_name, params.area_segment ?? 1, params.sort_order ?? 0, params.process_code || null); // Q-186：带工艺码，专家经验按 process_code 匹配区域
       return ipcOk({ area_code: params.area_code });
     } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
   });
@@ -72,20 +73,21 @@ function registerGraphAreaStageHandlers(requireGraphEdit: RequireGraphEdit): voi
     } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
   });
 
-  ipcMain.handle('graph:upsertStageDef', (_event, params: { stage_code: string; stage_name: string; area_code?: string | null; sort_order?: number }, capabilityToken?: string) => {
+  ipcMain.handle('graph:upsertStageDef', (_event, params: { stage_code: string; stage_name: string; area_code?: string | null; sort_order?: number; process_code?: string | null }, capabilityToken?: string) => {
     const authErr = requireGraphEdit(capabilityToken);
     if (authErr) return authErr;
     if (!params?.stage_code || !params?.stage_name) return ipcErr('INVALID_PARAM', 'stage_code 和 stage_name 不能为空');
     try {
       const db = getDatabase();
       db.prepare(`
-        INSERT INTO cp_graph_stage_defs (stage_code, stage_name, area_code, sort_order)
-        VALUES (?, ?, ?, ?)
+        INSERT INTO cp_graph_stage_defs (stage_code, stage_name, area_code, sort_order, process_code)
+        VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(stage_code) DO UPDATE SET
           stage_name = excluded.stage_name,
           area_code  = excluded.area_code,
-          sort_order = excluded.sort_order
-      `).run(params.stage_code, params.stage_name, params.area_code ?? null, params.sort_order ?? 0);
+          sort_order = excluded.sort_order,
+          process_code = COALESCE(excluded.process_code, cp_graph_stage_defs.process_code)
+      `).run(params.stage_code, params.stage_name, params.area_code ?? null, params.sort_order ?? 0, params.process_code || null);
       return ipcOk({ stage_code: params.stage_code });
     } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
   });

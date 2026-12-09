@@ -24,6 +24,7 @@ var _DGQ_FILTERS = [
   { key: 'info', label: '提示', severities: ['info'] },
 ];
 var _dgqFilter = 'blocking';
+var _dgqScope = null;   // Q-125：{ batchIds?, processCode?, label }；null=全库（仅驾驶舱待办入口）
 
 function _dgqFilterDef(key) {
   for (var i = 0; i < _DGQ_FILTERS.length; i += 1) if (_DGQ_FILTERS[i].key === key) return _DGQ_FILTERS[i];
@@ -34,6 +35,8 @@ async function _dgqFetch() {
   var def = _dgqFilterDef(_dgqFilter);
   var query = { resolved: false, limit: _DGQ_LIMIT };
   if (def.severities) query.severities = def.severities;
+  if (_dgqScope && _dgqScope.batchIds) query.batchIds = _dgqScope.batchIds;
+  if (_dgqScope && _dgqScope.processCode) query.processCode = _dgqScope.processCode;
   try { return await window.api.dataQuality.listEvents(query); } catch (e) { return { ok: false, errorMsg: String((e && e.message) || e) }; }
 }
 
@@ -49,6 +52,8 @@ function _dgqListHtml(events) {
       '<td style="' + cell + '">' + escapeHtml(t(_dgQEventLabel(e.event_type))) + '</td>' +
       '<td style="' + cell + '">' + escapeHtml(window.HumanLabels.enumLabel('severity', e.severity)) + '</td>' +
       '<td style="' + cell + '">' + escapeHtml(e.field_code || '—') + '</td>' +
+      '<td style="' + cell + '">' + escapeHtml(e.batch_no ? (e.batch_no + (e.process_code ? '（' + e.process_code + '）' : '')) : t('未绑定生产批次')) + '</td>' +
+      '<td style="' + cell + ';max-width:240px;word-break:break-all">' + escapeHtml(e.message || '—') + '</td>' +
       '<td style="' + cell + '">' + escapeHtml(formatUtcDate(e.created_at)) + '</td>' +
     '</tr>';
   }).join('');
@@ -59,12 +64,13 @@ function _dgqListHtml(events) {
     '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:calc(12px*var(--font-scale))">' +
     '<thead><tr>' +
       '<th style="text-align:left;padding:5px 8px;border-bottom:1px solid var(--border)"><input type="checkbox" id="dgQSelectAll" title="' + escapeHtml(t('全选当前筛选出的例外')) + '" ' + gwAction.on('change', 'dg.qResolveToggleAll') + '></th>' +
-      [t('例外类型'), t('严重度'), t('字段'), t('发生时间')].map(function (h) {
+      [t('例外类型'), t('严重度'), t('字段'), t('生产批次'), t('说明（数值与判据）'), t('发生时间')].map(function (h) {
         return '<th style="text-align:left;padding:5px 8px;border-bottom:1px solid var(--border)">' + escapeHtml(h) + '</th>';
       }).join('') +
     '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
     '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">' +
       '<select class="gw-select" id="dgQResolveReason" style="min-width:280px">' +
+        '<option value="">' + escapeHtml(t('请选择处理结论')) + '</option>' +
         '<option value="' + escapeHtml(t('已复核原始数据，判定为可接受偏差')) + '">' + escapeHtml(t('已复核原始数据，判定为可接受偏差')) + '</option>' +
         '<option value="' + escapeHtml(t('已重新采集并覆盖异常数据')) + '">' + escapeHtml(t('已重新采集并覆盖异常数据')) + '</option>' +
         '<option value="' + escapeHtml(t('已按偏差处理流程闭环')) + '">' + escapeHtml(t('已按偏差处理流程闭环')) + '</option>' +
@@ -95,16 +101,18 @@ async function _dgqRenderList() {
   _dgqSyncSelection();
 }
 
-window.dgQOpenResolve = async function () {
+window.dgQOpenResolve = async function (scope) {
   _dgqFilter = 'blocking';
+  _dgqScope = scope && (scope.batchIds || scope.processCode) ? scope : null;
   var filterSel = '<select class="gw-select" id="dgQSeverityFilter" style="min-width:240px" ' + gwAction.on('change', 'dg.qResolveFilter') + '>' +
     _DGQ_FILTERS.map(function (f) {
       return '<option value="' + escapeHtml(f.key) + '"' + (f.key === _dgqFilter ? ' selected' : '') + '>' + escapeHtml(t(f.label)) + '</option>';
     }).join('') + '</select>';
   gwDrawer({
     title: t('处理质量例外'),
-    subtitle: t('只列出未处理的例外，按严重度优先；处理会写入处理人、处理时刻与审计留痕。训练准入等级只受阻断 / 严重例外影响。'),
-    width: '680px',
+    subtitle: (_dgqScope ? t('范围：{scope}。', { scope: _dgqScope.label || '' }) : t('范围：全库所有工艺与回执（请逐条核对生产批次再处理）。')) +
+      t('只列出未处理的例外，按严重度优先；处理会写入处理人、处理时刻与审计留痕。训练准入等级只受阻断 / 严重例外影响。'),
+    width: '820px',
     body: '<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">' +
         '<span style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('严重度')) + '</span>' + filterSel +
       '</div><div id="dgQResolveList"></div>',

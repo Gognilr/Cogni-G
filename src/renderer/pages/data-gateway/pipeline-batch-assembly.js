@@ -46,6 +46,7 @@
   var _container = null;
   var _batchId = null;
   var _card = null;          // batchLineage.card() 结果
+  var _preflightError = '';
   var _preflight = null;     // batchAssembly.preflightConfirm() 结果 { batchId, ok, missing[] }
   // J43：三处绑定入口的服务端候选。null = 还没读到（含读取失败），与「读到了但确实没有候选」
   //      必须分开提示——静默空下拉正是 J42 那条缺陷一直没被发现的原因。
@@ -58,6 +59,41 @@
   var _TOKEN_TTL_MS = 8 * 60 * 60 * 1000; // 与 graph.edit 后端 TTL 对齐（工艺组态中心同语义）
 
   function isEmbedded() { return !!_container; }
+
+  // Q-130：工艺编码、批次类型、原料关系类型统一走人语（本文件先于列表与流水线壳加载，由它们共用）。
+  // 取值集合来自源码：批次类型 production / product / output / green_coke / calcined_coke；
+  // 原料关系 INPUT（投入）/ OUTPUT（产出）。取不到的取值原样显示，不猜。
+  var _processNames = null;
+  window.GwProcessName = {
+    ensure: async function () {
+      if (_processNames) return;
+      var list = Array.isArray(window._dgProcessList) ? window._dgProcessList : null;
+      if (!list) {
+        try { var r = await window.api.graph.listProcesses(); list = r && r.ok && Array.isArray(r.data) ? r.data : null; }
+        catch (e) { list = null; }
+      }
+      if (!list) return;   // 读取失败不缓存：下次再试，当前显示编码
+      _processNames = Object.create(null);
+      list.forEach(function (p) { if (p && p.process_code) _processNames[p.process_code] = p.process_name || p.process_code; });
+    },
+    name: function (code) {
+      if (code == null || code === '') return code;
+      return (_processNames && _processNames[code]) || (Array.isArray(window._dgProcessList)
+        ? ((window._dgProcessList.filter(function (p) { return p.process_code === code; })[0] || {}).process_name || code) : code);
+    },
+  };
+  window.GwBatchLabels = {
+    batchType: function (v) {
+      var map = { production: '生产批', product: '产品批', output: '产出批', green_coke: '生焦批', calcined_coke: '煅后焦批' };
+      var k = String(v == null ? '' : v).toLowerCase();
+      return map[k] ? t(map[k]) : v;
+    },
+    relationType: function (v) {
+      var map = { input: '投入', output: '产出' };
+      var k = String(v == null ? '' : v).toLowerCase();
+      return map[k] ? t(map[k]) : v;
+    },
+  };
 
   // 角色判定沿用 app.js 既有约定（page-decision-center.js 同款写法），避免新造判定口径。
   function isAdminRole() {
@@ -128,6 +164,7 @@
   }
 
   async function _reload() {
+    await window.GwProcessName.ensure();
     if (!_batchId || !_container) return;
     var cardRes = null;
     var pfRes = null;
@@ -139,6 +176,7 @@
     try { pfRes = await window.api.batchAssembly.preflightConfirm(_batchId); } catch (e) { pfRes = null; }
     _card = cardRes.data;
     _preflight = (pfRes && pfRes.ok) ? pfRes.data : null;
+    _preflightError = _preflight ? '' : gwApiErr(pfRes, t('确认前检查读取失败'));
     await _reloadCandidates();
     var windows = (_card.process_windows || []);
     if (_selectedWindowId == null || !windows.some(function (w) { return w.id === _selectedWindowId; })) {
@@ -261,6 +299,18 @@
     return String(Math.round(num * 100) / 100);
   }
 
+  // Q-130：内部取值走人语表；未登记的取值原样显示，不隐藏
+  function _human(domain, v) {
+    if (v == null || v === '') return v;
+    return window.HumanLabels && window.HumanLabels.enumLabel ? window.HumanLabels.enumLabel(domain, v) : v;
+  }
+  function _statusText(v) { return String(v) === 'ready_for_confirmation' ? t('待确认') : _human('batchStatus', v); }
+  function _gateText(v) {
+    var map = { PASS: t('通过'), PASSED: t('通过'), WARN: t('有提醒'), WARNING: t('有提醒'), BLOCKED: t('已阻断'), FAIL: t('未通过'), FAILED: t('未通过') };
+    return v && map[String(v).toUpperCase()] ? map[String(v).toUpperCase()] : v;
+  }
+  function _timeText(v) { return v ? String(v).replace('T', ' ').slice(0, 19) : v; }
+
   function _row(k, v) {
     return '<div style="display:flex;gap:8px;margin-bottom:4px"><span style="flex-shrink:0;width:120px;color:var(--text-muted);font-size:calc(11px*var(--font-scale))">' +
       escapeHtml(k) + '</span><span class="mono" style="color:var(--text-secondary);font-size:calc(12px*var(--font-scale));word-break:break-all">' +
@@ -282,11 +332,11 @@
     return _sectionHtml(t('批号与工艺'),
       '<div style="margin-bottom:6px">' + lockedBadge + '</div>' +
       _row(t('生产批号'), b.batch_no) +
-      _row(t('工艺'), b.process_code) +
-      _row(t('批次类型'), b.batch_type) +
-      _row(t('起始时间'), b.start_time) +
-      _row(t('结束时间'), b.end_time) +
-      _row(t('状态'), b.status));
+      _row(t('工艺'), window.GwProcessName.name(b.process_code)) +
+      _row(t('批次类型'), window.GwBatchLabels.batchType(b.batch_type)) +
+      _row(t('起始时间'), _timeText(b.start_time)) +
+      _row(t('结束时间'), _timeText(b.end_time)) +
+      _row(t('状态'), _statusText(b.status)));
   }
 
   // ── §2 原料批 ────────────────────────────────────────────────────────────
@@ -297,7 +347,7 @@
         : '';
       return '<tr><td class="mono">' + escapeHtml(m.material_code || m.id) + '</td>' +
         '<td>' + escapeHtml(m.material_name || '-') + '</td>' +
-        '<td>' + escapeHtml(m.relation_type || '-') + '</td>' +
+        '<td>' + escapeHtml(window.GwBatchLabels.relationType(m.relation_type) || '-') + '</td>' +
         '<td>' + escapeHtml(m.quantity != null ? (m.quantity + (m.unit ? ' ' + m.unit : '')) : '-') + '</td>' +
         '<td>' + removeBtn + '</td></tr>';
     }).join('');
@@ -418,7 +468,7 @@
     var events = (_card.quality_events || []).filter(function (e) { return !e.resolved; });
     var selected = (_card.process_windows || []).filter(function (w) { return w.id === _selectedWindowId; })[0] || null;
     var body = _row(t('质量等级'), q ? q.grade : t('尚无评估')) +
-      _row(t('质量门结论'), q ? q.gate_status : t('尚无评估')) +
+      _row(t('质量门结论'), q ? _gateText(q.gate_status) : t('尚无评估')) +
       _row(t('对齐置信度'), _confidenceText(selected && selected.confidence)) +
       _row(t('对齐方法'), selected ? (selected.alignment_method || t('未设置')) : t('未设置'));
     // R30：例外此前只能看不能处理（resolved 三列全仓库无写入点），于是"未解决例外"
@@ -428,11 +478,14 @@
     var eventRows = events.map(function (e) {
       return '<li style="font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' +
         '<label style="display:flex;gap:6px;align-items:flex-start;cursor:pointer">' +
-        '<input type="checkbox" data-ba-qe-id="' + escapeHtml(String(e.id)) + '"' + (_busy ? ' disabled' : '') + '>' +
-        '<span>' + escapeHtml(t('[{sev}] {msg}', { sev: e.severity, msg: e.message || e.event_type })) + '</span>' +
+        (isAdminRole() ? '<input type="checkbox" data-ba-qe-id="' + escapeHtml(String(e.id)) + '"' + (_busy ? ' disabled' : '') + '>' : '') +
+        '<span>' + escapeHtml(t('[{sev}] {msg}', { sev: _human('severity', e.severity), msg: e.message || e.event_type })) + '</span>' +
         '</label></li>';
     }).join('');
-    var eventsHtml = eventRows
+    var eventsHtml = eventRows && !isAdminRole()
+      ? '<ul style="margin:6px 0 0;padding-left:18px;list-style:none">' + eventRows + '</ul>' +
+        '<div style="margin-top:6px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('处理质量例外需要管理员权限，请联系管理员处理。')) + '</div>'
+      : eventRows
       ? '<ul style="margin:6px 0 0;padding-left:18px;list-style:none">' + eventRows + '</ul>' +
         '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px">' +
         '<select class="gw-select" id="baResolveReason" style="width:260px"' + (_busy ? ' disabled' : '') + '>' +
@@ -460,7 +513,7 @@
       _row(t('来源记录ID'), b.source_record_id) +
       _row(t('创建时间'), formatUtcDate(b.created_at)) +
       _row(t('最近更新'), formatUtcDate(b.updated_at)) +
-      _row(t('锁定时间'), b.locked_at) +
+      _row(t('锁定时间'), _timeText(b.locked_at)) +
       _row(t('锁定人'), b.locked_by));
   }
 
@@ -484,7 +537,7 @@
         escapeHtml(t('必要事实已齐全，可以确认该生产批次。')) + '</div>';
     } else {
       missingHtml = '<div style="color:var(--text-muted);font-size:calc(12px*var(--font-scale));margin-bottom:8px">' +
-        escapeHtml(t('尚未读取到确认前检查结果。')) + '</div>';
+        escapeHtml(t('尚未读取到确认前检查结果。') + (_preflightError ? '（' + _preflightError + '）' : '')) + '</div>';
     }
     var refreshBtn = '<button class="gw-btn" ' + gwAction('ba.runPreflight') + (_busy ? ' disabled' : '') + '>' + escapeHtml(t('重新检查')) + '</button>';
     var canConfirm = isAdminRole() && pf && pf.ok && !_busy;
@@ -513,7 +566,7 @@
   }
 
   // ── 动作 ─────────────────────────────────────────────────────────────────
-  gwRegisterActions({
+  var _baActions = {
     'ba.selectWindow': function (windowId) {
       _selectedWindowId = windowId;
       _paint();
@@ -525,6 +578,7 @@
         try { pfRes = await window.api.batchAssembly.preflightConfirm(_batchId); } catch (e) { pfRes = null; }
         if (!pfRes || !pfRes.ok) { showToast(gwApiErr(pfRes, t('确认前检查失败')), 'error'); return; }
         _preflight = pfRes.data;
+        _preflightError = '';
         _paint();
       });
     },
@@ -580,7 +634,8 @@
       var input = document.getElementById('baConfidenceInput');   // J44：进锁前读
       var v = input ? parseFloat(input.value) : NaN;
       if (!isFinite(v) || v < 0 || v > 1) { showToast(t('置信度必须是 0 到 1 之间的数值'), 'error'); return; }
-      var method = selected.alignment_method || t('人工修正');
+      // Q-130：人工填的置信度一律标成「人工修正」，不再沿用原算法名（否则看不出这个值是人填的）
+      var method = t('人工修正');
       _withLock(async function () {
         var token = await _requestToken();
         if (!token) return;
@@ -680,7 +735,14 @@
       });
     },
 
+    // Q-130：确认会锁定批次且不可逆，先让人明确同意，再进二次验证
     'ba.confirm': function () {
+      if (!isAdminRole()) return;
+      if (typeof showConfirmModal !== 'function') { _baActions['ba.confirmNow'](); return; }
+      showConfirmModal(t('确认后该生产批次将被锁定，之后只读且无法解锁。确定要确认吗？'), function () { _baActions['ba.confirmNow'](); }, true);
+    },
+
+    'ba.confirmNow': function () {
       _withLock(async function () {
         if (!isAdminRole()) return;
         if (!_preflight || !_preflight.ok) { showToast(t('确认前必要事实不齐全，请先解决阻断项'), 'error'); return; }
@@ -717,7 +779,8 @@
         await _reload();
       });
     },
-  });
+  };
+  gwRegisterActions(_baActions);
 
   // updateDraft 统一结果处理：STALE 冲突只提示刷新，不静默重试/覆盖；其余失败照常提示。
   function _handleDraftResult(r, fallback) {

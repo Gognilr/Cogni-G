@@ -49,7 +49,6 @@
   var _wizardBase = null; // { profile_id, version?, base_version?, expected_revision }
   var _wizardPrefill = null; // 标量字段初值（仅用于渲染 value=）
   var _wizardQualityKv = [{ key: '', value: '' }];
-  var _wizardUnitKv = [{ key: '', value: '' }];
   var _wizardSaving = false;
 
   // 映射规则发布
@@ -112,7 +111,7 @@
       container.innerHTML = gwEmpty({
         icon: 'locked',
         title: t('数据源接入配置台仅管理员可用'),
-        desc: t('普通账号无法查看或修改来源档案、映射规则与安全回灌；如需处理未知来源，请联系管理员。'),
+        desc: t('普通账号无法查看或修改来源档案与映射规则；如需处理未知来源，请联系管理员。'),
       });
       return;
     }
@@ -142,22 +141,28 @@
     return list;
   }
 
+  var _profilesError = '';
+  var _legacyError = '';
+
   async function _ensureProfiles(force) {
     if (_profilesLoaded && !force) return;
     try {
       var r = await window.api.sourceProfile.list();
-      _profiles = (r && r.ok && r.data) ? r.data : [];
-    } catch (e) { _profiles = []; }
-    _profilesLoaded = true;
+      if (r && r.ok && r.data) { _profiles = r.data; _profilesError = ''; }
+      else { _profiles = []; _profilesError = gwApiErr(r, t('读取来源档案失败')); }
+    } catch (e) { _profiles = []; _profilesError = String((e && e.message) || e); }
+    // Q-106：读取失败不标记为已加载，再次进入本页签会重试，且界面不得把失败显示成「尚未登记」
+    _profilesLoaded = !_profilesError;
   }
 
   async function _ensureLegacy(force) {
     if (_legacyLoaded && !force) return;
     try {
       var r = await window.api.sourceProfile.listLegacyExactMappings();
-      _legacyList = (r && r.ok && r.data) ? r.data : [];
-    } catch (e) { _legacyList = []; }
-    _legacyLoaded = true;
+      if (r && r.ok && r.data) { _legacyList = r.data; _legacyError = ''; }
+      else { _legacyList = []; _legacyError = gwApiErr(r, t('读取旧映射失败')); }
+    } catch (e) { _legacyList = []; _legacyError = String((e && e.message) || e); }
+    _legacyLoaded = !_legacyError;
   }
 
   function _idemKey(prefix) {
@@ -175,15 +180,15 @@
   function _numOrDefault(str, def) {
     var s = String(str == null ? '' : str).trim();
     if (!s) return def;
-    var n = parseFloat(s);
+    var n = Number(s);   // 严格：「12abc」得 NaN，不像 parseFloat 读成 12
     return isFinite(n) ? n : NaN;
   }
 
   function _intOrNull(str) {
     var s = String(str == null ? '' : str).trim();
     if (!s) return null;
-    var n = parseInt(s, 10);
-    return (isFinite(n) && String(n) === s.replace(/^0+(?=\d)/, '')) || isFinite(n) ? n : NaN;
+    // Q-127：严格整数——「12abc」「1.5」「1e3」都是 NaN，不能被 parseInt 宽松读成 12 / 1
+    return /^\d+$/.test(s) ? parseInt(s, 10) : NaN;
   }
 
   // ── 绘制 ─────────────────────────────────────────────────────────────────
@@ -243,6 +248,9 @@
     //   **恰恰在唯一需要它的时刻失效**，有了任意一条档案后反而正常，
     //   所以带语料的库永远复现不出来（首客验收从空库走才撞上）。
     //   向导打开时用向导取代空态提示：空态是"引导去做"，向导是"正在做"，二者不必同屏。
+    if (!_profiles.length && _profilesError) {
+      return head + gwEmpty({ icon: 'info', title: t('读取来源档案失败'), desc: _profilesError + '；' + t('请切换页签后重新进入重试。') });
+    }
     if (!_profiles.length) {
       return head + (_wizardOpen ? _wizardHtml() : gwEmpty({
         icon: 'info',
@@ -261,6 +269,8 @@
         actions =
           '<button class="gw-btn gw-btn-sm" ' + gwAction('src.openWizardRevise', p.profile_id, p.version) + '>' + escapeHtml(t('基于此建新版本')) + '</button> ' +
           '<button class="gw-btn gw-btn-sm" ' + gwAction('src.disableProfile', p.profile_id, p.version, p.revision) + '>' + escapeHtml(t('停用')) + '</button>';
+      } else if (p.status === 'disabled') {
+        actions = '<button class="gw-btn gw-btn-sm" ' + gwAction('src.openWizardRevise', p.profile_id, p.version) + '>' + escapeHtml(t('基于此建新版本')) + '</button>';
       }
       return '<tr>' +
         '<td>' + escapeHtml(p.source_system_name) + '<div class="mono" style="font-size:calc(10px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(p.source_system_code) + '</div></td>' +
@@ -338,12 +348,10 @@
         gwField({ label: t('文件类型'), control: gwSelect({ id: 'srcAdapterKind', value: pf.adapter_kind || 'csv', options: _adapterKindOptions() }) }) +
         gwField({ label: t('表结构布局'), control: gwSelect({ id: 'srcLayout', value: pf.layout || 'wide', options: _layoutOptions() }) }) +
         gwField({ label: t('表头行号'), control: gwInput({ id: 'srcHeaderRow', type: 'number', value: pf.header_row != null ? pf.header_row : 1, min: 1 }) }) +
-        gwField({ label: t('单位行号（可选）'), control: gwInput({ id: 'srcUnitRow', type: 'number', value: pf.unit_row, min: 1 }) }) +
         gwField({ label: t('默认时区'), control: gwSelect({ id: 'srcTimezone', value: pf.default_timezone || 'Asia/Shanghai', options: _timezoneOptions() }) }) +
       '</div>' +
       '<div style="margin-top:12px">' + gwField({ label: t('适用范围说明（可选）'), control: '<textarea id="srcApplicableScope" class="form-input" rows="2" style="width:100%">' + escapeHtml(pf.applicable_scope || '') + '</textarea>' }) + '</div>' +
       '<div style="margin-top:12px"><div style="font-size:calc(12px*var(--font-scale));font-weight:600;margin-bottom:6px">' + escapeHtml(t('质量码约定（源文件编码 → 系统统一编码）')) + '</div>' + _kvRowsHtml('Quality', _wizardQualityKv) + '</div>' +
-      '<div style="margin-top:12px"><div style="font-size:calc(12px*var(--font-scale));font-weight:600;margin-bottom:6px">' + escapeHtml(t('单位换算约定（源单位 → 目标单位）')) + '</div>' + _kvRowsHtml('Unit', _wizardUnitKv) + '</div>' +
       '<div style="margin-top:14px;display:flex;gap:8px">' +
         '<button class="gw-btn primary" ' + (_wizardSaving ? 'disabled' : '') + ' ' + gwAction('src.saveDraft') + '>' + escapeHtml(_wizardSaving ? t('保存中…') : t('保存草稿')) + '</button>' +
         '<button class="gw-btn" ' + gwAction('src.closeWizard') + '>' + escapeHtml(t('取消')) + '</button>' +
@@ -358,6 +366,21 @@
       if (keyEl) arr[i].key = String(keyEl.value || '');
       if (valEl) arr[i].value = String(valEl.value || '');
     }
+  }
+
+  function _rememberWizardInput() {
+    var ids = {
+      srcSourceSystemCode: 'source_system_code', srcSourceSystemName: 'source_system_name', srcProcessCode: 'process_code',
+      srcPlantCode: 'plant_code', srcUnitCode: 'unit_code', srcEquipmentReportId: 'equipment_report_id',
+      srcFileNameRegex: 'file_name_regex', srcSheetName: 'sheet_name', srcAdapterKind: 'adapter_kind',
+      srcLayout: 'layout', srcHeaderRow: 'header_row', srcTimezone: 'default_timezone', srcApplicableScope: 'applicable_scope',
+    };
+    _wizardPrefill = Object.assign({}, _wizardPrefill);
+    Object.keys(ids).forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) _wizardPrefill[ids[id]] = el.value;
+    });
+    _syncKvFromDom('Quality', _wizardQualityKv);
   }
 
   function _readKvObject(kind, arr) {
@@ -379,11 +402,10 @@
       if (!el) return null;
       var s = String(el.value || '').trim();
       if (!s) return null;
-      var n = parseInt(s, 10);
-      return isFinite(n) ? n : NaN;
+      var n = Number(s);
+      return /^\d+$/.test(s) && Number.isSafeInteger(n) ? n : NaN;
     };
     var headerRow = numVal('srcHeaderRow');
-    var unitRow = numVal('srcUnitRow');
     return {
       errors: (function () {
         var errs = [];
@@ -392,7 +414,6 @@
         if (!val('srcProcessCode')) errs.push(t('请选择所属工艺'));
         if (!val('srcFileNameRegex')) errs.push(t('文件名匹配规则必填'));
         if (headerRow == null || !isFinite(headerRow) || headerRow < 1) errs.push(t('表头行号必须是正整数'));
-        if (unitRow !== null && (!isFinite(unitRow) || unitRow < 1)) errs.push(t('单位行号必须是正整数'));
         return errs;
       })(),
       profile: {
@@ -407,10 +428,10 @@
         adapter_kind: val('srcAdapterKind') || 'csv',
         layout: val('srcLayout') || 'wide',
         header_row: headerRow == null ? 1 : headerRow,
-        unit_row: unitRow,
+        unit_row: (_wizardPrefill || {}).unit_row ?? null,
         default_timezone: val('srcTimezone') || 'Asia/Shanghai',
         quality_code_convention: _readKvObject('Quality', _wizardQualityKv),
-        unit_convention: _readKvObject('Unit', _wizardUnitKv),
+        unit_convention: (_wizardPrefill || {}).unit_convention || {},
         applicable_scope: val('srcApplicableScope') || null,
       },
     };
@@ -435,7 +456,6 @@
       _wizardBase = null;
       _wizardPrefill = { adapter_kind: 'csv', layout: 'wide', header_row: 1, default_timezone: 'Asia/Shanghai' };
       _wizardQualityKv = [{ key: '', value: '' }];
-      _wizardUnitKv = [{ key: '', value: '' }];
       _wizardOpen = true;
       _paint();
     },
@@ -451,8 +471,6 @@
       _wizardPrefill = p;
       _wizardQualityKv = Object.keys(p.quality_code_convention || {}).map(function (k) { return { key: k, value: p.quality_code_convention[k] }; });
       if (!_wizardQualityKv.length) _wizardQualityKv = [{ key: '', value: '' }];
-      _wizardUnitKv = Object.keys(p.unit_convention || {}).map(function (k) { return { key: k, value: p.unit_convention[k] }; });
-      if (!_wizardUnitKv.length) _wizardUnitKv = [{ key: '', value: '' }];
       _wizardOpen = true;
       _paint();
     },
@@ -468,8 +486,6 @@
       _wizardPrefill = p;
       _wizardQualityKv = Object.keys(p.quality_code_convention || {}).map(function (k) { return { key: k, value: p.quality_code_convention[k] }; });
       if (!_wizardQualityKv.length) _wizardQualityKv = [{ key: '', value: '' }];
-      _wizardUnitKv = Object.keys(p.unit_convention || {}).map(function (k) { return { key: k, value: p.unit_convention[k] }; });
-      if (!_wizardUnitKv.length) _wizardUnitKv = [{ key: '', value: '' }];
       _wizardOpen = true;
       _paint();
     },
@@ -482,15 +498,17 @@
     },
 
     'src.kvAddRow': function (kind) {
-      var arr = kind === 'Quality' ? _wizardQualityKv : _wizardUnitKv;
-      _syncKvFromDom(kind, arr);
+      if (kind !== 'Quality') return;
+      _rememberWizardInput();
+      var arr = _wizardQualityKv;
       arr.push({ key: '', value: '' });
       _paint();
     },
 
     'src.kvRemoveRow': function (kind, idxStr) {
-      var arr = kind === 'Quality' ? _wizardQualityKv : _wizardUnitKv;
-      _syncKvFromDom(kind, arr);
+      if (kind !== 'Quality') return;
+      _rememberWizardInput();
+      var arr = _wizardQualityKv;
       var idx = parseInt(idxStr, 10);
       if (isFinite(idx) && idx >= 0 && idx < arr.length) arr.splice(idx, 1);
       if (!arr.length) arr.push({ key: '', value: '' });
@@ -499,7 +517,10 @@
 
     'src.saveDraft': function () { _saveDraft(); },
     'src.publishProfile': function (profileId, version, revision) { _publishProfile(profileId, version, revision); },
-    'src.disableProfile': function (profileId, version, revision) { _disableProfile(profileId, version, revision); },
+    'src.disableProfile': function (profileId, version, revision) {
+      showConfirmModal(t('停用后，新文件将不再匹配这个版本。可用停用版本创建并发布新版本。确定停用？'),
+        function () { return _disableProfile(profileId, version, revision); }, true);
+    },
 
     'src.legacyUseInPublish': function (legacyIdStr) { _useLegacyInPublish(legacyIdStr); },
     'src.legacyToggle': function (legacyIdStr, el) {
@@ -548,6 +569,7 @@
 
   async function _saveDraft() {
     if (_wizardSaving) return;
+    _rememberWizardInput();
     var form = _readWizardProfileForm();
     if (form.errors.length) { showToast(form.errors.join('；'), 'error'); return; }
     var token = await _requestToken();
@@ -629,6 +651,9 @@
         escapeHtml(t('这些是旧版本全局位号映射，不会在正式导入路径中自动生效。复核后勾选仍适用的条目，一次性带入某个来源档案的新映射版本；正式归属到来源作用域后才会生效。单条也可以直接点右侧按钮带入。')) +
       '</div>' +
     '</div>';
+    if (!_legacyList.length && _legacyError) {
+      return head + gwEmpty({ icon: 'info', title: t('读取旧映射失败'), desc: _legacyError + '；' + t('请切换页签后重新进入重试。') });
+    }
     if (!_legacyList.length) {
       return head + gwEmpty({
         icon: 'success',
@@ -866,7 +891,7 @@
         '<td>' + gwInput({ id: 'pubOffsetValue-' + i, type: 'number', value: row.offset_value, step: 'any', attrs: 'style="width:90px"' }) + '</td>' +
         '<td>' + gwInput({ id: 'pubSourceUnit-' + i, value: row.source_unit, attrs: 'style="width:80px"' }) + '</td>' +
         '<td>' + gwInput({ id: 'pubTargetUnit-' + i, value: row.target_unit, attrs: 'style="width:80px"' }) + '</td>' +
-        '<td>' + gwInput({ id: 'pubLegacyMappingId-' + i, type: 'number', value: row.legacy_mapping_id, attrs: 'style="width:80px"' }) + '</td>' +
+        '<td>' + (row.legacy_mapping_id ? '<span class="gw-tag">' + escapeHtml(t('已引用旧映射')) + '</span>' : '<span style="color:var(--text-muted)">-</span>') + '</td>' +
         '<td><button class="gw-btn gw-btn-sm" ' + gwAction('src.pubRemoveRow', String(i)) + '>✕</button></td>' +
       '</tr>';
     }).join('');
@@ -878,7 +903,7 @@
       '<th>' + escapeHtml(t('偏移量')) + '</th>' +
       '<th>' + escapeHtml(t('源单位')) + '</th>' +
       '<th>' + escapeHtml(t('目标单位')) + '</th>' +
-      '<th>' + escapeHtml(t('归属旧映射ID')) + '</th>' +
+      '<th>' + escapeHtml(t('来源旧映射')) + '</th>' +
       '<th></th>' +
     '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
     '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">' +
@@ -957,7 +982,7 @@
         (affected.length ? '<span class="mono">（' + escapeHtml(affected.slice(0, 20).join(', ')) + (affected.length > 20 ? ' …' : '') + '）</span>' : '') +
       '</div>' +
       (affected.length ? '<div style="margin-top:8px;font-size:calc(11px*var(--font-scale));color:var(--warning,var(--color-legacy-d97706))">' +
-        escapeHtml(t('发布后请到"安全回灌"区对这些回执重新回灌，历史数据不会自动更新。')) + '</div>' : '') +
+        escapeHtml(t('发布后系统会自动安排这些回执的补齐与重算，进度可在回执列表查看，无需另行回灌。')) + '</div>' : '') +
     '</div>';
   }
 
@@ -1059,14 +1084,12 @@
       var offset = get('pubOffsetValue-' + i);
       var srcUnit = get('pubSourceUnit-' + i);
       var tgtUnit = get('pubTargetUnit-' + i);
-      var legacyId = get('pubLegacyMappingId-' + i);
       if (rawTag !== undefined) _pubRows[i].raw_tag = rawTag;
       if (fieldCode !== undefined) _pubRows[i].field_code = fieldCode;
       if (scale !== undefined) _pubRows[i].scale_factor = scale;
       if (offset !== undefined) _pubRows[i].offset_value = offset;
       if (srcUnit !== undefined) _pubRows[i].source_unit = srcUnit;
       if (tgtUnit !== undefined) _pubRows[i].target_unit = tgtUnit;
-      if (legacyId !== undefined) _pubRows[i].legacy_mapping_id = legacyId;
     }
     var changeSummary = document.getElementById('srcPubChangeSummary');
     var approvalReason = document.getElementById('srcPubApprovalReason');
@@ -1210,6 +1233,7 @@
     if (!window.confirm(t('撤销后该映射版本将停止自动应用，并标记使用它的历史回执和关联任务。继续吗？'))) return;
     var token = await _requestToken();
     if (!token) return;
+    _syncPubRowsFromDom();
     _pubRevoking = true;
     _paint();
     var r = null;
@@ -1386,7 +1410,7 @@
         '<td class="mono">#' + escapeHtml(String(r.batch_id)) + '</td>' +
         '<td class="mono-num">' + escapeHtml(String(r.auto_apply_count)) + ' / ' + escapeHtml(String(r.needs_confirmation_count)) + ' / ' + escapeHtml(String(r.blocked_count)) + '</td>' +
         '<td>' + escapeHtml(r.operator_name || '-') + '</td>' +
-        '<td class="mono" style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(r.frozen_at || '-') + '</td>' +
+        '<td class="mono" style="font-size:calc(11px*var(--font-scale))">' + escapeHtml(r.frozen_at ? formatUtcDate(r.frozen_at) : '-') + '</td>' +
       '</tr>';
     }).join('');
     return '<div class="table-wrapper" style="margin-top:8px"><table class="gw-table w-full text-left"><thead><tr>' +

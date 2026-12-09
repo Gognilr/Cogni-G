@@ -587,6 +587,7 @@
     "test:v69-f5-f8-layout-timezone": "node test/v69-f5-f8-layout-timezone.js",
     "test:v69-i0-disabled-reasons": "node test/v69-i0-disabled-reasons.js",
     "test:v69-u3-scaleup-e2e": "node test/v69-u3-scaleup-e2e.js",
+    "test:v70-w34-enrichment": "node test/v70-w34-analysis-enrichment.js",
     "test:v69-g8-compact": "node test/v69-g8-seed-retirement.js && node test/v69-g8-demo-reader-scope.js && node test/v69-g8-compact-core.js && node test/v69-g8-compact-migration.js && node test/v69-g8-cursor-plan.js && node test/v69-g8-rebind-redetection.js && node test/v69-g8-seed-factory-reader-source.js && node test/v69-g8-reconfirmation-scope.js && node test/v69-g8-removal-scope.js && electron --no-sandbox test/v69-g8-writer-statement-budget.js && electron --no-sandbox test/v69-g8-raw-streaming.js && electron --no-sandbox test/v69-g8-stream-backpressure.js",
     "test:v69-g8-product-scale": "node test/v69-g8-product-scale.js",
     "test:v69-g8-source-scale": "node test/v69-g8-source-scale.js",

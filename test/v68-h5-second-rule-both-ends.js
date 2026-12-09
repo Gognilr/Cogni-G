@@ -336,6 +336,40 @@ async function main() {
       assert.strictEqual(passOk.rule_check.passed, true, 'P3_PASS 合规放行');
       assert.strictEqual(passOk.rule_check.violations.length, 0, '合规直通字段无任何 SOFT/HARD');
     });
+    check('Q-211 正负目标百分数还原、单边空值与负数仿射', () => {
+      const { desensitizationPipeline } = require('../dist/services/desensitization-pipeline');
+      const { desensitizationService } = require('../dist/services/desensitization-service');
+      const { v2ProtocolAdapter } = require('../dist/services/v2-protocol-adapter');
+      const fields = { positive: `h5_pos_${stamp}`, negative: `h5_neg_${stamp}` };
+      for (const [key, code] of Object.entries(fields)) {
+        const target = key === 'positive' ? 50 : -50;
+        addDict.run(code, code, -100, 100, 'hard');
+        addProc.run(task, stage, unit, code, code, target, 1);
+        db.prepare(`INSERT INTO task_field_mappings (task_id, target_field_category, original_field_code,
+          original_field_name, desensitized_value, strategy_type, strategy_params_json)
+          VALUES (?, 'process_metric', ?, ?, '0', 'P1_DEVIATION', ?)`).run(task, code, code, JSON.stringify({ target_value: target }));
+      }
+      const restore = (code, lo, hi) => {
+        const raw = nested(code, lo, hi);
+        raw.suggestion_five_part.goal = { goal_text: '核对偏差' };
+        const parsed = v2ProtocolAdapter.filterValidRecommendations([raw]);
+        const { restored_json } = desensitizationPipeline.restore(task, { recommendations: parsed });
+        const magnitude = restored_json.recommendations[0].suggestion_five_part.magnitude;
+        return [magnitude.suggested_range_min, magnitude.suggested_range_max];
+      };
+      for (const [code, expected] of [[fields.positive, [49, 50.5]], [fields.negative, [-50.5, -49]]]) {
+        restore(code, -2, 1).forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 1e-9));
+      }
+      assert.deepStrictEqual(restore(fields.positive, null, 0.8), [null, 50.4]);
+      assert.deepStrictEqual(restore(fields.negative, null, 0.8), [-50.4, null]);
+      assert.deepStrictEqual(restore(fields.negative, 1, -2), [-49, -50.5], '模型倒置区间仍交第二道规则拦截');
+      const clipped = {};
+      assert.strictEqual(desensitizationService.applyRangeClipping('-50', undefined, clipped), '-50');
+      assert.deepStrictEqual(clipped, { range_min: -60, range_max: -40 });
+      const { a, b, epsilon } = desensitizationPipeline.getAffineParams(fields.negative, -50, task);
+      assert.ok(a < 0.1 && a > 0, '负单点应使用有序区间，而非恒等仿射');
+      assert.ok(Math.abs(((a * -50 + b + epsilon) - epsilon - b) / a + 50) < 1e-9);
+    });
   } finally {
     try { if (databaseModule && databaseModule.closeDatabase) databaseModule.closeDatabase(); } catch { /* ignore */ }
     try { fs.rmSync(userData, { recursive: true, force: true }); } catch { /* ignore */ }

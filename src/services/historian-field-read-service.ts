@@ -1,7 +1,7 @@
 /**
  * V6.9 I4 field read boundary. Physical SQL stays behind HistorianFieldReadAdapter;
  * this module consumes only bounded pages of canonical facts and their complete
- * contribution proof. It deliberately does not choose or recompute a winner.
+ * contribution proof. It never changes the stored canonical value.
  */
 
 export type HistorianReadPurpose = 'task' | 'preview' | 'receipt' | 'training' | 'grouping' | 'display' | 'demo_receipt' | 'demo_training';
@@ -367,14 +367,40 @@ export class HistorianFieldReadService {
       for (const source of eligibleContributionPairs.filter(source => source.value === fact.canonicalValue && canonicalSourceIds.has(source.receiptId))) {
         sourceByReceipt.set(source.receiptId, { receiptId: source.receiptId, currentBindingRevision: source.currentBindingRevision });
       }
-      const sources = [...sourceByReceipt.values()]
+      let sources = [...sourceByReceipt.values()]
         .sort((a, b) => a.receiptId - b.receiptId);
       if (!sources.some(source => source.receiptId === fact.winnerReceiptId)) {
         counts.excludedInvalidWinner += 1;
         continue;
       }
 
-      const sourceByPair = new Map(eligibleContributionPairs.map(source => [`${source.receiptId}\u0000${source.value}`, source]));
+      const correctedWindows: Array<Pick<HistorianCorrectedWindow, 'windowId' | 'start' | 'end'>> = [];
+      const correctedReceipts = new Set<number>();
+      for (const window of fact.correctedWindows ?? []) {
+        const visible = Number.isSafeInteger(window.windowId) && window.windowId > 0 &&
+          Number.isSafeInteger(window.batchId) && allowed.has(window.batchId) &&
+          window.processCode === request.processCode &&
+          typeof window.dataOrigin === 'string' && (request.purpose === 'display' || request.purpose === 'demo_receipt' || request.purpose === 'demo_training'
+            ? DISPLAY_HISTORIAN_ORIGINS.has(window.dataOrigin) : ADMITTED_HISTORIAN_ORIGINS.has(window.dataOrigin)) &&
+          validWallSeconds(window.start) && validWallSeconds(window.end) && window.start <= window.end &&
+          fact.sampledAt >= window.start && fact.sampledAt <= window.end;
+        if (!visible || !contributionMetadata.has(window.batchId)) continue;
+        correctedWindows.push({ windowId: window.windowId, start: window.start, end: window.end });
+        if (CORRECTED_WINDOW_EXCLUSION_PURPOSES.has(request.purpose)) correctedReceipts.add(window.batchId);
+      }
+      let winnerReceiptId = fact.winnerReceiptId;
+      if (correctedReceipts.size > 0) {
+        sources = sources.filter(source => !correctedReceipts.has(source.receiptId));
+        if (!sources.length || (extra.receiptId !== undefined && correctedReceipts.has(extra.receiptId))) {
+          counts.excludedCorrectedWindow += 1;
+          continue;
+        }
+        // 仍使用同一个规范值，只让有资格且实际支持该值的回执代表它。
+        if (correctedReceipts.has(winnerReceiptId)) winnerReceiptId = sources[0].receiptId;
+      }
+
+      const sourceByPair = new Map(eligibleContributionPairs.filter(source => !correctedReceipts.has(source.receiptId))
+        .map(source => [`${source.receiptId}\u0000${source.value}`, source]));
       const conflicts: HistorianFieldReadConflict[] = [];
       for (const conflict of fact.conflicts ?? []) {
         if (conflict.status !== 'OPEN') { counts.suppressedConflicts += 1; continue; }
@@ -389,22 +415,6 @@ export class HistorianFieldReadService {
           existingValue: conflict.existingValue, incomingValue: conflict.incomingValue });
       }
 
-      const correctedWindows: Array<Pick<HistorianCorrectedWindow, 'windowId' | 'start' | 'end'>> = [];
-      let excludeForCorrection = false;
-      for (const window of fact.correctedWindows ?? []) {
-        const visible = Number.isSafeInteger(window.windowId) && window.windowId > 0 &&
-          Number.isSafeInteger(window.batchId) && allowed.has(window.batchId) &&
-          window.processCode === request.processCode &&
-          typeof window.dataOrigin === 'string' && (request.purpose === 'display' || request.purpose === 'demo_receipt' || request.purpose === 'demo_training'
-            ? DISPLAY_HISTORIAN_ORIGINS.has(window.dataOrigin) : ADMITTED_HISTORIAN_ORIGINS.has(window.dataOrigin)) &&
-          validWallSeconds(window.start) && validWallSeconds(window.end) && window.start <= window.end &&
-          fact.sampledAt >= window.start && fact.sampledAt <= window.end;
-        if (!visible) continue;
-        correctedWindows.push({ windowId: window.windowId, start: window.start, end: window.end });
-        if (CORRECTED_WINDOW_EXCLUSION_PURPOSES.has(request.purpose)) excludeForCorrection = true;
-      }
-      if (excludeForCorrection) { counts.excludedCorrectedWindow += 1; continue; }
-
       let receiptContributions: HistorianFieldReadPoint['receiptContributions'];
       if (extra.receiptId !== undefined) {
         const contributions = eligibleContributionPairs.filter(source => source.receiptId === extra.receiptId);
@@ -415,7 +425,7 @@ export class HistorianFieldReadService {
           .sort((a, b) => a.receiptId - b.receiptId || a.value - b.value);
       }
       points.push({ fieldCode: fact.fieldCode, sampledAt: fact.sampledAt, value: fact.canonicalValue,
-        winnerReceiptId: fact.winnerReceiptId, sources, openConflicts: conflicts, correctedWindows, receiptContributions });
+        winnerReceiptId, sources, openConflicts: conflicts, correctedWindows, receiptContributions });
     }
     return { points, counts, nextCursor: page.hasMore ? page.nextCursor : null, hasMore: page.hasMore };
   }

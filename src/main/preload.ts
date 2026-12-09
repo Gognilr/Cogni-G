@@ -179,8 +179,8 @@ contextBridge.exposeInMainWorld('api', {
     deactivateTemplateForTaskType: (taskType: string, operator: string) => ipcRenderer.invoke('audit:deactivateTemplateForTaskType', taskType, operator),
     listDecisionSnapshots: (taskId: number) => ipcRenderer.invoke('audit:listDecisionSnapshots', taskId),
     computeKAnonymity: (taskId: number) => ipcRenderer.invoke('audit:computeKAnonymity', taskId),
-    upsertRuleForField: (category: string, fieldCode: string, strategyType: string, allowExternalSend: boolean, configJson?: string) =>
-      ipcRenderer.invoke('audit:upsertRuleForField', category, fieldCode, strategyType, allowExternalSend, configJson),
+    upsertRuleForField: (category: string, fieldCode: string, strategyType: string, allowExternalSend: boolean, configJson?: string, token?: string) =>
+      ipcRenderer.invoke('audit:upsertRuleForField', category, fieldCode, strategyType, allowExternalSend, configJson, token),
     // G6: DP 预算管理
     getDpBudget: () => ipcRenderer.invoke('audit:getDpBudget'),
     setDpBudgetLimit: (newLimit: number) => ipcRenderer.invoke('audit:setDpBudgetLimit', newLimit),
@@ -252,7 +252,7 @@ contextBridge.exposeInMainWorld('api', {
     // 阶段 A：工艺定义列表（免令牌）
     listProcesses: ()                                     => ipcRenderer.invoke('graph:listProcesses'),
     // ── Phase 5.4 GraphRAG 物理验证 ──
-    validatePhysics: ()                                   => ipcRenderer.invoke('graph:validatePhysics'),
+    validatePhysics: (processCode?: string)               => ipcRenderer.invoke('graph:validatePhysics', processCode),
     // V6.2 O1：主进程唯一约束编译入口
     // ── P0-D4 DVR 衡算校正（任务实际数据逐节点物料平衡）──
     validateTaskBalance: (taskId: number, writeFlags?: boolean) => ipcRenderer.invoke('graph:validateTaskBalance', taskId, writeFlags),
@@ -338,7 +338,7 @@ contextBridge.exposeInMainWorld('api', {
     getBatchDetail:    (batchId: number)                                        => ipcRenderer.invoke('historian:getBatchDetail', batchId),
     deleteBatch:       (batchId: number, token?: string)                        => ipcRenderer.invoke('historian:deleteBatch', batchId, token),
     listMappings:      ()                                                       => ipcRenderer.invoke('historian:listMappings'),
-    listUnmappedTags:  ()                                                       => ipcRenderer.invoke('historian:listUnmappedTags'),
+    listUnmappedTags:  (processCode?: string)                                   => ipcRenderer.invoke('historian:listUnmappedTags', processCode),
     upsertMapping:     (params: unknown, token?: string)                        => ipcRenderer.invoke('historian:upsertMapping', params, token),
     deleteMapping:     (id: number, token?: string)                             => ipcRenderer.invoke('historian:deleteMapping', id, token),
     importMappingsCsv: (filePath: string, token?: string)                       => ipcRenderer.invoke('historian:importMappingsCsv', filePath, token),
@@ -880,8 +880,6 @@ contextBridge.exposeInMainWorld('api', {
   // V6.0 G2：结构化 LIMS 本地文件；导入写操作仍必须带 historian.import capability。
   limsImport: {
     pickFile: (input?: unknown) => ipcRenderer.invoke('limsImport:pickFile', input),
-    preview: (input: unknown) => ipcRenderer.invoke('limsImport:preview', input),
-    importFile: (input: unknown, token?: string) => ipcRenderer.invoke('limsImport:importFile', { ...input as object, capabilityToken: token }),
     listForAlignment: (input?: unknown) => ipcRenderer.invoke('limsImport:listForAlignment', input),
     // V6.8 S3-5：化验文件三步导入（预览 / 逐项确认 / 确认导入）。
     previewOperator: (input: unknown) => ipcRenderer.invoke('limsImport:previewOperator', input),

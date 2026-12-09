@@ -13,10 +13,11 @@ import { desensitizationPipeline } from '../../services/desensitization-pipeline
 import { dbReadWorkerService, resolveWorkerDatabasePath } from '../db-read-worker-service';
 import { taskRepository } from '../../repositories/task-repository';
 import { processRepository } from '../../repositories/process-repository';
-import { promptTemplateRepository } from '../../repositories/prompt-template-repository';
 import { settingsRepository } from '../../repositories/settings-repository';
 import { industrialLimitsRepository } from '../../repositories/industrial-limits-repository';
-import { promptRenderingService } from '../../services/prompt-rendering-service';
+import { cdpExportService } from '../../services/cdp-export-service';
+import { analysisEnrichmentService } from '../../services/analysis-enrichment-service';
+import { withTransientOutboundPreview } from '../../services/outbound/preview-context';
 import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../ipc-capabilities';
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { v2ProtocolAdapter, V2SchemaValidationError } from '../../services/v2-protocol-adapter';
@@ -175,6 +176,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
 
   // 问题#14①：删除脱敏规则（需 Capability Token 二次确认）
   ipcMain.handle('audit:deleteDesensitizationRule', (_event, id: number, capabilityToken?: string) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     ctx.assertPositiveInt(id, 'id');
     const capErr = consumeCapabilityOrErr(capabilityToken, 'audit:deleteDesensitizationRule', { targetType: 'desensitization_rule', targetId: id });
     if (capErr) return capErr;
@@ -184,9 +186,11 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     return ipcOk({ deleted: true });
   });
 
-  ipcMain.handle('audit:upsertRuleForField', (_event, category: string, fieldCode: string, strategyType: string, allowExternalSend: boolean, configJson?: string) => {
+  ipcMain.handle('audit:upsertRuleForField', (_event, category: string, fieldCode: string, strategyType: string, allowExternalSend: boolean, configJson?: string, token?: string) => {
     // I3：直接决定单字段 allowExternalSend（是否允许出境），高敏感外发边界，仅管理员。
     try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const denied = consumeCapabilityOrErr(token, 'audit:upsertRuleForField', { targetType: 'system' });
+    if (denied) return denied;
     return auditRepository.upsertRuleForField(category, fieldCode, strategyType, allowExternalSend, configJson);
   });
 
@@ -263,48 +267,33 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     return desensitizationService.previewDesensitizedPayload(taskId);
   });
 
-  ipcMain.handle('desensitization:previewFull', (_event, taskId: number) => {
-    // 在读取任务详情、构建 prompt 和运行脱敏管线前完成实体授权。
+  ipcMain.handle('desensitization:previewFull', async (_event, taskId: number) => {
     ctx.assertEntityAccess('task', taskId, 'execute');
-    const task = taskRepository.getTaskById(taskId);
-    const taskDetail = processRepository.getTaskDetail(taskId);
-
-    let promptText: string | null = null;
-    let templateName: string | null = null;
-
-    if (task && taskDetail) {
-      const activeTemplate = promptTemplateRepository.getActiveTemplate(task.task_type as any);
-      if (activeTemplate) {
-        templateName = (activeTemplate as any).template_name || activeTemplate.template_code;
-        const activeVersion = promptTemplateRepository.getPromptTemplateVersionDetail(
-          activeTemplate.template_code,
-          activeTemplate.active_version_no
-        );
-        if (activeVersion) {
-          try {
-            const rendered = promptRenderingService.renderTemplate(activeVersion, taskDetail);
-            promptText = rendered.rendered_text;
-          } catch { /* ignore */ }
-        }
-      }
+    const detail = processRepository.getTaskDetail(taskId);
+    if (!detail) return null;
+    // V7.0 W3-4 底座：预览入口。完整预览内部同样会 ensure；这里先算一次，保证下方回退分支的 build()
+    // 也读到同一行增强证据（幂等，已算过只查表；绝不抛错）。
+    await analysisEnrichmentService.ensure(taskId);
+    let previewError: string | undefined;
+    try {
+      const preview = await cdpExportService.previewTaskOutbound(taskId, actorName());
+      if (preview) return preview;
+    } catch (error) {
+      previewError = (error as Error).message;
     }
 
-    // P4-2: 保真度评分 — 构建上下文包、运行脱敏、计算三分量保真度分
-    // V6.8 Z1（R5）：逐项预览取自本次真实管线运行写下的映射，与实际出境同一口径。
-    // 管线跑不起来时不再退回模拟算法——那会把「从未算过的值」当成将要发出去的值展示。
-    let fidelity: import('../../services/desensitization-pipeline').FidelityScoreResult | null = null;
-    if (!taskDetail) return null;
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { taskContextBuilder } = require('../../services/task-context-builder') as
-      { taskContextBuilder: { build(d: typeof taskDetail): import('../../shared/types').TaskContextPackage } };
-    const contextPkg = taskContextBuilder.build(taskDetail);
-    const desensitizedPkg = desensitizationPipeline.desensitize(taskId, contextPkg);
-    try {
-      fidelity = desensitizationPipeline.computeFidelityScore(contextPkg, desensitizedPkg);
-    } catch { /* ignore — fidelity 是增强信息，不影响主流程 */ }
-
-    const fieldPreview = desensitizationService.previewFromPipelineRun(taskId);
-    return fieldPreview ? { ...fieldPreview, prompt_text: promptText, template_name: templateName, fidelity } : null;
+    // 配置或上下文不足时仍允许本机查看规则，完整出境正文留到能够构建实际请求时展示。
+    const { taskContextBuilder } = require('../../services/task-context-builder') as typeof import('../../services/task-context-builder');
+    const context = taskContextBuilder.build(detail);
+    const templateId = auditRepository.getActiveTemplateIdForTaskType(detail.task.task_type) ?? undefined;
+    return withTransientOutboundPreview(() => {
+      const projected = desensitizationPipeline.desensitize(taskId, context, { templateId });
+      let fidelity: ReturnType<typeof desensitizationPipeline.computeFidelityScore> | null = null;
+      try { fidelity = desensitizationPipeline.computeFidelityScore(context, projected); }
+      catch { /* 保真度为可选说明。 */ }
+      const fields = desensitizationService.previewFromPipelineRun(taskId);
+      return fields ? { ...fields, prompt_text: null, template_name: null, fidelity, preview_error: previewError } : null;
+    });
   });
 
   ipcMain.handle('desensitization:confirmOutboundFields', (_event, taskId: number, confirmations: any[]) => {
@@ -355,16 +344,11 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   ipcMain.handle('desensitization:pipelineProcess', (_event, taskId: number) => {
     ctx.assertEntityAccess('task', taskId, 'execute');
     const { taskContextBuilder } = require('../../services/task-context-builder');
-    const { settingsRepository: sr } = require('../../repositories/settings-repository');
     const taskDetail = processRepository.getTaskDetail(taskId);
     if (!taskDetail) throw new Error('任务详情获取失败');
     const contextPkg = taskContextBuilder.build(taskDetail);
-    // 读取激活的脱敏策略模板
-    const storedTemplateId = sr.get('active_strategy_template_id');
-    const templateId = (storedTemplateId && storedTemplateId.trim() !== '')
-      ? parseInt(storedTemplateId, 10) || undefined
-      : undefined;
-    return desensitizationPipeline.desensitize(taskId, contextPkg, { templateId });
+    const templateId = auditRepository.getActiveTemplateIdForTaskType(taskDetail.task.task_type) ?? undefined;
+    return withTransientOutboundPreview(() => desensitizationPipeline.desensitize(taskId, contextPkg, { templateId }));
   });
 
   ipcMain.handle('desensitization:pipelineRestore', (_event, taskId: number, modelResult: any, _operatorName?: string) => {

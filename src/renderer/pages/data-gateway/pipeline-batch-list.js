@@ -76,6 +76,7 @@
   var _continueId = null;         // 当前挂载"继续处理"组装台的批次 id
   // T1：只保存当前界面状态；字段数、来源回执和过程窗均由服务端 preview 派生。
   var _taskComposer = null;
+  var _hasMounted = false;        // Q-129：是否挂载过（决定重挂载时是否保留界面状态）
 
   function isEmbedded() { return !!_container; }
 
@@ -84,20 +85,30 @@
     _container = container;
     if (!container) return;
     opts = opts || {};
-    _initialProcessCode = opts.processCode || null;
-    _filterStatus = 'ALL';
-    _filterProcess = 'ALL';
-    _filterKeyword = '';
-    _expandedId = null;
-    _cardCache = Object.create(null);
-    _continueId = null;
-    _taskComposer = null;
+    var nextProcess = opts.processCode || null;
+    // Q-129：流水线每次写入后都会重新挂载本列表；同一工艺范围内保留筛选、展开行、组装台与建任务表单，
+    // 只有切换工艺范围才清零（否则组装一个批次的四五次写入每次都要重新筛选、展开、点继续处理）。
+    var keepState = _hasMounted && _initialProcessCode === nextProcess;
+    _initialProcessCode = nextProcess;
+    _hasMounted = true;
+    if (!keepState) {
+      _filterStatus = 'ALL';
+      _filterProcess = 'ALL';
+      _filterKeyword = '';
+      _expandedId = null;
+      _cardCache = Object.create(null);
+      _continueId = null;
+      _taskComposer = null;
+    } else if (_expandedId != null) {
+      delete _cardCache[_expandedId]; // 写入后批次卡已变，旧缓存不可信
+    }
     container.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在读取生产批次列表…')) + '</p></div>';
     await _reload();
   }
 
   async function _reload() {
     if (!_container) return;
+    await window.GwProcessName.ensure();
     var r = null;
     try { r = await window.api.batchLineage.list(_initialProcessCode || undefined); } catch (e) { r = null; }
     if (!r || !r.ok || !Array.isArray(r.data)) {
@@ -107,7 +118,12 @@
       _loadFailed = false;
       _rawRows = r.data;
     }
+    // 保留的展开/组装台状态指向的批次已不在列表里（被删除或超出范围）时清掉，避免悬空
+    if (_expandedId != null && !_rawRows.some(function (row) { return row.id === _expandedId; })) {
+      _expandedId = null; _continueId = null; _taskComposer = null;
+    }
     _paint();
+    if (_expandedId != null && !_cardCache[_expandedId]) _ensureCard(_expandedId);
   }
 
   // ── 派生数据 ─────────────────────────────────────────────────────────────
@@ -179,7 +195,7 @@
       return { value: g, label: _statusGroupLabel(g) };
     }));
     var processOptions = [{ value: 'ALL', label: t('全部工艺') }].concat(_distinctProcesses().map(function (pc) {
-      return { value: pc, label: pc };
+      return { value: pc, label: window.GwProcessName.name(pc) };
     }));
     return '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">' +
       gwSelect({ id: 'blStatusFilter', value: _filterStatus, options: statusOptions, attrs: gwAction.on('change', 'bl.setStatusFilter') }) +
@@ -222,7 +238,7 @@
     var color = _statusColor(row.status);
     var head = '<tr' + (expanded ? ' style="background:var(--bg-secondary)"' : '') + '>' +
       '<td class="mono">' + escapeHtml(row.batch_no || row.id) + '</td>' +
-      '<td class="mono">' + escapeHtml(row.process_code || '-') + '</td>' +
+      '<td class="mono">' + escapeHtml(window.GwProcessName.name(row.process_code) || '-') + '</td>' +
       '<td><span class="gw-tag" style="color:' + color + ';border-color:' + color + '">' + escapeHtml(_statusLabel(row.status)) + '</span></td>' +
       '<td class="mono">' + _timeRangeText(row) + '</td>' +
       '<td class="mono-num">' + escapeHtml(_countText(row.material_count)) + '</td>' +
@@ -309,24 +325,31 @@
     }
     var p = state.preview;
     if (!p) return '';
-    var userOptions = function(placeholder) {
+    // Q-129：提交失败后重画时回填已选责任人、执行人与已填内容，不回到初值
+    var form = state.form || null;
+    var userOptions = function(placeholder, selectedId) {
       return '<option value="">' + escapeHtml(t(placeholder)) + '</option>' +
         (state.users || []).map(function(user) {
           var label = [
             user.display_name || user.username || ('#' + user.id),
             user.username && user.display_name ? [' (', user.username, ')'].join('') : ''
           ].join('');
-          return '<option value="' + escapeHtml(String(user.id)) + '">' + escapeHtml(label) + '</option>';
+          return '<option value="' + escapeHtml(String(user.id)) + '"' + (selectedId && String(user.id) === selectedId ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
         }).join('');
     };
     return '<div class="data-panel" style="margin-top:8px;padding:10px 12px"><div style="font-weight:600;margin-bottom:8px">' + escapeHtml(t('创建前摘要')) + '</div><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:6px;margin-bottom:10px;font-size:calc(12px*var(--font-scale))">' +
-      _detailRow(t('生产批号'), p.batch_no || p.production_batch_id) + _detailRow(t('工艺'), p.process_code) + _detailRow(t('数据质量等级'), p.data_quality_grade || t('尚无评估')) +
+      _detailRow(t('生产批号'), p.batch_no || p.production_batch_id) + _detailRow(t('工艺'), window.GwProcessName.name(p.process_code)) + _detailRow(t('数据质量等级'), p.data_quality_grade || t('尚无评估')) +
       _detailRow(t('选定过程时间窗'), String(p.window_start) + ' ~ ' + String(p.window_end)) + _detailRow(t('字段数'), t('{n} 个', { n: p.field_count })) + _detailRow(t('来源文件回执数'), t('{n} 个', { n: (p.source_import_batches || []).length })) +
-      '</div><div style="display:grid;grid-template-columns:repeat(2,minmax(180px,1fr));gap:8px;margin-bottom:8px"><label style="font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('责任人 ★')) + '<select id="blTaskResponsible" class="gw-select" style="display:block;width:100%;margin-top:4px">' + userOptions('请选择责任人') + '</select></label><label style="font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('执行人 ★')) + '<select id="blTaskExecutor" class="gw-select" style="display:block;width:100%;margin-top:4px">' + userOptions('请选择执行人') + '</select></label></div><label style="display:block;margin-bottom:6px;font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('任务名称')) + '<input id="blTaskName" class="gw-input" maxlength="200" value="' + escapeHtml(p.default_task_name || '') + '" style="display:block;width:100%;margin-top:4px"></label><label style="display:block;margin-bottom:8px;font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('目标摘要')) + '<textarea id="blTaskTarget" class="gw-input" maxlength="4000" style="display:block;width:100%;min-height:64px;margin-top:4px">' + escapeHtml(p.default_target_summary || '') + '</textarea></label><button class="gw-btn primary" ' + gwAction('bl.submitTask', state.batchId) + (state.busy ? ' disabled' : '') + '>' + escapeHtml(state.busy ? t('正在创建任务…') : t('确认创建任务')) + '</button></div>';
+      '</div><div style="display:grid;grid-template-columns:repeat(2,minmax(180px,1fr));gap:8px;margin-bottom:8px"><label style="font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('责任人 ★')) + '<select id="blTaskResponsible" class="gw-select" style="display:block;width:100%;margin-top:4px">' + userOptions('请选择责任人', form && form.responsible) + '</select></label><label style="font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('执行人 ★')) + '<select id="blTaskExecutor" class="gw-select" style="display:block;width:100%;margin-top:4px">' + userOptions('请选择执行人', form && form.executor) + '</select></label></div><label style="display:block;margin-bottom:6px;font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('任务名称')) + '<input id="blTaskName" class="gw-input" maxlength="200" value="' + escapeHtml(form ? form.name : (p.default_task_name || '')) + '" style="display:block;width:100%;margin-top:4px"></label><label style="display:block;margin-bottom:8px;font-size:calc(12px*var(--font-scale))">' + escapeHtml(t('目标摘要')) + '<textarea id="blTaskTarget" class="gw-input" maxlength="4000" style="display:block;width:100%;min-height:64px;margin-top:4px">' + escapeHtml(form ? form.target : (p.default_target_summary || '')) + '</textarea></label><button class="gw-btn primary" ' + gwAction('bl.submitTask', state.batchId) + (state.busy ? ' disabled' : '') + '>' + escapeHtml(state.busy ? t('正在创建任务…') : t('确认创建任务')) + '</button></div>';
   }
 
   function _openTaskComposer(batchId) {
     if (_taskComposer && _taskComposer.batchId === batchId) { _taskComposer = null; _paint(); return; }
+    // Q-130：任务表单画在列表对应行里；批次不在当前列表（只取最近一批）时点了会毫无反应，必须明说
+    if (!_rawRows.some(function (row) { return row.id === batchId; })) {
+      showToast(t('该生产批次不在当前列表范围内（列表只显示最近的一批），请缩小工艺范围或清除筛选后再试。'), 'warning');
+      return;
+    }
     _expandedId = batchId;
     _taskComposer = { batchId: batchId, loading: true, preview: null, users: [], error: '', result: null, busy: false };
     _paint();
@@ -413,7 +436,17 @@
 
     'bl.setKeyword': function (el) {
       _filterKeyword = el ? String(el.value || '') : '';
+      // 输入法组合输入中不重画（重画会换掉输入框、打断组合）；组合结束的 input 事件会再次进来
+      var ev = window.event;
+      if (ev && ev.isComposing) return;
+      var caret = el && typeof el.selectionStart === 'number' ? el.selectionStart : null;
       _paint();
+      // Q-129：整表重画会换掉输入框，必须把焦点和光标放回去
+      var again = document.getElementById('blKeywordFilter');
+      if (again) {
+        again.focus();
+        if (caret !== null && typeof again.setSelectionRange === 'function') again.setSelectionRange(caret, caret);
+      }
     },
 
     'bl.clearFilters': function () {
@@ -456,6 +489,7 @@
           !Number.isInteger(executorUserId) || executorUserId <= 0) {
         showToast(t('请选择有效的责任人和执行人'), 'error'); return;
       }
+      _taskComposer.form = { responsible: String(responsibleUserId), executor: String(executorUserId), name: taskName, target: targetSummary };
       _taskComposer.busy = true;
       _paint();
       var idempotencyKey = 'pipeline-task-' + String(batchId) + '-' + Date.now() + '-' + Math.random().toString(36).slice(2);

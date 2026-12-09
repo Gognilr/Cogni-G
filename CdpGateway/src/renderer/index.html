@@ -202,16 +202,8 @@
         <div class="gw-card">
           <div class="gw-card-header">
             <div class="gw-card-title">系统 Prompt 模板</div>
-            <button class="gw-btn gw-btn-outline gw-btn-sm" data-action="reset-prompt">恢复默认</button>
           </div>
-          <div style="font-size:11px;color:var(--gw-text-muted);margin-bottom:8px">
-            此模板将作为 system 消息发送给模型，指导其返回标准 JSON 格式的推荐结果。
-            <br>⚠️ <strong>action_direction</strong> 必须使用：<code>increase / decrease / hold / replace / optimize_combination</code>（与主程序枚举对齐，<strong>禁止使用 maintain</strong>）
-          </div>
-          <textarea class="gw-input" id="promptEditor" style="min-height:400px;font-family:monospace;font-size:12px;line-height:1.6"></textarea>
-          <div style="margin-top:12px">
-            <button class="gw-btn gw-btn-primary" data-action="save-prompt">保存模板</button>
-          </div>
+          <textarea class="gw-input" id="promptEditor" readonly style="min-height:140px;font-family:monospace;font-size:12px;line-height:1.6"></textarea>
         </div>
       </div>
     </div>

@@ -45,6 +45,7 @@ export interface RebindProgress {
   skipped: Array<{ batch_id: number; reason: string }>;
   unchanged: number[];
   written: Record<string, number>;
+  qualityPending?: number[];
 }
 
 export interface RebindResult {
@@ -310,6 +311,7 @@ export function runRebindJob(db: Database.Database, jobId: string, options: { ma
               row.reason === 'REVOKE' ? 'REVOKE' : 'REBIND', jobId, row.actor_name, new Date().toISOString(),
             );
             progress.written[batchId] = derived.created + derived.reused + derived.conflicts;
+            (progress.qualityPending ??= []).push(batchId);
           } else {
             progress.unchanged.push(batchId);
           }
@@ -349,13 +351,50 @@ export function runPendingRebindJobs(db: Database.Database): RebindJobView[] {
 }
 
 let scheduled = false;
+
+/** 质量结果和待重评标记在同一个事务提交，重启也能补上已提交的回执。 */
+export function runPendingRebindQualityAssessments(
+  db: Database.Database,
+  reassess: (batchId: number) => void,
+  onError?: (error: Error) => void,
+  maxReceipts = Number.POSITIVE_INFINITY,
+  failedThisRun = new Set<string>(),
+): boolean {
+  const pending = db.prepare(`SELECT j.job_id, q.value AS batch_id
+    FROM historian_rebind_jobs j, json_each(j.progress_json, '$.qualityPending') q
+    WHERE j.job_id || ':' || q.value NOT IN (SELECT value FROM json_each(?))
+    ORDER BY j.created_at, j.rowid, q.key LIMIT ?`)
+    .all(JSON.stringify([...failedThisRun]), Number.isFinite(maxReceipts) ? maxReceipts + 1 : -1) as Array<{ job_id: string; batch_id: number }>;
+  for (const { job_id, batch_id } of pending.slice(0, maxReceipts)) {
+    try {
+      db.transaction(() => {
+        const progress = getRebindJob(db, job_id)?.progress;
+        if (!progress?.qualityPending?.includes(batch_id)) return;
+        if (db.prepare('SELECT 1 FROM historian_import_batches WHERE batch_id=?').get(batch_id)) reassess(batch_id);
+        progress.qualityPending = progress.qualityPending.filter(id => id !== batch_id);
+        db.prepare('UPDATE historian_rebind_jobs SET progress_json=? WHERE job_id=?').run(JSON.stringify(progress), job_id);
+      })();
+    } catch (error) {
+      failedThisRun.add(`${job_id}:${batch_id}`);
+      onError?.(new Error(`回执 #${batch_id} 更正后的质量评估失败：${(error as Error).message}`));
+    }
+  }
+  return pending.length > maxReceipts;
+}
+
 /**
  * 主进程里异步跑未完成的作业：每轮推进一个回执后让出事件循环，不卡界面。
  * 重复调用只排一轮；调度异常交给 onError 记录，持久作业留待下次调度。
  */
-export function scheduleRebindJobs(getDb: () => Database.Database, onError?: (error: Error) => void, onComplete?: (job: RebindJobView) => void): void {
+export function scheduleRebindJobs(
+  getDb: () => Database.Database,
+  onError?: (error: Error) => void,
+  onComplete?: (job: RebindJobView) => void,
+  reassess?: (batchId: number) => void,
+): void {
   if (scheduled) return;
   scheduled = true;
+  const failedThisRun = new Set<string>();
   const tick = (): void => {
     let more = false;
     try {
@@ -367,6 +406,7 @@ export function scheduleRebindJobs(getDb: () => Database.Database, onError?: (er
         if (progressed.status === 'DONE') onComplete?.(progressed);
         more = true;
       }
+      if (reassess && runPendingRebindQualityAssessments(db, reassess, onError, 1, failedThisRun)) more = true;
     } catch (error) {
       onError?.(error as Error);
     }

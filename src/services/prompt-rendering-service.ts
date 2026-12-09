@@ -131,8 +131,7 @@ export class PromptRenderingService {
     // 才是可断言的不变量，两处持久化也随之名副其实。
     // 本地路径不清洗——数据不出本机，保留真实名才能激活本机化工知识库（与
     // scrubMessagesForOutbound 的 isLocalProvider 分支同判据：boundCtx 非空即云端）。
-    // 幂等：别名编号按 node_code 排序确定，与消息层重复执行不会产生第二套代号。
-    // 不触碰 field_code（位号含短横、字段码是蛇形，无子串交集），restore() 回填链路不受影响。
+    // 任务级伪名与消息层共享，重复清洗保持同一代号。回包按同一词表还原字段与设备。
     const cloud = !!boundCtx;
     const systemText = cloud ? scrubOutboundText(taskDetail.task.id, systemTextRaw) : systemTextRaw;
     const userText = cloud ? scrubOutboundText(taskDetail.task.id, userTextRaw) : userTextRaw;
@@ -337,7 +336,7 @@ export class PromptRenderingService {
       // 等于给模型塞另一套量纲的数字，还白占 C5 预算（超限时被删的是真实数据，不是这些块）。
       few_shot_examples: boundCtx ? '' : this._buildFewShotBlock(task.task_type, task.id),
       // G9：本厂资料证据区块（plant_doc 类文档 RAG 检索结果）
-      plant_doc_evidence: ragBlocks?.plant_docs ?? '（暂无本厂资料知识库文档，或 RAG 服务未就绪）',
+      plant_doc_evidence: boundCtx ? '' : (ragBlocks?.plant_docs ?? '（暂无本厂资料知识库文档，或 RAG 服务未就绪）'),
       // G9：行业参考知识区块（industry_ref 类文档 RAG 检索结果）
       industry_ref_knowledge: ragBlocks?.industry_refs ?? '（暂无行业参考文献，或 RAG 服务未就绪）',
     };

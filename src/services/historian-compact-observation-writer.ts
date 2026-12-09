@@ -7,6 +7,10 @@ export interface ObservationKey { fieldId: number; sampledSecond: number }
 export interface IngestResult { reused: number; created: number; conflicts: number; sourcesAdded: number; rejected: number }
 export const observationKeyToken = (key: ObservationKey): string => `${key.fieldId}:${key.sampledSecond}`;
 
+function equivalentNumericReading(left: number, right: number): boolean {
+  return left === right || Math.abs(left - right) <= Math.max(Math.abs(left), Math.abs(right)) * 1e-9;
+}
+
 interface Statements {
   registerField: Database.Statement; field: Database.Statement; observation: Database.Statement;
   insertObservation: Database.Statement; insertContribution: Database.Statement; insertSource: Database.Statement;
@@ -65,7 +69,7 @@ export function ingestObservations(db:Database.Database,batchId:number,rows:Iter
     sql.insertContribution.run(fieldId,sampledSecond,batchId,row.value);
     rebuildObservation(db,key);
     if(!hadSource&&sql.hasSource.get(fieldId,sampledSecond,batchId))result.sourcesAdded++;
-    if(existing.value===row.value)result.reused++;else result.conflicts++;
+    if(equivalentNumericReading(existing.value,row.value))result.reused++;else result.conflicts++;
   }
   return result;
 }
@@ -115,9 +119,12 @@ function rebuildObservation(db:Database.Database,key:ObservationKey):void {
     insert.run(key.fieldId,key.sampledSecond,candidate.batch_id);
   prepare(db,"DELETE FROM historian_observation_conflicts WHERE field_code=? AND sampled_at=? AND status='OPEN'").run(obs.field_code,obs.sampled_at);
   for(const candidate of candidates){
-    if(candidate.candidate_value===winner.candidate_value||excluded.has(`${candidate.batch_id}\u0000${candidate.candidate_value}`))continue;
-    const prior=prepare(db,`SELECT 1 FROM historian_observation_conflicts WHERE field_code=? AND sampled_at=? AND incoming_batch=? AND incoming_value=?
-      AND existing_batch=? AND existing_value=? AND status<>'OPEN'`).get(obs.field_code,obs.sampled_at,candidate.batch_id,candidate.candidate_value,winner.batch_id,winner.candidate_value);
+    if(equivalentNumericReading(candidate.candidate_value,winner.candidate_value)||excluded.has(`${candidate.batch_id}\u0000${candidate.candidate_value}`))continue;
+    const prior=prepare(db,`SELECT 1 FROM historian_observation_conflicts WHERE field_code=? AND sampled_at=? AND status<>'OPEN'
+      AND ((incoming_batch=? AND incoming_value=? AND existing_batch=? AND existing_value=?)
+        OR (existing_batch=? AND existing_value=? AND incoming_batch=? AND incoming_value=?))`)
+      .get(obs.field_code,obs.sampled_at,candidate.batch_id,candidate.candidate_value,winner.batch_id,winner.candidate_value,
+        candidate.batch_id,candidate.candidate_value,winner.batch_id,winner.candidate_value);
     if(!prior)prepare(db,`INSERT INTO historian_observation_conflicts(field_code,sampled_at,existing_value,incoming_value,existing_batch,incoming_batch,status)
       VALUES(?,?,?,?,?,?,'OPEN')`).run(obs.field_code,obs.sampled_at,winner.candidate_value,candidate.candidate_value,winner.batch_id,candidate.batch_id);
   }

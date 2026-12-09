@@ -21,6 +21,7 @@ import { filterHardViolations } from './outbound-scrub';
 import { restoreOutboundIdentityPayload } from './outbound-identity-projection';
 import { restoreEchoedDesensitizedValues } from './outbound-value-echo-restore';
 import { restoreRecommendationNarrativeCoordinates } from './outbound-narrative-coordinates';
+import type { OfflineRestorationSnapshot } from './offline-restoration-snapshot';
 
 export interface CompletionProcessBlocked {
   ok: false;
@@ -52,10 +53,11 @@ export function processOutboundCompletion(input: {
   c5AllowedEvidenceFieldCodes: string[];
   c5EvidenceRefs: C5EvidenceReference[];
   c5ContextHash: string | null;
+  restorationSnapshot?: OfflineRestorationSnapshot;
   requestId: string;
   operatorName: string;
 }): CompletionProcessed | CompletionProcessBlocked {
-  const { taskId, contentToParse, contextPackage, requestId, operatorName } = input;
+  const { taskId, contentToParse, contextPackage, requestId, operatorName, restorationSnapshot } = input;
 
   let responsePayload = v2ProtocolAdapter.parseResponsePayload(contentToParse);
   if (responsePayload) {
@@ -107,8 +109,8 @@ export function processOutboundCompletion(input: {
   let restoredResult: ReturnType<typeof desensitizationPipeline.restore>;
   try {
     // V6.8 Z1 ⑳：先把出境代号还原为本地字段编码/名称，数值还原与第二道规则校验才对得上字段。
-    responsePayload = restoreOutboundIdentityPayload(taskId, responsePayload);
-    restoredResult = desensitizationPipeline.restore(taskId, responsePayload as unknown as Record<string, unknown>);
+    responsePayload = restoreOutboundIdentityPayload(taskId, responsePayload, restorationSnapshot?.identities);
+    restoredResult = desensitizationPipeline.restore(taskId, responsePayload as unknown as Record<string, unknown>, operatorName, restorationSnapshot?.fieldMappings);
   } catch (secondRuleErr) {
     return {
       ok: false, reasonCode: 'SECOND_RULE_EXECUTION_FAILED',
@@ -137,9 +139,9 @@ export function processOutboundCompletion(input: {
   // newly proposed endpoints before/after their verified coordinate association.
   let finalPayload: Record<string, unknown>;
   try {
-    const echoed = restoreEchoedDesensitizedValues(taskId, { ...filteredPayload, recommendations: [] });
+    const echoed = restoreEchoedDesensitizedValues(taskId, { ...filteredPayload, recommendations: [] }, restorationSnapshot?.fieldMappings);
     finalPayload = restoreRecommendationNarrativeCoordinates(taskId,
-      responsePayload as unknown as Record<string, unknown>, { ...echoed, recommendations: filteredPayload.recommendations }, operatorName);
+      responsePayload as unknown as Record<string, unknown>, { ...echoed, recommendations: filteredPayload.recommendations }, operatorName, restorationSnapshot?.fieldMappings);
   } catch (error) {
     return { ok: false, reasonCode: 'NARRATIVE_COORDINATE_REVIEW_FAILED',
       message: `建议说明的本地数值复核失败：${(error as Error).message}`,

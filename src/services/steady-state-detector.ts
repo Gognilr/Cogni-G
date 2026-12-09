@@ -61,6 +61,7 @@ export const CR_LAMBDA3 = 0.1;
 export const CR_R_CRITICAL = 2.0;
 /** 滤波器预热点数：预热期内的 R 不参与判定（初值虽按数据中性初始化，仍给一段收敛期）。 */
 export const CR_WARMUP = 10;
+export const MIN_STEADY_SERIES_POINTS = 8;
 /** 方法标识（写入 stats_json.__meta.method，供前端/下游区分新旧口径）。 */
 export const STEADY_METHOD_ID = 'cao-rhinehart-R';
 export const SEGMENT_METHOD_ID = 'pelt';
@@ -162,7 +163,7 @@ export function caoRhinehartRSeries(
  * SE(ρ̂) ≈ 2/√n（n=300 约 ±0.12，n=24 约 ±0.4）。误差方向是**单侧安全**的：ρ̂ 偏高只会
  * 抬高归一化基准 E[R|ρ̂]、把判据变松（宁可漏判非稳，不误判稳态数据为非稳——现场"一个候选
  * 窗都出不来"的代价远高于多出几个候选窗，且候选窗后面还有 PELT 变点门与人工确认两道关）；
- * 而漂移/台阶不会抬高 ρ̂（差分去趋势），所以放松不会放过真正的非稳。实测（合成信号，
+ * 线性漂移在差分中成为常数，台阶形成的离群差分以 MAD 筛出。实测（合成信号，
  * SA3S 段有断言）：24 点白噪声窗 200 次全判稳、0 误报，同长度 0.5σ/点漂移窗全判非稳。
  */
 export function estimateLag1Rho(values: number[]): number {
@@ -170,12 +171,28 @@ export function estimateLag1Rho(values: number[]): number {
   if (n < 4) return 0;
   const d: number[] = [];
   for (let i = 1; i < n; i++) d.push(values[i] - values[i - 1]);
-  const mean = d.reduce((a, b) => a + b, 0) / d.length;
+  const median = medianOf(d);
+  const mad = medianOf(d.map(diff => Math.abs(diff - median)));
+  if (!(mad > 0)) return 0;
+  const limit = 4.5 * 1.4826 * mad;
+  const retained = d.map(diff => Math.abs(diff - median) <= limit ? diff : null);
+  let total = 0;
+  let count = 0;
+  for (const diff of retained) {
+    if (diff === null) continue;
+    total += diff;
+    count++;
+  }
+  if (count < 3) return 0;
+  const mean = total / count;
   let num = 0, den = 0;
-  for (let i = 0; i < d.length; i++) {
-    const c = d[i] - mean;
+  let previous: number | null = null;
+  for (const diff of retained) {
+    if (diff === null) { previous = null; continue; }
+    const c = diff - mean;
     den += c * c;
-    if (i > 0) num += c * (d[i - 1] - mean);
+    if (previous !== null) num += c * previous;
+    previous = c;
   }
   if (!(den > 0)) return 0;
   const rhoDiff = num / den;
@@ -262,7 +279,7 @@ export function isSteadySeries(
   opts?: { lambda1?: number; lambda2?: number; lambda3?: number; warmup?: number; rCritical?: number },
 ): SteadyVerdict {
   const n = values.length;
-  if (n < 3 || values.some(value => !Number.isFinite(value))) {
+  if (n < MIN_STEADY_SERIES_POINTS || values.some(value => !Number.isFinite(value))) {
     return { steady: false, r_median: null, r_max: null, r_norm: null, rho: 0, steady_ratio: 0, n_used: 0, degenerate: false };
   }
   // 短窗按比例缩短预热（中性初始化下无需完整 1/λ 收敛期），保证窗内仍有可判定点
@@ -277,6 +294,31 @@ export function isSteadySeries(
   return verdictFromR(r.slice(warmup), opts?.rCritical, expected, rho);
 }
 
+/** R 证据的固定分辨点数：采样再密，证据也只按这么多个等宽桶均值判定。 */
+export const R_EVIDENCE_POINTS = 24;
+
+/**
+ * 与采样密度无关的 R 证据（Q-003）。
+ *
+ * R 只对「每点斜率 / 噪声」敏感：总漂移固定时采样越密每点斜率越小，48 点窗 8σ 总漂移
+ * 仅靠 R 判稳 98%、120 点窗 12σ 判稳 100%，写进证据的 r_stat / r_steady 会把漂移窗显示成稳。
+ * 窗点数超过 R_EVIDENCE_POINTS 时，先按等宽桶求均值降到固定点数再判，使灵敏度不再随
+ * 密度变化（桶均值同时压低噪声，漂移相对噪声反而更清楚）。不超过时与 isSteadySeries 完全一致。
+ */
+export function isSteadySeriesDensityInvariant(values: number[]): SteadyVerdict {
+  const n = values.length;
+  if (n <= R_EVIDENCE_POINTS || values.some(value => !Number.isFinite(value))) return isSteadySeries(values);
+  const buckets: number[] = [];
+  for (let b = 0; b < R_EVIDENCE_POINTS; b++) {
+    const start = Math.floor((b * n) / R_EVIDENCE_POINTS);
+    const end = Math.floor(((b + 1) * n) / R_EVIDENCE_POINTS);
+    let total = 0;
+    for (let i = start; i < end; i++) total += values[i];
+    buckets.push(total / (end - start));
+  }
+  return isSteadySeries(buckets);
+}
+
 // ── PELT 变点检测（工况分段） ────────────────────────────────────────────────
 
 /**
@@ -287,14 +329,13 @@ export function isSteadySeries(
  *   标准差（ρ=0.8 时只有真值的 0.45 倍）→ 惩罚项偏小 5 倍 → 平稳数据被切成一地碎段。
  *   ρ̂ 用与 R 判据同一个抗趋势估计，保证两件算法口径一致。
  */
-export function robustSigmaFromDiffs(values: number[]): number {
+export function robustSigmaFromDiffs(values: number[], rho = estimateLag1Rho(values)): number {
   if (values.length < 3) return 0;
   const diffs: number[] = [];
   for (let i = 1; i < values.length; i++) diffs.push(values[i] - values[i - 1]);
   const med = medianOf(diffs);
   const mad = medianOf(diffs.map(d => Math.abs(d - med)));
   const sigmaDiff = (1.4826 * mad) / Math.SQRT2;
-  const rho = estimateLag1Rho(values);
   return rho > 0 ? sigmaDiff / Math.sqrt(1 - rho) : sigmaDiff;
 }
 
@@ -307,9 +348,10 @@ function medianOf(a: number[]): number {
 
 /** PELT 最小段长（结构常数，与 MIN_WINDOW_POINTS 同量级；不是用户可调阈值） */
 export const PELT_MIN_SEGMENT = 5;
+const PELT_MAX_POINTS = 4096;
 
 /**
- * 惩罚项安全系数（H8）：标准 BIC 惩罚 ×1.5。实测纯白噪声（n=30..720、σ=0.01..100）假变点率
+ * 惩罚项安全系数（H8）：标准 BIC 惩罚 ×1.3。实测纯白噪声（n=30..720、σ=0.01..100）假变点率
  * 1%–9% → 0%–2.2%；≥2σ 台阶检出率不变（n≥60 均 ≥96%）。仅放宽对 1.5σ 以下微小台阶的灵敏度。
  * 收据：docs/V6.8/取证/运行产物/H8-20261009/。
  */
@@ -340,37 +382,56 @@ export function peltChangePoints(
   const n = values.length;
   const minSeg = Math.max(2, opts?.minSegment ?? PELT_MIN_SEGMENT);
   if (n < 2 * minSeg) return [];
+  // 长列按等采样长度求每桶均值。短窗继续使用全部原读数。
+  // 工况分界返回桶的原始起点，定位误差受桶宽限制。
+  if (n > PELT_MAX_POINTS && opts?.sigma === undefined && opts?.penalty === undefined) {
+    const width = Math.ceil(n / PELT_MAX_POINTS);
+    const means: number[] = [];
+    for (let start = 0; start < n; start += width) {
+      const center = values[start];
+      const end = Math.min(start + width, n);
+      let total = 0;
+      for (let i = start; i < end; i++) total += values[i] - center;
+      means.push(center + total / (end - start));
+    }
+    return peltChangePoints(means, { minSegment: Math.max(2, Math.ceil(minSeg / width)) }).map(index => index * width);
+  }
+  const origin = medianOf(values);
 
   // 数值噪声地板：σ̂ 必须显著大于信号量级的浮点舍入残差，否则惩罚项 β ∝ σ̂² 会塌到 0，
   // PELT 退化为"每 minSeg 切一刀"。⚠ 这不是理论问题而是踩过的实测坑：恒值序列
   // （flatline 卡死仪表）求整体方差时，Σ 的浮点残差给出 var≈1e-25 → σ̂≈3e-13 → 一条
   // 120 点常值序列被切出 13 个假工况段，regime_total 被污染，且每个窗都"含变点"→ 全判非稳，
-  // 语义正好与"卡死=纹丝不动"相反。阈值取信号量级的 1e-12 相对量：远高于双精度舍入
-  // （~1e-16 相对），也远低于任何真实仪表的相对噪声（最差的 4 位量化也有 1e-4）。
+  // 语义正好与"卡死=纹丝不动"相反。从中心化后的尺度估计噪声地板，并包括原量级的浮点舍入误差。
   const absMaxV = values.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
-  const sigmaFloor = (absMaxV > 0 ? absMaxV : 1) * 1e-12;
+  const span = values.reduce((m, v) => Math.max(m, Math.abs(v - origin)), 0);
+  const sigmaFloor = Math.max(span * 1e-12, absMaxV * Number.EPSILON * 2);
 
-  let sigma = opts?.sigma ?? robustSigmaFromDiffs(values);
+  const rho = estimateLag1Rho(values);
+  let sigma = opts?.sigma ?? robustSigmaFromDiffs(values, rho);
   if (!(sigma > sigmaFloor)) {
     // 恒值/量化极粗信号：差分 MAD = 0。退回到整体标准差；仍在噪声地板下 → 无变点可言。
-    const mean = values.reduce((a, b) => a + b, 0) / n;
-    const varAll = values.reduce((a, b) => a + (b - mean) * (b - mean), 0) / n;
+    const mean = values.reduce((sum, value) => sum + (value - origin), 0) / n;
+    const varAll = values.reduce((sum, value) => sum + (value - origin - mean) ** 2, 0) / n;
     sigma = Math.sqrt(varAll);
     if (!(sigma > sigmaFloor)) return [];
   }
-  const rho = estimateLag1Rho(values);
   const effFactor = (1 + rho) / (1 - rho); // 有效样本量修正（ρ̂ 已夹取到 ≤0.95 → 因子 ≤ 39）
   const penalty = opts?.penalty ?? PELT_PENALTY_SCALE * 2 * sigma * sigma * Math.log(n) * effFactor;
 
   // 前缀和（含平方），段代价 O(1)
   const s1 = new Float64Array(n + 1);
   const s2 = new Float64Array(n + 1);
-  for (let i = 0; i < n; i++) { s1[i + 1] = s1[i] + values[i]; s2[i + 1] = s2[i] + values[i] * values[i]; }
+  for (let i = 0; i < n; i++) {
+    const centered = values[i] - origin;
+    s1[i + 1] = s1[i] + centered;
+    s2[i + 1] = s2[i] + centered * centered;
+  }
   const cost = (a: number, b: number): number => {
     const len = b - a;
     if (len <= 0) return 0;
     const sum = s1[b] - s1[a];
-    return (s2[b] - s2[a]) - (sum * sum) / len;
+    return Math.max(0, (s2[b] - s2[a]) - (sum * sum) / len);
   };
 
   const F = new Float64Array(n + 1).fill(Number.POSITIVE_INFINITY);
@@ -411,6 +472,15 @@ export function peltChangePoints(
   return cps.sort((a, b) => a - b);
 }
 
+export function steadyChangeTimesByField(series: ReadonlyMap<string, { tMs: number; v: number }[]>): Map<string, number[]> {
+  const byField = new Map<string, number[]>();
+  for (const [field, points] of series) {
+    const changes = peltChangePoints(points.map(point => point.v));
+    byField.set(field, changes.map(index => points[index].tMs));
+  }
+  return byField;
+}
+
 // ── 多字段工况分段 ───────────────────────────────────────────────────────────
 
 export interface OperatingRegime {
@@ -429,7 +499,7 @@ export interface OperatingRegime {
  */
 export function segmentOperatingRegimes(
   seriesByField: Map<string, { tMs: number; v: number }[]>,
-  opts?: { minSegment?: number },
+  opts?: { minSegment?: number; changesByField?: ReadonlyMap<string, readonly number[]> },
 ): OperatingRegime[] {
   let tMin = Number.POSITIVE_INFINITY;
   let tMax = Number.NEGATIVE_INFINITY;
@@ -444,8 +514,9 @@ export function segmentOperatingRegimes(
     for (let i = 1; i < pts.length; i++) gaps.push(pts[i].tMs - pts[i - 1].tMs);
     const medGap = medianOf(gaps);
     if (medGap > tolMs) tolMs = medGap;
-    const cps = peltChangePoints(pts.map(p => p.v), { minSegment: opts?.minSegment });
-    for (const idx of cps) raw.push({ tMs: pts[idx].tMs, field });
+    const changes = opts?.changesByField?.get(field)
+      ?? peltChangePoints(pts.map(p => p.v), { minSegment: opts?.minSegment }).map(index => pts[index].tMs);
+    for (const tMs of changes) raw.push({ tMs, field });
   }
   if (!isFinite(tMin) || !isFinite(tMax) || tMax <= tMin) return [];
 

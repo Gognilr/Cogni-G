@@ -133,8 +133,12 @@ function main() {
   assert.equal(preview.points.length, 1, 'task/preview preserve canonical facts');
   assert.equal(preview.points[0].correctedWindows.length, 1);
   const training = corrected.readProcessWindow(request({ allowedBatchIds: [1, 2], purpose: 'training' }));
-  assert.equal(training.points.length, 0, 'training excludes corrected windows');
-  assert.equal(training.counts.excludedCorrectedWindow, 1);
+  assert.equal(training.points.length, 1, 'training retains exact canonical backing from the unaffected receipt');
+  assert.deepEqual(training.points[0].sources.map(source => source.receiptId), [1]);
+  assert.equal(training.counts.excludedCorrectedWindow, 0);
+  const staleReceipt = corrected.readReceiptContribution(request({ allowedBatchIds: [1, 2], purpose: 'training', batchId: 2 }));
+  assert.equal(staleReceipt.points.length, 0, 'training cannot use the corrected receipt itself');
+  assert.equal(staleReceipt.counts.excludedCorrectedWindow, 1);
   const forbiddenWindow = corrected.readProcessWindow(request({ allowedBatchIds: [1], purpose: 'preview' }));
   assert.equal(forbiddenWindow.points[0].correctedWindows.length, 0, 'unapproved window metadata is not leaked');
 

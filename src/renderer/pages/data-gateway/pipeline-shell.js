@@ -10,9 +10,7 @@
 //    unmapped.length / _dgPipelineAlignmentResult 等会话态变量推导 done/attention；
 //  · 点击某步骤在传送带下方原地展开面板，一次只展开一个，传送带始终可见；
 //  · 普通流程不调用 dg.switchTab(...)；专家工具页签本身保留，可见性由 R1 处理，本模块不碰；
-//  · 映射/质量/稳态三步复用 page-data-gateway.js 既有的
-//    _dgRenderMappingTab / _dgRenderQualityTab / _dgRenderSteadyTab（改为接受可选容器参数，
-//    行为与专家页签完全一致，只是挂载点从整页 Tab 区域换成本模块的面板容器），不新写后端；
+//  · 映射走回执例外与更正入口，质量与稳态可在回执内打开对应工具；
 //  · P3 例外抽屉、P4 批次组装面板本轮不做，容器位见 _psExceptionDrawerSlotHtml /
 //    _psBatchAssemblySlotHtml 注释，回调位见 GwPipelineShell.refresh / notifyMutation。
 //  · 所有动态内容一律经 escapeHtml；事件一律走 gwAction/data-action，不写内联 onclick。
@@ -59,7 +57,6 @@
   var _batchId = null;      // 当前选中回执
   var _state = null;        // 当前回执的 pipeline.getState() 缓存
   var _expandedStep = null; // 当前原地展开的步骤 code；null = 全部收起
-  var _productionBatches = []; // 当前工艺范围内全部生产批次（复用既有「已确认生产批次」一键建任务卡）
   var _assemblyBatchId = null;  // 批次组装台当前选中的草稿批次 id（P4）
 
   function isEmbedded() { return !!_container; }
@@ -70,10 +67,26 @@
     return null;
   }
 
-  function _nextIncompleteStep() {
-    for (var i = 0; i < STEP_ORDER.length; i++) {
+  function _notApplicable(step) {
+    return step.status !== 'COMPLETED' && (step.step === 'source' || step.step === 'template');
+  }
+
+  function _waitingForBatch(step) {
+    return step.step === 'quality' && step.detail && step.detail.linkedBatchCount === 0;
+  }
+
+  function _needsWork(step) {
+    return step && step.status !== 'COMPLETED' && !_notApplicable(step) && !_waitingForBatch(step);
+  }
+
+  function _stepStatusLabel(step) {
+    return _notApplicable(step) ? t('不适用') : _waitingForBatch(step) ? t('等待关联批次') : statusLabel(step.status);
+  }
+
+  function _nextIncompleteStep(after) {
+    for (var i = (after ? STEP_ORDER.indexOf(after) + 1 : 0); i < STEP_ORDER.length; i++) {
       var s = _findStep(STEP_ORDER[i]);
-      if (s && s.status !== 'COMPLETED') return s.step;
+      if (_needsWork(s)) return s.step;
     }
     return null;
   }
@@ -83,7 +96,14 @@
     _container = container;
     if (!container) return;
     container.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在读取导入流水线状态…')) + '</p></div>';
-    await _ensureReceipts();
+    await window.GwProcessName.ensure();   // Q-130：工艺显示名先于首次绘制就位
+    var receiptsAvailable = await _ensureReceipts();
+    if (_container !== container) return;
+    if (!receiptsAvailable) {
+      container.innerHTML = gwEmpty({ icon: 'alert', title: t('导入回执列表读取失败'),
+        action: '<button class="gw-btn" ' + gwAction('ps.reloadReceipts') + '>' + escapeHtml(t('重试')) + '</button>' });
+      return;
+    }
     if (!_receipts.length) {
       container.innerHTML = _emptyReceiptsHtml();
       return;
@@ -93,15 +113,7 @@
     } else {
       await _reloadState();
     }
-    await _reloadProductionBatches();
     _paint();
-  }
-
-  async function _reloadProductionBatches() {
-    try {
-      var r = await window.api.batchLineage.list(window._dgProcess || undefined);
-      _productionBatches = (r && r.ok && r.data) ? r.data : [];
-    } catch (e) { _productionBatches = []; }
   }
 
   // 供 dg.switchTab 在离开导入流水线 Tab 时调用：清空选中回执，下次进入本 Tab 重新按
@@ -111,8 +123,10 @@
   async function _ensureReceipts() {
     try {
       var r = await window.api.historian.listBatches();
-      _receipts = (r && r.ok && r.data) ? r.data : [];
-    } catch (e) { _receipts = []; }
+      if (!r || !r.ok || !Array.isArray(r.data)) return false;
+      _receipts = r.data;
+      return true;
+    } catch (e) { return false; }
   }
 
   function _emptyReceiptsHtml() {
@@ -141,7 +155,7 @@
     for (var i = 0; i < scanCount; i++) {
       var id = _receipts[i].batch_id;
       var data = await _fetchState(id);
-      if (data && data.steps.some(function (s) { return s.status !== 'COMPLETED'; })) {
+      if (data && data.steps.some(_needsWork)) {
         _batchId = id; _state = data;
         _expandedStep = _nextIncompleteStep();
         return;
@@ -175,7 +189,6 @@
   async function refresh() {
     if (!isEmbedded()) return;
     await _reloadState();
-    await _reloadProductionBatches();
     _paint();
   }
 
@@ -184,11 +197,10 @@
   async function notifyMutation() {
     if (!isEmbedded()) return;
     await _reloadState();
-    await _reloadProductionBatches();
     if (_expandedStep) {
       var cur = _findStep(_expandedStep);
-      if (!cur || cur.status !== 'NEEDS_ACTION') {
-        _expandedStep = _nextIncompleteStep();
+      if (!cur || cur.status === 'COMPLETED') {
+        _expandedStep = _nextIncompleteStep(_expandedStep) || _expandedStep;
       }
     }
     _paint();
@@ -229,7 +241,7 @@
 
   function _completionText() {
     var steps = (_state && _state.steps) || [];
-    var done = steps.filter(function (s) { return s.status === 'COMPLETED'; }).length;
+    var done = steps.filter(function (s) { return s.status === 'COMPLETED' || _notApplicable(s); }).length;
     return t('已完成 {done}/{total} 步', { done: done, total: steps.length || STEP_ORDER.length });
   }
 
@@ -258,7 +270,7 @@
         row(t('文件名'), r.fileName) +
         row(t('来源声明人'), r.sourceDeclaredBy || t('未声明')) +
         row(t('导入时间'), r.importedAt) +
-        row(t('工艺范围'), r.processCode || t('未指定')) +
+        row(t('工艺范围'), r.processCode ? window.GwProcessName.name(r.processCode) : t('未指定')) +
         row(t('时间范围'), (r.timeFrom || '-') + ' ~ ' + (r.timeTo || '-')) +
         row(t('行数'), r.rowCount) +
       '</div>' +
@@ -277,7 +289,7 @@
         gwAction('ps.toggleStep', code) + '>' +
         '<div style="display:flex;align-items:center;gap:7px"><span class="mono" style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:' + color + ';color:var(--bg-primary);font-size:calc(11px*var(--font-scale))">' + escapeHtml(String(idx + 1)) + '</span>' +
           '<strong style="font-size:calc(12px*var(--font-scale));color:var(--text-primary)">' + escapeHtml(stepLabel(code)) + '</strong></div>' +
-        '<div style="margin-top:7px;font-size:calc(11px*var(--font-scale));color:' + color + ';font-weight:600">' + escapeHtml(statusLabel(s.status)) + '</div>' +
+        '<div style="margin-top:7px;font-size:calc(11px*var(--font-scale));color:' + color + ';font-weight:600">' + escapeHtml(_stepStatusLabel(s)) + '</div>' +
         (s.blockedCount ? '<div style="margin-top:4px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('阻断 {n} 项', { n: s.blockedCount })) + '</div>' : '') +
         (s.pendingCount ? '<div style="margin-top:2px;font-size:calc(11px*var(--font-scale));color:var(--text-secondary)">' + escapeHtml(t('待确认 {n} 项', { n: s.pendingCount })) + '</div>' : '') +
       '</div>';
@@ -289,7 +301,7 @@
     return '<div class="data-panel" style="margin-top:2px;padding:12px 14px">' +
       '<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">' +
         '<strong style="font-size:calc(13px*var(--font-scale))">' + escapeHtml(stepLabel(step)) + '</strong>' +
-        '<span class="gw-tag" style="color:' + statusColor((_findStep(step) || {}).status) + '">' + escapeHtml(statusLabel((_findStep(step) || {}).status)) + '</span>' +
+        '<span class="gw-tag" style="color:' + statusColor((_findStep(step) || {}).status) + '">' + escapeHtml(_stepStatusLabel(_findStep(step) || {})) + '</span>' +
         '<span style="flex:1"></span>' +
         '<button class="gw-btn" ' + gwAction('ps.closeStep') + '>' + escapeHtml(t('收起')) + '</button>' +
       '</div>' +
@@ -309,6 +321,7 @@
       _mountBatchList();
       return;
     }
+    if (step === 'mapping') { body.innerHTML = _summarySentenceHtml(step); return; }
     // 映射 / 质量 / 稳态：原地摘要 + 复用既有专家工具渲染函数（容器换成本面板，行为不变）。
     var hasAlignmentSlot = step === 'steady_state' && typeof _dgPipelineAlignmentPanelHtml === 'function';
     body.innerHTML = _summarySentenceHtml(step) +
@@ -316,7 +329,6 @@
       (hasAlignmentSlot ? '<div id="psAlignmentExtra"></div>' : '');
     var tool = document.getElementById('psPanelTool');
     if (!tool) return;
-    if (step === 'mapping' && typeof _dgRenderMappingTab === 'function') { _dgRenderMappingTab(tool); return; }
     if (step === 'quality' && typeof _dgRenderQualityTab === 'function') { _dgRenderQualityTab(tool); return; }
     if (step === 'steady_state' && typeof _dgRenderSteadyTab === 'function') {
       window._dgSteadyBatchId = _batchId; // 预选当前回执对应批次，用户仍可在工具内切换其他批次
@@ -345,7 +357,7 @@
     var text = '';
     if (step === 'mapping') {
       text = s.detail.unmappedRowCount > 0
-        ? t('有 {n} 个未映射位号，原始行已暂存，补全映射后会自动重新入库。', { n: s.detail.unmappedRowCount })
+        ? t('有 {n} 个未映射位号，原始行已暂存，补全映射后会自动重新入库。', { n: s.detail.unmappedTagCount != null ? s.detail.unmappedTagCount : s.detail.unmappedRowCount })
         : t('该回执已无未映射位号；已入库样本 {n} 条。', { n: s.detail.mappedSampleCount });
     } else if (step === 'quality') {
       if (s.detail.linkedBatchCount === 0) {
@@ -398,13 +410,11 @@
     var s = _findStep('template');
     var recognized = s && s.status === 'COMPLETED';
     var summary = recognized
-      ? t('该回执已绑定模板 {name}（#{id}），工艺 {process}。', { name: r.templateName, id: r.templateId, process: r.processCode || t('未指定') })
+      ? t('该回执已绑定模板 {name}（#{id}），工艺 {process}。', { name: r.templateName, id: r.templateId, process: r.processCode ? window.GwProcessName.name(r.processCode) : t('未指定') })
       : t('该回执尚未绑定交接模板。下方入口用于识别下一次导入文件的模板，不会追溯修改本回执。');
-    var extras = (typeof _dgPipelineNoticeHtml === 'function' ? _dgPipelineNoticeHtml() : '') +
-      (typeof _dgPipelineMesErpHtml === 'function' ? _dgPipelineMesErpHtml() : '');
+    var extras = typeof _dgPipelineNoticeHtml === 'function' ? _dgPipelineNoticeHtml() : '';
     return '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);line-height:1.6;margin-bottom:10px">' + escapeHtml(summary) + '</div>' +
-      '<button class="gw-btn" ' + gwAction('dg.pipelineRecognizeHandover') + '>' + escapeHtml(t('识别交接模板')) + '</button> ' +
-      '<button class="gw-btn" ' + gwAction('dg.pipelinePreviewMesErp') + '>' + escapeHtml(t('预览 MES/ERP')) + '</button>' +
+      '<button class="gw-btn" ' + gwAction('dg.pipelineRecognizeHandover') + '>' + escapeHtml(t('识别交接模板')) + '</button>' +
       extras + _psExceptionDrawerSlotHtml('template');
   }
 
@@ -430,7 +440,7 @@
         // ⚠ 面向用户的文案禁止出现 P4/G4 这类阶段开发代号（见 scripts/user-facing-task-code-check.js）。
         : '<button class="gw-btn' + (_assemblyBatchId === b.id ? ' gw-btn-primary' : '') + '" ' +
           gwAction('ps.openAssembly', b.id) + '>' + escapeHtml(t('继续组装')) + '</button>';
-      return '<tr><td class="mono">' + escapeHtml(b.batchNo || b.id) + '</td><td class="mono">' + escapeHtml(b.processCode || '-') + '</td><td>' + escapeHtml(window.HumanLabels.enumLabel('batchStatus', b.status)) + '</td><td>' + actionCell + '</td></tr>';
+      return '<tr><td class="mono">' + escapeHtml(b.batchNo || b.id) + '</td><td class="mono">' + escapeHtml(window.GwProcessName.name(b.processCode) || '-') + '</td><td>' + escapeHtml(window.HumanLabels.enumLabel('batchStatus', b.status)) + '</td><td>' + actionCell + '</td></tr>';
     }).join('');
     return '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);margin-bottom:10px">' + escapeHtml(summary) + '</div>' +
       '<div class="table-wrapper"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('生产批号')) + '</th><th>' + escapeHtml(t('工艺')) + '</th><th>' + escapeHtml(t('状态')) + '</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
@@ -472,6 +482,7 @@
   };
 
   gwRegisterActions({
+    'ps.reloadReceipts': function () { return render(_container); },
     'ps.openAssembly': function (batchId) { window.dgPipelineOpenAssembly(batchId); },
     'ps.openTaskComposer': function (batchId) {
       if (window.GwBatchList && typeof window.GwBatchList.openTaskComposer === 'function') {
@@ -488,6 +499,11 @@
   // 而是把回执与展开步骤显式拨回打开抽屉那一刻的样子，再由调用方还原滚动位置。
   function currentBatchId() { return _batchId; }
   function currentStep() { return _expandedStep; }
+  // Q-125：当前回执关联的生产批次 id；质量例外抽屉据此只列本回执的事件。无状态时返回 null（调用方退回按工艺范围）。
+  function linkedProductionBatchIds() {
+    if (!_state || !Array.isArray(_state.linkedProductionBatches)) return null;
+    return _state.linkedProductionBatches.map(function (b) { return String(b.id); });
+  }
 
   async function restoreContext(batchId, step) {
     if (!isEmbedded()) return;
@@ -496,7 +512,6 @@
     // 抽屉里可能已经改变了数据库事实，无论上下文是否变化都要重取一次聚合状态，
     // 否则关闭抽屉后传送带仍显示处理前的旧计数。
     await _reloadState();
-    await _reloadProductionBatches();
     _paint();
   }
 
@@ -507,6 +522,7 @@
     isEmbedded: isEmbedded,
     forceReselect: forceReselect,
     currentBatchId: currentBatchId,
+    linkedProductionBatchIds: linkedProductionBatchIds,
     currentStep: currentStep,
     restoreContext: restoreContext,
   };

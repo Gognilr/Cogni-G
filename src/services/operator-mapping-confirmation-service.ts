@@ -275,11 +275,14 @@ export class OperatorMappingConfirmationService {
           approval_reason: '操作员逐列选择候选，并依据字段规范单位确认来源单位；换算仅由已登记单位表计算。',
           expected_impact_scope_sha256: impact.impact_scope_sha256,
         },
-      }, actor, { rebindReason: 'LATE_BIND' });
-      for (const mapping of selected) writeColumnMappingChoice(this.database, profile.profile_id, profile.version, published.mapping_revision, mapping.raw_tag_normalized, 'MAPPED');
-      for (const item of skipped) writeColumnMappingChoice(this.database, profile.profile_id, profile.version, published.mapping_revision, item.raw_tag_normalized, 'IGNORED');
-      // 新 revision 上：沿用此前仍未映射的忽略列 + 本次新忽略的列。
-      this.writeIgnoredTags(profile, published.mapping_revision, skipped, previousIgnored, byTag, actor);
+      }, actor, {
+        rebindReason: 'LATE_BIND',
+        beforeEnqueue: revision => {
+          for (const mapping of selected) writeColumnMappingChoice(this.database, profile.profile_id, profile.version, revision, mapping.raw_tag_normalized, 'MAPPED');
+          for (const item of skipped) writeColumnMappingChoice(this.database, profile.profile_id, profile.version, revision, item.raw_tag_normalized, 'IGNORED');
+          this.writeIgnoredTags(profile, revision, skipped, previousIgnored, byTag, actor);
+        },
+      });
       // V6.9 I3b（R32）：此前「以后再说」或不认识的列在同格式文件上确认后，历史回执里的原值自动补进字段数据
       // 公共发布服务已在同一事务排入补齐作业，避免按调用路径漏排或重复排队。
       return {
@@ -383,7 +386,7 @@ export class OperatorMappingConfirmationService {
       if (!ledger?.profile_id || ledger.profile_version === null) {
         throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHANGE_NO_PROFILE', '这份回执不是按来源档案导入的（或没有保存原始读数），不能在回执上改对应；请删除后按新对应重新导入');
       }
-        const block = readRawColumnPreview(this.database, parsedInput.batch_id, choice.raw_tag);
+      const block = readRawColumnPreview(this.database, parsedInput.batch_id, choice.raw_tag, { allowMixedUnits: choice.skip === true });
       const profile = this.findSelectedProfile({ source_profile: { profile_id: ledger.profile_id, version: ledger.profile_version } } as AutomaticMappingPlan);
       if (!profile || profile.status !== 'approved') {
         throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_PROFILE_INVALID', '来源档案已停用，不能改对应');
@@ -414,20 +417,22 @@ export class OperatorMappingConfirmationService {
       const before = mappings.get(key);
       let selected: StoredMapping | null = null;
       if (choice.skip !== true && choice.defer !== true) {
-        const values = readRawColumnPreview(this.database, parsedInput.batch_id, choice.raw_tag).sample_values;
-        const decision = candidatesFor({ raw_tag: block.raw_tag, source_unit: null, declared_unit: block.declared_unit, description: block.description, sample_values: values }, profile.process_code);
+        const decision = candidatesFor({ raw_tag: block.raw_tag, source_unit: null, declared_unit: block.declared_unit, description: block.description, sample_values: block.sample_values }, profile.process_code);
         if (decision.disposition === 'BLOCKED' || decision.candidates.length === 0) {
           throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CANDIDATE_INVALID', `列 ${block.raw_tag} 在本工艺没有可选的无冲突字段`);
         }
         selected = this.resolveMappedChoice({ ...decision, raw_tag: before?.raw_tag ?? block.raw_tag }, choice);
       }
       const unchanged = selected
-        ? Boolean(before && before.field_code === selected.field_code && before.scale_factor === selected.scale_factor && before.offset_value === selected.offset_value)
-        : choice.skip === true ? (!before && wasIgnored) : (!before && !wasIgnored);
+        ? Boolean(!wasIgnored && before && before.field_code === selected.field_code && before.scale_factor === selected.scale_factor && before.offset_value === selected.offset_value)
+        : choice.skip === true ? wasIgnored && !current?.binding.byTag.has(key) : (!before && !wasIgnored);
       if (unchanged) throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_CHANGE_NOOP', `列 ${block.raw_tag} 的对应没有变化`);
 
       if (selected) mappings.set(key, selected);
       else mappings.delete(key);
+      // 已发布的映射版本要求至少一条行。混单位旧回执只剩此列时保留其历史映射，
+      // 由本次 IGNORE 选择覆盖生效映射，并照常触发撤回重算。
+      if (mappings.size === 0 && choice.skip === true && block.mixed_units && before) mappings.set(key, before);
       if (mappings.size === 0) {
         throw new OperatorMappingConfirmationError('OPERATOR_MAPPING_ALL_SKIPPED', '改完以后这个来源档案一列对应都没有了；请改成别的字段，或删除回执');
       }
@@ -458,10 +463,14 @@ export class OperatorMappingConfirmationService {
             ?? '操作员从服务端按本回执原始读数现算的候选中选择；单位按字段规范单位与已登记换算确认，不新建字段、不写换算公式。',
           expected_impact_scope_sha256: impact.impact_scope_sha256,
         },
-      }, actor, { forceNewRevision: true });
-      this.writeIgnoredTags(profile, published.mapping_revision, skipped, ignoredNext, mappings, actor);
-      writeColumnMappingChoice(this.database, profile.profile_id, profile.version, published.mapping_revision, key,
-        choice.skip ? 'IGNORED' : choice.defer ? 'DEFERRED' : 'MAPPED');
+      }, actor, {
+        forceNewRevision: true,
+        beforeEnqueue: revision => {
+          this.writeIgnoredTags(profile, revision, skipped, ignoredNext, mappings, actor);
+          writeColumnMappingChoice(this.database, profile.profile_id, profile.version, revision, key,
+            choice.skip ? 'IGNORED' : choice.defer ? 'DEFERRED' : 'MAPPED');
+        },
+      });
       const jobId = published.rebind_job_id ?? null;
       return { mapping_revision: published.mapping_revision, previous_mapping_revision: profile.current_mapping_revision, rebind_job_id: jobId };
     })();
