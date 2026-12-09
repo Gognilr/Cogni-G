@@ -310,9 +310,9 @@ async function main() {
       const { MEASUREMENT_GATE_CODES: G } = dist('shared/types/measurement-state');
       const at = '2026-11-28T12:00:00.000Z';
       const sampled = '2026-11-20T00:00:00.000Z'; // 一周前的离线历史数据
-      const mkPort = ({ gateReasons }) => ({
+      const mkPort = ({ gateReasons, mode = 'OFFLINE_FILE', status = 'UNKNOWN' }) => ({
         evaluateBinding(fieldCode, processCode) {
-          return { field_code: fieldCode, process_code: processCode, allowed: gateReasons.length === 0, reasons: gateReasons, calibration_status: 'NOT_CONFIGURED', policy_count: 1 };
+          return { field_code: fieldCode, process_code: processCode, source_mode: mode, measurement_status: status, allowed: gateReasons.length === 0, reasons: gateReasons, calibration_status: 'NOT_CONFIGURED', policy_count: 1 };
         },
         selectBestObservation(fieldCode, processCode, opts) {
           const atMs = Date.parse((opts && opts.at) || at);
@@ -331,6 +331,16 @@ async function main() {
       // 反例 1：映射未确认依旧阻断（没有把整道门拆掉）
       const unapproved = checks(mkPort({ gateReasons: [G.MAPPING_NOT_APPROVED] }));
       assert.strictEqual(pick(unapproved, 'MEASUREMENT_BINDING').status, 'BLOCKED');
+      // A stale online/unknown source is evaluated at the operator's clock, never at its own last row.
+      for (const mode of ['STRICT', 'UNKNOWN']) {
+        const online = checks(mkPort({ gateReasons: [], mode }));
+        assert.notStrictEqual(pick(online, 'MEASUREMENT_QUALITY').status, 'READY', mode);
+      }
+      // Missing instrument metadata differs from an explicit invalid range/expired calibration/out of service.
+      for (const reasons of [[G.RANGE_INVALID], [G.CALIBRATION_EXPIRED], [G.CALIBRATION_NOT_YET_VALID], [G.STATUS_NOT_ACTIVE]]) {
+        const invalid = checks(mkPort({ gateReasons: reasons, status: 'OUT_OF_SERVICE' }));
+        assert.strictEqual(pick(invalid, 'MEASUREMENT_BINDING').status, 'BLOCKED');
+      }
       // 反例 2：数据在窗口内也过期（两个字段中一个比窗口末端早很多）——此处用「全部过期于窗口外」不可构造，改断言：
       // 若观测本身带硬质量问题（QUALITY_BAD）仍判不安全而不是被新鲜度逻辑吞掉
       const badPort = mkPort({ gateReasons: relaxedGaps });

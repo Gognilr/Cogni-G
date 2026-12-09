@@ -35,6 +35,9 @@ export interface MeasurementBindingGate extends MeasurementContractResult {
   field_code: string;
   process_code: string | null;
   policy_count: number;
+  /** Inferred from all current approved source policies, not a UI request. */
+  source_mode?: 'OFFLINE_FILE' | 'STRICT';
+  measurement_status?: IndustrialFieldSemanticV1['measurement_status'];
 }
 
 export interface MeasurementException {
@@ -87,13 +90,15 @@ export interface MeasurementSelection {
 export const OFFLINE_FILE_RELAXED_REASONS: ReadonlySet<string> = new Set<string>([
   MEASUREMENT_GATE_CODES.INSTALLATION_MISSING,
   MEASUREMENT_GATE_CODES.RANGE_MISSING,
-  MEASUREMENT_GATE_CODES.RANGE_INVALID,
   MEASUREMENT_GATE_CODES.SAMPLING_PERIOD_MISSING,
   MEASUREMENT_GATE_CODES.CALIBRATION_MISSING,
-  MEASUREMENT_GATE_CODES.CALIBRATION_NOT_YET_VALID,
-  MEASUREMENT_GATE_CODES.CALIBRATION_EXPIRED,
-  MEASUREMENT_GATE_CODES.STATUS_NOT_ACTIVE,
 ]);
+
+export function reasonsForOfflineGraph(gate: MeasurementBindingGate): MeasurementGateCode[] {
+  if (gate.source_mode !== 'OFFLINE_FILE') return [...gate.reasons];
+  return gate.reasons.filter(r => !OFFLINE_FILE_RELAXED_REASONS.has(r) &&
+    !(r === MEASUREMENT_GATE_CODES.STATUS_NOT_ACTIVE && gate.measurement_status === 'UNKNOWN'));
+}
 
 export interface SelectMeasurementOptions {
   /** 离线文件导入模式：放宽实时仪表级事实，新鲜度不按采样周期判。默认 false（严格）。 */
@@ -170,11 +175,11 @@ export class MeasurementStateService {
     const contract = evaluateMeasurementContract(semantic, processCode ?? null, effectiveAt);
     const reasons = [...contract.reasons];
     const db = getDatabase();
-    let policyRows: Array<{ authority_rank: number; substitution_order: number }> = [];
+    let policyRows: Array<{ authority_rank: number; substitution_order: number; adapter_kind: string }> = [];
     if (!processCode || !processCode.trim()) {
       reasons.push(MEASUREMENT_GATE_CODES.PROCESS_MISMATCH);
     } else if (tableExists('source_profile_mappings') && tableExists('source_profiles')) {
-      policyRows = db.prepare(`SELECT m.authority_rank, m.substitution_order
+      policyRows = db.prepare(`SELECT m.authority_rank, m.substitution_order, p.adapter_kind
         FROM source_profile_mappings m
         JOIN source_profiles p
           ON p.profile_id=m.profile_id AND p.version=m.profile_version
@@ -182,7 +187,7 @@ export class MeasurementStateService {
         WHERE m.field_code=? AND m.process_code=?
         ORDER BY m.substitution_order, m.authority_rank, m.mapping_id`).all(
         fieldCode, processCode,
-      ) as Array<{ authority_rank: number; substitution_order: number }>;
+      ) as Array<{ authority_rank: number; substitution_order: number; adapter_kind: string }>;
       if (policyRows.length === 0) reasons.push(MEASUREMENT_GATE_CODES.SOURCE_POLICY_MISSING);
       if (policyRows.some(row => !finite(row.authority_rank) || row.authority_rank < 0
         || !finite(row.substitution_order) || row.substitution_order < 0)) {
@@ -198,6 +203,9 @@ export class MeasurementStateService {
       reasons: unique(reasons),
       calibration_status: contract.calibration_status,
       policy_count: policyRows.length,
+      source_mode: policyRows.length > 0 && policyRows.every(row => ['csv', 'excel', 'json', 'lims'].includes(row.adapter_kind))
+        ? 'OFFLINE_FILE' : 'STRICT',
+      measurement_status: semantic?.measurement_status ?? 'UNKNOWN',
     };
   }
 
@@ -302,8 +310,8 @@ export class MeasurementStateService {
     const at = atOrNow(options.at);
     const semantic = this.get(fieldCode);
     const binding = this.evaluateBinding(fieldCode, processCode, at);
-    const offline = options.offline_file_mode === true;
-    const effectiveBindingReasons = offline ? binding.reasons.filter(r => !OFFLINE_FILE_RELAXED_REASONS.has(r)) : binding.reasons;
+    const offline = options.offline_file_mode === true && binding.source_mode === 'OFFLINE_FILE';
+    const effectiveBindingReasons = offline ? reasonsForOfflineGraph(binding) : binding.reasons;
     const base: MeasurementSelection = {
       field_code: fieldCode,
       process_code: processCode,
