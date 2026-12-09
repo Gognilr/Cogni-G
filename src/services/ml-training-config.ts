@@ -70,7 +70,7 @@ function persistedConfig(input: TrainingConfigInput, dict: Map<string, TrainingD
   if (!(ML_MODEL_TYPES as readonly string[]).includes(modelType)) {
     throw new TrainingConfigError('TRAINING_CONFIG_MODEL_INVALID', '训练算法不在可选范围内。');
   }
-  const validation = input.validation ?? DEFAULT_ML_VALIDATION;
+  const validation: MlValidationConfig = input.validation ?? DEFAULT_ML_VALIDATION;
   const mode = validation.mode ?? DEFAULT_ML_VALIDATION.mode;
   const folds = validation.folds ?? DEFAULT_ML_VALIDATION.folds;
   if (!(ML_VALIDATION_MODES as readonly string[]).includes(mode)
