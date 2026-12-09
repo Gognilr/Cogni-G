@@ -32,8 +32,14 @@ export function installMappingChangeProposals(db: Database.Database): void {
     proposal_id,request_id,entry,profile_id,profile_version,process_code,base_revision,
     proposer_id,proposer_name,draft_json,fields_json,preview_hash,reason,created_at ON mapping_change_proposals
     BEGIN SELECT RAISE(ABORT,'R59_IMMUTABLE_PROPOSAL'); END;`);
+  verifyV123MappingChange(db);
+}
+export function verifyV123MappingChange(db:Database.Database):void {
+  for(const [type,name] of [['index','idx_mapping_change_profile'],['index','idx_mapping_change_worklist'],['trigger','mapping_change_proposal_terminal'],['trigger','mapping_change_proposal_content']]){
+    if(!db.prepare('SELECT 1 FROM sqlite_master WHERE type=? AND name=? AND tbl_name=?').get(type,name,'mapping_change_proposals'))throw new MigrationError('v123: missing '+name);
+  }
   const cols=db.prepare('PRAGMA table_info(mapping_change_proposals)').all() as Array<{name:string}>;
-  if (!['preview_hash','draft_json','authority_json','rebind_job_id','decider_id'].every(k=>cols.some(c=>c.name===k))) {
+  if (!['preview_hash','draft_json','fields_json','authority_json','rebind_job_id','decider_id'].every(k=>cols.some(c=>c.name===k))) {
     throw new MigrationError('v123: incomplete mapping change proposal schema');
   }
 }

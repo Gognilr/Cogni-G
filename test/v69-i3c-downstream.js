@@ -287,8 +287,13 @@ app.whenReady().then(async () => {
       assert.strictEqual(candidates.ok, true, '有范围的操作员可读取服务端候选');
       assert.ok(candidates.data.decision.candidates.some(c => c.field_code === 'fcc_rxn_temp'));
       const token = require('../dist/main/ipc-capabilities').capabilityManager.issue('historian.import', operatorId);
-      const allowed = await changeHandler({}, { batch_id: batchId, expected_mapping_revision: candidates.data.current_mapping_revision, choice: { raw_tag: 'PI-1', defer: true } }, token);
-      assert.strictEqual(allowed.ok, true, '有范围与令牌的操作员可修改对应：' + JSON.stringify(allowed));
+      const draft={entry:'RECEIPT',batch_id:batchId,expected_mapping_revision:candidates.data.current_mapping_revision,choice:{raw_tag:'PI-1',defer:true}};
+      assert.strictEqual((await changeHandler({},draft,token)).ok,false,'有导入令牌也不能走旧入口');
+      const impact=await handlers.get('mappingChange:preview')({},{draft});assert.ok(impact.ok,JSON.stringify(impact));
+      const proposal=await handlers.get('mappingChange:propose')({},{draft,preview_hash:impact.data.preview_hash,request_id:require('crypto').randomUUID(),reason:'专项更正'});assert.ok(proposal.ok,JSON.stringify(proposal));assert.equal(proposal.data.status,'PENDING');
+      const approval=require('../dist/main/ipc-capabilities').capabilityManager.issue('mapping.change.approve',operatorId);
+      const allowed=await handlers.get('mappingChange:decide')({},{proposal_id:proposal.data.proposal_id,preview_hash:impact.data.preview_hash,reason:'本人确认',decision:'APPROVE'},approval);
+      assert.ok(allowed.ok,JSON.stringify(allowed));assert.equal(allowed.data.status,'APPROVED');
       assert.strictEqual(rebind.runRebindJob(db, allowed.data.rebind_job_id).status, 'DONE');
       context.setCurrentUser({ id: uid, username: 'i3c', display_name: actor.operatorName, role: 'admin' });
     });

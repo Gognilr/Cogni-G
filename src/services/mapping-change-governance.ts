@@ -14,6 +14,8 @@ export const DecisionInput=Query.extend({preview_hash:sha,decision:z.enum(['APPR
 type Actor={id:number;name:string};
 export interface ChangeSession extends PlannerAccess {actor:()=>Actor; mode:()=>MappingMode; stepUp:(token:string)=>void}
 interface Row {proposal_id:string;request_id:string;entry:MappingDraft['entry'];profile_id:string;profile_version:number;process_code:string;base_revision:number;proposer_id:number;proposer_name:string;draft_json:string;fields_json:string;preview_hash:string;reason:string;status:MappingProposal['status'];created_at:string;decider_id:number|null;decision_reason:string|null;mapping_revision:number|null;rebind_job_id:string|null}
+export const accessDenied=(e:unknown)=>['ENTITY_ACCESS_DENIED','ENTITY_NOT_FOUND','R59_SCOPE','R59_DENIED'].includes(String((e as {errorCode?:string;code?:string})?.errorCode||(e as {code?:string})?.code));
+const stalePlan=(e:unknown)=>['R59_STALE','R59_NOOP','R59_RULE','OPERATOR_MAPPING_CANDIDATE_INVALID','OPERATOR_MAPPING_PROFILE_STALE','OPERATOR_MAPPING_CHANGE_NOOP','OPERATOR_MAPPING_PROFILE_INVALID','MAPREV_REVISION_CONFLICT'].includes(String((e as {errorCode?:string})?.errorCode));
 type Audit=(code:string,id:string,actor:Actor,detail:Record<string,unknown>)=>void;
 export class MappingChangeGovernance {
   constructor(private readonly db:Database.Database,private readonly profiles:SourceProfileService,private readonly session:ChangeSession,private readonly audit:Audit){}
@@ -72,7 +74,7 @@ export class MappingChangeGovernance {
   }
   sources(raw:unknown){z.object({}).strict().parse(raw);this.actor();
     const items=[];const rows=this.db.prepare("SELECT profile_id,version,current_mapping_revision,source_system_name,process_code FROM source_profiles WHERE status='approved' ORDER BY source_system_name,profile_id,version DESC").iterate() as Iterable<{profile_id:string;version:number;current_mapping_revision:number;source_system_name:string;process_code:string}>;
-    for(const row of rows){try{this.session.process(row.process_code);}catch{continue;}items.push(row);}
+    for(const row of rows){try{this.session.process(row.process_code);}catch(e){if(accessDenied(e))continue;throw e;}items.push(row);}
     return {items};
   }
   source(raw:unknown){
@@ -84,7 +86,7 @@ export class MappingChangeGovernance {
   list(raw:unknown){const {before,limit}=z.object({before:z.string().datetime().optional(),limit:z.number().int().min(1).max(100).default(100),cursor:z.string().uuid().optional()}).strict().parse(raw);
     const actor=this.actor(),items:MappingProposal[]=[]; // Keyset over authorized results; another plant's pending rows cannot starve this worklist.
     const rows=this.db.prepare(`SELECT * FROM mapping_change_proposals WHERE (? IS NULL OR created_at<? OR (created_at=? AND proposal_id<?)) ORDER BY created_at DESC,proposal_id DESC`).iterate(before??null,before??null,before??null,cursor??'') as Iterable<Row>;
-    for(const row of rows){try{this.access(row);}catch{continue;}items.push(this.view(row,actor));if(items.length>=limit)break;}
+    for(const row of rows){try{this.access(row);}catch(e){if(accessDenied(e))continue;throw e;}items.push(this.view(row,actor));if(items.length>=limit)break;}
     return {items};
   }
   get(raw:unknown){return this.db.transaction(()=>{const actor=this.actor(),row=this.row(Query.parse(raw).proposal_id),proposal=this.view(row,actor);
@@ -92,7 +94,7 @@ export class MappingChangeGovernance {
     try{
       const plan=this.plan(this.access(row));if(plan.preview.preview_hash!==row.preview_hash)return {proposal:this.view(row,actor,false),preview:null};
       return {proposal,preview:{...plan.preview,actions:proposal.actions,approval_resource_ids:proposal.approval_resource_ids}};
-    }catch{return {proposal:this.view(row,actor,false),preview:null};}
+    }catch(e){if(!stalePlan(e))throw e;return {proposal:this.view(row,actor,false),preview:null};}
   })();}
   decide(raw:unknown,token?:string):MappingProposal{
     const d=DecisionInput.parse(raw);

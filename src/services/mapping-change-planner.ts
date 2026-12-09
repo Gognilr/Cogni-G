@@ -6,7 +6,7 @@ import { AutomaticMappingDecisionService } from './automatic-mapping-decision-se
 import { MappingRevisionService } from './mapping-revision-service';
 import { MappingExceptionRepository } from '../repositories/mapping-exception-repository';
 import { MappingRevisionRepository, mappingSha256, normalizeMappingRawTag as norm } from '../repositories/mapping-revision-repository';
-import { readColumnMappingChoices } from './column-mapping-choices';
+import { readColumnMappingChoices,writeColumnMappingChoice } from './column-mapping-choices';
 import { readAffectedTasks } from './source-mapping-affected-tasks';
 import { previewRebind } from './historian-rebind-service';
 import type { MappingMode } from '../shared/types/mapping-change';
@@ -72,6 +72,13 @@ export function prepareChange(db:Database.Database,draft:MappingDraft,access:Pla
   const oldMap=new Map(prior.map(m=>[norm(m.raw_tag),m])),newMap=new Map(rows.map(m=>[norm(m.raw_tag),m]));
   const tags=new Set(scope.impact_scope.changed_raw_tags);
   if(override)tags.add(override.tag);
+  // Existing DEFERRED/IGNORED choices must not silently shadow a newly approved target.
+  // Explicit deletions must not resurrect a template mapping on the next scan.
+  if(draft.entry!=='RECEIPT'){
+    const updates=new Map<string,'MAPPED'|'DEFERRED'>();
+    for(const tag of tags){const ch=newMap.has(tag)?'MAPPED':'DEFERRED';choices.set(tag,ch);updates.set(tag,ch);}
+    beforeEnqueue=(revision)=>{for(const [tag,ch] of updates)writeColumnMappingChoice(db,profileId,profileVersion,revision,tag,ch);};
+  }
   if(tags.size===0)fail('R59_NOOP','映射没有变化');
   const changes=[...tags].sort().map(tag=>({raw_tag:tag,before:priorChoices.get(tag)==='IGNORED'?'不导入':priorChoices.get(tag)==='DEFERRED'?'以后再说':describe(oldMap.get(tag)),
     after:choices.get(tag)==='IGNORED'?'不导入':choices.get(tag)==='DEFERRED'?'以后再说':describe(newMap.get(tag))}));
