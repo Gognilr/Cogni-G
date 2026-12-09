@@ -32,10 +32,11 @@ const stubs = new Map([
   ['../../services/formal-training-run-service', 'export const openGatedTrainingRun=()=>{}; export const finishTrainingRun=()=>{}; export const isTrainingAdmissionBlocked=()=>false;'],
   ['../../services/bundled-model-provenance', 'export const assessFactoryModel=()=>({}); export const applyFactoryModelDisclosure=(s)=>s;'],
   ['../main/logger', 'export const makeLogger=()=>({info:()=>{},warn:()=>{}});'],
-  ['../repositories/task-repository', 'export const taskRepository={listArchivedTasks:()=>({tasks:f.archived}),listTrainableLiveTasks:()=>f.tasks,getTaskById:(id)=>f.tasks.find(t=>t.id===id),buildFeatureContextForTask:(id)=>f.build(id)};'],
-  ['../repositories/recommendation-repository', 'export const recommendationRepository={getExecutionFeedbacksByTask:()=>[]};'],
+  ['../repositories/task-repository', 'export const taskRepository={listArchivedTasks:()=>({tasks:f.archived}),listTrainableLiveTasks:()=>f.tasks.filter(t=>!f.archived.some(a=>a.original_task_id===t.id)),getTaskById:(id)=>f.tasks.find(t=>t.id===id),buildFeatureContextForTask:(id)=>f.build(id)};'],
+  ['../repositories/recommendation-repository', 'export const recommendationRepository={getExecutionFeedbacksByTask:()=>f.feedbacks??[]};'],
   ['./bias-correction-service', 'export const biasCorrectionService={clearBiasForTargets:()=>{}};'],
-  ['./reconciliation-service', 'export const reconciliationService={};'],
+  ['./analysis-enrichment-service', 'export const analysisEnrichmentService={ensure:async(id)=>f.enriched.push(id)};'],
+  ['./reconciliation-service', 'export const reconciliationService={assessBatchTrainingEligibility:(pc,batch,taskId)=>{f.balanced.push({pc,batch,taskId,enriched:f.enriched.includes(taskId)});return {eligible_for_a:true,warnings:["default precision is a hint"]};}};'],
   ['./task-batch-alignment-service', 'export const isTaskExcludedFromTrainingByBatchAmbiguity=()=>false;'],
   ['../shared/scaleup-deduction-exclusion', 'export const isScaleupDeductionTask=()=>false;'],
   ['./ml-lineage-invalidation-service', 'export const recordTrainingSnapshot=(p)=>{f.snapshots.push(p);return {snapshot_id:"snapshot-local"};}; export const rebuildMlPoolFromSqlite=()=>[...f.snapshots.at(-1).samples,{_source_kind:"task_context",temp:99999,quality:3}];'],
@@ -309,6 +310,8 @@ if (process.argv.includes('--with-archive')) test('archive entry uses current fe
   fixture.tasks=[{id:9,task_type:'current_optimization',process_code:'fcc',created_at:'2026-01-01',data_origin:'IMPORTED'}];
   fixture.build=id=>feature.buildFeatureContext(fixture.db,id);
   fixture.runs=[];fixture.finishes=[];fixture.snapshots=[];fixture.block=true;
+  fixture.enriched=[];fixture.balanced=[];
+  if (process.argv.includes('--with-balance')) fixture.feedbacks=[{sample_class:'A',sample_weight:1.2}];
   const {trainFromArchivedTasks}=source('services/archive-training-service');
   const original=bridge.callMLService, originalOutcome=bridge.awaitTrainingOutcome, originalVersion=bridge.trainingVersionFor;
   const seen=[];
@@ -338,11 +341,16 @@ if (process.argv.includes('--with-archive')) test('archive entry uses current fe
     assert.equal(train.samples.length,1,'old cache row is incompatible and excluded');
     assert.equal(train.samples[0].temp,0,'old archive feature scalar did not override true DB fact');
     assert.equal(train.samples[0].quality,40);
+    if (process.argv.includes('--with-balance')) {
+      assert.deepEqual(fixture.balanced.at(-1),{pc:'fcc',batch:undefined,taskId:9,enriched:true});
+      assert.equal(train.samples[0]._sample_class,'A');
+      assert.equal(train.samples[0]._sample_weight,1.2);
+    }
     assert.equal(fixture.runs.at(-1).trainingConfig.config_revision,schema.config_revision);
     assert.equal(fixture.finishes.at(-1).validation.mode,'time_rolling');
   } finally {
     bridge.callMLService=original; bridge.awaitTrainingOutcome=originalOutcome; bridge.trainingVersionFor=originalVersion;
-    fixture.db.close();fixture.db=null;
+    fixture.feedbacks=undefined;fixture.db.close();fixture.db=null;
   }
 });
 
