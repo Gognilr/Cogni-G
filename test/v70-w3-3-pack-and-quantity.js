@@ -64,6 +64,7 @@ function exprViolations(node, dictByCode, out = []) {
   dimOf(node);
   return out;
 }
+const DISPLAY_ONLY_FACTORY_FIELDS = new Set(['prod_light_hc_distillation','prod_needle_coke_crystallite_size','prod_needle_coke_cte','rm_fuel_gas_heat_value']);
 function packViolations(file) {
   const p = file.payload;
   const v = [];
@@ -77,7 +78,9 @@ function packViolations(file) {
   for (const r of (p.expression_rules || [])) for (const x of exprViolations(r.expr_json, dictByCode)) v.push(`表达式「${r.name}」${x}`);
   for (const d of dict) {
     if (d.mapping_status !== 'APPROVED') v.push(`预置字段未确认映射：${d.field_code}`);
-    if (!d.quantity_kind || d.quantity_kind === 'UNKNOWN') v.push(`量类未识别：${d.field_code}`);
+    const explicitlyUnresolved = file.manifest.pack_id === 'builtin-needle-coke-demo' && DISPLAY_ONLY_FACTORY_FIELDS.has(d.field_code)
+      && d.quantity_kind === 'UNKNOWN' && d.standard_field_type == null && d.decision_role === 'UNKNOWN' && !d.is_manipulable;
+    if (!explicitlyUnresolved && (!d.quantity_kind || d.quantity_kind === 'UNKNOWN')) v.push(`量类未识别：${d.field_code}`);
     if (!d.canonical_unit) v.push(`缺规范单位：${d.field_code}`);
     if (!String(d.unit || '').trim() && !['DIMENSIONLESS', 'RATIO'].includes(d.quantity_kind)) v.push(`无单位字段须声明为无量纲：${d.field_code}`);
   }
@@ -167,6 +170,25 @@ async function main() {
       const min = svc.fromField('w33_normal_flow', 2, 'Nm³/min', db);
       assert.strictEqual(svc.toDisplay(min, 'Nm³/h', db).value, 120);
       assert.strictEqual(svc.toDisplay(min, 'Nm³/min', db).value, 2);
+    });
+    await check('Q-205：仅可证明的无量纲可就绪，百分比的数值仍按登记比例换算', () => {
+      for (const [source,target] of [['','1'],['1','1'],['%','%'],['%','fraction'],['pH','pH']]) {
+        assert.equal(svc.provesDimensionlessPair(source, target, db), true, source+'→'+target);
+      }
+      for (const [source,target] of [['μm','μm'],['mm','mm'],['rpm','rpm'],['V','1'],['mystery','mystery'],['pH','fraction']]) {
+        assert.equal(svc.provesDimensionlessPair(source, target, db), false, source+'→'+target);
+      }
+      const dim=svc.dimensionOfStandardType('ratio',db);
+      assert.equal(svc.convertToBase(25,'%',dim,db).value,0.25);
+      const seedFile=packSvc.parsePackFile(fs.readFileSync(path.join(PACK_DIR,'needle-coke-demo.cgpack'),'utf8'));
+      for (const fieldCode of DISPLAY_ONLY_FACTORY_FIELDS) {
+        const field=seedFile.payload.field_dictionary.find(f=>f.field_code===fieldCode);
+        assert.ok(field && field.quantity_kind==='UNKNOWN' && field.standard_field_type==null);
+        const fixtureCode='w33_unknown_'+fieldCode;
+        db.prepare('INSERT INTO field_dictionary(field_code,field_name,unit,standard_field_type,quantity_kind) VALUES(?,?,?,?,?)')
+          .run(fixtureCode,fieldCode,field.unit,field.standard_field_type,field.quantity_kind);
+        assert.throws(()=>svc.fromField(fixtureCode,1,null,db),e=>e.code==='UNREGISTERED_DIMENSION');
+      }
     });
     await check('② 换算因子变更 + 失效后下一次换算用新因子（Q-013）', () => {
       const { invalidateQuantityMetadataCaches } = dist('services/quantity-cache-epoch');
@@ -354,6 +376,13 @@ async function main() {
         const invalid = checks(mkPort({ gateReasons: reasons, status: 'OUT_OF_SERVICE' }));
         assert.strictEqual(pick(invalid, 'MEASUREMENT_BINDING').status, 'BLOCKED');
       }
+      const scoped = h2.db.prepare('SELECT d.field_code,d.quantity_kind,d.unit,d.canonical_unit FROM field_dictionary d JOIN cp_graph_node_metrics m ON m.field_code=d.field_code WHERE d.process_code=? LIMIT 1').get('fcc');
+      const setUnit = h2.db.prepare('UPDATE field_dictionary SET quantity_kind=?,unit=?,canonical_unit=? WHERE field_code=?');
+      for (const [kind,u,expected] of [['DIMENSIONLESS','μm','BLOCKED'],['DIMENSIONLESS','rpm','BLOCKED'],['UNKNOWN','℃','BLOCKED'],['RATIO','%','READY']]) {
+        setUnit.run(kind,u,u,scoped.field_code);
+        assert.strictEqual(pick(checks(mkPort({gateReasons:[]})), 'MEASUREMENT_BINDING').status,expected,kind+u);
+      }
+      setUnit.run(scoped.quantity_kind,scoped.unit,scoped.canonical_unit,scoped.field_code);
       // 反例 2：数据在窗口内也过期（两个字段中一个比窗口末端早很多）——此处用「全部过期于窗口外」不可构造，改断言：
       // 若观测本身带硬质量问题（QUALITY_BAD）仍判不安全而不是被新鲜度逻辑吞掉
       const badPort = mkPort({ gateReasons: relaxedGaps });

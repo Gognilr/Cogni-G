@@ -184,6 +184,30 @@ export class IndustrialQuantityService {
     return this.dimensionOfStandardType(conv.dimension, db);
   }
 
+  /**
+   * Graph metadata cannot turn a length/speed/unknown unit into a ratio by
+   * declaring quantity_kind=DIMENSIONLESS. This is an eligibility check only:
+   * no numeric conversion takes place, and pH is never a linear fraction.
+   */
+  provesDimensionlessPair(unit: string | null | undefined, canonical: string | null | undefined, db?: DB): boolean {
+    const form = (s: string | null | undefined) => {
+      const key = normalizeUnitCode(s);
+      return !key || key === '1' || key === '-' || key === 'ratio' ? 'fraction' : key;
+    };
+    const a = form(unit), b = form(canonical);
+    if (!String(canonical ?? '').trim()) return false;
+    if (a === 'ph' || b === 'ph') return a === b;
+    const prove = (code: string) => {
+      if (code === 'fraction') return { family: 'fraction', factor: 1 };
+      const row = this.getConvRow(code, db);
+      if (!row || row.factor <= 0 || !Number.isFinite(row.factor) || row.offset !== 0 ||
+          this.dimensionOfStandardType(row.dimension, db) !== DIM_DIMLESS) return null;
+      return { family: form(row.to_unit), factor: row.factor };
+    };
+    const x = prove(a), y = prove(b);
+    return !!x && !!y && x.family === y.family;
+  }
+
   /** 该量纲是否已在 field_type_dimensions 登记（mul/div 派生量纲落库前的核验）。 */
   isRegisteredDim(dim: string, db?: DB): boolean {
     if (dim === DIM_DIMLESS || dim === DIM_CURRENCY) return true;

@@ -31,6 +31,7 @@ import {
   validateReconciliationV2Definition,
   type ReconciliationV2Definition,
 } from '../shared/contracts/reconciliation-v2';
+import { industrialQuantityService } from './industrial-quantity-service';
 import { MEASUREMENT_GATE_CODES } from '../shared/types/measurement-state';
 import {
   measurementStateService,
@@ -290,7 +291,10 @@ export class GraphReadinessService {
       // 无量纲量（比值、pH、辛烷值等）本来就没有单位：量类声明为 DIMENSIONLESS / RATIO 即视为单位已声明
       const kindUpper = String(field.quantity_kind ?? '').toUpperCase();
       if (!clean(field.unit) && kindUpper !== 'DIMENSIONLESS' && kindUpper !== 'RATIO') unitMissingCodes.push(fieldCode);
-      if (!clean(field.canonical_unit) || !clean(field.quantity_kind) || String(field.quantity_kind).toUpperCase() === 'UNKNOWN') {
+      const claimsRatio = kindUpper === 'DIMENSIONLESS' || kindUpper === 'RATIO';
+      const unprovenRatio = claimsRatio && !industrialQuantityService.provesDimensionlessPair(
+        rowText(field, 'unit'), rowText(field, 'canonical_unit'), this.db());
+      if (!clean(field.canonical_unit) || !clean(field.quantity_kind) || kindUpper === 'UNKNOWN' || unprovenRatio) {
         dimensionMissingCodes.push(fieldCode);
       }
       if (!clean(field.decision_role) || String(field.decision_role).toUpperCase() === 'UNKNOWN') {
