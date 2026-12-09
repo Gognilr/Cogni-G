@@ -110,6 +110,13 @@ export interface BatchTrainingEligibility {
 
 function now(): string { return new Date().toISOString(); }
 const GRAPH_SERIES = 'r49:graph:';
+// Approval is for execution-time use of a revalidated current geometry, not the historical batch clock.
+// The next daily sweep (or the next request) must re-attest; a changed topology retires it earlier.
+const GRAPH_APPROVAL_MS = 24 * 60 * 60 * 1000;
+const graphApprovalCurrent = (row: { valid_from?: string | null; valid_until?: string | null }, clock=Date.now()) => {
+  const from=finiteDate(row.valid_from), until=finiteDate(row.valid_until);
+  return from!=null && until!=null && from<=clock && clock<until;
+};
 const graphSeries = (pc: string) => GRAPH_SERIES + contentSha256(pc);
 const graphDefinitionV2 = (geometry: GraphDefinition) => ({ contract_version: 2, source: 'SYSTEM_GRAPH', ...geometry });
 function matrixRank(matrix: number[][], tolerance = 1e-10): number {
@@ -1294,7 +1301,7 @@ export class ReconciliationService {
       const topology = deriveCurrentGraphBalance(pc, db);
       const definition = topology.definition ? graphDefinitionV2(topology.definition) : null;
       const hash = definition && contentSha256(definition);
-      if (hash && prior?.status === 'active' && prior.definition_sha256 === hash
+      if (hash && prior?.status === 'active' && graphApprovalCurrent(prior) && prior.definition_sha256 === hash
         && contentSha256(JSON.parse(prior.definition_v2_json || 'null')) === hash) return prior.id;
       if (prior?.status === 'active') {
         db.prepare("UPDATE reconciliation_models SET status='inactive' WHERE id=? AND status='active'").run(prior.id);
@@ -1306,9 +1313,9 @@ export class ReconciliationService {
       db.prepare(`INSERT INTO reconciliation_models
         (id,process_code,name,version,input_definition_json,output_definition_json,tolerance,status,approved_by,approved_at,created_at,
          contract_version,balance_kind,system_boundary,definition_v2_json,definition_sha256,requested_by,requested_by_user_id,
-         approved_by_user_id,approval_note,model_series_id,supersedes_model_id)
-        VALUES(?,?,?,?,'[]','[]',0.05,'active',?,?,?,2,'MATERIAL','GRAPH_INTERNAL_NODES',?,?,?,?,?,'R49_SYSTEM_DERIVED',?,?)`)
-        .run(id,pc,'图谱自动物料衡算',version,actor.name,at,at,JSON.stringify(definition),hash,actor.name,actor.userId,actor.userId,series,prior?.id ?? null);
+         approved_by_user_id,approval_note,model_series_id,supersedes_model_id,valid_from,valid_until)
+        VALUES(?,?,?,?,'[]','[]',0.05,'active',?,?,?,2,'MATERIAL','GRAPH_INTERNAL_NODES',?,?,?,?,?,'R49_SYSTEM_DERIVED',?,?,?,?)`)
+        .run(id,pc,'图谱自动物料衡算',version,actor.name,at,at,JSON.stringify(definition),hash,actor.name,actor.userId,actor.userId,series,prior?.id ?? null,at,new Date(Date.parse(at)+GRAPH_APPROVAL_MS).toISOString());
       auditRepository.writeAuditLog({ action_code:'RECONCILIATION_GRAPH_MODEL_APPROVED', action_target_type:'reconciliation_model', action_target_uuid:id,
         operator_name:actor.name, detail_json:JSON.stringify({process_code:pc,version,definition_sha256:hash,derivation:'SYSTEM_GRAPH',supersedes_model_id:prior?.id ?? null}) });
       return id;
@@ -1322,13 +1329,13 @@ export class ReconciliationService {
     const p=value as Record<string,unknown>;
     if (p.contract!=='graph_balance_result.v1' || typeof p.receipt_hash!=='string' || typeof p.model_id!=='string'
       || typeof p.model_definition_sha256!=='string' || typeof p.run_id!=='string') return false;
-    const row=this.db().prepare(`SELECT m.definition_v2_json, r.evidence_json FROM reconciliation_runs r
+    const row=this.db().prepare(`SELECT m.definition_v2_json,m.valid_from,m.valid_until,r.evidence_json FROM reconciliation_runs r
       JOIN reconciliation_models m ON m.id=r.model_id AND m.version=r.model_version AND m.definition_sha256=r.model_definition_sha256
       JOIN analysis_tasks t ON t.id=? AND t.process_code=m.process_code AND t.production_batch_id=r.batch_id
       WHERE r.id=? AND m.id=? AND m.definition_sha256=? AND m.status='active' AND m.requested_by_user_id=?
         AND m.approved_by_user_id=? AND m.approval_note='R49_SYSTEM_DERIVED'`)
-      .get(taskId,p.run_id,p.model_id,p.model_definition_sha256,DATA_ENGINE_USER_ID,DATA_ENGINE_USER_ID) as {definition_v2_json:string;evidence_json:string}|undefined;
-    if (!row || contentSha256(JSON.parse(row.definition_v2_json))!==p.model_definition_sha256) return false;
+      .get(taskId,p.run_id,p.model_id,p.model_definition_sha256,DATA_ENGINE_USER_ID,DATA_ENGINE_USER_ID) as {definition_v2_json:string;valid_from:string;valid_until:string;evidence_json:string}|undefined;
+    if (!row || !graphApprovalCurrent(row) || contentSha256(JSON.parse(row.definition_v2_json))!==p.model_definition_sha256) return false;
     const receipt=JSON.parse(row.evidence_json);
     return receipt.task_id===taskId && receipt.receipt_hash===p.receipt_hash && receipt.conclusion===p.conclusion
       && receipt.precision_basis===p.precision_basis && receipt.imbalance_ratio_pct===p.imbalance_ratio_pct
@@ -1341,9 +1348,10 @@ export class ReconciliationService {
     const skip = (reasonCode:string):EnrichmentResult=>({status:'SKIPPED',reasonCode});
     const input=graphBalanceFacts(taskId); if(!input.ok) return skip(input.reason);
     const f=input.value, db=this.db(), definitionHash=contentSha256(graphDefinitionV2(f.definition));
-    const current=()=>db.prepare(`SELECT version FROM reconciliation_models WHERE id=? AND process_code=? AND model_series_id=?
+    const current=()=>{ const row=db.prepare(`SELECT version,valid_from,valid_until FROM reconciliation_models WHERE id=? AND process_code=? AND model_series_id=?
       AND status='active' AND contract_version=2 AND requested_by_user_id=? AND approved_by_user_id=? AND definition_sha256=?
-      AND approval_note='R49_SYSTEM_DERIVED'`).get(modelId,f.processCode,graphSeries(f.processCode),DATA_ENGINE_USER_ID,DATA_ENGINE_USER_ID,definitionHash) as {version:number}|undefined;
+      AND approval_note='R49_SYSTEM_DERIVED'`).get(modelId,f.processCode,graphSeries(f.processCode),DATA_ENGINE_USER_ID,DATA_ENGINE_USER_ID,definitionHash) as {version:number;valid_from:string;valid_until:string}|undefined;
+      return row && graphApprovalCurrent(row) ? row : undefined; };
     const model=current(); if(!model || signal.aborted) return skip('AUTO_MODEL_CHANGED');
     const unknown=f.measured.filter(x=>!x).length, unmeasured=f.constraints.map(row=>row.filter((_,i)=>!f.measured[i]));
     const uRank=matrixRank(unmeasured), rank=matrixRank(f.constraints);
