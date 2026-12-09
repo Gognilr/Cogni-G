@@ -565,6 +565,8 @@
       )).filter(function (el) { return el.offsetParent !== null; });
     }
     function onKey(e) {
+      // A native modal above this drawer owns its own Escape and Tab lifecycle.
+      if (e.target && e.target.closest && e.target.closest('dialog[open]')) return;
       if (e.key === 'Escape') { e.preventDefault(); close(); return; }
       if (e.key === 'Tab') {
         var f = focusables(); if (!f.length) { e.preventDefault(); drawer.focus(); return; }
@@ -579,7 +581,11 @@
     overlay.querySelector('.gw-drawer-close').addEventListener('click', close);
     document.addEventListener('keydown', onKey, true);
     // 入场后把焦点移进抽屉（focus-trap 起点）
-    setTimeout(function () { var f = focusables(); (f[0] || drawer).focus(); }, 30);
+    setTimeout(function () {
+      if (!overlay.isConnected || document.querySelector('dialog[open]') ||
+          (document.activeElement !== prevFocus && document.activeElement !== document.body)) return;
+      var f = focusables(); (f[0] || drawer).focus();
+    }, 30);
     return { close: close, el: drawer };
   }
   window.gwDrawer = gwDrawer;
