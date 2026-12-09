@@ -25,7 +25,7 @@ function snapshot() {
     edges,
     fields: edges.map(e => ({
       field_code: e.edge_id, process_code, canonical_unit: 'kg/h', quantity_kind: 'MASS_FLOW',
-      mapping_status: 'APPROVED', dimension: GRAPH_MASS_FLOW_DIMENSION, base_unit: GRAPH_MASS_FLOW_BASE_UNIT,
+      mapping_status: 'APPROVED', mapping_confidence:1, basis_mass_or_molar:'MASS', basis_dry_or_wet:'WET', value_semantics:'RATE', dimension: GRAPH_MASS_FLOW_DIMENSION, base_unit: GRAPH_MASS_FLOW_BASE_UNIT,
       precision_abs: 1, default_precision_relative: null,
     })),
   };
@@ -67,6 +67,9 @@ test('invalid binding drops a whole affected equation; no invented retained inpu
   for (const [patch, reason] of [
     [{canonical_unit:null},'FLOW_CANONICAL_UNIT_MISSING'],
     [{mapping_status:'DRAFT'},'FLOW_FIELD_NOT_CONFIRMED'],
+    [{mapping_confidence:0.7999},'FLOW_FIELD_NOT_CONFIRMED'],[{mapping_confidence:null},'FLOW_FIELD_NOT_CONFIRMED'],
+    [{basis_mass_or_molar:'MOLAR'},'FLOW_MASS_BASIS_UNCONFIRMED'],[{basis_mass_or_molar:null},'FLOW_MASS_BASIS_UNCONFIRMED'],
+    [{basis_dry_or_wet:null},'FLOW_DRY_WET_BASIS_UNCONFIRMED'],[{value_semantics:null},'FLOW_SEMANTICS_INCOMPATIBLE'],
     [{value_semantics:'TOTAL'},'FLOW_SEMANTICS_INCOMPATIBLE'],
     [{dimension:'L3T-1',quantity_kind:'VOLUME_FLOW'},'FLOW_DIMENSION_INCOMPATIBLE'],
     [{base_unit:'kg/s'},'FLOW_DIMENSION_INCOMPATIBLE'],
@@ -129,6 +132,7 @@ test('dry and wet/undeclared mass are not summed even when dimension and base un
   const x = snapshot();
   x.fields[0].basis_dry_or_wet = 'DRY';
   x.fields[1].basis_dry_or_wet = 'WET';
+  x.fields[3].basis_dry_or_wet = 'DRY';
   let r = deriveGraphBalance(x);
   assert.equal(r.definition,null);
   assert.deepEqual(r.diagnostics.filter(d => d.code === 'EQUATION_BASIS_MISMATCH').map(d => d.node_id),['station-1','station-2']);

@@ -4,6 +4,7 @@
  */
 import { contentSha256 } from '../shared/contracts/canonical-hash';
 import { dimensionKey } from './industrial-quantity';
+import { MAPPING_CONFIDENCE_FLOOR } from '../shared/types/industrial-semantics';
 
 export const GRAPH_MASS_FLOW_DIMENSION = dimensionKey({ m: 1, t: -1 });
 export const GRAPH_MASS_FLOW_BASE_UNIT = 'kg/h';
@@ -32,7 +33,9 @@ export interface GraphBalanceField {
   canonical_unit: string | null;
   quantity_kind: string;
   mapping_status: string;
-  value_semantics?: string | null;
+  mapping_confidence: number | null;
+  basis_mass_or_molar: string | null;
+  value_semantics: string | null;
   basis_dry_or_wet?: string | null;
   dimension: string | null;
   base_unit: string | null;
@@ -69,6 +72,7 @@ export interface GraphBalanceDefinition {
 export type GraphBalanceDiagnosticCode =
   | 'EDGE_OUTSIDE_ACTIVE_PROCESS' | 'SELF_LOOP_EXCLUDED' | 'AMBIGUOUS_GRAPH_ID'
   | 'FLOW_FIELD_REUSED' | 'FLOW_FIELD_NOT_IN_PROCESS' | 'FLOW_FIELD_NOT_CONFIRMED'
+  | 'FLOW_MASS_BASIS_UNCONFIRMED' | 'FLOW_DRY_WET_BASIS_UNCONFIRMED'
   | 'FLOW_CANONICAL_UNIT_MISSING' | 'FLOW_DIMENSION_INCOMPATIBLE' | 'FLOW_SEMANTICS_INCOMPATIBLE' | 'UNBOUND_FLOW'
   | 'STORAGE_EXCLUDED' | 'EQUATION_BASIS_MISMATCH' | 'LATENT_BASIS_MISMATCH' | 'EQUATION_INCOMPLETE' | 'NODE_MISSING_DIRECTION' | 'NO_VALID_EQUATION';
 
@@ -173,8 +177,11 @@ export function deriveGraphBalance(input: GraphBalanceInput): GraphBalanceDeriva
       field = fieldIndex.byId.get(fieldCode) ?? null;
       if (!field) { invalid(e, 'FLOW_FIELD_NOT_IN_PROCESS', fieldCode); continue; }
       if (!field.canonical_unit?.trim()) { invalid(e, 'FLOW_CANONICAL_UNIT_MISSING', fieldCode); continue; }
-      if (field.mapping_status !== 'APPROVED') { invalid(e, 'FLOW_FIELD_NOT_CONFIRMED', fieldCode); continue; }
-      if (field.value_semantics != null && field.value_semantics !== 'RATE' && field.value_semantics !== 'INSTANT') {
+      if (field.mapping_status !== 'APPROVED' || field.mapping_confidence == null || !Number.isFinite(field.mapping_confidence)
+        || field.mapping_confidence < MAPPING_CONFIDENCE_FLOOR || field.mapping_confidence > 1) {
+        invalid(e,'FLOW_FIELD_NOT_CONFIRMED',fieldCode); continue;
+      }
+      if (field.value_semantics !== 'RATE' && field.value_semantics !== 'INSTANT') {
         invalid(e, 'FLOW_SEMANTICS_INCOMPATIBLE', fieldCode);
         continue;
       }
@@ -182,6 +189,12 @@ export function deriveGraphBalance(input: GraphBalanceInput): GraphBalanceDeriva
           || field.base_unit !== GRAPH_MASS_FLOW_BASE_UNIT) {
         invalid(e, 'FLOW_DIMENSION_INCOMPATIBLE', fieldCode);
         continue;
+      }
+      // A kg/h label proves neither an approved mass basis nor comparable wet/dry observations.
+      // No fallback to the pack's unit or instrument precision may repair missing field semantics.
+      if (field.basis_mass_or_molar !== 'MASS') { invalid(e,'FLOW_MASS_BASIS_UNCONFIRMED',fieldCode); continue; }
+      if (field.basis_dry_or_wet !== 'WET' && field.basis_dry_or_wet !== 'DRY') {
+        invalid(e,'FLOW_DRY_WET_BASIS_UNCONFIRMED',fieldCode); continue;
       }
     } else {
       diagnostics.push({ code: 'UNBOUND_FLOW', edge_id: edgeId });
