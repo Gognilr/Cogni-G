@@ -43,6 +43,15 @@ function bundledPacksDir(): string {
   return path.join(__dirname, '..', '..', '..', 'resources', 'industry-packs');
 }
 
+/** Only the installed directory and the compiled catalog can establish factory origin. */
+export function readVerifiedBundledPack(name: string) {
+  if (!Object.prototype.hasOwnProperty.call(BUNDLED_PACK_DIGESTS, name)) throw new Error('未登记的出厂行业包');
+  const file = parsePackFile(fs.readFileSync(path.join(bundledPacksDir(), name), 'utf-8'));
+  const digest = createHash('sha256').update(JSON.stringify({ manifest: file.manifest, payload: file.payload }), 'utf8').digest('hex');
+  if (digest !== BUNDLED_PACK_DIGESTS[name]) throw new Error('出厂行业包与受信任清单不一致');
+  return file;
+}
+
 /** 统计 payload 各段条目数（供导入预览展示）*/
 function countSections(payload: PackPayload): Record<string, number> {
   const out: Record<string, number> = {};
@@ -258,9 +267,7 @@ export function registerIndustryPackHandlers(ctx: IpcContext): void {
     if (!Object.prototype.hasOwnProperty.call(BUNDLED_PACK_DIGESTS, fileName)) return ipcErr('IMPORT_FAILED', '未登记的出厂行业包');
     if (!fs.existsSync(full)) return ipcErr('NOT_FOUND', '预制工艺包不存在');
     let file;
-    try { file = parsePackFile(fs.readFileSync(full, 'utf-8')); } catch (e) { return ipcErr('IMPORT_FAILED', (e as Error).message); }
-    const digest = createHash('sha256').update(JSON.stringify({ manifest: file.manifest, payload: file.payload }), 'utf8').digest('hex');
-    if (digest !== BUNDLED_PACK_DIGESTS[fileName]) return ipcErr('IMPORT_FAILED', '出厂行业包与受信任清单不一致');
+    try { file = readVerifiedBundledPack(fileName); } catch (e) { return ipcErr('IMPORT_FAILED', (e as Error).message); }
     // #22 已授权工艺包维度
     try { licenseService.requirePack(file.manifest.process_code); }
     catch (e) { return ipcErr('PACK_NOT_AUTHORIZED', (e as Error).message); }

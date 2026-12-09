@@ -138,6 +138,58 @@ async function main() {
     assert.ok(msgs.includes('缺流量计类默认相对精度'), msgs);
   });
 
+  // Use the same installed-file provenance check as pack:importBundled. Each pack
+  // gets its own byte-identical fresh SQLite file + independent connection. Core
+  // installation seeds remain, but no earlier pack/business rows can carry over.
+  const clean = freshDb('factory-imports');
+  try {
+    const Database=require('better-sqlite3');
+    const { readVerifiedBundledPack } = dist('main/ipc/industry-pack');
+    clean.db.pragma('wal_checkpoint(TRUNCATE)');
+    clean.db.close();
+    assert.throws(() => readVerifiedBundledPack('not-an-installed-pack.cgpack'), /未登记/);
+    for (const name of files) await check('Q-205 出厂包逐包独立导入并查落库：'+name, () => {
+      const f=readVerifiedBundledPack(name), p=f.payload;
+      const copy=clean.file+'.'+name+'.sqlite';
+      fs.copyFileSync(clean.file,copy,fs.constants.COPYFILE_EXCL);
+      const db=new Database(copy);
+      try {
+        db.pragma('foreign_keys = ON');
+        assert.equal(db.prepare("SELECT count(*) n FROM audit_logs WHERE action_code='INDUSTRY_PACK_IMPORTED'").get().n,0);
+
+        const outcome=packSvc.importPack(db,{manifest:f.manifest,payload:p},{strategy:'overwrite',mappingSource:'verified-bundled'});
+        assert.ok(outcome.ok,name+': '+outcome.error);
+        assert.ok(p.field_dictionary.length && p.field_classification.length, name);
+        const dict = db.prepare('SELECT quantity_kind,canonical_unit,mapping_status,mapping_confidence FROM field_dictionary WHERE field_code=?');
+        const cls = db.prepare('SELECT classification,external_send_allowed,restore_whitelist FROM field_classification WHERE field_code=?');
+        const bind = db.prepare('SELECT is_external_send FROM cp_graph_node_metrics WHERE node_id=? AND field_code=?');
+        const gradeByCode = new Map(p.field_classification.map(row=>[row.field_code,row.classification]));
+        for (const row of p.field_dictionary) {
+          const saved=dict.get(row.field_code);
+          assert.ok(saved,name+': '+row.field_code);
+          assert.strictEqual(saved.quantity_kind,row.quantity_kind,row.field_code);
+          assert.strictEqual(saved.canonical_unit,row.canonical_unit,row.field_code);
+          assert.strictEqual(saved.mapping_status,'APPROVED',row.field_code);
+          assert.equal(saved.mapping_confidence,row.mapping_confidence ?? 1,row.field_code);
+          const policy=cls.get(row.field_code);
+          assert.ok(policy && policy.classification===gradeByCode.get(row.field_code),row.field_code);
+          if (policy.classification==='C') assert.deepStrictEqual([policy.external_send_allowed,policy.restore_whitelist],[0,0],row.field_code);
+        }
+        for(const row of (p.node_metrics||[])) {
+          const binding=bind.get(row.node_id,row.field_code);
+          assert.ok(binding,row.node_id+': '+row.field_code);
+          if (gradeByCode.get(row.field_code)==='C' || row.is_external_send===0) assert.equal(binding.is_external_send,0,row.field_code);
+        }
+        for(const row of (p.constraint_rules||[])) {
+          assert.equal(db.prepare('SELECT enabled FROM constraint_rules WHERE rule_code=?').get(row.rule_code).enabled,row.enabled??1,row.rule_code);
+        }
+        for(const row of (p.industrial_limits||[])) {
+          assert.equal(db.prepare('SELECT enabled FROM industrial_limits WHERE param_code=?').get(row.param_code).enabled,row.enabled??1,row.param_code);
+        }
+      } finally { dropDb({db,file:copy}); }
+    });
+  } finally { dropDb(clean); }
+  
   // ── ①② 量纲换算 ─────────────────────────────────────────────────────────
   const h = freshDb('qty');
   try {
