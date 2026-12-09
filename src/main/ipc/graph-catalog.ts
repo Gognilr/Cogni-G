@@ -4,6 +4,7 @@ import { graphRepository } from '../../repositories/graph-repository';
 import type { UpsertEquipmentClassParams } from '../../repositories/graph-repository';
 import { ipcOk, ipcErr, type IpcResult } from '../ipc-result';
 import { getDatabase } from '../database';
+import { productionBatchAccessService } from '../../services/production-batch-access-service';
 
 type RequireGraphEdit = (capabilityToken?: string) => IpcResult<never> | null;
 
@@ -14,22 +15,53 @@ type RequireGraphEdit = (capabilityToken?: string) => IpcResult<never> | null;
  * 流程；独立 registrar 让资源定义的权限边界和后续审查不再挤在 graph.ts。
  */
 export function registerGraphCatalogHandlers(
-  _ctx: IpcContext,
+  ctx: IpcContext,
   requireGraphEdit: RequireGraphEdit,
 ): void {
-  registerGraphAreaStageHandlers(requireGraphEdit);
+  registerGraphAreaStageHandlers(ctx, requireGraphEdit);
   registerGraphProductHandlers(requireGraphEdit);
   registerGraphEquipmentHandlers(requireGraphEdit);
 }
 
-function registerGraphAreaStageHandlers(requireGraphEdit: RequireGraphEdit): void {
-  // ── Q1b 区域/工段管理（cp_graph_area_defs / cp_graph_stage_defs）─────────
 
+type CatalogScopeKey = { code: string; processCode: string | null };
+type CatalogScopeRow = { process_code: string | null };
+
+function scopedCatalogKey(input: unknown, codeField: 'area_code' | 'stage_code'): CatalogScopeKey | null {
+  // 旧调用只提供编码：仅兼容明确未归属的历史定义，不允许盲删工艺记录。
+  if (typeof input === 'string') return input.trim() ? { code: input.trim(), processCode: null } : null;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const data = input as Record<string, unknown>;
+  const code = data[codeField];
+  const processCode = data.process_code;
+  if (typeof code !== 'string' || !code.trim() || !(processCode === null || (typeof processCode === 'string' && processCode.trim()))) return null;
+  return { code: code.trim(), processCode: typeof processCode === 'string' ? processCode.trim() : null };
+}
+
+function catalogScopeDenied(ctx: IpcContext, processCode: string | null): IpcResult<never> | null {
+  try {
+    if (processCode === null) ctx.requireAdmin();
+    else productionBatchAccessService.assertProcessScope(ctx.currentUser(), processCode);
+    return null;
+  } catch {
+    return ipcErr('UNAUTHORIZED', '没有维护该工艺或历史未归属字典的权限');
+  }
+}
+
+function filterCatalogRows(ctx: IpcContext, rows: CatalogScopeRow[]): CatalogScopeRow[] {
+  const user = ctx.currentUser();
+  if (user.role === 'admin') return rows;
+  // 每种工艺检查一次，只显示经服务端授权的定义；无归属的历史定义只供管理员整理。
+  const codes = [...new Set(rows.flatMap(row => row.process_code ? [row.process_code] : []))];
+  const allowed = new Set(productionBatchAccessService.filterProcesses(user, codes.map(process_code => ({ process_code }))).map(row => row.process_code));
+  return rows.filter(row => row.process_code !== null && allowed.has(row.process_code));
+}
+
+function registerGraphAreaStageHandlers(ctx: IpcContext, requireGraphEdit: RequireGraphEdit): void {
   ipcMain.handle('graph:listAreaDefs', () => {
     try {
-      const db = getDatabase();
-      const rows = db.prepare('SELECT * FROM cp_graph_area_defs ORDER BY sort_order ASC, area_code ASC').all();
-      return ipcOk(rows);
+      const rows = getDatabase().prepare('SELECT * FROM cp_graph_area_defs ORDER BY sort_order ASC, area_code ASC').all() as CatalogScopeRow[];
+      return ipcOk(filterCatalogRows(ctx, rows));
     } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
   });
 
@@ -37,39 +69,52 @@ function registerGraphAreaStageHandlers(requireGraphEdit: RequireGraphEdit): voi
     const authErr = requireGraphEdit(capabilityToken);
     if (authErr) return authErr;
     if (!params?.area_code || !params?.area_name) return ipcErr('INVALID_PARAM', 'area_code 和 area_name 不能为空');
+    if (params.process_code != null && (typeof params.process_code !== 'string' || !params.process_code.trim())) {
+      return ipcErr('INVALID_PARAM', '工艺不能为空');
+    }
     try {
       const db = getDatabase();
-      db.prepare(`
+      const processCode = params.process_code?.trim() || null;
+      const existing = db.prepare('SELECT process_code FROM cp_graph_area_defs WHERE area_code = ?').get(params.area_code) as CatalogScopeRow | undefined;
+      const denied = catalogScopeDenied(ctx, existing ? existing.process_code : processCode);
+      if (denied) return denied;
+      const result = db.prepare(`
         INSERT INTO cp_graph_area_defs (area_code, area_name, area_segment, sort_order, process_code)
         VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(area_code) DO UPDATE SET
           area_name    = excluded.area_name,
           area_segment = excluded.area_segment,
-          sort_order   = excluded.sort_order,
-          process_code = COALESCE(excluded.process_code, cp_graph_area_defs.process_code)
-      `).run(params.area_code, params.area_name, params.area_segment ?? 1, params.sort_order ?? 0, params.process_code || null); // Q-186：带工艺码，专家经验按 process_code 匹配区域
-      return ipcOk({ area_code: params.area_code });
+          sort_order   = excluded.sort_order
+        WHERE cp_graph_area_defs.process_code IS excluded.process_code
+      `).run(params.area_code, params.area_name, params.area_segment ?? 1, params.sort_order ?? 0, processCode);
+      return result.changes > 0 ? ipcOk({ area_code: params.area_code })
+        : ipcErr('GRAPH_CATALOG_SCOPE_MISMATCH', '区域编码已在其他工艺或历史字典中使用，不能更改所属工艺');
     } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
   });
 
-  ipcMain.handle('graph:deleteAreaDef', (_event, areaCode: string, capabilityToken?: string) => {
+  ipcMain.handle('graph:deleteAreaDef', (_event, raw: unknown, capabilityToken?: string) => {
     const authErr = requireGraphEdit(capabilityToken);
     if (authErr) return authErr;
-    if (!areaCode) return ipcErr('INVALID_PARAM', 'areaCode 不能为空');
+    const key = scopedCatalogKey(raw, 'area_code');
+    if (!key) return ipcErr('INVALID_PARAM', '区域编码或工艺范围不合法');
     try {
       const db = getDatabase();
-      const changes = db.prepare('DELETE FROM cp_graph_area_defs WHERE area_code = ?').run(areaCode).changes;
-      return changes > 0 ? ipcOk({ areaCode }) : ipcErr('NOT_FOUND', `区域 ${areaCode} 不存在`);
+      const existing = db.prepare('SELECT process_code FROM cp_graph_area_defs WHERE area_code = ?').get(key.code) as CatalogScopeRow | undefined;
+      if (!existing) return ipcErr('NOT_FOUND', '区域不存在');
+      const denied = catalogScopeDenied(ctx, existing.process_code);
+      if (denied) return denied;
+      const changes = db.prepare('DELETE FROM cp_graph_area_defs WHERE area_code = ? AND process_code IS ?').run(key.code, key.processCode).changes;
+      return changes > 0 ? ipcOk({ areaCode: key.code }) : ipcErr('GRAPH_CATALOG_SCOPE_MISMATCH', '不能删除其他工艺的区域');
     } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
   });
 
   ipcMain.handle('graph:listStageDefs', (_event, areaCode?: string) => {
     try {
       const db = getDatabase();
-      const rows = areaCode
+      const rows = (areaCode
         ? db.prepare('SELECT * FROM cp_graph_stage_defs WHERE area_code = ? ORDER BY sort_order ASC, stage_code ASC').all(areaCode)
-        : db.prepare('SELECT * FROM cp_graph_stage_defs ORDER BY sort_order ASC, stage_code ASC').all();
-      return ipcOk(rows);
+        : db.prepare('SELECT * FROM cp_graph_stage_defs ORDER BY sort_order ASC, stage_code ASC').all()) as CatalogScopeRow[];
+      return ipcOk(filterCatalogRows(ctx, rows));
     } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
   });
 
@@ -77,32 +122,56 @@ function registerGraphAreaStageHandlers(requireGraphEdit: RequireGraphEdit): voi
     const authErr = requireGraphEdit(capabilityToken);
     if (authErr) return authErr;
     if (!params?.stage_code || !params?.stage_name) return ipcErr('INVALID_PARAM', 'stage_code 和 stage_name 不能为空');
+    if (params.process_code != null && (typeof params.process_code !== 'string' || !params.process_code.trim())) {
+      return ipcErr('INVALID_PARAM', '工艺不能为空');
+    }
     try {
       const db = getDatabase();
-      db.prepare(`
+      const processCode = params.process_code?.trim() || null;
+      const existing = db.prepare('SELECT process_code FROM cp_graph_stage_defs WHERE stage_code = ?').get(params.stage_code) as CatalogScopeRow | undefined;
+      const denied = catalogScopeDenied(ctx, existing ? existing.process_code : processCode);
+      if (denied) return denied;
+      if (existing && existing.process_code !== processCode) {
+        return ipcErr('GRAPH_CATALOG_SCOPE_MISMATCH', '工段编码已在其他工艺或历史字典中使用，不能更改所属工艺');
+      }
+      if (params.area_code) {
+        const area = db.prepare('SELECT process_code FROM cp_graph_area_defs WHERE area_code = ?').get(params.area_code) as CatalogScopeRow | undefined;
+        if (!area) return ipcErr('NOT_FOUND', '归属区域不存在');
+        const areaDenied = catalogScopeDenied(ctx, area.process_code);
+        if (areaDenied) return areaDenied;
+        if (area.process_code != null && area.process_code !== processCode) {
+          return ipcErr('GRAPH_CATALOG_SCOPE_MISMATCH', '工段不能归入其他工艺的区域');
+        }
+      }
+      const result = db.prepare(`
         INSERT INTO cp_graph_stage_defs (stage_code, stage_name, area_code, sort_order, process_code)
         VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(stage_code) DO UPDATE SET
           stage_name = excluded.stage_name,
           area_code  = excluded.area_code,
-          sort_order = excluded.sort_order,
-          process_code = COALESCE(excluded.process_code, cp_graph_stage_defs.process_code)
-      `).run(params.stage_code, params.stage_name, params.area_code ?? null, params.sort_order ?? 0, params.process_code || null);
-      return ipcOk({ stage_code: params.stage_code });
+          sort_order = excluded.sort_order
+        WHERE cp_graph_stage_defs.process_code IS excluded.process_code
+      `).run(params.stage_code, params.stage_name, params.area_code ?? null, params.sort_order ?? 0, processCode);
+      return result.changes > 0 ? ipcOk({ stage_code: params.stage_code })
+        : ipcErr('GRAPH_CATALOG_SCOPE_MISMATCH', '工段编码已在其他工艺或历史字典中使用，不能更改所属工艺');
     } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
   });
 
-  ipcMain.handle('graph:deleteStageDef', (_event, stageCode: string, capabilityToken?: string) => {
+  ipcMain.handle('graph:deleteStageDef', (_event, raw: unknown, capabilityToken?: string) => {
     const authErr = requireGraphEdit(capabilityToken);
     if (authErr) return authErr;
-    if (!stageCode) return ipcErr('INVALID_PARAM', 'stageCode 不能为空');
+    const key = scopedCatalogKey(raw, 'stage_code');
+    if (!key) return ipcErr('INVALID_PARAM', '工段编码或工艺范围不合法');
     try {
       const db = getDatabase();
-      const changes = db.prepare('DELETE FROM cp_graph_stage_defs WHERE stage_code = ?').run(stageCode).changes;
-      return changes > 0 ? ipcOk({ stageCode }) : ipcErr('NOT_FOUND', `工段 ${stageCode} 不存在`);
+      const existing = db.prepare('SELECT process_code FROM cp_graph_stage_defs WHERE stage_code = ?').get(key.code) as CatalogScopeRow | undefined;
+      if (!existing) return ipcErr('NOT_FOUND', '工段不存在');
+      const denied = catalogScopeDenied(ctx, existing.process_code);
+      if (denied) return denied;
+      const changes = db.prepare('DELETE FROM cp_graph_stage_defs WHERE stage_code = ? AND process_code IS ?').run(key.code, key.processCode).changes;
+      return changes > 0 ? ipcOk({ stageCode: key.code }) : ipcErr('GRAPH_CATALOG_SCOPE_MISMATCH', '不能删除其他工艺的工段');
     } catch (e) { return ipcErr('DB_ERROR', (e as Error).message); }
   });
-
 }
 
 function registerGraphProductHandlers(requireGraphEdit: RequireGraphEdit): void {
