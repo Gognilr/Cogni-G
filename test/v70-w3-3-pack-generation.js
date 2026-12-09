@@ -30,6 +30,23 @@ function run(program, args) {
 function quality({ payload: p }, file) {
   const byField = new Map(p.field_dictionary.map((f) => [f.field_code, f]));
   const classes = new Map(p.field_classification.map((c) => [c.field_code, c.classification]));
+  // 与真实种子保持同口径：馏程是区间；长度、膨胀系数和热值没有相应枚举，不充作标量计量。
+  const documentedUnknown = file === 'needle-coke-demo.cgpack' ? [
+    'prod_light_hc_distillation', 'prod_needle_coke_crystallite_size', 'prod_needle_coke_cte', 'rm_fuel_gas_heat_value',
+  ] : [];
+  assert.deepEqual([...byField.values()].filter(f => f.quantity_kind === 'UNKNOWN').map(f => f.field_code).sort(),
+    documentedUnknown, `${file} 未识别量类不能由单位后缀猜测`);
+  for (const code of documentedUnknown) {
+    const row = byField.get(code);
+    assert.equal(row.standard_field_type, null, `${code} 不得进入标准量纲计算`);
+    assert.equal(row.decision_role, 'UNKNOWN');
+    assert.equal(row.is_manipulable, 0);
+  }
+  if (file === 'needle-coke-demo.cgpack') {
+    const totals = [...byField.values()].filter(f => f.field_code.endsWith('_qty'));
+    assert.equal(totals.length, 6);
+    for (const row of totals) assert.equal(row.value_semantics, 'TOTAL', `${row.field_code} 是总量而非瞬时或化验值`);
+  }
   for (const [code, f] of byField) {
     assert.ok(['A', 'B', 'C'].includes(classes.get(code)), `${file}:${code} 未分级`);
     assert.equal(f.mapping_status, 'APPROVED', `${file}:${code} 未确认预置映射`);
@@ -55,6 +72,7 @@ function checkPreservation() {
       { field_code: 'demo_known', field_category: 'product', unit: 'mm', mapping_status: 'DRAFT', repeatability_r: null, repeatability_note: '待实验室确认' },
       { field_code: 'demo_unknown', field_category: 'product', unit: 'Nm³', mapping_status: 'REVOKED', mapping_confidence: 0 },
       { field_code: 'demo_curated', field_category: 'process', unit: 'kg/s', standard_field_type: 'flow', precision_abs: 0.25 },
+      { field_code: 'demo_range', field_category: 'product', unit: '℃', quantity_kind: 'UNKNOWN', standard_field_type: null },
     ],
     field_classification: [{ field_code: 'demo_curated', classification: 'C' }],
     node_metrics: [{ field_code: 'demo_curated', is_external_send: 1 }],
@@ -65,11 +83,13 @@ function checkPreservation() {
     ],
   };
   hardenPackPayload('fcc', sample);
-  const [known, unknown, curated] = sample.field_dictionary;
+  const [known, unknown, curated, range] = sample.field_dictionary;
   assert.equal(known.standard_field_type, 'length');
   assert.equal(known.repeatability_r, null);
   assert.equal(known.repeatability_note, '待实验室确认');
   assert.equal(known.mapping_status, 'DRAFT');
+  assert.equal(known.mapping_confidence, 0);
+  assert.equal(range.standard_field_type, null, '明确未定的馏程不能冒充温度标量');
   assert.equal(unknown.standard_field_type, undefined, '标况不是几何体积');
   assert.equal(unknown.mapping_status, 'REVOKED');
   assert.equal(unknown.mapping_confidence, 0);

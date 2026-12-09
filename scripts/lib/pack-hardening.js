@@ -99,7 +99,7 @@ function enrichField(f) {
   else if (/_amount$/.test(f.field_code)) role = 'DV';
   set('decision_role', role);
   set('mapping_status', 'APPROVED');
-  set('mapping_confidence', 1);
+  set('mapping_confidence', f.mapping_status === 'APPROVED' ? 1 : 0);
 }
 
 /**
@@ -168,7 +168,8 @@ function hardenPackPayload(name, p, processCode) {
   // 5. 仅补平台确定的类型。标定、安全区间、实验室重复性原样保留。
   let typed = 0;
   for (const d of dict) {
-    const t = d.standard_field_type == null ? standardTypeForUnit(d.unit) : undefined;
+    // 权威种子明确 UNKNOWN（如馏程温度区间）时，不得仅凭单位把它当标量。
+    const t = d.standard_field_type == null && d.quantity_kind !== 'UNKNOWN' ? standardTypeForUnit(d.unit) : undefined;
     if (t) { d.standard_field_type = t; typed++; }
   }
   if (typed) notes.push('补已登记单位的量纲类型 ' + typed);
