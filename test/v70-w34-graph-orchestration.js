@@ -70,8 +70,8 @@ if (!process.versions.electron) {
     const create=(batch,values)=>{
       db.prepare(`INSERT INTO production_batches(id,process_code,batch_type,batch_no,start_time,end_time,status,data_quality_grade,created_by_user_id,created_at,updated_at)
         VALUES(?,?,'process',?,?,?,'confirmed','A',?,?,?)`).run(batch,pc,batch,start,end,uid,now,now);
-      const task=Number(db.prepare(`INSERT INTO analysis_tasks(task_code,task_name,task_type,creator_name,creator_user_id,process_code,production_batch_id,
-        runtime_mode,data_origin,evidence_window_start,evidence_window_end,evidence_window_source) VALUES(?,?,'current_optimization',?,?,?,?,'PRODUCTION','REAL_PRODUCTION',?,?,'batch_process_window')`)
+      const task=Number(db.prepare(`INSERT INTO analysis_tasks(task_code,task_name,task_type,target_summary,creator_name,creator_user_id,process_code,production_batch_id,
+        runtime_mode,data_origin,evidence_window_start,evidence_window_end,evidence_window_source) VALUES(?,?,'current_optimization','Verify the two synthetic conservation equations',?,?,?,?,'PRODUCTION','REAL_PRODUCTION',?,?,'batch_process_window')`)
         .run('task-'+batch,'Synthetic unit balance',admin.name,uid,pc,batch,start,end).lastInsertRowid);
       const area=db.prepare("INSERT INTO task_device_areas(task_id,area_code,area_name,area_index) VALUES(?,'wa','a',0)").run(task).lastInsertRowid;
       const stage=db.prepare("INSERT INTO task_process_stages(task_id,task_device_area_id,stage_code,stage_name,stage_index) VALUES(?,?,'ws','s',0)").run(task,area).lastInsertRowid;
@@ -111,6 +111,11 @@ if (!process.versions.electron) {
     const payload=JSON.parse(row.payload_json);assert.equal(payload.conclusion,'INSTRUMENT_SUSPECT');
     assert.deepEqual(payload.suspect_fields,[codes[1]]);assert.deepEqual(payload.suspect_nodes,['n1','n2']);
     assert.equal(solverCalls,1);assert.deepEqual(calls[0].constraints,[[1,-1,-1,0],[0,1,0,-1]]);
+    const model=rec.get(payload.model_id);assert.ok(Date.parse(model.valid_from)<=Date.now() && Date.now()<Date.parse(model.valid_until));
+    assert.equal(Date.parse(model.valid_until)-Date.parse(model.valid_from),24*60*60*1000);
+    const clock=Date.now;try{Date.now=()=>Date.parse(model.valid_until);
+      assert.equal(rec.currentGraphReceipt(t1,payload),false,'expired model cannot validate a cached receipt');
+    }finally{Date.now=clock;}
     assert.equal(countModels(),1);assert.equal(rec.assessBatchTrainingEligibility(pc,'w34-batch-1',t1).code,'OVER_LIMIT');
     await preview(t1);assert.equal(solverCalls,1,'frozen idempotence');
     const manual=db.prepare("INSERT INTO reconciliation_models(id,process_code,name,version,input_definition_json,output_definition_json,status,created_at) VALUES('manual-draft',?,'human draft',1,'[]','[]','draft',?)");
