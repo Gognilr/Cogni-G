@@ -4420,7 +4420,7 @@ window.__I18N_EN = {
   "（勾选要入池的，未勾选的本次不入、下次仍可配对）": "(Check the ones to commit; unchecked are skipped this time and remain pairable next time)",
   "全选 / 全不选（对全部可配对生效）": "Select all / none (applies to all pairable)",
   "请先勾选要入池的化验值": "Please check the assay values to commit first",
-  "无化验值可配对。请先为产品/中间产物字段配置时滞，并经「化验报告」导入带采样时间的化验值。": "No assay values to pair. First configure lag for product/intermediate fields, and import timestamped assay values via \"Lab report\".",
+  "无化验值可配对。请先为产品/中间产物字段配置时滞，再通过导入流水线的「导入 LIMS 化验文件」导入带采样时间的化验值。": "No assay values to pair. Configure the lag for product or intermediate fields, then use ‘Import LIMS lab file’ in the import pipeline to import timestamped assay values.",
   "时滞(min)": "Lag (min)",
   "时滞配对": "Lag pairing",
   "未配对 {n}": "Unpaired {n}",
