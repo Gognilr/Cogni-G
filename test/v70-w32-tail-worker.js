@@ -81,11 +81,16 @@ async function probeSteady(workerFile, segmentOperatingRegimes) {
 function probeSeed(service) {
   const config = { perturbation_ratio: 0.13, preserve_mean: true, preserve_std: true, precision: 10,
     range_min: null, range_max: null, random_seed: null };
-  const apply = seed => service.applyStrategyToValue('fixture', 'metric', 'synthetic_field', '合成字段', '301.25',
-    { strategy_type: 'STAT_PERTURB', strategy_config_json: JSON.stringify({ perturbation: { ...config, random_seed: seed } }) },
+  const { DesensitizationStrategyType, TargetFieldCategory } = require('../dist/shared/enums');
+  const configuredType = DesensitizationStrategyType.STATISTICAL_PERTURBATION;
+  assert.equal(configuredType, 'statistical_perturbation', 'Use the persisted strategy, not its UI shorthand');
+  const apply = seed => service.applyStrategyToValue('fixture', TargetFieldCategory.METRIC, 'synthetic_field', '合成字段', '301.25',
+    { strategy_type: configuredType, strategy_config_json: JSON.stringify({ perturbation: { ...config, random_seed: seed } }) },
     [270, 300, 330], 71, null);
   const first = apply(null);
+  assert.equal(first.mapping.strategy_type, configuredType);
   const receipt = JSON.parse(first.mapping.strategy_params_json);
+  assert.ok(Number.isFinite(receipt.noise) && !Object.hasOwn(receipt, 'no_change'), 'A no-op fallback is not perturbation evidence');
   assert.ok(Number.isInteger(receipt.random_seed) && receipt.random_seed >= 0 && receipt.random_seed < 2 ** 32);
   const replay = apply(receipt.random_seed);
   assert.deepEqual(JSON.parse(replay.mapping.strategy_params_json), receipt, '真实扰动消费审计登记的同一 seed');
