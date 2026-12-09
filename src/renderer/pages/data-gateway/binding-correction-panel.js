@@ -10,8 +10,8 @@
     if (!s.job) return '';
     var job = s.job;
     var html = '';
-      var names = { QUEUED: '等待更新', RUNNING: '正在更新', DONE: '更新完成', FAILED: '更新未完成' };
-      html += '<p role="status">' + escapeHtml(t(names[job.status] || '等待更新')) + '：' + escapeHtml(t('已处理 {n} / {total} 份回执', {
+      var names = { QUEUED: t('等待更新'), RUNNING: t('正在更新'), DONE: t('更新完成'), FAILED: t('更新未完成') };
+      html += '<p role="status">' + escapeHtml(names[job.status] || t('等待更新')) + '：' + escapeHtml(t('已处理 {n} / {total} 份回执', {
         n: job.progress.done.length + job.progress.skipped.length, total: job.receipts.length })) + '</p>';
       if (job.status === 'FAILED') html += '<p role="alert">' + escapeHtml(t('更新未完成：{reason}', { reason: job.error ? gwApiErr(job.error, t('原因未记录，请稍后重试')) : t('原因未记录，请稍后重试') })) + '</p><button class="gw-btn" ' + gwAction('bc.retry', job.job_id) + '>' + escapeHtml(t('重试更新')) + '</button>';
       (job.affected_tasks || []).forEach(function (task) {
