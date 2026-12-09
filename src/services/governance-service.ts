@@ -188,6 +188,12 @@ export class GovernanceService {
       throw new GovernanceError('GOV_SELF_GRANT_REVIEW_FORBIDDEN', '不得给自己授予复核、批准、验证或激活职责');
     }
     const db = getDatabase();
+    if(request.resource_type==='FIELD_SEMANTIC'&&resourceId.startsWith('mapping:')){
+      const live=db.prepare("SELECT 1 FROM users WHERE id=? AND role='admin' AND is_active=1 AND account_kind<>'system'").get(grantor.userId);
+      if(!live)throw new GovernanceError('GOV_GRANT_ADMIN_REQUIRED','当前账号已不具备授予映射审批职责的权限');
+      const sourceScope=this.resolveResourceScope('FIELD_SEMANTIC',resourceId);
+      if(!sourceScope.process_code||sourceScope.process_code!==request.scope?.process_code)throw new GovernanceError('GOV_ACCESS_DENIED','来源版本与授权工艺不一致');
+    }
     const user = db.prepare('SELECT is_active, account_kind FROM users WHERE id=?').get(granteeUserId) as { is_active: number; account_kind: string } | undefined;
     if (!user || user.is_active !== 1) throw new GovernanceError('GOV_INVALID_USER', '被授权用户不存在或已停用');
     // 系统账号的职责只来自数据引擎的执行凭据，不接受人工授权（否则授权行本身就成了绕开凭据的后门）。

@@ -110,7 +110,7 @@ app.whenReady().then(async()=>{
       {entry:'RECEIPT',batch_id:batch,expected_mapping_revision:base,choice}];
   }
   assert.ok(fs.readFileSync(path.join(root,'src/renderer/pages/page-settings.js'),'utf8').includes("'FIELD_SEMANTIC'"));
-  for(const mode of ['single_user','controlled']){
+  for(const mode of ['single_user','controlled'])for(const acceptIndex of [0,1,2]){
     setMode(mode);const ds=await drafts(),snap=operational(),rows=[];
     for(const d of ds){
       const n=before(),v=await pv(d);assert.equal(before(),n,'preview must execute no writes');assert.equal(v.mode,mode);assert.ok(v.affected_receipts>=2);assert.ok(v.scanned_receipts>=v.affected_receipts);
@@ -119,24 +119,29 @@ app.whenReady().then(async()=>{
     for(const {v} of rows)assert.deepEqual([v.affected_receipts,v.scanned_receipts,v.unavailable_receipts,v.affected_tasks],[rows[0].v.affected_receipts,rows[0].v.scanned_receipts,rows[0].v.unavailable_receipts,rows[0].v.affected_tasks]);
     log(outsider);assert.deepEqual((await ok('mappingChange:list',{})).items,[]);assert.deepEqual((await ok('mappingChange:sources',{})).items,[]);
     await denied('mappingChange:get',{proposal_id:rows[0].row.proposal_id});await denied('mappingChange:preview',{draft:ds[2]});log(op);
+    const substitute={...ds[0],mappings:ds[0].mappings.map(m=>m.raw_tag==='TI-1001'?{...m,scale_factor:1.5}:m)};
+    const substitutePreview=await pv(substitute);assert.notEqual(substitutePreview.preview_hash,rows[0].v.preview_hash);
+    await denied('mappingChange:propose',{draft:substitute,preview_hash:rows[0].v.preview_hash,reason:'不同换算',request_id:crypto.randomUUID()});
     db.exec('ALTER TABLE source_profiles RENAME TO r59_unavailable_profiles');
     await denied('mappingChange:get',{proposal_id:rows[0].row.proposal_id});
     await denied('mappingChange:sources',{});
     db.exec('ALTER TABLE r59_unavailable_profiles RENAME TO source_profiles');
-    const withdraw=await decide(rows[0].row,'WITHDRAW',op);assert.equal(withdraw.status,'WITHDRAWN');assert.equal(operational(),snap);
-    const p=rows[2].row,req={proposal_id:p.proposal_id,preview_hash:p.preview_hash,decision:'APPROVE',reason:'合成签批'};
-    log(reviewer);await denied('mappingChange:decide',req,cap.capabilityManager.issue('mapping.change.approve',reviewer));
+    db.exec('ALTER TABLE historian_mapping_exceptions RENAME TO r59_unavailable_exceptions');await denied('mappingChange:list',{});db.exec('ALTER TABLE r59_unavailable_exceptions RENAME TO historian_mapping_exceptions');
+    const withdraw=await decide(rows[(acceptIndex+1)%3].row,'WITHDRAW',op);assert.equal(withdraw.status,'WITHDRAWN');assert.equal(operational(),snap);
+    const p=rows[acceptIndex].row,req={proposal_id:p.proposal_id,preview_hash:p.preview_hash,decision:'APPROVE',reason:'合成签批'};
+    log(admin);await denied('mappingChange:decide',req,cap.capabilityManager.issue('mapping.change.approve',admin));
     let signer=op;
     if(mode==='controlled'){
       signer=reviewer;log(admin);
-      const grant=(resourceId)=>ok('governance:grantDuty',{userId:reviewer,duty:'SAFETY_REVIEWER',action:'APPROVE',resourceType:'FIELD_SEMANTIC',resourceId});
+      const grant=async(resourceId)=>{const found=(await ok('governance:listDuties',reviewer)).find(g=>!g.revoked_at&&g.resource_id===resourceId);return found?{grant_id:found.id}:ok('governance:grantDuty',{userId:reviewer,duty:'SAFETY_REVIEWER',action:'APPROVE',resourceType:'FIELD_SEMANTIC',resourceId});};
+      for(const g of await ok('governance:listDuties',reviewer))if(!g.revoked_at&&g.resource_id.startsWith('mapping:'))await ok('governance:revokeDuty',{grantId:g.id,reason:'下一轮彻底隔离授权'});
       const ordinary=await grant('fcc_feed_preheat_temp');log(reviewer);await denied('mappingChange:decide',req,cap.capabilityManager.issue('mapping.change.approve',reviewer));log(admin);
       const granted=[];for(const key of p.approval_resource_ids)granted.push(await grant(key));
       assert.ok((await ok('governance:listDuties',reviewer)).some(g=>g.id===granted[0].grant_id));
       await ok('governance:revokeDuty',{grantId:granted[0].grant_id,reason:'合成撤权'});
       log(reviewer);await denied('mappingChange:decide',req,cap.capabilityManager.issue('mapping.change.approve',reviewer));log(admin);await grant(p.approval_resource_ids[0]);assert.ok(ordinary.grant_id);
     }
-    log(signer);assert.equal((await decide(rows[1].row,'REJECT',signer)).status,'REJECTED');assert.equal(operational(),snap);
+    log(signer);assert.equal((await decide(rows[(acceptIndex+2)%3].row,'REJECT',signer)).status,'REJECTED');assert.equal(operational(),snap);
     await denied('mappingChange:decide',req,cap.capabilityManager.issue('historian.import',signer));
     db.exec("CREATE TEMP TRIGGER r59_test_fail BEFORE UPDATE OF status ON mapping_change_proposals WHEN NEW.status='APPROVED' BEGIN SELECT RAISE(ABORT,'synthetic atomic rollback'); END;");
     await denied('mappingChange:decide',req,cap.capabilityManager.issue('mapping.change.approve',signer));assert.equal(operational(),snap);
@@ -147,7 +152,7 @@ app.whenReady().then(async()=>{
     assert.equal(rebind.runRebindJob(db,approved.rebind_job_id).status,'DONE');
     assert.ok(db.prepare("SELECT 1 FROM historian_receipt_bindings WHERE batch_id=? AND job_id=?").get(second,approved.rebind_job_id));
     log(op);await denied('mappingChange:propose',{draft:ds[0],reason:'旧预览',preview_hash:rows[0].v.preview_hash,request_id:crypto.randomUUID()});
-    console.log('PASS THREE_ENTRIES + NO_WRITE + SCOPED_DECISION + ATOMIC_ROLLBACK '+mode);
+    console.log('PASS THREE_ENTRIES + NO_WRITE + SCOPED_DECISION + ATOMIC_ROLLBACK '+mode+' '+ds[acceptIndex].entry);
   }
   for(const ch of ['fieldMapping:publishRevision','mappingException:approveRule','mappingException:proposeRule','sourceProfile:changeColumnMapping'])await denied(ch,{},cap.capabilityManager.issue('historian.import',op));
   console.log('PASS retired writes, immutable decisions, fresh/upgrade v123, prior revision '+orig);exit=0;
