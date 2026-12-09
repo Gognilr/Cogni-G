@@ -117,15 +117,8 @@ function fillPath() {
   ok();
 }
 
-// K7-7 改了行内容必须作废上一次影响预览（否则会拿旧预览发布新内容）。
-{
-  for (const body of [fillPath(), fn('_pubCopyTargetUnit')]) {
-    assert(/_pubPreview = null/.test(body),
-      'K7-7：改了待发布内容却没作废上一次 previewImpact 结果');
-  }
-  ok();
-}
-
+// K7-7 is now exercised by v70-r59-review-ui's edited-previews-do-not-carry-over
+// browser case. There is no page-local preview cache to invalidate.
 // K7-8 两个动作都不得直接落库——治理前置一条不减（与 B1-7 同口径）。
 {
   const bodies = [fillPath(), fn('_pubCopyTargetUnit')].join('\n');
@@ -142,4 +135,4 @@ function fillPath() {
   ok();
 }
 
-console.log(`TC67-K7 通过：${passed}/9`);
+console.log(`TC67-K7 通过：${passed}/8 (preview validity covered by the R59 browser gate)`);

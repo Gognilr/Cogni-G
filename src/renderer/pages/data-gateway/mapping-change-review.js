@@ -62,7 +62,10 @@
       ul.append(el('li',kind+' · '+c.raw_tag+'：'+(c.before===null?'∅':c.before)+' → '+(c.after===null?'∅':c.after)));
     });
     var removed=(p.changes||[]).filter(function(c){return c.after===null;}).length;
-    if (removed) paragraph(s,t('将移除 {n} 条映射。后续导入将不再使用这些规则。',{n:removed}));
+    if (removed) {
+      var warning=el('strong',t('将移除 {n} 条映射。后续导入将不再使用这些规则。',{n:removed}));
+      warning.style.color='var(--danger)';s.body.append(warning);
+    }
     (p.visible_tasks||[]).forEach(function(task){ul.append(el('li',task.task_name));});
     list.append(ul); s.body.append(list);
   }
@@ -81,7 +84,7 @@
     return button(s,t('重新读取提议'),function(){return readProposal(s,id);});
   }
   function showProposal(s, p, preview) {
-    clear(s); s.last=p; s.title.textContent=t('映射变更提议'); focus(s);
+    clear(s); s.title.textContent=t('映射变更提议'); focus(s);
     if (!s.draft) s.footer.append(button(s,t('返回提议列表'),function(){return queue(s);}));
     paragraph(s,entryLabel(p.entry)+' · '+stateLabel(p.status)+' · '+p.proposer_name);
     paragraph(s,t('提议理由')+'：'+p.reason);
@@ -124,7 +127,7 @@
           }
           throw e;
         }
-        if (current===s) showProposal(s,result,null);
+        if (current===s) {s.last=result;showProposal(s,result,null);}
       },kind==='APPROVE'));
     }
     if (fresh && a.approve) decision('APPROVE',preview.mode==='single_user' ? t('本人确认并应用') : t('批准并应用'));
@@ -163,7 +166,7 @@
       }
       var proposal=data(await window.api.mappingChange.propose(s.attempt));
       if (current!==s) return;
-      showProposal(s,proposal,null);
+      s.last=proposal;showProposal(s,proposal,null);
       if (proposal.status==='PENDING') await readProposal(s,proposal.proposal_id);
     },true));
     s.footer.append(button(s,t('重新预览'),function(){return start(s);}));

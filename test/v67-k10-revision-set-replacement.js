@@ -67,26 +67,13 @@ function fn(name) {
   ok();
 }
 
-// K10-3 预览时必须先取基线，否则差集无从算起。
+// K10-3: the editable version must originate from the scoped main-process snapshot.
 {
-  assert(/'src\.previewMappingImpact': function \(\) \{ _loadPubBaselineTags\(\)\.then\(_previewMappingImpact\); \}/.test(exec),
-    'K10-3：预览前没有加载基线映射集');
-  assert(/mappingRevision\.getSnapshot\(/.test(fn('_loadPubBaselineTags')),
-    'K10-3：基线必须取自权威快照接口，不得由界面自行拼凑');
+  assert(exec.includes('window.api.mappingChange.source('));
+  assert(fn('_previewMappingImpact').includes('!_baseReady'));
   ok();
 }
-
-// K10-4 预览必须把「移除」单独、显著地讲出来，并指出正确走法。
-{
-  const breakdown = fn('_pubChangeBreakdownHtml');
-  assert(/removed/.test(breakdown), 'K10-4：未计算移除集');
-  assert(/danger/.test(breakdown), 'K10-4：移除未用危险色显著标出');
-  assert(/将不再有映射规则/.test(studio), 'K10-4：没有说清移除的后果');
-  assert(/以当前版本为基础继续编辑/.test(breakdown) || /以当前版本为基础继续编辑/.test(studio),
-    'K10-4：没有告诉用户"若只是想新增"该怎么走');
-  ok();
-}
-
+// K10-4: real native dialog removal warning and its text are covered in v70-r59-review-ui.
 // K10-5 **差集只在显示层**：不得改动 impact_scope 的形状或其哈希。
 {
   assert(/changed_raw_tags: changedRawTags/.test(repo),
@@ -94,24 +81,13 @@ function fn(name) {
   assert(!/removed_raw_tags|added_raw_tags/.test(repo),
     'K10-5：不得往 impact_scope 里加字段——它参与 impact_scope_sha256，'
     + '而该哈希是发布时服务端逐位复核的契约，动它就是动证据链');
-  const breakdown = fn('_pubChangeBreakdownHtml');
-  assert(!/impact_scope_sha256/.test(breakdown), 'K10-5：显示层差集不得触碰契约哈希');
+  assert(!exec.includes('impact_scope_sha256'), 'K10-5：显示层不改写主进程预览凭据');
   ok();
 }
 
-// K10-6 读不到基线时必须**如实说读不到**，不得猜。
+// K10-6: unavailable-snapshot in the R59 browser suite rejects a failed read and checks retry.
+// K10-7: for merging carried drafts only (review diff labels are calculated by the authority).
 {
-  const breakdown = fn('_pubChangeBreakdownHtml');
-  assert(/if \(!_pubBaselineTags\)/.test(breakdown), 'K10-6：没有处理基线缺失');
-  assert(/未能读取当前版本用于比对/.test(studio),
-    'K10-6：基线缺失时必须明说无法区分新增与移除——猜错的方向恰好是"少报删除"');
-  ok();
-}
-
-// K10-7 位号比对必须规范化，否则大小写/全角差异会把"修改"误判成"新增+移除"。
-{
-  const breakdown = fn('_pubChangeBreakdownHtml');
-  assert(/_normTag\(/.test(breakdown), 'K10-7：差集比对未做位号规范化');
   // 不只看"做没做规范化"，而是逐例比对渲染层与服务端 `normalizeMappingRawTag` 的结果。
   // 两侧口径一旦分家，"修改"会被误判成"新增 + 移除"，而移除是本门重点警示的方向。
   const { normalizeMappingRawTag } =
@@ -126,4 +102,4 @@ function fn(name) {
   ok();
 }
 
-console.log(`TC67-K10 通过：${passed}/7`);
+console.log(`TC67-K10 通过：${passed}/5 (removal warning / snapshot failure covered by the R59 browser gate)`);

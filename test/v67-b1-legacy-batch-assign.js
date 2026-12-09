@@ -105,18 +105,8 @@ const exec = studio
   ok();
 }
 
-// B1-8 发布前置未被削弱：previewImpact 仍是硬前置。
-{
-  assert(/mappingRevision\.previewImpact\(/.test(exec),
-    'B1-8：previewImpact 前置消失');
-  assert(/_pubPreview = null/.test(exec),
-    'B1-8：带入新行后必须作废上一次预览——否则会拿旧预览去发布新内容');
-  const append = exec.match(/function _appendPubRows\(prefilled\)[\s\S]*?\n  \}/)[0];
-  assert(/_pubPreview = null/.test(append),
-    'B1-8：作废预览必须发生在追加行的那一处，不能只在别处作废');
-  ok();
-}
-
+// B1-8 now has a runtime check: real editable rows, edited-previews-do-not-carry-over in the R59 browser suite.
+// The editor never holds a reusable preview; each opening reads current form values again.
 // B1-9 勾选态在批量带入后清空（留着会让人以为还选着，重复带入产生重复行）。
 {
   const fn = exec.match(/function _useSelectedLegacyInPublish\(\)[\s\S]*?\n  \}/)[0];
@@ -156,8 +146,8 @@ const exec = studio
   const sel = exec.match(/function _pubSelectProfile\(key\)[\s\S]*?\n  \}/)[0];
   assert(/carried/.test(sel),
     'B1-12：首次选择档案时没有保留已带入的行——这正是批量带入结果被吃掉的那一步');
-  assert(/_pubRows = carried \|\| \[_emptyPubRow\(\)\]/.test(sel),
-    'B1-12：保留逻辑必须落在赋值处，否则仍会被覆盖');
+  assert(sel.includes('_loadCurrentMappings(key,carried)') && exec.includes('if(i<0)rows.push(m);else rows[i]=Object.assign({},rows[i],m);'),
+    'B1-12：首次选择档案必须将预填行与该来源的真实当前快照合并，不能替换掉其它现有规则');
   ok();
 }
 
@@ -171,4 +161,4 @@ const exec = studio
   ok();
 }
 
-console.log(`TC67-B1 通过：${passed}/13`);
+console.log(`TC67-B1 通过：${passed}/12 (stale-preview behavior covered by the R59 browser gate)`);

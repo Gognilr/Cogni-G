@@ -13,7 +13,7 @@
       var names = { QUEUED: '等待更新', RUNNING: '正在更新', DONE: '更新完成', FAILED: '更新未完成' };
       html += '<p role="status">' + escapeHtml(t(names[job.status] || '等待更新')) + '：' + escapeHtml(t('已处理 {n} / {total} 份回执', {
         n: job.progress.done.length + job.progress.skipped.length, total: job.receipts.length })) + '</p>';
-      if (job.status === 'FAILED') html += '<p role="alert">' + escapeHtml(t('更新未完成：{reason}', { reason: job.error ? String(job.error) : t('原因未记录，请稍后重试') })) + '</p><button class="gw-btn" ' + gwAction('bc.retry', job.job_id) + '>' + escapeHtml(t('重试更新')) + '</button>';
+      if (job.status === 'FAILED') html += '<p role="alert">' + escapeHtml(t('更新未完成：{reason}', { reason: job.error ? gwApiErr(job.error, t('原因未记录，请稍后重试')) : t('原因未记录，请稍后重试') })) + '</p><button class="gw-btn" ' + gwAction('bc.retry', job.job_id) + '>' + escapeHtml(t('重试更新')) + '</button>';
       (job.affected_tasks || []).forEach(function (task) {
         html += '<p>' + escapeHtml(t('受影响任务：{name}', { name: task.task_name })) + ' <button class="gw-btn" ' + gwAction('bc.task', task.id) + '>' + escapeHtml(t('查看任务')) + '</button></p>';
       });
