@@ -14,6 +14,8 @@ import {
   MappingRevisionRepositoryError,
 } from '../../repositories/mapping-revision-repository';
 import {
+  ProposeMappingRuleSchema,
+  ApproveExceptionRuleSchema,
   AssignMappingExceptionSchema,
   FinishMappingExceptionSchema,
   MappingExceptionGetSchema,
@@ -154,7 +156,10 @@ export function registerMappingExceptionHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('mappingException:proposeRule',()=>ipcErr('R59_APPROVAL_REQUIRED','请通过统一影响预览提交例外规则。'));
+  ipcMain.handle('mappingException:proposeRule', (_event, raw: unknown) => {
+    const legacy = parseIpcInput(ProposeMappingRuleSchema, raw);
+    return legacy.ok ? ipcErr('R59_APPROVAL_REQUIRED', '请通过统一影响预览提交例外规则。') : legacy.result;
+  });
 
   ipcMain.handle('mappingException:previewRuleImpact', (_event, raw: unknown) => {
     const parsed = parseIpcInput(PreviewExceptionRuleImpactSchema, raw);
@@ -182,7 +187,10 @@ export function registerMappingExceptionHandlers(ctx: IpcContext): void {
     },
   );
 
-  ipcMain.handle('mappingException:approveRule',()=>ipcErr('R59_APPROVAL_REQUIRED','请在统一映射审批中确认提议。'));
+  ipcMain.handle('mappingException:approveRule', (_event, raw: unknown) => {
+    const legacy = parseIpcInput(ApproveExceptionRuleSchema, raw);
+    return legacy.ok ? ipcErr('R59_APPROVAL_REQUIRED', '请在统一映射审批中确认提议。') : legacy.result;
+  });
 
   ipcMain.handle(
     'mappingException:finish',

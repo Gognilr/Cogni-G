@@ -9,7 +9,8 @@ import { auditRepository } from '../../repositories/audit-repository';
 import { MappingRevisionRepository } from '../../repositories/mapping-revision-repository';
 import { SourceProfileService } from '../../services/source-profile-service';
 import { canProjectTaskName } from '../entity-access-guard';
-import { MappingChangeGovernance } from '../../services/mapping-change-governance';
+import { MappingChangeGovernance, SourcesInput, SourceInput, PreviewInput, SubmitInput, Query, WorklistInput, DecisionInput } from '../../services/mapping-change-governance';
+import { parseIpcInput } from '../ipc-policy';
 import { assertHistorianProcessScope,assertHistorianImportBatch } from '../../services/historian-receipt-access';
 export function registerMappingChangeHandlers(ctx:IpcContext){
   const service=()=>{
@@ -28,16 +29,47 @@ export function registerMappingChangeHandlers(ctx:IpcContext){
       stepUp:token=>capabilityManager.consume(token,'mapping.change.approve'),
     },audit);
   };
-  const handle=(work:()=>unknown)=>{try{return ipcOk(work());}catch(e){
-    return ipcErr(e instanceof ZodError?'R59_INPUT':String((e as {errorCode?:string;code?:string})?.errorCode||(e as {code?:string})?.code||'R59_FAILED'),e instanceof ZodError?'映射变更输入格式错误':(e as Error).message);
-  }};
-  ipcMain.handle('mappingChange:sources',(_e,raw:unknown)=>handle(()=>service().sources(raw)));
-  ipcMain.handle('mappingChange:source',(_e,raw:unknown)=>handle(()=>service().source(raw)));
-  ipcMain.handle('mappingChange:preview',(_e,raw:unknown)=>handle(()=>service().preview(raw)));
-  ipcMain.handle('mappingChange:propose',(_e,raw:unknown)=>handle(()=>service().propose(raw)));
-  ipcMain.handle('mappingChange:get',(_e,raw:unknown)=>handle(()=>service().get(raw)));
-  ipcMain.handle('mappingChange:list',(_e,raw:unknown)=>handle(()=>service().list(raw)));
-  ipcMain.handle('mappingChange:decide',(_e,raw:unknown,token?:string)=>handle(()=>{
-    return service().decide(raw,token,kickRebindJobs);
-  }));
+  const failure=(e:unknown)=>ipcErr(e instanceof ZodError?'R59_INPUT':String((e as {errorCode?:string;code?:string})?.errorCode||(e as {code?:string})?.code||'R59_FAILED'),e instanceof ZodError?'映射变更输入格式错误':(e as Error).message);
+  ipcMain.handle('mappingChange:sources', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(SourcesInput, raw);
+    if (!parsed.ok) return ipcErr('R59_INPUT', '映射变更输入格式错误');
+    try { return ipcOk(service().sources(parsed.data)); }
+    catch (error) { return failure(error); }
+  });
+  ipcMain.handle('mappingChange:source', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(SourceInput, raw);
+    if (!parsed.ok) return ipcErr('R59_INPUT', '映射变更输入格式错误');
+    try { return ipcOk(service().source(parsed.data)); }
+    catch (error) { return failure(error); }
+  });
+  ipcMain.handle('mappingChange:preview', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(PreviewInput, raw);
+    if (!parsed.ok) return ipcErr('R59_INPUT', '映射变更输入格式错误');
+    try { return ipcOk(service().preview(parsed.data)); }
+    catch (error) { return failure(error); }
+  });
+  ipcMain.handle('mappingChange:propose', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(SubmitInput, raw);
+    if (!parsed.ok) return ipcErr('R59_INPUT', '映射变更输入格式错误');
+    try { return ipcOk(service().propose(parsed.data)); }
+    catch (error) { return failure(error); }
+  });
+  ipcMain.handle('mappingChange:get', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(Query, raw);
+    if (!parsed.ok) return ipcErr('R59_INPUT', '映射变更输入格式错误');
+    try { return ipcOk(service().get(parsed.data)); }
+    catch (error) { return failure(error); }
+  });
+  ipcMain.handle('mappingChange:list', (_event, raw: unknown) => {
+    const parsed = parseIpcInput(WorklistInput, raw);
+    if (!parsed.ok) return ipcErr('R59_INPUT', '映射变更输入格式错误');
+    try { return ipcOk(service().list(parsed.data)); }
+    catch (error) { return failure(error); }
+  });
+  ipcMain.handle('mappingChange:decide', (_event, raw: unknown, token?: string) => {
+    const parsed = parseIpcInput(DecisionInput, raw);
+    if (!parsed.ok) return ipcErr('R59_INPUT', '映射变更输入格式错误');
+    try { return ipcOk(service().decide(parsed.data, token, kickRebindJobs)); }
+    catch (error) { return failure(error); }
+  });
 }

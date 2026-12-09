@@ -26,7 +26,8 @@ assert(/const database = getDatabase\(\)/.test(sourceIpc)
   && /new SourceProfileService\(database,[\s\S]*new MappingRevisionRepository\(database\)/.test(sourceIpc),
 'P7 正式来源档案 IPC 必须给 SourceProfileService 注入同库 MappingRevisionRepository');
 const governed=fs.readFileSync(path.join(root,'src','services','mapping-change-governance.ts'),'utf8');
-assert(sourceIpc.includes("ipcMain.handle('fieldMapping:publishRevision', () => ipcErr('R59_APPROVAL_REQUIRED'") &&
+const retired=sourceIpc.slice(sourceIpc.indexOf("ipcMain.handle('fieldMapping:publishRevision'"),sourceIpc.indexOf("ipcMain.handle('fieldMapping:resolveExact'"));
+assert(retired.includes('parseIpcInput(GovernedPublishSourceMappingRevisionSchema, raw)') && retired.includes("ipcErr('R59_APPROVAL_REQUIRED'") && !retired.includes('.publishMappingRevision(') &&
   governed.includes('expected_impact_scope_sha256:plan.scopeHash') && governed.includes('approval_reason:d.reason') &&
   governed.includes('this.profiles.publishMappingRevision('), '旧 publishRevision 须拒绝，统一审批仍向同库治理发布器交付摘要、理由与影响 hash');
 assert(/governance:\s*MappingRevisionGovernanceSchema/.test(sourceServiceSource),

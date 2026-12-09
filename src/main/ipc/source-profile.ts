@@ -17,6 +17,7 @@ import {
   MappingRevisionRepositoryError,
 } from '../../repositories/mapping-revision-repository';
 import {
+  GovernedPublishSourceMappingRevisionSchema,
   ResolveExactMappingsSchema,
   SaveSourceProfileDraftSchema,
   SourceProfileError,
@@ -30,6 +31,7 @@ import { historianImportService } from '../../services/historian-import-service'
 import { TagListError, TagListService } from '../../services/tag-list-service';
 import { supportedExtensions } from '../../services/file-adapters';
 import {
+  ChangeColumnMappingSchema,
   ConfirmOperatorMappingsSchema,
   OperatorMappingConfirmationService,
   OperatorMappingConfirmationError,
@@ -329,7 +331,10 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('fieldMapping:publishRevision', () => ipcErr('R59_APPROVAL_REQUIRED','请先预览并提交映射变更提议；原入口不能直接生效。'));
+  ipcMain.handle('fieldMapping:publishRevision', (_event, raw: unknown) => {
+    const legacy = parseIpcInput(GovernedPublishSourceMappingRevisionSchema, raw);
+    return legacy.ok ? ipcErr('R59_APPROVAL_REQUIRED', '请先预览并提交映射变更提议；原入口不能直接生效。') : legacy.result;
+  });
 
   ipcMain.handle('fieldMapping:resolveExact', (_event, raw: unknown) => {
     const parsed = parseIpcInput(ResolveExactMappingsSchema, raw);
@@ -375,7 +380,10 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
     try { authorizeReceipt(parsed.data.batch_id); return ipcOk(receiptColumnCandidates(getDatabase(), parsed.data.batch_id, parsed.data.raw_tag)); }
     catch (error) { return sourceError(error, 'RECEIPT_MAPPING_CANDIDATES_FAILED'); }
   });
-  ipcMain.handle('sourceProfile:changeColumnMapping', () => ipcErr('R59_APPROVAL_REQUIRED','请先预览并提交映射变更提议；原入口不能直接生效。'));
+  ipcMain.handle('sourceProfile:changeColumnMapping', (_event, raw: unknown) => {
+    const legacy = parseIpcInput(ChangeColumnMappingSchema, raw);
+    return legacy.ok ? ipcErr('R59_APPROVAL_REQUIRED', '请先预览并提交映射变更提议；原入口不能直接生效。') : legacy.result;
+  });
 
   ipcMain.handle('sourceProfile:rebindJob', (_event, raw: unknown) => {
     const parsed = parseIpcInput(JobRefSchema, raw);
