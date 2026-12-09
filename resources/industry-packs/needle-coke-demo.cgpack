@@ -1399,7 +1399,7 @@
         "unit": "℃",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "temperature",
         "sensitivity_level": "medium",
         "masking_required": 0,
         "safe_range_min": null,
@@ -2424,7 +2424,8 @@
         "upper_bound": null,
         "priority_level": "medium",
         "hit_action": "notify",
-        "rule_description": "延迟焦化区（COKE）加热炉为主要燃料气消耗单元，超定额消耗提示能源管理人员关注"
+        "rule_description": "延迟焦化区（COKE）加热炉为主要燃料气消耗单元，超定额消耗提示能源管理人员关注",
+        "enabled": 0
       },
       {
         "rule_code": "RULE-FORBIDDEN-CALC-TEMP-STEP",
@@ -4176,5 +4177,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:23444c13dd7d090582cae6ce1f2d91ffa9ce772ed4bfbb517e1f7d7c1bd5480d"
+  "sha256": "semantic-sha256:v1:pack.content:c4f90f4365e2c52564b8fd6c645abfb77d05a22102ce87a77d7104eabfe685f0"
 }

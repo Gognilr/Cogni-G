@@ -596,7 +596,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "raw_material",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -636,7 +636,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -656,7 +656,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -676,7 +676,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -736,7 +736,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "process",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -1209,7 +1209,8 @@
         "upper_bound": null,
         "priority_level": "medium",
         "hit_action": "notify",
-        "rule_description": "电解区（CA-CELL）是氯碱装置主导电耗单元，电耗超定额提示能源管理人员关注电流效率与膜性能"
+        "rule_description": "电解区（CA-CELL）是氯碱装置主导电耗单元，电耗超定额提示能源管理人员关注电流效率与膜性能",
+        "enabled": 0
       }
     ],
     "cycle_types": [
@@ -1862,5 +1863,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:d3165053cebce86ce6180c3633b113f3d67192f5f1bb1fe855bf08c96098e388"
+  "sha256": "semantic-sha256:v1:pack.content:a62f64f511fc3fb20a93ba0d8ebf22d7517c84f798592ef0e9620b18d4a0f8ee"
 }

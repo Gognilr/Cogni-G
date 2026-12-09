@@ -464,7 +464,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "raw_material",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -484,7 +484,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "raw_material",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -504,7 +504,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -524,7 +524,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -544,7 +544,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -584,7 +584,7 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "process",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
@@ -987,7 +987,8 @@
         "upper_bound": null,
         "priority_level": "medium",
         "hit_action": "notify",
-        "rule_description": "乙苯脱氢区（SBX-EB）高水/烃比导致蒸汽消耗大，超定额提示能源管理人员关注蒸汽系统与热回收"
+        "rule_description": "乙苯脱氢区（SBX-EB）高水/烃比导致蒸汽消耗大，超定额提示能源管理人员关注蒸汽系统与热回收",
+        "enabled": 0
       },
       {
         "rule_code": "SBX-RULE-FORBIDDEN-TEMP-STEP",
@@ -1596,5 +1597,5 @@
       }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:94ff56075c356275f08835ad1366f88e5c0973daca83dbcad70844d0ddb7f0ec"
+  "sha256": "semantic-sha256:v1:pack.content:a271162f083216a2dd22fabf422872ab94618010c161bc510aa5628b3e382961"
 }
