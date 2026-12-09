@@ -43,10 +43,12 @@ def test_unseen_homoscedastic_coverage_single_score_family():
 
 def test_no_model_zero_setpoint_and_strict_json(tmp_path):
     te=SimpleNamespace(predict_with_model=lambda c:None)
+    te.pin_for_inference=lambda:te
     engine=PredictionEngine(te)
-    ctx={'layer3_process_dynamic':[{'stages':[{'units':[{'metrics':[{'field_code':'x','actual_value':.1,'setpoint_value':0,'safe_min':0,'safe_max':10},
-        {'field_code':'y','actual_value':3,'setpoint_value':0,'safe_min':0,'safe_max':10},
+    ctx={'layer3_process_dynamic':[{'stages':[{'units':[{'metrics':[{'field_code':'x','actual_value':.1,'setpoint_value':0},
+        {'field_code':'y','actual_value':3,'setpoint_value':0},
         {'field_code':'no_bounds','actual_value':999,'setpoint_value':0}]}]}]}]}
+    ctx['layer6_constraint_boundary']=[{'field_code':c,'safe_range':{'min':0.,'max':10.}} for c in ('x','y')]
     reply=engine.predict(ctx)
     assert json.loads(reply['prediction_json'])['predictions']==[] and reply['model_version'] is None
     assert [m['field_code'] for m in json.loads(reply['anomaly_flags_json'])]==['y']

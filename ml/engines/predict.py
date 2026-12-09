@@ -9,6 +9,7 @@ import baselines as _baselines
 from engines.common import ML_MODEL_DIR, _predict_model, _num_finite, _extract_feature_row
 from engines.ood import _mspc_score
 from engines.training import TrainingEngine
+from engines.training_contract import compose_attribution
 from engines.uncertainty import apply_trust_policy, evaluate_uncertainty
 
 # ─────────────────────────────────────────────
@@ -19,6 +20,8 @@ class PredictionEngine:
         self._training = training_engine
 
     def predict(self, context: dict) -> dict:
+        pinned=self._training.pin_for_inference()
+        if pinned is not self._training: return PredictionEngine(pinned).predict(context)
         # 优先尝试 XGBoost 模型
         ml_result = self._training.predict_with_model(context)
         # V6.1 M9：特征契约漂移被结构化阻断时，绝不回退公式预测——回退等于换一条路
@@ -124,7 +127,7 @@ class PredictionEngine:
         anomalies = self._detect_anomalies(context)
         # 单点标准化新颖度检测（非 PSI；PSI 需要两个样本窗口）
         standardized_novelty_info = self._compute_standardized_novelty(context)
-        shap_values = self._compute_real_shap(context, list(raw_predictions.keys()))
+        shap_values = self._compute_real_shap(context, list(raw_predictions.keys()), raw_predictions)
         if not shap_values:
             shap_values = [
                 {
@@ -474,8 +477,9 @@ class PredictionEngine:
                 val = row.get(col)
                 if ref is None or val is None:
                     continue
-                std = max(ref.get('std', 1.0), 1e-6)
-                z = abs(float(val) - ref.get('mean', 0.0)) / std
+                std=ref.get('std'); mean=ref.get('mean')
+                if _num_finite(std) is None or std<=0 or _num_finite(mean) is None or _num_finite(val) is None: continue
+                z=abs(float(val)-mean)/std
                 novelty_scores[col] = round(float(z), 3)
                 if z > 2.5:
                     high_drift.append(col)
@@ -493,7 +497,7 @@ class PredictionEngine:
         except Exception:
             return {}
 
-    def _compute_real_shap(self, context: dict, target_order: list) -> list:
+    def _compute_real_shap(self, context: dict, target_order: list, raw_predictions=None) -> list:
         """使用 shap.TreeExplainer 计算真实特征贡献（支持 XGBoost/RF/LGB），失败时返回空列表"""
         try:
             import shap as shap_lib
@@ -526,7 +530,7 @@ class PredictionEngine:
                     fcols = fi.get('feature_cols', [])
                     indexed = sorted(enumerate(means), key=lambda x: abs(x[1]), reverse=True)
                     top_features = []
-                    for idx, imp in indexed[:5]:
+                    for idx, imp in [(j,v) for j,v in indexed if j<len(fcols)][:5]:
                         if idx < len(fcols):
                             top_features.append({'feature': fcols[idx], 'contribution': round(float(imp), 4)})
                     result.append({
@@ -550,7 +554,8 @@ class PredictionEngine:
                         continue
                     _scc = te._chain_cols_for.get(_st, [])
                     if _scc:
-                        _sx_extra = np.array([[_sx_vals.get(_e, 0.0) for _e in _scc]], dtype=np.float32)
+                        if any(e not in _sx_vals for e in _scc): return []
+                        _sx_extra = np.array([[_sx_vals[_e] for _e in _scc]], dtype=np.float32)
                         _sx_in = np.hstack([np.asarray(X_scaled, dtype=np.float32), _sx_extra])
                     else:
                         _sx_in = X_scaled
@@ -560,8 +565,8 @@ class PredictionEngine:
                         _sx_bl = te._baselines.get(_st)
                         _sx_bval = float(_baselines.eval_baseline_row(_sx_bl, _sx_feat_dict)) if _sx_bl else 0.0
                         _sx_vals[_st] = _sx_bval + _sx_resid
-                    except Exception:
-                        _sx_vals[_st] = 0.0
+                    except (KeyError,ValueError,TypeError,RuntimeError):
+                        return []
             result = []
             for target in target_order:
                 booster = te._models.get(target)
@@ -571,27 +576,11 @@ class PredictionEngine:
                 explainer = shap_lib.TreeExplainer(booster)
                 sv = explainer.shap_values(_shap_x)   # shape (1, n_features)
                 sv_row = sv[0] if hasattr(sv[0], '__len__') else sv
-                indexed = sorted(enumerate(sv_row), key=lambda x: abs(x[1]), reverse=True)
-                top_features = []
-                for idx, contrib in indexed[:5]:
-                    if idx < len(te._feature_cols):
-                        top_features.append({
-                            'feature': te._feature_cols[idx],
-                            'contribution': round(float(contrib), 4),
-                        })
-                base_val = explainer.expected_value
-                if hasattr(base_val, '__len__'):
-                    base_val = float(base_val[0])
-                else:
-                    base_val = float(base_val)
-                result.append({
-                    'field_code': target,
-                    'field_name': target,
-                    'base_value': round(base_val, 4),
-                    'shap_value': round(float(np.sum(sv_row)), 4),
-                    'abs_shap_total': round(float(np.sum(np.abs(sv_row))), 4),
-                    'top_features': top_features,
-                })
+                base_val=np.asarray(explainer.expected_value).reshape(-1)[0]
+                hybrid=((raw_predictions or {}).get(target) or {}).get('hybrid_evidence') or {}
+                values=compose_attribution(te._feature_cols,features,te._training_ref_stats,base_val,sv_row,
+                    te._baselines.get(target),baseline_only=hybrid.get('status')=='BASELINE_ONLY')
+                result.append({'field_code':target,'field_name':target,**values})
             return result
         except Exception as e:
             print(f'[SHAP] TreeExplainer 计算失败，将使用占位数据: {e}')
@@ -644,6 +633,7 @@ class PredictionEngine:
 
     def _detect_anomalies(self, context: dict) -> list:
         anomalies = []
+        bounds={item['field_code']:item.get('safe_range') for item in context.get('layer6_constraint_boundary',[]) if isinstance(item,dict) and item.get('field_code') and isinstance(item.get('safe_range'),dict)}
         layer3 = context.get('layer3_process_dynamic', [])
         for area in layer3:
             for stage in area.get('stages', []):
@@ -654,7 +644,8 @@ class PredictionEngine:
                         if _num_finite(actual) is not None and _num_finite(setpoint) is not None:
                             denominator=abs(float(setpoint))
                             if denominator==0:
-                                low,high=metric.get('safe_min'),metric.get('safe_max')
+                                span=bounds.get(metric.get('field_code')) or metric.get('safe_range') or {}
+                                low,high=span.get('min'),span.get('max')
                                 if not (_num_finite(low) is not None and _num_finite(high) is not None and high>low): continue
                                 denominator=float(high)-float(low)
                             deviation = abs(actual - setpoint) / denominator

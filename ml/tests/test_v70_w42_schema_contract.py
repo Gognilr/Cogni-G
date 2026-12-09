@@ -19,6 +19,7 @@ def test_cache_is_scoped_and_restart_needs_canonical_reack(tmp_path, monkeypatch
     assert reloaded.add_samples(samples,config_revision=2)['code']=='TRAINING_CONFIG_REVISION_MISMATCH'
     assert reloaded._data_pool==[]
     assert reloaded.set_schema(['x'],['y'],model_type='pls',config_revision=2)['ok']
+    assert not valid_process('cOn') and not valid_process('LPT9') and valid_process('control_1')
     assert not valid_process('') and valid_process('fixture_a') and not valid_revision(True)
 
 def test_runtime_validation_override_does_not_change_authoritative_schema():

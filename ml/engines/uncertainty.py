@@ -212,7 +212,7 @@ def calibrate_interval(prediction, lower, upper, calibration, context=None, proc
     return {
         'status': 'available',
         'calibrated': True,
-        'method': 'adaptive_abs_residual_oof',
+        'method': (_calibration_container(calibration) or {}).get('method','adaptive_abs_residual_oof'),
         'source': source,
         'scope_key': scope_key,
         'margin': round(float(margin), 8),
@@ -432,7 +432,7 @@ def apply_trust_policy(trust_result, decision_result):
     caps = {'PREDICT': 1.0, 'DEGRADED': 0.75, 'CHECK_ONLY': 0.45, 'ABSTAIN': 0.15}
     old = result.get('trust_score')
     cap = caps.get(decision, 0.15)
-    result['trust_score'] = round(min(float(old), cap), 4) if _finite(old) else round(cap, 4)
+    result['trust_score'] = round(min(float(old), cap), 4) if _finite(old) else None
     breakdown['uq_decision'] = decision
     breakdown['uq_cap'] = cap
     breakdown['uq_reason_codes'] = list((decision_result or {}).get('reason_codes') or [])
