@@ -1,152 +1,349 @@
 'use strict';
 
-/*
- * V6.7 J29 · 入池训练必须先声明特征/标签列（TC67-J29-TRAINING-SCHEMA-DECLARATION）
- *
- * ── 现场（首客真机）────────────────────────────────────────────────────────
- * 化验时滞配对预览出 1351 条可配对样本 → 专家批准 → 提交入池，结果：
- *   model_training_runs #2 status=failed
- *   failure_reason「训练失败: 未配置 Schema（特征/标签列）。请先在「ML 服务监控 →
- *   指标角色配置」中选择标签列…」
- * 客户走的是数据接入里的「提交配对入池」，这条路从头到尾没有一处提过
- * 还要先去另一个页面配 Schema。
- *
- * 根因：G0 行业包平台化删掉了 Python 侧"没配 schema 就按针状焦硬编码列猜"的回退
- *（删得对——否则在 FCC 上会误用针状焦字段），但补 `setSchema` 只补了
- * 「从归档任务训练」一条路；**数据接入的两条入池路径一条都没补**。
- *
- * ── 守什么 ───────────────────────────────────────────────────────────────
- * ① 角色判定只认字段字典的 `field_category`：产品/中间产物=标签，其余=特征；
- * ② 派生统计列（`__std` 等）归特征，标签的标准差不是预测目标；
- * ③ 血缘/治理元数据键与字典里不存在的幻影列一律不进 schema；
- * ④ **每一条会调 `trainFromSamples` 的生产路径，都必须在同一段里先声明 schema**——
- *    这是本缺陷的形态：删了回退却漏补一处，新增入池路径同样会漏。
- */
-
-const assert = require('assert');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const Database = require('better-sqlite3');
-const Module = require('module');
+/* J29/W4-2: real source + SQLite, with only the isolated sidecar/desktop boundary substituted. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { registerHooks, stripTypeScriptTypes } = require('node:module');
+const { pathToFileURL, fileURLToPath } = require('node:url');
+const { DatabaseSync } = require('node:sqlite');
+const { test } = require('node:test');
 
 const root = path.resolve(__dirname, '..');
+const src = path.join(root, 'src');
+const fixture = { db: null, saved: [], handlers: new Map(), exported: [], clear: [] };
+const fixtureSymbol = Symbol.for('cognig.w42.fixture');
+globalThis[fixtureSymbol] = fixture;
+const fake = 'const f = globalThis[Symbol.for("cognig.w42.fixture")];';
+const stubs = new Map([
+  ['better-sqlite3', 'export default null;'],
+  ['electron', 'export const net={}; export const ipcMain={handle:(name,fn)=>f.handlers.set(name,fn)}; export const BrowserWindow={getFocusedWindow:()=>({})}; export const dialog={showSaveDialog:async()=>({canceled:false,filePath:"/isolated-template.xlsx"})};'],
+  ['zod', 'const chain=new Proxy(()=>chain,{get:()=>chain,apply:()=>chain}); export const z=chain;'],
+  ['./ml-model-eligibility', 'export const resolveActiveQualifiedModel=()=>null;'],
+  ['./runtime-mode-service', 'export const isProductionMode=()=>false; export const classifyTrainingEvidence=()=>({});'],
+  ['../main/database', 'export const getDatabase=()=>f.db;'],
+  ['../database', 'export const getDatabase=()=>f.db;'],
+  ['../repositories/process-repository', 'export const processRepository={saveMLPrediction:(id,row)=>f.saved.push({id,row})};'],
+  ['../main/data-engine-identity', 'export const DATA_ENGINE_USER_ID=42; export const DATA_ENGINE_DISPLAY_NAME="fixture";'],
+  ['./prediction-observation-service', 'export const predictionObservationService={}; export const parsePredictionTargets=()=>[];'],
+  ['../shared/demo-provenance', 'export const NON_EVIDENCE_DATA_ORIGINS=[];'],
+  ['./ml-engine-contract', 'export const isEngineAdmittedOrigin=()=>true; export class ShadowPredictionRefusedError extends Error{};'],
+  ['../../services/formal-training-run-service', 'export const openGatedTrainingRun=()=>{}; export const finishTrainingRun=()=>{}; export const isTrainingAdmissionBlocked=()=>false;'],
+  ['../../services/bundled-model-provenance', 'export const assessFactoryModel=()=>({}); export const applyFactoryModelDisclosure=(s)=>s;'],
+  ['../main/logger', 'export const makeLogger=()=>({info:()=>{},warn:()=>{}});'],
+  ['../repositories/task-repository', 'export const taskRepository={listArchivedTasks:()=>({tasks:f.archived}),listTrainableLiveTasks:()=>f.tasks,getTaskById:(id)=>f.tasks.find(t=>t.id===id),buildFeatureContextForTask:(id)=>f.build(id)};'],
+  ['../repositories/recommendation-repository', 'export const recommendationRepository={getExecutionFeedbacksByTask:()=>[]};'],
+  ['./bias-correction-service', 'export const biasCorrectionService={clearBiasForTargets:()=>{}};'],
+  ['./reconciliation-service', 'export const reconciliationService={};'],
+  ['./task-batch-alignment-service', 'export const isTaskExcludedFromTrainingByBatchAmbiguity=()=>false;'],
+  ['../shared/scaleup-deduction-exclusion', 'export const isScaleupDeductionTask=()=>false;'],
+  ['./ml-lineage-invalidation-service', 'export const recordTrainingSnapshot=(p)=>{f.snapshots.push(p);return {snapshot_id:"snapshot-local"};}; export const rebuildMlPoolFromSqlite=()=>[...f.snapshots.at(-1).samples,{_source_kind:"task_context",temp:99999,quality:3}];'],
+  ['./formal-training-run-service', 'export const openGatedTrainingRun=(_db,incoming)=>{f.runs.push(incoming);if(f.block)throw Error("fixture quality refused");return {candidate:{candidateId:7},run:{runId:9,trainingRunId:"archive-fixture-run",purpose:incoming.purpose,admission:{grade:"A",decision:"ALLOW"}}};}; export const finishTrainingRun=(_db,r)=>f.finishes.push(r); export const isTrainingAdmissionBlocked=()=>false; export const assessableEntitiesForFeatureKeys=()=>[]; export const datasetValidationReceipt=()=>({passed:true}); export const mergeTrainingDataOrigins=()=> "IMPORTED"; export const importReceiptIdsForTask=()=>[]; export const registrableMetrics=(r)=>({metrics:r.targetMetrics,artifactPaths:null});'],
+  ['../ml-paths', 'export const getMlModelsDir=()=>"/isolated";'],
+  ['../ipc-result', 'export const ipcOk=(x)=>({ok:true,data:x}); export const ipcErr=(code,error)=>({ok:false,code,error});'],
+  ['../ipc-policy', 'export const parseIpcInput=()=>({ok:false});'],
+  ['../../services/production-batch-access-service', 'export const productionBatchAccessService={assertProcessScope:(u,pc)=>{if(!u.allowed.includes(pc))throw Error("scope");}};'],
+]);
+const hooks = registerHooks({
+  resolve(spec, context, next) {
+    if (stubs.has(spec)) return {
+      shortCircuit: true,
+      url: 'data:text/javascript,' + encodeURIComponent(fake + stubs.get(spec)),
+    };
+    if (spec.startsWith('.') && context.parentURL?.startsWith('file:')) {
+      const parent = fileURLToPath(context.parentURL);
+      if (parent.startsWith(src + path.sep)) {
+        const target = path.resolve(path.dirname(parent), spec + (spec.endsWith('.ts') ? '' : '.ts'));
+        if (fs.existsSync(target)) return { shortCircuit: true, url: pathToFileURL(target).href };
+      }
+    }
+    return next(spec, context);
+  },
+  load(url, context, next) {
+    if (url.startsWith('file:') && url.endsWith('.ts') && fileURLToPath(url).startsWith(src + path.sep)) {
+      const original = fs.readFileSync(fileURLToPath(url), 'utf8');
+      return {
+        shortCircuit: true, format: 'module',
+        source: "import {createRequire as createFixtureRequire} from 'node:module';const require=createFixtureRequire(import.meta.url);\n"
+          + stripTypeScriptTypes(original, { mode: 'transform' }),
+      };
+    }
+    return next(url, context);
+  },
+});
+const source = name => require(path.join(src, name + '.ts'));
+const { migration, V124_REVERSE_SQL, verifyV124MlTrainingConfigs } = source('main/migrations/v124');
+const config = source('services/ml-training-config');
+const columns = source('services/training-schema-columns');
+const feature = source('services/ml-task-feature-context');
+const policy = source('services/ml-validation-policy');
+const { mlBridgeService: bridge } = source('services/ml-bridge-service');
+const { registerMlTrainingHandlers } = source('main/ipc/ml-training');
 
-const _origLoad = Module._load;
-Module._load = function (request) {
-  if (request === 'electron') {
-    return { app: { isPackaged: false, getPath: () => os.tmpdir(), getAppPath: () => root } };
+class SqliteFixture extends DatabaseSync {
+  transaction(fn) {
+    const execute = mode => (...args) => {
+      this.exec('BEGIN ' + mode);
+      try { const out = fn(...args); this.exec('COMMIT'); return out; }
+      catch (error) { this.exec('ROLLBACK'); throw error; }
+    };
+    const tx = execute('DEFERRED');
+    tx.immediate = execute('IMMEDIATE');
+    return tx;
   }
-  return _origLoad.apply(this, arguments);
-};
+}
 
-const {
-  splitTrainingSchemaColumns,
-} = require(path.join(root, 'dist', 'services', 'training-schema-columns'));
-
-let passed = 0;
-const ok = () => { passed += 1; };
-
-function database() {
-  const db = new Database(':memory:');
-  db.exec(`CREATE TABLE field_dictionary (
-    field_code TEXT PRIMARY KEY, field_name TEXT, field_category TEXT, process_code TEXT);`);
-  const rows = [
-    ['fcc_rxn_temp', '反应温度', 'process'],
-    ['fcc_cat_to_oil', '剂油比', 'process'],
-    ['fcc_rm_vgo_ccr', 'VGO 残炭值', 'raw_material'],
-    ['fcc_prod_gasoline_ron', '催化汽油 RON', 'product'],
-    ['fcc_prod_slurry_ash', '油浆灰分', 'intermediate'],
-  ];
-  for (const [code, name, category] of rows) {
-    db.prepare('INSERT INTO field_dictionary (field_code, field_name, field_category, process_code) VALUES (?,?,?,?)')
-      .run(code, name, category, 'fcc');
-  }
+const actor = { name: 'Fixture admin', userId: 23 };
+function makeDb(filename = ':memory:') {
+  const db = new SqliteFixture(filename);
+  db.exec("CREATE TABLE field_dictionary (field_code TEXT PRIMARY KEY, field_name TEXT, unit TEXT, field_category TEXT, process_code TEXT, monotonic_json TEXT);"
+    + "INSERT INTO field_dictionary VALUES ('temp','温度','°C','process','fcc','{\"quality\":1}'),('feed','流量','L','raw_material','fcc',NULL),"
+    + "('mid','中间产物','kg','intermediate','fcc',NULL),('quality','产品','ppm','product','fcc',NULL),('q2','产品二','ppm','product','fcc',NULL),"
+    + "('shared','公用测点',NULL,'process',NULL,NULL),('foreign_x','异工艺测点',NULL,'process','other',NULL),('foreign_y','异工艺产品',NULL,'product','other',NULL);");
+  db.transaction(() => migration.run(db))();
   return db;
 }
 
-// ── ① 角色按字段字典判定 ────────────────────────────────────────────────────
-{
-  const db = database();
-  const { featureCols, labelCols } = splitTrainingSchemaColumns(db, [
-    'fcc_rxn_temp', 'fcc_cat_to_oil', 'fcc_rm_vgo_ccr',
-    'fcc_prod_gasoline_ron', 'fcc_prod_slurry_ash',
-  ]);
-  assert.deepStrictEqual(labelCols.sort(), ['fcc_prod_gasoline_ron', 'fcc_prod_slurry_ash'],
-    '预测目标必须是产品/中间产物质量字段');
-  assert.deepStrictEqual(featureCols.sort(), ['fcc_cat_to_oil', 'fcc_rm_vgo_ccr', 'fcc_rxn_temp'],
-    '工艺/原料参数必须是输入特征');
-  db.close();
-  ok();
+test('v124 preserves old DB data, rollbacks failed upgrades, and has a tight inverse', () => {
+  const db = new SqliteFixture(':memory:');
+  try {
+    db.exec('CREATE TABLE existing(e TEXT); INSERT INTO existing VALUES(\'old\'); PRAGMA user_version=123;');
+    assert.throws(() => db.transaction(() => { migration.run(db); db.exec('PRAGMA user_version=124'); throw Error('injected'); })(), /injected/);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 123);
+    assert.throws(() => verifyV124MlTrainingConfigs(db), /缺失/);
+    db.transaction(() => { migration.run(db); db.exec('PRAGMA user_version=124'); })();
+    db.transaction(() => migration.run(db))();
+    assert.throws(() => db.prepare('INSERT INTO ml_training_configs VALUES(?,?,?,?,?,?)').run('..bad',1,'{}','time','owner',1), /CHECK/);
+    assert.throws(() => db.prepare('INSERT INTO ml_training_configs VALUES(?,?,?,?,?,?)').run('ok',0,'{}','time','owner',1), /CHECK/);
+    assert.throws(() => db.prepare('INSERT INTO ml_training_configs VALUES(?,?,?,?,?,?)').run('ok',1,'[]','time','owner',1), /CHECK/);
+    assert.equal(db.prepare('SELECT e FROM existing').get().e, 'old');
+    db.exec(V124_REVERSE_SQL);
+    assert.throws(() => verifyV124MlTrainingConfigs(db), /缺失/);
+    assert.equal(db.prepare('SELECT e FROM existing').get().e, 'old');
+  } finally { db.close(); }
+});
+
+test('only scoped product keys are labels; derivations, genuine zero and unknown codes are distinct', () => {
+  const db = makeDb();
+  try {
+    const got = columns.splitTrainingSchemaColumns(db, 'fcc', ['temp','temp__std','mid','quality','quality__std','shared',
+      'foreign_x','foreign_y','_production_batch_id','unknown','dq_flag_count']);
+    assert.deepEqual(got.labelCols, ['quality']);
+    assert.deepEqual(got.featureCols, ['dq_flag_count','mid','quality__std','shared','temp','temp__std']);
+    assert.deepEqual(got.ignored, ['_production_batch_id','foreign_x','foreign_y','unknown']);
+    assert.throws(() => config.ensureTrainingConfig(db,'fcc',[{ mid: 1, temp: 0 }],actor), /首次入池/);
+    assert.throws(() => config.ensureTrainingConfig(db,'fcc',[{ dq_flag_count: 0, quality: 1 }],actor), /首次入池/);
+    assert.throws(() => config.ensureTrainingConfig(db,'fcc',[{ temp: 0 }, {quality: 1}],actor), /首次入池/);
+    const proposed = config.prepareTrainingConfig(db,'fcc',[{temp:3,quality:4}]);
+    assert.equal(proposed.revision,1); assert.equal(config.readTrainingConfig(db,'fcc'),null);
+    const first = config.ensureTrainingConfig(db,'fcc',[{ temp: 0, quality: 1 }],actor);
+    assert.equal(first.revision,1);
+    assert.deepEqual(first.featureCols,['temp']);
+    assert.deepEqual(first.labelCols,['quality']);
+    assert.throws(() => config.saveTrainingConfig(db,'fcc',{featureCols:['temp'],labelCols:['mid']},actor), /中间产物/);
+    assert.throws(() => config.saveTrainingConfig(db,'fcc',{featureCols:['foreign_x'],labelCols:['quality']},actor), /有效/);
+  } finally { db.close(); }
+});
+
+test('three source orders cannot override a saved configuration, including after DB restart', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'cg-w42-config-'));
+  const filename = path.join(dir,'sqlite.db');
+  let db = makeDb(filename);
+  try {
+    config.ensureTrainingConfig(db,'fcc',[{ feed: 7, quality: 100, _source_kind:'lab_pairing' }],actor);
+    const configured = config.saveTrainingConfig(db,'fcc',{
+      featureCols:['temp','feed','mid'], labelCols:['quality','q2'], modelType:'random_forest',
+      baselines:{quality:{type:'linear',features:['temp','feed']}},
+      chainedTargets:true, hyperparamSearch:false, validation:{mode:'time_rolling_batch',timeField:'_sampled_at',folds:4},
+    },actor);
+    const dto = config.trainingConfigRequest(configured);
+    assert.equal(dto.config_revision,2);
+    assert.equal(dto.validation_mode,'time_rolling_batch');
+    assert.equal(dto.hyperparam_search,false);
+    assert.equal(dto.chained_targets,true);
+    assert.deepEqual(dto.baselines.quality.features,['temp','feed']);
+    assert.equal(dto.monotonic.temp.quality,1);
+    assert.deepEqual(dto.label_cols,['quality','q2']);
+    db.close();
+    db = new SqliteFixture(filename);
+    for (const rows of [
+      [{ feed: 5, quality: 91, _source_kind:'lab_pairing' }],
+      [{ temp: 20, mid: 2, q2: 99, _source_kind:'task_context' }],
+      [{ temp: 23, q2: 99, _source_kind:'steady_window' }],
+    ]) {
+      const read = config.ensureTrainingConfig(db,'fcc',rows,{name:'Importer'});
+      assert.deepEqual(config.trainingConfigRequest(read),JSON.parse(JSON.stringify(dto)));
+    }
+    assert.equal(db.prepare("SELECT updated_by_user_id FROM ml_training_configs WHERE process_code='fcc'").get().updated_by_user_id,23);
+    const other = config.ensureTrainingConfig(db,'other',[{ foreign_x:1, foreign_y:2 }],actor);
+    assert.equal(other.revision,1);
+    assert.deepEqual(other.labelCols,['foreign_y']);
+    assert.equal(config.readTrainingConfig(db,'fcc').revision,2);
+  } finally { db.close(); fs.rmSync(dir,{recursive:true,force:true}); }
+});
+
+test('exact ack before real bridge dispatch; wrong process, legacy sidecar, or stale DB revision never trains', async () => {
+  fixture.db = makeDb();
+  const prev = bridge.callMLService;
+  const calls = [];
+  try {
+    const cfg = config.ensureTrainingConfig(fixture.db,'fcc',[{temp:1,quality:2}],actor);
+    const rows = [{temp:3,quality:4,_sampled_at:'2026-10-10T10:00:00Z'}];
+    bridge.callMLService = async (endpoint,dto) => {
+      calls.push({endpoint,dto});
+      if (endpoint === '/set_schema') return {ok:true,process_code:dto.process_code,config_revision:dto.config_revision};
+      return {ok:true,added:1,total:1};
+    };
+    const got = await bridge.trainConfiguredSamples(cfg,rows,'fixture-run',false,'fixture-hash');
+    assert.deepEqual(calls.map(c=>c.endpoint),['/set_schema','/train']);
+    assert.equal(calls[0].dto.validation_mode,'group_batch');
+    assert.equal(calls[1].dto.config_revision,calls[0].dto.config_revision);
+    assert.equal(calls[1].dto.process_code,calls[0].dto.process_code);
+    assert.deepEqual(calls[1].dto.validation_override,{mode:'time_rolling',group_field:null,time_field:'_sampled_at',folds:5});
+    assert.equal(calls[1].dto.training_run_id,'fixture-run');
+    assert.equal(policy.validationReceiptFields(got.validation).mode,'time_rolling');
+    assert.equal(config.readTrainingConfig(fixture.db,'fcc').validation.mode,'group_batch');
+    for (const ack of [{ok:true},{ok:true,process_code:'other',config_revision:cfg.revision},
+      {ok:true,process_code:'fcc',config_revision:0},{ok:false,code:'BAD_SCHEMA'}]) {
+      const sent = [];
+      bridge.callMLService = async (endpoint) => { sent.push(endpoint); return ack; };
+      await assert.rejects(bridge.trainConfiguredSamples(cfg,rows,'blocked-run',false,'fixture-hash'),
+        e=>e.code==='TRAINING_CONFIG_ACK_MISMATCH'||e.code==='BAD_SCHEMA');
+      assert.deepEqual(sent,['/set_schema']);
+    }
+    config.saveTrainingConfig(fixture.db,'fcc',{featureCols:['temp'],labelCols:['quality']},actor);
+    bridge.callMLService = async () => assert.fail('stale revision must not dispatch');
+    await assert.rejects(bridge.trainConfiguredSamples(cfg,rows,'stale-run',false,'fixture-hash'),e=>e.code==='TRAINING_CONFIG_REVISION_MISMATCH');
+  } finally { bridge.callMLService = prev; fixture.db.close(); fixture.db = null; }
+});
+
+function addTaskFacts(db) {
+    db.exec("CREATE TABLE analysis_tasks(id INT,task_type TEXT,process_code TEXT,cycle_id INT,cycle_phase_hours REAL,data_quality_grade TEXT,production_batch_id TEXT,evidence_window_start TEXT,evidence_window_end TEXT,created_at TEXT);"
+      + "CREATE TABLE production_batches(id TEXT,process_code TEXT,data_quality_grade TEXT);"
+      + "CREATE TABLE task_process_metric_values(id INT,task_id INT,field_code TEXT,actual_value REAL,current_value REAL,setpoint_value REAL,value_t_minus_1 REAL,value_t_minus_2 REAL,sample_interval_mins REAL,fluctuation_value REAL);"
+      + "CREATE TABLE task_raw_material_metric_values(id INT,task_id INT,field_code TEXT,value_number REAL,fluctuation_value REAL);"
+      + "CREATE TABLE task_stage_result_values(id INT,task_id INT,result_code TEXT,current_value_number REAL,fluctuation_value REAL);"
+      + "CREATE TABLE task_product_result_values(id INT,task_id INT,field_code TEXT,actual_value_number REAL,current_value_number REAL,fluctuation_value REAL);"
+      + "CREATE TABLE task_data_quality_flags(task_id INT,quality_type TEXT);"
+      + "INSERT INTO analysis_tasks VALUES(9,'current_optimization','fcc',NULL,0,'A','batch',NULL,NULL,'2026-01-01'),(10,'scale_up_deduction','fcc',NULL,NULL,'A',NULL,NULL,NULL,'2026-01-01');"
+      + "INSERT INTO production_batches VALUES('batch','fcc','D');"
+      + "INSERT INTO task_process_metric_values VALUES(1,9,'temp',0,2,10,1,1,2,0),(2,9,'unmeasured',NULL,NULL,NULL,NULL,NULL,NULL,NULL);"
+      + "INSERT INTO task_raw_material_metric_values VALUES(1,9,'feed',12,0.5);"
+      + "INSERT INTO task_stage_result_values VALUES(1,9,'mid',36,1.5);"
+      + "INSERT INTO task_product_result_values VALUES(1,9,'quality',40,39,3.5),(2,9,'q2',NULL,NULL,NULL);"
+      + "INSERT INTO task_data_quality_flags VALUES(9,'missing'),(9,'other');");
+
 }
 
-// ── ② 派生统计列归特征；标签的标准差不是预测目标 ─────────────────────────────
-{
-  const db = database();
-  const { featureCols, labelCols } = splitTrainingSchemaColumns(db, [
-    'fcc_rxn_temp', 'fcc_rxn_temp__std', 'fcc_prod_gasoline_ron', 'fcc_prod_gasoline_ron__std',
-  ]);
-  assert.deepStrictEqual(labelCols, ['fcc_prod_gasoline_ron'],
-    '只有标签字段本身是预测目标，它的统计派生列不是');
-  assert(featureCols.includes('fcc_prod_gasoline_ron__std'),
-    '标签字段的标准差应作为特征保留，而不是丢掉');
-  assert(featureCols.includes('fcc_rxn_temp__std'));
-  db.close();
-  ok();
-}
+test('one DB-built feature row serves prediction and training; D cannot be overridden by prior prediction or renderer', () => {
+  const db = makeDb();
+  try {
+    addTaskFacts(db);
+    const train = feature.buildFeatureContext(db,9);
+    const raw = {feature_row:{temp:9999},quality_grade:'A',data_grade:'A',quality_score:1,data_quality:{grade:'A',score:1,flags:[{type:'derived'}]}};
+    const inference = feature.predictionContextForTask(db,9,raw,'fcc');
+    assert.deepEqual(inference.feature_row,train.features);
+    assert.deepEqual({...train.labels},{quality:40});
+    assert.equal(inference.feature_row.temp,0);
+    assert.equal(inference.feature_row.temp__rate,0.5);
+    assert.equal(inference.feature_row.temp__std,0);
+    assert.equal(inference.feature_row.feed__std,0.5);
+    assert.equal(inference.feature_row.mid,36);
+    assert.equal(inference.feature_row.quality__std,3.5);
+    assert.equal(inference.feature_row.dq_flag_count,2);
+    assert.equal(inference.feature_row.quality,undefined);
+    assert.equal(inference.feature_row.unmeasured,undefined);
+    assert.deepEqual(inference.data_quality,{grade:'D',score:0.85});
+    assert.equal(inference.quality_grade,undefined); assert.equal(inference.quality_score,undefined);
+    assert.equal(feature.buildFeatureContext(db,10),null);
+    assert.throws(()=>feature.predictionContextForTask(db,9,raw,'other'),/已停止/);
+    feature.recordLocalFeatureOverrides(raw, 9, {temp:12,unbound:32});
+    const predicted = feature.predictionContextForTask(db,9,raw,'fcc',true);
+    assert.equal(predicted.feature_row.temp,12);
+    assert.equal(predicted.feature_row.temp__dev,-2);
+    assert.equal(predicted.feature_row.unbound,undefined);
+    assert.equal(feature.predictionContextForTask(db,9,raw,'fcc',true).feature_row.temp,0, 'consume once');
+    feature.recordLocalFeatureOverrides(raw, 8, {temp:15});
+    assert.throws(()=>feature.predictionContextForTask(db,9,raw,'fcc',true), /当前任务不匹配/);
+    const unregistered = { layer3_process_dynamic:[{stages:[{units:[{metrics:[{ field_code:'temp',actual_value:21 }]}]}]}] };
+    assert.throws(()=>feature.predictionContextForTask(db,9,unregistered,'fcc',true), /未经过本次任务/);
+    feature.recordLocalFeatureOverrides(raw, 9, {temp:16});
+    assert.equal(feature.predictionContextForTask(db,9,raw,'fcc').feature_row.temp,0, 'saved prediction ignores what-if');
+  } finally { db.close(); }
+});
 
-// ── ③ 元数据键与幻影列不进 schema ───────────────────────────────────────────
-{
-  const db = database();
-  const { featureCols, labelCols, ignored } = splitTrainingSchemaColumns(db, [
-    '_task_id', '_source_lineage_ids', '_production_batch_id', 'regime_index',
-    'fcc_rxn_temp', 'fcc_prod_gasoline_ron', 'ghost_field_not_in_dictionary',
-  ]);
-  const all = [...featureCols, ...labelCols];
-  assert(!all.some(col => col.startsWith('_')),
-    `血缘/治理元数据进了训练契约：${all.filter(col => col.startsWith('_')).join('、')}`);
-  assert(!all.includes('ghost_field_not_in_dictionary'),
-    '字典里不存在的幻影列进了训练契约——这正是 M4a 那条历史重大缺陷的形态');
-  assert(ignored.includes('ghost_field_not_in_dictionary'), '被忽略的列要如实返回，供排障');
-  db.close();
-  ok();
-}
+test('actual desktop handlers allow scope-only template export and require admin, scope and explicit process to clear', async () => {
+  fixture.db = makeDb();
+  const savedExport = bridge.exportTemplate, savedClear = bridge.clearMLData;
+  const originalActor = {role:'operator',allowed:['fcc']};
+  try {
+    bridge.exportTemplate = async (output,opts)=>{fixture.exported.push({output,opts}); return {ok:true};};
+    bridge.clearMLData = async processCode=>{fixture.clear.push(processCode);return {ok:true};};
+    let user = originalActor;
+    registerMlTrainingHandlers({ currentUser:()=>user, requireAdmin:()=>{if(user.role!=='admin')throw Error('admin required');} });
+    const exp = fixture.handlers.get('ml:exportTemplate');
+    const clear = fixture.handlers.get('ml:clearData');
+    await assert.rejects(clear(null,'fcc'),/admin required/);
+    await assert.doesNotReject(async()=>assert.equal((await exp(null,'other')).ok,false));
+    assert.equal((await exp(null,'fcc')).ok,true);
+    assert.equal(config.readTrainingConfig(fixture.db,'fcc'),null);
+    assert.deepEqual(fixture.exported[0].opts.labelCols,['q2','quality']);
+    user = {role:'admin',allowed:['fcc','not_registered']};
+    await assert.rejects(clear(null,undefined),/有效的工艺/);
+    await assert.rejects(clear(null,'../fcc'),/有效的工艺/);
+    await assert.rejects(clear(null,'other'),/scope/);
+    assert.equal((await clear(null,'not_registered')).code,'ML_PROCESS_UNKNOWN');
+    assert.equal((await clear(null,'fcc')).ok,true);
+    assert.deepEqual(fixture.clear,['fcc']);
+  } finally { bridge.exportTemplate=savedExport;bridge.clearMLData=savedClear; fixture.db.close();fixture.db=null; }
+});
 
-// ── ④ 说不清角色时不得凑一个 schema ─────────────────────────────────────────
-{
-  const db = database();
-  const onlyFeatures = splitTrainingSchemaColumns(db, ['fcc_rxn_temp', 'fcc_cat_to_oil']);
-  assert.deepStrictEqual(onlyFeatures.labelCols, [],
-    '没有产品/中间产物字段时不得把工艺参数硬凑成预测目标');
-  db.close();
-  ok();
-}
-
-// ── ⑤ 每条入池训练路径都必须先声明 schema ───────────────────────────────────
-// 这是缺陷的形态本身：Python 侧的兜底删掉后，只补了一处调用点。
-{
-  // V6.8 S3-2（S3-b）：归档训练主体已纯移动到 archive-training-service，入池调用点随之换了文件。
-  const files = ['src/services/historian-import-service.ts', 'src/main/ipc/ml.ts', 'src/services/archive-training-service.ts', 'src/main/ipc/ml-training.ts'];
-  const callSites = [];
-  for (const file of files) {
-    const source = fs.readFileSync(path.join(root, file), 'utf8');
-    const lines = source.split(/\r?\n/);
-    lines.forEach((line, index) => {
-      if (!/mlBridgeService\.trainFromSamples\(/.test(line)) return;
-      // 声明可以在同一条路径上更靠前的位置（ml.ts 在开训练闸之前就 setSchema），
-      // 所以取整段上文，而不是紧邻几行。
-      const before = lines.slice(Math.max(0, index - 120), index).join('\n');
-      callSites.push({ file, line: index + 1, before });
-    });
+// Shared archive adapter is applied by the integration owner; run this at that snapshot.
+if (process.argv.includes('--with-archive')) test('archive entry uses current feature rows and the same pinned process schema; failures release the run', async () => {
+  fixture.db=makeDb();
+  addTaskFacts(fixture.db);
+  fixture.archived=[{original_task_id:9,task_type:'current_optimization',process_code:'fcc',snapshot_json:JSON.stringify({
+    feature_context:{features:{temp:9999},labels:{quality:4}},
+  })}];
+  fixture.tasks=[{id:9,task_type:'current_optimization',process_code:'fcc',created_at:'2026-01-01',data_origin:'IMPORTED'}];
+  fixture.build=id=>feature.buildFeatureContext(fixture.db,id);
+  fixture.runs=[];fixture.finishes=[];fixture.snapshots=[];fixture.block=true;
+  const {trainFromArchivedTasks}=source('services/archive-training-service');
+  const original=bridge.callMLService, originalOutcome=bridge.awaitTrainingOutcome, originalVersion=bridge.trainingVersionFor;
+  const seen=[];
+  const params={actor,purpose:'FORMAL'};
+  try {
+    bridge.callMLService=async(endpoint,dto)=>{
+      seen.push({endpoint,dto});
+      if(endpoint==='/set_schema') return {ok:true,process_code:dto.process_code,config_revision:dto.config_revision};
+      if(endpoint==='/train') return {ok:true,added:dto.samples.length,total:dto.samples.length};
+      assert.fail('unexpected sidecar endpoint '+endpoint);
+    };
+    bridge.awaitTrainingOutcome=async()=>({trained:true,metrics:{},message:''});
+    bridge.trainingVersionFor=async()=>null;
+    assert.equal((await trainFromArchivedTasks(params)).ok,false);
+    assert.deepEqual(seen,[]);
+    assert.equal(config.readTrainingConfig(fixture.db,'fcc'),null);
+    fixture.block=false;
+    const first=config.ensureTrainingConfig(fixture.db,'fcc',[{temp:20,quality:5}],actor);
+    const saved=config.saveTrainingConfig(fixture.db,'fcc',{featureCols:['temp','mid'],labelCols:['quality'],modelType:'pls'},actor);
+    assert.equal(saved.revision,first.revision+1);
+    assert.equal((await trainFromArchivedTasks(params)).ok,true);
+    assert.deepEqual(seen.map(o=>o.endpoint),['/set_schema','/train']);
+    const schema=seen[0].dto, train=seen[1].dto;
+    assert.equal(schema.model_type,'pls');
+    assert.deepEqual(schema.feature_cols,['temp','mid']);
+    assert.equal(train.config_revision,saved.revision);
+    assert.equal(train.samples.length,1,'old cache row is incompatible and excluded');
+    assert.equal(train.samples[0].temp,0,'old archive feature scalar did not override true DB fact');
+    assert.equal(train.samples[0].quality,40);
+    assert.equal(fixture.runs.at(-1).trainingConfig.config_revision,schema.config_revision);
+    assert.equal(fixture.finishes.at(-1).validation.mode,'time_rolling');
+  } finally {
+    bridge.callMLService=original; bridge.awaitTrainingOutcome=originalOutcome; bridge.trainingVersionFor=originalVersion;
+    fixture.db.close();fixture.db=null;
   }
-  assert(callSites.length >= 2,
-    `只找到 ${callSites.length} 处入池训练调用（应 >=2），本段会变成恒真断言`);
-  const missing = callSites.filter(site =>
-    !/declareTrainingSchema\(|setSchema\(/.test(site.before));
-  assert.deepStrictEqual(missing.map(site => `${site.file}:${site.line}`), [],
-    '这些入池训练路径没有在调用前声明特征/标签列，训练会直接失败在"未配置 Schema"：'
-    + missing.map(site => `${site.file}:${site.line}`).join('、'));
-  ok();
-}
+});
 
-console.log(`v67-j29-training-schema-declaration: ${passed}/5 passed`);
+test.after(()=>{hooks.deregister(); delete globalThis[fixtureSymbol];});

@@ -6,14 +6,8 @@ import path from 'path';
 import fs from 'fs';
 import { spawn, spawnSync } from 'child_process';
 import { IpcContext } from '../ipc-context';
-import { WINDOW_FEATURE_SCHEMA_VERSION, WINDOW_FEATURE_SCHEMA_CURRENT_HASH } from '../../shared/ml/window-feature-schema';
-import { openGatedTrainingRun, finishTrainingRun, isTrainingAdmissionBlocked, assessableEntitiesForFeatureKeys, datasetValidationReceipt,
-  mergeTrainingDataOrigins, importReceiptIdsForTask, registrableMetrics,
-} from '../../services/formal-training-run-service';
-import { sampleTimeForTask, effectiveValidationForSamples } from '../../services/ml-validation-policy';
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import { taskRepository } from '../../repositories/task-repository';
-import { cycleRepository } from '../../repositories/cycle-repository';
 import { recommendationRepository } from '../../repositories/recommendation-repository';
 import { processRepository } from '../../repositories/process-repository';
 import { auditRepository } from '../../repositories/audit-repository';
@@ -38,11 +32,7 @@ import { constraintCompilerService } from '../../services/constraint-compiler-se
 import { candidateAdmissionService } from '../../services/candidate-admission-service';
 import { governanceService } from '../../services/governance-service';
 import type { CandidateIndependentPrediction, DecisionCandidateEnvelope } from '../../shared/contracts/candidate-admission';
-import {
-  rebuildMlPoolFromSqlite,
-  recordTrainingSnapshot,
-} from '../../services/ml-lineage-invalidation-service';
-import { buildMonotonicMap, getConfiguredMlValidation, registerMlTrainingHandlers } from './ml-training';
+import { registerMlTrainingHandlers } from './ml-training';
 import { trainFromArchivedTasks } from '../../services/archive-training-service';
 // E1/T1-3：覆盖 helper 已随 What-if 预测层下沉；这里直接依赖核心层，不再经由经济层。
 import { applyNestedOverrides } from '../../services/whatif-predict-service';
@@ -66,23 +56,6 @@ function linspace(lo: number, hi: number, n: number): number[] {
   if (n <= 1) return [lo];
   const out: number[] = [];
   for (let i = 0; i < n; i++) out.push(Number((lo + (hi - lo) * i / (n - 1)).toFixed(6)));
-  return out;
-}
-
-/** O2：只在主进程内把候选 MV 覆盖到现有任务上下文，供 predictEphemeral 独立复核。 */
-function applyCandidateOverrides(value: unknown, overrides: Record<string, number>): unknown {
-  if (Array.isArray(value)) return value.map(item => applyCandidateOverrides(item, overrides));
-  if (!value || typeof value !== 'object') return value;
-  const source = value as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(source)) out[key] = applyCandidateOverrides(item, overrides);
-  const fieldCode = typeof source.field_code === 'string' ? source.field_code : '';
-  const next = fieldCode ? overrides[fieldCode] : undefined;
-  if (typeof next === 'number' && Number.isFinite(next)) {
-    for (const key of ['actual_value', 'current_value', 'value_number', 'value']) {
-      if (Object.prototype.hasOwnProperty.call(out, key) && typeof out[key] === 'number') out[key] = next;
-    }
-  }
   return out;
 }
 
@@ -598,8 +571,12 @@ export function registerMlHandlers(ctx: IpcContext): void {
       }, async envelope => {
         if (!baseContext) return null;
         try {
-          const context = applyCandidateOverrides(JSON.parse(JSON.stringify(baseContext)), Object.fromEntries(envelope.variables.map(variable => [variable.field_code, variable.to_value])));
-          const output = await mlBridgeService.predictEphemeral({ task_id: manifest.task_id as number, context_json: context as Record<string, unknown> });
+          const context = JSON.parse(JSON.stringify(baseContext)) as Record<string, unknown>;
+          // 准入服务已检查实体、工艺及约束；覆盖还须实际命中工艺任务测点，不能将未覆盖的基线冒充反事实。
+          const unmatched = applyNestedOverrides(context,
+            Object.fromEntries(envelope.variables.map(variable => [variable.field_code, variable.to_value])), manifest.task_id as number);
+          if (unmatched.length) return null;
+          const output = await mlBridgeService.predictEphemeral({ task_id: manifest.task_id as number, context_json: context });
           return parseIndependentPrediction(output as unknown as Record<string, unknown>, envelope);
         } catch { return null; }
       }, db, () => {
@@ -1283,7 +1260,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
 
       const makeCtx = (overrideVal: number) => {
         const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
-        const unmatched = applyNestedOverrides(modCtx, { [p.fieldCode]: overrideVal });
+        const unmatched = applyNestedOverrides(modCtx, { [p.fieldCode]: overrideVal }, taskId);
         for (const fieldCode of unmatched) unmatchedFieldCodes.add(fieldCode);
         return { modCtx, unmatched };
       };
@@ -1370,7 +1347,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
 
     for (const sv of sweepValues) {
       const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
-      for (const fc of applyNestedOverrides(modCtx, { [sweepFieldCode]: sv })) unmatchedFieldCodes.add(fc);
+      for (const fc of applyNestedOverrides(modCtx, { [sweepFieldCode]: sv }, taskId)) unmatchedFieldCodes.add(fc);
 
       try {
         const out = await mlBridgeService.predictEphemeral({ task_id: taskId, context_json: modCtx });
@@ -1419,7 +1396,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
     const contextPkg = taskContextBuilder.build(taskDetail);
 
     const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
-    const unmatchedFieldCodes = applyNestedOverrides(modCtx, overrideValues);
+    const unmatchedFieldCodes = applyNestedOverrides(modCtx, overrideValues, taskId);
 
     try {
       const out = await mlBridgeService.predictEphemeral({ task_id: taskId, context_json: modCtx });

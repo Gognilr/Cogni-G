@@ -18,6 +18,7 @@
  * 反算/扫描覆盖同样复用它。
  */
 import { getDatabase } from '../main/database';
+import { recordLocalFeatureOverrides } from './ml-task-feature-context';
 import { processRepository } from '../repositories/process-repository';
 import { taskContextBuilder } from './task-context-builder';
 import { mlBridgeService } from './ml-bridge-service';
@@ -85,8 +86,10 @@ interface LimitRow {
 export function applyNestedOverrides(
   modCtx: Record<string, unknown>,
   overrides: Record<string, number>,
+  taskId?: number,
 ): string[] {
   const hit = new Set<string>();
+  const touched: Record<string, number> = Object.create(null);
   const layer3 = modCtx['layer3_process_dynamic'];
   if (Array.isArray(layer3)) {
     for (const area of layer3 as Array<Record<string, unknown>>) {
@@ -109,11 +112,13 @@ export function applyNestedOverrides(
             metric['actual_value'] = value;
             metric['current_value'] = value;
             hit.add(fc);
+            touched[fc] = value;
           }
         }
       }
     }
   }
+  if (taskId !== undefined) recordLocalFeatureOverrides(modCtx, taskId, touched);
   return Object.keys(overrides).filter((fc) => !hit.has(fc));
 }
 
@@ -218,7 +223,7 @@ export class WhatIfPredictService {
 
     const contextPkg = taskContextBuilder.build(detail) as unknown as Record<string, unknown>;
     const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
-    const unmatched = applyNestedOverrides(modCtx, input.overrides);
+    const unmatched = applyNestedOverrides(modCtx, input.overrides, input.taskId);
     for (const fc of unmatched) warnings.push(`字段 ${fc} 未命中六层包工艺参数，覆盖未生效`);
 
     let out;
