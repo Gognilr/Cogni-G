@@ -13,11 +13,14 @@ jobs:
   release:
     runs-on: windows-2022
     timeout-minutes: 90
-    env:
-      COGNIG_ML_WHEELHOUSE: ${{ runner.temp }}\cognig-wheelhouse
-      COGNIG_ML_STAGING: ${{ runner.temp }}\cognig-ml-staging
 
     steps:
+      - name: Set runner-temp paths
+        shell: pwsh
+        run: |
+          "COGNIG_ML_WHEELHOUSE=$env:RUNNER_TEMP\cognig-wheelhouse" >> $env:GITHUB_ENV
+          "COGNIG_ML_STAGING=$env:RUNNER_TEMP\cognig-ml-staging" >> $env:GITHUB_ENV
+
       - name: Checkout exact commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
