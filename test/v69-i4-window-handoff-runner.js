@@ -3,7 +3,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {spawnSync}=require('node:child_process');
 const root=path.resolve(__dirname,'..');
-const scratch='E:/CogniG-scratch/v69-i4-window-handoff';
+const scratch=require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-i4-window-handoff');
 fs.mkdirSync(scratch,{recursive:true});
 const runDir=fs.mkdtempSync(path.join(scratch,'run-'));
 const env={...process.env,I4_GATE_RUN_DIR:runDir};

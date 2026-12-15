@@ -141,7 +141,14 @@ async function main() {
   let trainingOutcome = { trained: true, timedOut: false, status: 'idle', message: '', metrics: {}, modelLoaded: true, sampleCount: 1 };
   mlBridge.awaitTrainingOutcome = async () => trainingOutcome;
   mlBridge.getTrainStatus = async () => ({ status: 'idle', service_state: 'ready', progress: 100, message: '', sample_count: 1, model_loaded: true, targets: [], feature_count: 0, metrics: {}, ml_available: true, readiness_code: 'ML_READY', readiness_message: '', retryable: false, training_code: 'TRAINING_IDLE' });
-  mlBridge.setSchema = async () => ({ ok: true, feature_count: 0, label_count: 0 });
+  // J29：保留真实配置发布与版本回显校验；仅模拟侧车，不连接机器上的模型服务。
+  const schemas = [];
+  mlBridge.callMLService = async (endpoint, body) => {
+    assert.strictEqual(endpoint, '/set_schema', '不得访问真实侧车或其他端点');
+    schemas.push(body);
+    return { ok:true, process_code:body.process_code, config_revision:body.config_revision };
+  };
+  mlBridge.trainingVersionFor = async () => null; // 合成训练结果没有真实模型工件
 
   const factService = new HandoverBatchIngestionService(db, {
     write(event) {
@@ -177,8 +184,8 @@ async function main() {
   const templateDir = path.join(tempDir, 'templates');
   fs.mkdirSync(templateDir);
   const exported = handoverTemplateService.generateAll(templateDir);
-  assert.strictEqual(exported.files.length, HANDOVER_TEMPLATE_DEFINITIONS.length,
-    '001: 模板包必须导出全部定义的模板');
+  assert.deepStrictEqual(exported.files.map(file => path.basename(file).slice(0, 2)), ['01', '02', '03', '05', '06', '07'],
+    '001: 只导出有入库实现的六张模板');
   for (const file of exported.files) {
     assert(fs.existsSync(file) && fs.statSync(file).size > 0, `001: 模板文件必须真实落盘 ${file}`);
   }
@@ -281,27 +288,63 @@ async function main() {
   const detected = hist.detectSteadyWindows(dcsReport.batchId, { windowHours: 1, stepMinutes: 30 }, PC);
   assert(detected.windows.length >= 1, `004: 必须识别出稳态窗，诊断：${JSON.stringify(detected.diagnostics)}`);
   const winId = detected.windows[0].window_id;
-  // V6.7 J21：这条用例原先断言 decision === RESEARCH_ONLY，前提是"这批数据没做过质量评估"。
-  // 那个前提本身是假象——生产导入链**一直**在评估（按 import_receipt_field 落库），
-  // 只是准入以前查的是 field_series 口径、看不见，于是一律显示"未评估"。
-  // 口径修好后这里拿到的是真实等级，**仍然被挡在正式训练之外**；
-  // 判据因此升级为"必须挡住 + 必须认得出等级"，而不是"必须显示未评估"。
+  const operator = { operatorName: OPERATOR, operatorUserId: userId };
+  const countForProcess = table => db.prepare('SELECT COUNT(*) n FROM '+table+' WHERE process_code=?').get(PC).n;
+  const windowStatus = () => db.prepare('SELECT status FROM steady_state_windows WHERE window_id=?').get(winId).status;
+  const assertNoTraining = () => {
+    assert.strictEqual(pooled.length, 0, '004: 不得向训练池交样本');
+    assert.strictEqual(schemas.length, 0, '004: 不得发布 schema');
+    assert.strictEqual(countForProcess('ml_training_configs'), 0, '004: 不得写入空配置');
+    assert.strictEqual(countForProcess('model_training_runs'), 0, '004: 不得产生训练收据');
+  };
+
+  // 同窗双对照：无标签时只确认、链接，以便后续化验配对。回滚这个分支后才试带标准入。
+  db.exec('SAVEPOINT q3_without_labels');
+  try {
+    const saved = await hist.confirmWindows([winId], 'ml_pool', operator);
+    assert.strictEqual(saved.confirmed, 1);
+    assert.strictEqual(windowStatus(), 'confirmed');
+    assert.deepStrictEqual(saved.batch_link.production_batch_ids, [green.id]);
+    assert.strictEqual(saved.mlTotal, 0);
+    assert.match(saved.warning || '', /没有产品质量标签.*未进入训练池/);
+    assert.strictEqual(countForProcess('model_training_candidates'), 0, '004: 无标签不得冻结训练候选');
+    assertNoTraining();
+  } finally {
+    db.exec('ROLLBACK TO q3_without_labels; RELEASE q3_without_labels');
+  }
+  assert.strictEqual(windowStatus(), 'candidate');
+  assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM batch_process_windows WHERE steady_state_window_id=?').get(winId).n, 0);
+
+  // 真实导入链对三档压力序列给出 B 级（J21 回执×字段）。手工补标也必须有 H1 评估；
+  // 用本地合成实测序列走公开质量门，不直接写等级，不拿 007 的 LIMS 配对充数。
+  const manual = [{ts:'2026-06-01T09:00:00',value:91.1}, {ts:'2026-06-01T09:30:00',value:91.2}];
+  const labelQuality = assessQuality({fieldCode:'q3_yield',unit:'%',points:manual}, loadFieldMeta(db,'q3_yield'));
+  assert.ok(['A','B'].includes(labelQuality.grade));
+  persistAssessment(db, labelQuality, {entityType:'field_series',entityId:'q3_yield',assessedBy:OPERATOR});
+  const confirmLabeled = id => hist.confirmWindows([id], 'ml_pool', {
+    ...operator, labels:{[id]:{q3_yield:manual[1].value}},
+  });
+  let blockedId;
   await assert.rejects(
-    () => hist.confirmWindows([winId], 'ml_pool', { operatorName: OPERATOR, operatorUserId: userId }),
+    () => confirmLabeled(winId),
     error => {
       if (error.code !== 'TRAINING_ADMISSION_BLOCKED') return false;
-      assert.notStrictEqual(error.grade, 'UNASSESSED',
-        '004: 生产导入链评过的数据，准入必须认得出等级（实体口径分家会让它恒显未评估）');
-      assert.ok(['RESEARCH_ONLY', 'PENDING_APPROVAL', 'BLOCKED'].includes(error.decision),
-        `004: 未获批准前必须挡住正式训练，实得 decision=${error.decision}`);
+      assert.strictEqual(error.grade, 'B', '004: 必须识别本回执的 B 级，不能用未评估代替');
+      assert.strictEqual(error.decision, 'PENDING_APPROVAL', '004: B 级必须等待专家批准');
+      blockedId = error.candidateId;
       return true;
     },
-    '004: 未获专家批准的数据必须挡在正式训练之外');
-  assert.strictEqual(
-    db.prepare("SELECT status FROM steady_state_windows WHERE window_id=?").get(winId).status, 'candidate',
-    '004: 准入阻断后窗不得被标记为已确认');
-  assert.strictEqual(pooled.length, 0, '004: 准入阻断时不得有任何样本进入训练池');
-  console.log('TC61-E2E-004 通过：稳态窗识别成功，但未过质量门 → 正式训练准入 RESEARCH_ONLY 阻断');
+    '004: 未获专家批准的带标 B 级样本必须挡在正式训练之外');
+  const frozen = db.prepare('SELECT status,dataset_snapshot_json FROM model_training_candidates WHERE id=? AND process_code=?').get(blockedId,PC);
+  assert.strictEqual(frozen.status, 'ready', '004: 待批准候选未被消费');
+  const entities = JSON.parse(frozen.dataset_snapshot_json).entities;
+  for (const code of ['q3_temp','q3_pres']) {
+    assert.ok(entities.some(ref=>ref.entityType==='import_receipt_field' && ref.entityId===dcsReport.batchId+'#'+code));
+  }
+  assert.ok(entities.some(ref=>ref.entityType==='field_series' && ref.entityId==='q3_yield'));
+  assert.strictEqual(windowStatus(), 'candidate', '004: 准入阻断后窗不得被标记为已确认');
+  assertNoTraining();
+  console.log('TC61-E2E-004 通过：无标签仅确认供配对；带标 B 级未批准 → PENDING_APPROVAL，均零入池');
 
   // ── TC61-E2E-005：真实质量评估 → 定级 → （必要时专家批准）→ 确认入池 ──────────
   const grades = {};
@@ -338,15 +381,18 @@ async function main() {
       return run();
     }
   };
-  const confirmWithAdmission = ids => withAdmissionApproval(
-    () => hist.confirmWindows(ids, 'ml_pool', { operatorName: OPERATOR, operatorUserId: userId }));
-
-  const confirm = await confirmWithAdmission([winId]);
+  const confirm = await withAdmissionApproval(() => confirmLabeled(winId));
   assert.strictEqual(confirm.confirmed, 1, '005: 稳态窗必须确认成功');
   assert.strictEqual(pooled.length, 1, '005: 确认必须真的把样本交给训练池');
   const formalRun = db.prepare(
     "SELECT * FROM model_training_runs WHERE source_reference LIKE 'candidate:%' ORDER BY id DESC LIMIT 1").get();
   assert(formalRun, '005: 入池必须留下正式训练收据');
+  assert.strictEqual(formalRun.candidate_id, blockedId, '005: 放行的是原来被挡住的同一候选');
+  assert.strictEqual(schemas.length, 1);
+  assert.strictEqual(schemas[0].process_code, PC);
+  assert.deepStrictEqual(schemas[0].label_cols, ['q3_yield']);
+  assert.strictEqual(pooled[0].samples[0].q3_yield, manual[1].value);
+  assert.strictEqual(pooled[0].samples[0]._steady_state_window_id, winId);
   assert.strictEqual(JSON.parse(formalRun.training_config_json).purpose, 'FORMAL', '005: 入池训练必须是正式训练');
   assert.strictEqual(formalRun.status, 'validated', '005: 训练真的成功时收据必须收口为已完成');
   console.log(`TC61-E2E-005 通过：质量定级 ${JSON.stringify(grades)} → 准入放行 → 训练收据 ${formalRun.training_run_id}`);
@@ -415,7 +461,9 @@ async function main() {
   const detected2 = hist.detectSteadyWindows(dcsReport2.batchId, { windowHours: 1, stepMinutes: 30 }, PC);
   assert(detected2.windows.length >= 1, 'NEG-5: 第二个回执也应识别出稳态窗');
   const winId2 = detected2.windows[0].window_id;
-  const confirm2 = await confirmWithAdmission([winId2]);
+  const poolCount = pooled.length;
+  const confirm2 = await hist.confirmWindows([winId2], 'ml_pool', operator);
+  assert.strictEqual(pooled.length, poolCount, 'NEG-5: 无标签的歧义窗不得交给训练池');
   assert.strictEqual(confirm2.batch_link.ambiguous, 1, 'NEG-5: 两个周期同时包含该窗 → 必须判为归属歧义');
   assert.strictEqual(confirm2.batch_link.linked, 0, 'NEG-5: 歧义时不得任选一个批次');
   assert.strictEqual(confirm2.batch_link.ambiguous_windows[0].candidate_batch_ids.length, 2,
@@ -557,7 +605,8 @@ async function main() {
     const detectedAgain = hist.detectSteadyWindows(dcsReport.batchId, { windowHours: 1, stepMinutes: 45 }, PC);
     const failWin = (detectedAgain.windows || []).find(w => w.status === 'candidate') || detectedAgain.windows[0];
     assert.ok(failWin, "009: 需要一个候选窗来驱动训练失败路径");
-    await confirmWithAdmission([failWin.window_id]);
+    const failed = await withAdmissionApproval(() => confirmLabeled(failWin.window_id));
+    assert.strictEqual(failed.training_shortfalls.length, 1, '009: 带标入池后的训练失败必须在回执上反映');
     const failedRun = db.prepare(
       "SELECT * FROM model_training_runs WHERE source_reference LIKE 'candidate:%' ORDER BY id DESC LIMIT 1").get();
     assert.strictEqual(failedRun.status, 'failed',

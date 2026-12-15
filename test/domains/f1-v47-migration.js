@@ -1,5 +1,7 @@
 'use strict';
 
+const { reverseEvidenceFixturePacks } = require('./migration-reliability');
+
 /** V6.3 Q1：V6.0 F1 v47 合包迁移领域。 */
 async function run({
   R, testDir, path, fs, db, dbMod, C, V49_REVERSE_SQL, V47_REVERSE_SQL,
@@ -191,7 +193,7 @@ async function run({
       let revErr = null, revState = null;
       try {
         const d = new BetterSqliteF1(f1Up);
-        require('../helpers/reverse-v117-fixture')(d,migF1); d.exec(migF1.V74_REVERSE_SQL + migF1.V60_REVERSE_SQL + migF1.V59_REVERSE_SQL + V49_REVERSE_SQL + V47_REVERSE_SQL);
+        reverseEvidenceFixturePacks(d, migF1); require('../helpers/reverse-v117-fixture')(d,migF1); d.exec(migF1.V74_REVERSE_SQL + migF1.V60_REVERSE_SQL + migF1.V59_REVERSE_SQL + V49_REVERSE_SQL + V47_REVERSE_SQL);
         d.pragma('user_version = 46');
         revState = {
           hasBatches: !!d.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='production_batches'").get(),
@@ -256,7 +258,7 @@ async function run({
       let failThrew = null, failState = null;
       try {
         const d = new BetterSqliteF1(f1Fail);
-        require('../helpers/reverse-v117-fixture')(d,migF1); d.exec(migF1.V74_REVERSE_SQL + migF1.V60_REVERSE_SQL + migF1.V59_REVERSE_SQL + V49_REVERSE_SQL + V47_REVERSE_SQL);
+        reverseEvidenceFixturePacks(d, migF1); require('../helpers/reverse-v117-fixture')(d,migF1); d.exec(migF1.V74_REVERSE_SQL + migF1.V60_REVERSE_SQL + migF1.V59_REVERSE_SQL + V49_REVERSE_SQL + V47_REVERSE_SQL);
         d.prepare(`INSERT INTO data_lineage_records
           (id, entity_type, entity_id, value_kind, acquisition_source, verification_status, quality_grade, batch_id, created_at)
           VALUES ('SF1-ORPHAN-SEED','task','1','OBSERVED','INTERNAL','UNVERIFIED','A','SF1-GHOST-BATCH',datetime('now'))`).run();

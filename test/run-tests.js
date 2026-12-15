@@ -673,7 +673,7 @@ app.whenReady().then(async () => {
   });
 
   await runDashboardDiagnostics({
-    R, path, fs, dbMod, taskRepo, C,
+    R, path, fs, db, dbMod, taskRepo, C,
     section, t, skip, assert, assertEq, assertGt, assertNotNull, assertArr,
   });
 

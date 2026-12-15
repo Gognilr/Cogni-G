@@ -295,13 +295,39 @@ async function run(ctx) {
   // ══ S54 #16 结构性身份标识脱敏（位号未脱敏修复 · 安全不变量）═══════════════
   section('S54 #16 结构性身份标识脱敏（位号/真实名/plant_code 不出境）');
   {
-    let svc = null, canary54 = null;
-    try { ({ externalModelCallService: svc } = require(path.join(R, 'dist/services/external-model-call-service'))); } catch (e) { /* skip */ }
+    let stripStructuralIdentifiers = null, canary54 = null;
+    try { ({ stripStructuralIdentifiers } = require(path.join(R, 'dist/services/outbound/outbound-scrub'))); } catch (e) { /* skip */ }
     try { canary54 = require(path.join(R, 'dist/services/outbound-canary-service')); } catch (e) { /* skip */ }
-    if (!svc || typeof svc['stripStructuralIdentifiers'] !== 'function') {
-      for (let _i = 0; _i < 5; _i++) skip('external-model-call-service 未编译 / stripStructuralIdentifiers 缺失');
+    if (!stripStructuralIdentifiers) {
+      for (let _i = 0; _i < 5; _i++) skip('stripStructuralIdentifiers 缺失');
     } else {
-      const strip = (pkg) => svc['stripStructuralIdentifiers'](pkg);
+      const db = dbMod.getDatabase();
+      const discard = Symbol('historian-outbound-fixture');
+      const strip = pkg => {
+        let projected;
+        try {
+          db.transaction(() => {
+            const task = taskRepo.createTask({ task_name: 'S54 结构脱敏回归', task_type: 'target_achievement', task_source: 'manual',
+              confidentiality_level: 'normal', target_summary: 'S54', creator_name: 'S54 fixture' });
+            const area = Number(db.prepare(`INSERT INTO task_device_areas (task_id,area_code,area_name,area_index) VALUES (?,'AREA-焦化','延迟焦化区',1)`)
+              .run(task.id).lastInsertRowid);
+            const stage = Number(db.prepare(`INSERT INTO task_process_stages (task_id,task_device_area_id,stage_code,stage_name,stage_index) VALUES (?,?,'STG-反应','反应工段',1)`)
+              .run(task.id, area).lastInsertRowid);
+            db.prepare(`INSERT INTO task_process_units (task_id,task_process_stage_id,unit_code,unit_name,unit_type,unit_index) VALUES (?,?,'R-101','焦炭塔A','reactor',1)`)
+              .run(task.id, stage);
+            db.prepare(`INSERT INTO task_raw_materials (task_id,material_type_code,material_type_name) VALUES (?,'RM-减压渣油','减压渣油')`).run(task.id);
+            const insertNode = db.prepare(`INSERT INTO cp_graph_nodes (node_id,node_code,display_name) VALUES (?,?,?)`);
+            insertNode.run('node-r101', 'S54-R101', '焦炭塔A');
+            insertNode.run('node-src-1', 'S54-SRC', '减压渣油');
+            insertNode.run('node-sink-1', 'S54-SINK', '产品罐B');
+            projected = stripStructuralIdentifiers(task.id, pkg);
+            throw discard;
+          })();
+        } catch (error) {
+          if (error !== discard) throw error;
+        }
+        return projected;
+      };
       // 含真实位号/名/plant_code/批次/供应商 的六层包（layer3/4 共用 node-r101 验证跨层一致）
       const makePkg = () => ({
         task_summary: { task_code: 'T-001', plant_code: 'PLANT-上海石化', target_summary: 'x' },
@@ -322,30 +348,30 @@ async function run(ctx) {
         assert(out.layer2_raw_material[0].material_batch_code === null && out.layer2_raw_material[0].supplier_code === null, '批次/供应商应置 null');
       });
 
-      await t('S54-2 跨层一致性：同一 node_id 在 layer3/4 映射同一 UNIT_n', () => {
+      await t('S54-2 跨层一致性：同一 node_id 在 layer3/4 映射同一任务代号', () => {
         const out = strip(makePkg());
         const u3 = out.layer3_process_dynamic[0].stages[0].units[0];
         const l4 = out.layer4_intermediate[0];
-        assert(/^UNIT_\d+$/.test(u3.unit_code), `unit_code 应为 UNIT_n，实际 ${u3.unit_code}`);
+        assert(/^UNIT_[A-F0-9]{20}$/.test(u3.unit_code), `unit_code 必须使用任务代号，实际 ${u3.unit_code}`);
         assert(u3.node_id === l4.node_id, `同一 node-r101 跨层别名应一致: ${u3.node_id} vs ${l4.node_id}`);
         assert(u3.unit_name === l4.node_name, `unit_name 与 node_name 应一致: ${u3.unit_name} vs ${l4.node_name}`);
       });
 
-      await t('S54-3 field_code / unit_type / equipment_class_desc 保留（restore+推理依赖）', () => {
+      await t('S54-3 字段码映射可回查，通用工艺类别保留', () => {
         const out = strip(makePkg());
         const u = out.layer3_process_dynamic[0].stages[0].units[0];
-        assert(u.metrics[0].field_code === 'F_temp', 'layer3 field_code 应保留');
+        assert(/^F_[A-F0-9]{20}$/.test(u.metrics[0].field_code), 'layer3 字段应使用 HMAC 代号');
         assert(u.unit_type === 'reactor', 'unit_type 应保留');
         assert(String(u.equipment_class_desc).includes('焦炭塔'), 'equipment_class_desc 应保留');
-        assert(out.layer5_product_quality[0].field_code === 'F_sulfur', 'layer5 field_code 应保留');
+        assert(/^F_[A-F0-9]{20}$/.test(out.layer5_product_quality[0].field_code), 'layer5 字段应使用 HMAC 代号');
       });
 
       await t('S54-4 抽象别名前缀正确 + 同一区域跨层别名一致', () => {
         const out = strip(makePkg());
-        assert(/^AREA_\d+$/.test(out.layer1_static[0].area_code), 'layer1 area_code 应 AREA_n');
+        assert(/^AREA_[A-F0-9]{20}$/.test(out.layer1_static[0].area_code), 'layer1 区域应使用任务代号');
         assert(out.layer1_static[0].area_code === out.layer3_process_dynamic[0].area_code, '同一区域跨层别名应一致');
-        assert(/^STAGE_\d+$/.test(out.layer3_process_dynamic[0].stages[0].stage_code), 'stage_code 应 STAGE_n');
-        assert(/^MAT_\d+$/.test(out.layer2_raw_material[0].material_type_code), 'material_type_code 应 MAT_n');
+        assert(/^STAGE_[A-F0-9]{20}$/.test(out.layer3_process_dynamic[0].stages[0].stage_code), '工段应使用任务代号');
+        assert(/^MAT_[A-F0-9]{20}$/.test(out.layer2_raw_material[0].material_type_code), '物料应使用任务代号');
       });
 
       await t('S54-5 脱敏后包对金丝雀 scanOutboundText 应 clean', () => {

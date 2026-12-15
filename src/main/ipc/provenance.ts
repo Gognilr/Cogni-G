@@ -3,7 +3,7 @@
  *
  * · provenance:record / recordTransformation / recordConsumption —— 写：需 `provenance.edit` Capability Token
  *   （会话级 reusable，同 econ.edit/trace.edit 口径：血缘补录是停留页面内的连续轻量写）；
- * · provenance:traceBack / traceForward / ofEntity / get —— 只读：登录即可（C2 证据抽屉的数据源）。
+ * · provenance:traceBack / traceForward / ofEntity —— 只读：登录即可（C2 证据抽屉的数据源）。
  *
  * 粒度裁定（全局裁定 4）由 service 层单点执行，本层不复制规则，只做入参校验与鉴权。
  */
@@ -20,7 +20,6 @@ import {
   recordConsumption,
   traceBack,
   traceForward,
-  getLineageRecord,
   listLineageByEntity,
   LINEAGE_DATA_CLASSES,
   CONSUMER_TYPES,
@@ -70,7 +69,7 @@ const TransformationSchema = z.object({
   outputLineageId: z.string().trim().min(1).max(80),
   transformationType: z.string().trim().min(1).max(64),
   formulaId: z.string().trim().max(80).optional().nullable(),
-  parameters: z.record(z.unknown()).optional().nullable(),
+  parameters: z.record(z.string(), z.unknown()).optional().nullable(),
   performedAt: z.string().trim().max(40).optional().nullable(),
   capabilityToken: z.string().trim().min(1),
 });
@@ -93,7 +92,6 @@ const EntitySchema = z.object({
   entityId: z.string().trim().min(1).max(200),
 });
 
-const GetSchema = z.object({ lineageId: z.string().trim().min(1).max(80) });
 
 function errCode(e: unknown): string {
   return (e as { errorCode?: string }).errorCode || 'PROVENANCE_FAILED';
@@ -182,12 +180,4 @@ export function registerProvenanceHandlers(ctx: IpcContext): void {
     } catch (e) { return ipcErr(errCode(e), (e as Error).message); }
   });
 
-  // 只读：单条血缘详情。
-  ipcMain.handle('provenance:get', (_event, input?: unknown) => {
-    const parsed = parseIpcInput(GetSchema, input); if (!parsed.ok) return parsed.result;
-    try { ctx.requireAuth(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
-    try {
-      return ipcOk(getLineageRecord(parsed.data.lineageId, getDatabase()));
-    } catch (e) { return ipcErr(errCode(e), (e as Error).message); }
-  });
 }

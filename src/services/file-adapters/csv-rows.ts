@@ -9,6 +9,7 @@ export async function* csvRows(filePath: string, encoding: 'utf8' | 'gbk'): Asyn
   let row: string[] = [];
   let cell = '';
   let inQuotes = false;
+  let pendingQuote = false;
   let pendingCr = false;
   let firstCell = true;
   const pushCell = (): void => {
@@ -46,9 +47,20 @@ export async function* csvRows(filePath: string, encoding: 'utf8' | 'gbk'): Asyn
         pendingCr = false;
         if (ch === '\n') continue;
       }
+      if (pendingQuote) {
+        pendingQuote = false;
+        if (ch === '"') {
+          cell += '"';
+          if (cell.length > DEFAULT_IMPORT_MAX_CELL_CHARS) fail('CELL_TOO_LARGE', 'CSV 单元格超过安全长度上限');
+          continue;
+        }
+        inQuotes = false;
+      }
       if (inQuotes) {
         if (ch === '"') {
-          if (chunk[i + 1] === '"') {
+          if (i === chunk.length - 1) {
+            pendingQuote = true;
+          } else if (chunk[i + 1] === '"') {
             cell += '"';
             i++;
           } else {
@@ -72,6 +84,7 @@ export async function* csvRows(filePath: string, encoding: 'utf8' | 'gbk'): Asyn
       if (cell.length > DEFAULT_IMPORT_MAX_CELL_CHARS) fail('CELL_TOO_LARGE', 'CSV 单元格超过安全长度上限');
     }
   }
+  if (pendingQuote) inQuotes = false;
   if (inQuotes) fail('CSV_UNCLOSED_QUOTE', 'CSV 文件存在未闭合双引号');
   if (cell.length > 0 || row.length > 0) {
     const completed = takeRow();

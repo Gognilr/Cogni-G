@@ -1,8 +1,12 @@
+import { saveTaskNoteReceipt } from '../../services/local-knowledge-provenance';
+import { readClosedReport } from '../../services/closed-task-report';
+import { reportEvidenceService } from '../../services/report-evidence-service';
 import { taskFileConflictSummary } from '../../services/task-file-evidence-snapshot-service';
 import { makeLogger } from '../logger';
 const log = makeLogger('IPC/Task');
 import { ipcMain } from 'electron';
-import { IpcContext } from '../ipc-context';
+import { IpcContext, getSessionEndSignal } from '../ipc-context';
+import { DecisionResultBinding } from '../../services/decision-result-binding';
 import { getDatabase } from '../database';
 import { taskRepository } from '../../repositories/task-repository';
 import { cycleRepository } from '../../repositories/cycle-repository';
@@ -14,6 +18,7 @@ import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../i
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { ipcOk } from '../ipc-result';
+import { assertTaskInputsWritable, TaskInputsFrozenError } from '../../shared/task-input-lifecycle';
 import { guardIpc } from '../ipc-failure-reason';
 import { parseIpcInput } from '../ipc-policy';
 import { z } from 'zod';
@@ -30,7 +35,13 @@ import { taskBindingCorrections, reanalyseBindingCorrection } from '../../servic
 import { isProductionMode } from '../../services/runtime-mode-service';
 import { TaskType, ConfidentialityLevel } from '../../shared/enums';
 import { callingInterruptionReason } from '../../services/calling-model-watchdog';
+import { admitRestoredCandidates, assertWritableNow, type SecondRuleDecision } from '../../services/outbound/restored-recommendation-admission';
 import { processOutboundCompletion } from '../../services/outbound/outbound-completion-processor';
+import { readOfflineRestorationSnapshot, type OfflineRestorationSnapshot } from '../../services/outbound/offline-restoration-snapshot';
+import { graphRecommendationPhysics } from '../../services/outbound/graph-recommendation-physics';
+import { restoreOutboundIdentityPayload } from '../../services/outbound/outbound-identity-projection';
+import { contextRetrievalService } from '../../services/context-retrieval-service';
+import { graphRagService } from '../../services/graph-rag-service';
 
 export function registerTaskHandlers(ctx: IpcContext): void {
 
@@ -38,6 +49,30 @@ export function registerTaskHandlers(ctx: IpcContext): void {
   // 否则审计链 / 状态机归属可被伪造）。
   const opName = (fallback?: string): string => {
     try { return ctx.currentUser().display_name; } catch { return fallback || '系统'; }
+  };
+
+  // Q191：用服务端查到的工艺与当下开放的真实周期作最终检查。
+  // 旧任务只读时保留已结束周期；只有主动写关联时才执行新选择约束。
+  const checkTaskCycle = (processCode: string, cycleId: unknown, hours: unknown) => {
+    if (hours != null && (typeof hours !== 'number' || !Number.isFinite(hours) || hours < 0)) {
+      return ipcErr('INVALID_PARAM', '周期内时长必须是非负数');
+    }
+    if (cycleId === null) {
+      return hours == null ? null : ipcErr('INVALID_PARAM', '必须先选择周期再填写周期内时长');
+    }
+    if (!processCode || typeof cycleId !== 'number' || !Number.isSafeInteger(cycleId) || cycleId <= 0) {
+      return ipcErr('TASK_CYCLE_UNAVAILABLE', '所选周期不可用，请按工艺重新选择或不关联');
+    }
+    try {
+      cycleRepository.assertTaskCycleScope(ctx.currentUser(), processCode);
+      if (!cycleRepository.isTaskCycleSelectable(processCode, cycleId)) {
+        return ipcErr('TASK_CYCLE_UNAVAILABLE', '所选周期不可用，请按工艺重新选择或不关联');
+      }
+      return null;
+    } catch (error) {
+      return ipcErr((error as { errorCode?: string }).errorCode || 'TASK_CYCLE_UNAVAILABLE',
+        '无法核实所选周期，请刷新后重试');
+    }
   };
 
   ipcMain.handle('task:create', (_event, params) => {
@@ -82,11 +117,15 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       const { business_at: _businessAt, ...safeParams } = params;
       params = safeParams;
     }
-    // P0-A3：cycle_id 存在性校验——不存在则降级为 null（不阻断建任务，符合降级哲学）
-    if (params && params.cycle_id != null) {
-      if (!cycleRepository.getCycle(params.cycle_id)) {
-        params = { ...params, cycle_id: null, cycle_phase_hours: null };
-      }
+    if (params && (params.cycle_id != null || params.cycle_phase_hours != null)) {
+      if (!cu) return ipcErr('UNAUTHORIZED', '未认证，请先登录');
+      const processCode = typeof params.process_code === 'string' ? params.process_code.trim() : '';
+      // 复核与创建在同一写事务内，不把选择之后已结束/撤权的周期静默降为未选。
+      return getDatabase().transaction(() => {
+        const denied = checkTaskCycle(processCode, params.cycle_id ?? null, params.cycle_phase_hours);
+        if (denied) return denied;
+        return taskRepository.createTask({ ...params, process_code: processCode });
+      }).immediate();
     }
     return taskRepository.createTask(params);
   });
@@ -220,12 +259,6 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     return taskRepository.getTaskById(taskId);
   });
 
-  ipcMain.handle('task:getByCode', (_event, taskCode: string) => {
-    const task = taskRepository.getTaskByCode(taskCode);
-    // P0：operator 仅可读自己的任务（按 code 查到后再校验归属）
-    if (task) ctx.assertTaskAccess(task.id);
-    return task;
-  });
 
   ipcMain.handle('task:update', (_event, taskId: number, updates: Record<string, unknown>) => {
     ctx.assertPositiveInt(taskId, 'taskId');
@@ -235,16 +268,41 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     // ready_for_review 数据完整性校验、审计日志、桌面通知）。task:update 是通用属性更新通道，
     // 若放行 task_status 即可绕过整个状态机（如 draft 直接跳 archived、反向回退等）。
     // 这里剥离 task_status 并告警，使「状态机是唯一状态源」的约束在服务端成立。
-    if ('task_status' in updates) {
-      log.warn(`[task:update] 已忽略 task_status 字段（taskId=${taskId}）：状态变更请改用 task:transition`);
-      const { task_status: _ignored, ...rest } = updates;
+    if ('task_status' in updates || 'analysis_completed_at' in updates) {
+      log.warn(`[task:update] 已忽略服务端状态字段（taskId=${taskId}）：状态和完成时间由任务流转登记`);
+      const { task_status: _ignored, analysis_completed_at: _ignoredCompletion, ...rest } = updates;
       updates = rest;
     }
-    // P0-A3：cycle_id 存在性校验——不存在则降级为 null（不阻断更新，符合降级哲学）
-    if ('cycle_id' in updates && updates.cycle_id != null) {
-      if (!cycleRepository.getCycle(updates.cycle_id as number)) {
-        updates = { ...updates, cycle_id: null, cycle_phase_hours: null };
-      }
+    if ('cycle_id' in updates || 'cycle_phase_hours' in updates) {
+      const db = getDatabase();
+      return db.transaction(() => {
+        try {
+          ctx.assertEntityAccess('task', taskId, 'write');
+          assertTaskInputsWritable(db, taskId);
+        } catch (error) {
+          return ipcErr((error as { errorCode?: string }).errorCode || 'ENTITY_ACCESS_DENIED',
+            '当前任务不能修改周期关联');
+        }
+        const current = db.prepare('SELECT process_code,cycle_id,cycle_phase_hours FROM analysis_tasks WHERE id=?')
+          .get(taskId) as { process_code: string | null; cycle_id: number | null; cycle_phase_hours: number | null };
+        const id = 'cycle_id' in updates ? updates.cycle_id : current.cycle_id;
+        // 改选或取消关联不能继承上一周期的相位。工艺取数据库值，不取请求里的 process_code。
+        const hours = 'cycle_phase_hours' in updates ? updates.cycle_phase_hours
+          : id === current.cycle_id ? current.cycle_phase_hours : null;
+        const code = current.process_code?.trim() || '';
+        if (id === null && current.cycle_id !== null) {
+          try {
+            if (!code) return ipcErr('TASK_CYCLE_UNAVAILABLE', '无法核实任务工艺');
+            cycleRepository.assertTaskCycleScope(ctx.currentUser(), code);
+          } catch {
+            return ipcErr('ENTITY_ACCESS_DENIED', '无法核实任务工艺权限');
+          }
+        }
+        const denied = checkTaskCycle(code, id, hours);
+        if (denied) return denied;
+        return taskRepository.updateTask(taskId, { ...updates, cycle_id: id as number | null,
+          cycle_phase_hours: (hours ?? null) as number | null });
+      }).immediate();
     }
     return taskRepository.updateTask(taskId, updates);
   });
@@ -286,18 +344,29 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           .get(taskId, idempotencyKey) as { content_sha256: string | null } | undefined;
         if (prior) {
           if (prior.content_sha256 !== contentHash) throw Object.assign(new Error('同一幂等键对应不同状态迁移'), { errorCode: 'IDEMPOTENCY_CONFLICT' });
+          if (current.task_status !== toStatus) {
+            // 旧记录只证明当时执行过；任务已进入其他阶段时，不能把旧回执当作本次成功。
+            throw Object.assign(new Error('任务已不在该次迁移的目标状态，请刷新后按当前状态操作'), { errorCode: 'STATE_CONFLICT' });
+          }
           return true;
         }
       }
+      // 归档在产品里是结案。历史状态机的「复活」不让旧结果失效，业务入口只能克隆新任务后再编辑。
+      if (current.task_status === 'archived' && toStatus === 'draft') throw new TaskInputsFrozenError();
       if (expectedStatus !== null && current.task_status !== expectedStatus) {
         throw Object.assign(new Error(`任务状态已由 ${expectedStatus} 变为 ${current.task_status}`), { errorCode: 'STATE_CONFLICT' });
+      }
+      // Only the feedback workflow may create this transition and its associated receipt.
+      // Exact replays already returned above; the internal state-machine edge remains legal.
+      if (toStatus === 'feedback_completed') {
+        throw Object.assign(new Error('请通过执行反馈提交记录，不能单独完成反馈状态'), { errorCode: 'WORKFLOW_REQUIRED' });
       }
       let result: unknown;
       const update = () => {
         result = taskStateMachine.transition(taskId, toStatus as any, operatorName);
         if (!result) throw Object.assign(new Error(`任务状态 ${current.task_status} 不允许迁移到 ${toStatus}`), { errorCode: 'STATE_CONFLICT' });
         if (toStatus === 'archived') {
-          const archived = taskRepository.archiveTask(taskId, operatorName);
+          const archived = taskRepository.archiveTask(taskId, operatorName, true);
           if (!archived.success) throw new Error(archived.error || '归档落库失败');
         }
       };
@@ -324,16 +393,6 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     return true;
   });
 
-  ipcMain.handle('task:listArchived', (_event, params: any) => {
-    // V6.1 R3：operator 可见自己创建、负责或执行的归档任务。
-    const cu = (() => { try { return ctx.currentUser(); } catch { return null; } })();
-    const p = { ...(params || {}) };
-    if (cu && cu.role === 'operator') {
-      p.creator_user_id = undefined;
-      p.access_user_id = cu.id;
-    }
-    return taskRepository.listArchivedTasks(p);
-  });
 
   ipcMain.handle('task:softArchive', (_event, taskId: number) => {
     ctx.assertTaskAccess(taskId); // P0：operator 仅可软归档自己的任务
@@ -383,12 +442,36 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     return ipcOk({ deleted: true });
   }, '删除任务失败'));
 
-  ipcMain.handle('task:getDetail', async (_event, taskId: number) => {
+  ipcMain.handle('task:getDetail', async (_event, taskId: number, mode?: unknown) => {
+    if (mode !== undefined && mode !== 'report-zh' && mode !== 'report-en') throw new Error('REPORT_MODE_INVALID');
+    const actor = ctx.currentUser();
     ctx.assertTaskAccess(taskId); // P0：operator 仅可读自己的任务详情
     // yieldEventLoop：让出事件循环一轮，确保已排队的 IPC 响应先处理，
     // 再执行多张子表的同步 SQLite 查询，减少主进程事件循环独占时间。
     await new Promise(resolve => setImmediate(resolve));
-    return { ...processRepository.getTaskDetail(taskId), binding_corrections: taskBindingCorrections(getDatabase(), taskId), file_conflicts: taskFileConflictSummary(getDatabase(), taskId) };
+    if (mode) {
+      if (actor !== ctx.currentUser()) throw new Error('REPORT_SESSION_CHANGED');
+      ctx.assertEntityAccess('task', taskId, 'read');
+      const locale = mode === 'report-en' ? 'en' : 'zh';
+      return getDatabase().transaction(() => {
+        const closed = readClosedReport(taskId, locale);
+        if (closed) {
+          // K 匿名性 / 证据附录分别沿用原 execute / export 权限，绝不由详情权限代替。
+          ctx.assertEntityAccess('task', taskId, 'execute');
+          ctx.assertEntityAccess('task', taskId, 'export');
+          return { task: { id:taskId, task_status:'archived', task_code:closed.task_code, task_name:closed.task_name },
+            closed_report: { html:closed.html, marker:closed.marker } };
+        }
+        const digest = reportEvidenceService.buildTaskAppendix(taskId, locale).evidence_sha256;
+        return { ...processRepository.getTaskDetail(taskId), report_evidence_sha256:digest };
+      })();
+    }
+    if (actor !== ctx.currentUser()) throw new Error('TASK_SESSION_CHANGED');
+    ctx.assertTaskAccess(taskId);
+    const detail = processRepository.getTaskDetail(taskId);
+    const { readBackgroundSummary } = require('../../services/background-evidence/presentation') as typeof import('../../services/background-evidence/presentation');
+    const background = readBackgroundSummary(taskId, detail?.task.process_code);
+    return { ...detail, ...(background.length ? {background_summary:background} : {}), binding_corrections: taskBindingCorrections(getDatabase(), taskId), file_conflicts: taskFileConflictSummary(getDatabase(), taskId) };
   });
 
   ipcMain.handle('task:reanalyseBindingCorrection', (_event, raw: unknown, capabilityToken?: string) => {
@@ -412,6 +495,9 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     ctx.assertPositiveInt(taskId, 'taskId');
     ctx.assertTaskAccess(taskId); // P0：operator 仅可向自己的任务导入离线结果
     const operatorName = opName(_operatorName); // P0：服务端权威操作者
+    const importSession = getSessionEndSignal();
+    const importUser = ctx.currentUser();
+    const decisionBinding = new DecisionResultBinding(taskId);
     const rejectEvidence = (errorCode: string, errorMsg: string, reasonCodes: string[], detail?: Record<string, unknown>) => {
       const evidence = {
         state: 'offline_unverified', source_mode: 'offline_import', decision_allowed: false,
@@ -445,6 +531,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       }
       let allRecs: Parameters<typeof recommendationRepository.saveRecommendations>[1] = [];
       const sourceFiles: Array<Record<string, unknown>> = [];
+      let hasTruncatedCompletion = false;
       const decisionEvidenceSnapshots: Array<{ ml_status: 'passed' | 'not_used'; first_rule_status: 'passed' | 'violated' | 'not_applicable'; reason_codes: string[] }> = [];
       let globalIdx = 0;
       const exportHashes = new Set(taskRepository.listExportLogs(taskId)
@@ -463,6 +550,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       };
 
       for (const jsonText of texts) {
+        const fileStart = allRecs.length;
         // T2：离线结果 Schema 基础校验 — 确保是有效 JSON 对象，且 recommendations 字段（若存在）为数组
         let parsed: Record<string, unknown>;
         try { parsed = JSON.parse(jsonText) as Record<string, unknown>; }
@@ -491,7 +579,10 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           return rejectEvidence('SOURCE_HASH_MISMATCH', '输入 Manifest Hash 与本任务已导出的 CDP 记录不匹配', ['OFFLINE_SOURCE_HASH_MISMATCH'], { input_manifest_sha256: inputHash });
         }
         const payloadSha256 = crypto.createHash('sha256').update(jsonText, 'utf8').digest('hex');
-        sourceFiles.push({ payload_sha256: payloadSha256, input_manifest_sha256: inputHash, model_name: modelName, model_version: modelVersion, generated_at: parsed.generated_at ?? null });
+        const sourceFile = { payload_sha256: payloadSha256, input_manifest_sha256: inputHash, model_name: modelName,
+          model_version: modelVersion, generated_at: parsed.generated_at ?? null, finish_reason: parsed.finish_reason ?? null };
+        sourceFiles.push(sourceFile);
+        const reportedTruncation = parsed.finish_reason === 'length';
         // ── 回包解析：走主程序自己那套，与直连同一实现 ──────────────────────────
         //
         // 2026-09-18 之前，网关**自己**解析模型响应（找 JSON、校验 recommendations
@@ -525,8 +616,20 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           canonical_hash?: string | null;
           decision_evidence?: Record<string, unknown>;
           process_binding?: { local_process_code: string; exported_process_code: string };
+          restoration_version?: number;
+          restoration_snapshot?: unknown;
         } = {};
-        try { c5Saved = exportCtxRow.c5_context_json ? JSON.parse(exportCtxRow.c5_context_json) : {}; } catch { c5Saved = {}; }
+        let restorationSnapshot: OfflineRestorationSnapshot | undefined;
+        try {
+          c5Saved = exportCtxRow.c5_context_json ? JSON.parse(exportCtxRow.c5_context_json) : {};
+          if (c5Saved.restoration_version !== undefined) {
+            if (c5Saved.restoration_version !== 1) throw new Error('离线导出还原快照版本不受支持');
+            restorationSnapshot = readOfflineRestorationSnapshot(c5Saved.restoration_snapshot, taskId);
+          }
+        } catch (snapshotError) {
+          return rejectEvidence('OFFLINE_EXPORT_CONTEXT_INVALID', (snapshotError as Error).message,
+            ['OFFLINE_EXPORT_CONTEXT_INVALID'], { input_manifest_sha256: inputHash });
+        }
         // DEF-4：工艺归属取本机按任务 + 完整导出指纹认领的冻结绑定。
         // 网关只搬运出境别名，不能让网关获知真实工艺编码，也不能任意接受 PROC_ 前缀。
         const processBinding = c5Saved.process_binding;
@@ -546,6 +649,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
         });
 
         let rawRecs: Record<string, unknown>[] = [];
+        let strictGraphHandled = false;
         if (exportCtxRow.graph_mode === 1) {
           // ── 图拓扑感知脱敏（YAML 契约）的离线还原 ──────────────────────────
           // 出境的是 Node_XXXXXXXX / Fluid_XXXX 这类别名，钥匙（反查表）留在本机的
@@ -556,7 +660,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           //   绝不悄悄降级成另一套解析，也不把宽松解析的结果当正式建议。
           const graphTaskDetail = processRepository.getTaskDetail(taskId);
           if (!graphTaskDetail) return rejectEvidence('TASK_DETAIL_MISSING', '无法构建本地复核上下文', ['OFFLINE_TASK_CONTEXT_MISSING']);
-          let decrypted: { target_node_restored: string; target_metric_restored: string; action_type: string; reasoning_chain_restored: string; is_loose_parse: boolean };
+          let decrypted: { target_node_restored: string; target_metric_restored: string; action_type: string; reasoning_chain_restored: string; is_loose_parse: boolean; raw_payload: {target_node: string} };
           try {
             const { createDecryptionEngine } = require('../../services/decryption-engine') as typeof import('../../services/decryption-engine');
             const { ObfuscationContext } = require('../../services/obfuscation-engine') as typeof import('../../services/obfuscation-engine');
@@ -567,6 +671,24 @@ export function registerTaskHandlers(ctx: IpcContext): void {
             obfCtx.loadAliasMap(exportCtxRow.alias_map_json ? JSON.parse(exportCtxRow.alias_map_json) : {});
             decrypted = createDecryptionEngine(extFieldCodes)
               .parseAndRestoreWithRetry([rawCompletion], obfCtx, 0) as typeof decrypted;
+            if (decrypted && !decrypted.is_loose_parse) {
+              const nodeRestored = obfCtx.getNodeAliasEntries().some(entry => entry.alias === decrypted.raw_payload.target_node);
+              // A long HMAC alias is meaningful only in the frozen inventory of this export.
+              // Do not recover a missing old snapshot from the current dictionary or another task.
+              const metricToken = (decrypted.raw_payload as {target_metric?:string}).target_metric?.trim() || '';
+              if (/^F_[A-F0-9]{20}$/i.test(metricToken)) {
+                const matches = (restorationSnapshot?.identities ?? []).filter(entry => entry.alias === metricToken);
+                const canonical = new Set(matches.map(entry=>entry.canonical));
+                if (canonical.size !== 1 || !matches[0]?.canonical || /^F_[A-F0-9]{20}$/i.test(matches[0].canonical)) {
+                  return rejectEvidence('GRAPH_RESTORATION_FAILED','导出快照不能唯一还原图谱目标字段',['OFFLINE_GRAPH_RESTORATION_FAILED']);
+                }
+                decrypted.target_metric_restored = matches[0].canonical;
+              }
+              if (!nodeRestored || !decrypted.target_metric_restored?.trim()) {
+                return rejectEvidence('GRAPH_RESTORATION_FAILED', '图谱建议的节点或目标字段未能从导出快照精确还原', ['OFFLINE_GRAPH_RESTORATION_FAILED']);
+              }
+              strictGraphHandled = true;
+            }
           } catch (graphErr) {
             // ⚠ 图谱那一路在直连里是**覆盖层，不替换现有路径**
             //   （external-model-call-service 的原话）。所以这里解析不出来不是失败，
@@ -595,9 +717,14 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           }
           if (decrypted) {
           const dirMap: Record<string, string> = { INCREASE: 'increase', DECREASE: 'decrease', HOLD: 'hold' };
+          const scopedGraph = contextRetrievalService.retrieve({ processCode: _task.process_code!, budget: { max_nodes: 5000, max_edges: 10000 } });
+          const physics = graphRecommendationPhysics(decrypted.target_node_restored,
+            graphRagService.validateMassBalance(scopedGraph.nodes, scopedGraph.edges),
+            graphRagService.validateHydraulicHead(scopedGraph.nodes, scopedGraph.edges));
           allRecs.push({
+            ...physics,
             task_id: taskId,
-            recommendation_code: `OFFLINE_GR_${taskId}_${Date.now()}`,
+            recommendation_code: `OFFLINE_GR_${taskId}_${globalIdx + 1}_${Date.now()}`,
             recommendation_type: 'process_adjustment' as never,
             goal_type: 'stability_target' as never,
             goal_text: _task.target_summary ?? '图谱逆向溯因分析',
@@ -608,24 +735,25 @@ export function registerTaskHandlers(ctx: IpcContext): void {
             suggested_range_min: null,
             suggested_range_max: null,
             unit: null,
-            priority_level: 1 as never,
+            priority_level: 'high' as never,
+            completion_truncated: reportedTruncation ? 1 : 0,
             risk_level: 'medium' as never,
             constraint_notes: '来源：图拓扑感知脱敏网关（经外发网关离线搬运）',
             risk_notes: null,
             evidence_rules_json: null as unknown as string,
             evidence_experiences_json: null as unknown as string,
             evidence_cases_json: null as unknown as string,
-            model_reasoning_summary: `[${modelName}] ${decrypted.reasoning_chain_restored}`,
+            model_reasoning_summary: `[${modelName}] ${restoreOutboundIdentityPayload(taskId, decrypted.reasoning_chain_restored, restorationSnapshot?.identities)}`,
             confidence_level: 'medium' as never,
             expert_decision_status: 'pending' as never,
             final_execution_value: null as never,
             expert_feedback_note: null as never,
           });
+            hasTruncatedCompletion ||= reportedTruncation;
             globalIdx += 1;
           }
         }
-        {
-
+        if (!strictGraphHandled) {
         const processed = processOutboundCompletion({
           taskId,
           contentToParse: rawCompletion,
@@ -633,6 +761,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           c5AllowedEvidenceFieldCodes: c5Saved.allowed_evidence_field_codes ?? [],
           c5EvidenceRefs: (c5Saved.evidence_refs ?? []) as never,
           c5ContextHash: c5Saved.canonical_hash ?? null,
+          restorationSnapshot,
           requestId: `offline-import-${inputHash.slice(0, 16)}`,
           operatorName,
         });
@@ -640,13 +769,17 @@ export function registerTaskHandlers(ctx: IpcContext): void {
           return rejectEvidence(processed.reasonCode, processed.message, ['OFFLINE_' + processed.reasonCode]);
         }
         // 图谱覆盖层已经落了建议时，V2 链为空不算失败（直连同理：两条是叠加关系）。
-        if (processed.empty && allRecs.length === 0) {
+        if (processed.empty && allRecs.length === fileStart) {
           return rejectEvidence('OFFLINE_COMPLETION_UNPARSEABLE',
             `模型回包解析不出结构化结果（finish_reason=${parsed.finish_reason ?? '未知'}）。若它是 length，说明输出预算被思维链吃光了，不是格式问题。`,
             ['OFFLINE_COMPLETION_UNPARSEABLE'],
             { finish_reason: parsed.finish_reason ?? null, usage: parsed.usage ?? null });
         }
           rawRecs = processed.recommendations as unknown as Record<string, unknown>[];
+          const truncated = reportedTruncation || processed.responsePayload?.truncated === true;
+          hasTruncatedCompletion ||= truncated;
+          if (truncated && allRecs.length > fileStart) allRecs[fileStart].completion_truncated = 1;
+          for (const rec of rawRecs) rec.completion_truncated = truncated ? 1 : 0;
         }
         // 图谱分支已直接把还原后的建议塞进 allRecs，rawRecs 留空；
         // 标准 V2 分支则在这里逐条过"离线额外三件事"。
@@ -682,51 +815,28 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       }
       if (allRecs.length === 0) return rejectEvidence('NO_RECOMMENDATIONS', '离线结果没有可导入的建议', ['OFFLINE_NO_RECOMMENDATIONS']);
 
-      let ruleResult: ReturnType<typeof ruleEngineService.checkRestoredRecommendations>;
-      try {
-        ruleResult = ruleEngineService.checkRestoredRecommendations(taskId, {
-          recommendations: allRecs.map(rec => ({
-            field_code: rec.action_target_code || undefined,
-            suggested_range_min: rec.suggested_range_min ?? undefined,
-            suggested_range_max: rec.suggested_range_max ?? undefined,
-          })),
-        });
-        const globalResult = ruleEngineService.evaluateGlobalConstraints(taskId);
-        if (!globalResult.passed || globalResult.determinate === false) {
-          ruleResult = { passed: false, determinate: globalResult.determinate !== false, violations: [...ruleResult.violations, ...globalResult.violations], summary: `${ruleResult.summary}；${globalResult.summary}` };
-        }
-      } catch (ruleErr) {
-        return rejectEvidence('RULE_EXECUTION_FAILED', `离线结果规则复核失败：${(ruleErr as Error).message}`, ['OFFLINE_RULE_EXECUTION_FAILED']);
+      // Both transports admit the actual survivors, not the fact that some rows were filtered.
+      // A cross-field/global hard failure can persist after dropping a named field.
+      const check = (items: typeof allRecs): SecondRuleDecision => {
+        const local = ruleEngineService.checkRestoredRecommendations(taskId, { recommendations: items });
+        const global = ruleEngineService.evaluateGlobalConstraints(taskId);
+        return { passed: local.passed === true && global.passed === true,
+          determinate: local.determinate === true && global.determinate === true,
+          violations: [...local.violations, ...global.violations], summary: [local.summary, global.summary].filter(Boolean).join('；') };
+      };
+      const admitted = admitRestoredCandidates(taskId, allRecs, check);
+      if (!admitted.ok) {
+        const code = admitted.reason === 'SECOND_RULE_EXECUTION_FAILED' ? 'RULE_EXECUTION_FAILED'
+          : admitted.reason === 'SECOND_RULE_INDETERMINATE' ? 'RULE_INDETERMINATE' : 'RULE_VIOLATION';
+        return rejectEvidence(code, '离线建议未通过本地第二道规则，未写入建议库', ['OFFLINE_' + code]);
       }
-      // ⚠ 口径必须与直连一致：直连是「过滤掉硬违规那几条、软警告照常进专家决策」
-      //   （outbound-scrub 的 filterHardViolations + 第二道规则），**不是**整包拒收。
-      //   这里原先对任意 violation（含 SOFT_WARNING）就整包拒，比直连严——
-      //   实测一条 fcc_regen_dense_temp 的 SOFT_WARNING 就能让整份回包进不来，
-      //   而同样内容走直连是能落库的。那不是"更安全"，是**两条路结论不一样**。
-      //
-      //   注意这不是把门拆掉：建议在共用处理器里已经过了同一道第二规则门与硬违规过滤，
-      //   这里只保留"离线额外"的两件事——不确定结论一律拒、硬违规一律拒。
-      const hardViolations = ruleResult.violations.filter(v => String(v.violation_level).toUpperCase() === 'HARD_VIOLATION');
-      if (ruleResult.determinate === false) {
-        return rejectEvidence('RULE_INDETERMINATE', '离线建议的本地规则复核未形成确定结论，已阻断导入', ['OFFLINE_RULE_INDETERMINATE'], { violations: ruleResult.violations });
-      }
-      if (hardViolations.length > 0) {
-        // 与直连同口径：硬违规**按条剔除**（filterHardViolations），不是整包拒收。
-        // 整包拒的后果实测过——模型给了 5 条建议，其中 1 条触硬限，另外 4 条合规，
-        // 走直连它们会正常进专家决策，走网关却一条都进不来。那就是"结论不一样"。
-        const hardFields = new Set(hardViolations.map(v => v.field_code));
-        const dropped = allRecs.filter(rec => hardFields.has(rec.action_target_code || ''));
-        allRecs = allRecs.filter(rec => !hardFields.has(rec.action_target_code || ''));
-        try {
-          auditRepository.writeAuditLog({
-            action_code: 'OFFLINE_IMPORT_HARD_VIOLATION_DROPPED',
-            action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
-            detail_json: JSON.stringify({ violations: hardViolations, dropped_codes: dropped.map(r => r.action_target_code) }),
-          });
-        } catch { /* 审计失败不得改变剔除结论 */ }
-        if (allRecs.length === 0) {
-          return rejectEvidence('RULE_VIOLATION', '离线建议全部触发本地硬性安全规则，无一条可进入专家决策链', ['OFFLINE_RULE_VIOLATION'], { violations: hardViolations });
-        }
+      const dropped = allRecs.filter(item => !admitted.candidates.includes(item));
+      const ruleResult = admitted.decision;
+      allRecs = admitted.candidates;
+      if (dropped.length) {
+        auditRepository.writeAuditLog({ action_code: 'OFFLINE_IMPORT_HARD_VIOLATION_DROPPED',
+          action_target_type: 'analysis_task', action_target_id: taskId, operator_name: operatorName,
+          detail_json: JSON.stringify({ dropped_codes: dropped.map(r => r.action_target_code) }) });
       }
       if (ruleResult.violations.length > 0) {
         // 软警告不拦，但必须留痕——否则"放行了什么"就查不到了。
@@ -744,9 +854,10 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       const decisionEvidence = {
         state: 'complete', source_mode: 'offline_import',
         ml_status: decisionEvidenceSnapshots.some(snapshot => snapshot.ml_status === 'passed') ? 'passed' : 'not_used',
-        first_rule_status: decisionEvidenceSnapshots.some(snapshot => snapshot.first_rule_status === 'passed')
-          ? 'passed'
-          : decisionEvidenceSnapshots.some(snapshot => snapshot.first_rule_status === 'violated') ? 'violated' : 'not_applicable',
+        first_rule_status: decisionEvidenceSnapshots.some(snapshot => snapshot.first_rule_status === 'violated')
+          ? 'violated'
+          : decisionEvidenceSnapshots.length && decisionEvidenceSnapshots.every(snapshot => snapshot.first_rule_status === 'passed')
+            ? 'passed' : 'not_applicable',
         rule_status: 'passed', missing_evidence: [], decision_allowed: true,
         reason_codes: [...new Set(decisionEvidenceSnapshots.flatMap(snapshot => snapshot.reason_codes))],
       };
@@ -757,10 +868,23 @@ export function registerTaskHandlers(ctx: IpcContext): void {
         payload_sha256: sourceFiles.map(file => file.payload_sha256),
       };
       const db = getDatabase();
+      await decisionBinding.prepare(allRecs);
       const commit = db.transaction(() => {
+        if (importSession.aborted || ctx.currentUser().id !== importUser.id || getDatabase() !== db) throw new Error('STATE_CONFLICT');
+        ctx.assertTaskAccess(taskId);
         const current = taskRepository.getTaskById(taskId);
         if (!current || current.task_status !== 'awaiting_offline_result') throw new Error('STATE_CONFLICT');
-        recommendationRepository.saveRecommendations(taskId, allRecs);
+        assertWritableNow(taskId, allRecs, check);
+        recommendationRepository.saveRecommendations(taskId, allRecs, decisionBinding.collect);
+        const snapshotId = crypto.randomUUID();
+        auditRepository.createDecisionSnapshot({
+          snapshot_id: snapshotId, task_id: taskId,
+          completion_json: decisionBinding.seal(snapshotId, {
+            completion_state: hasTruncatedCompletion ? 'partial_success' : 'success',
+            truncated: hasTruncatedCompletion,
+            salvaged_count: allRecs.filter(rec => rec.completion_truncated === 1).length, files: sourceFiles,
+          }, 'offline_import', 'offline', decisionEvidence.first_rule_status),
+        });
         const manifestId = runManifestService.createOn(db, {
           entityType: 'offline_import', entityId: taskId, taskId,
           // 快照只保存来源摘要与建议内容 Hash；建议真实数值已落业务表，不在 Manifest 冗余明文。
@@ -797,6 +921,7 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       let manifestId: number;
       try { manifestId = commit(); }
       catch (commitErr) {
+        if ((commitErr as Error).message.startsWith('SECOND_RULE_')) return rejectEvidence('RULE_CHANGED_BEFORE_COMMIT', '规则证据在写入前不再完整，本次导入已回滚', ['OFFLINE_RULE_CHANGED_BEFORE_COMMIT']);
         if ((commitErr as Error).message === 'STATE_CONFLICT') return rejectEvidence('STATE_CONFLICT', '任务状态已变化，离线导入已完整回滚', ['OFFLINE_STATE_CONFLICT']);
         return rejectEvidence('ATOMIC_COMMIT_FAILED', `离线导入事务失败，已完整回滚：${(commitErr as Error).message}`, ['OFFLINE_ATOMIC_COMMIT_FAILED']);
       }
@@ -807,25 +932,40 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     }
   });
 
-  // M-7 修复（2026-07-11）：本地任务笔记落审计日志（供分析时检索）。
-  // 此前渲染层直调不存在的 audit:writeAuditLog 幽灵通道且异常被吞，笔记审计从未写成功。
-  // 审计写入不向渲染层开放通用接口（防伪造），此处为窄用途通道：
-  // action_code 服务端固定、操作者取服务端当前登录用户，渲染层只控制笔记内容与类型。
-  ipcMain.handle('task:saveLocalNotes', (_event, taskId: number, notes: string, noteType?: string) => {
-    const tid = parseInt(String(taskId), 10);
-    if (!tid || typeof notes !== 'string' || !notes.trim()) {
-      return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, '任务 ID 与笔记内容不能为空');
+  // Q184-A / Q164：默认只保存审计。第四参只对本次新笔记生效，不复用历史正文。
+  ipcMain.handle('task:saveLocalNotes', (_event, taskId: unknown, notes: unknown, noteType?: unknown, allowTaskModel?: unknown) => {
+    const input = parseIpcInput(z.object({
+      taskId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+      notes: z.string().max(20000).trim().min(1),
+      noteType: z.enum(['sop', 'incident_review', 'maintenance_log', 'other']).optional(),
+      allowTaskModel: z.boolean().optional(),
+    }).strict(), { taskId, notes, noteType, allowTaskModel });
+    if (!input.ok) return input.result;
+    const db = getDatabase();
+    const data = input.data;
+    try {
+      return db.transaction(() => {
+        const actor = ctx.currentUser();
+        const active = db.prepare('SELECT 1 FROM users WHERE id=? AND username=? AND role=? AND is_active=1')
+          .get(actor.id, actor.username, actor.role);
+        if (!active) return ipcErr('ENTITY_ACCESS_DENIED', '当前用户不可写入任务笔记');
+        // 拒绝事件也属于审计事实；以拒绝回执结束事务，不能把鉴权守卫的审计一起回滚。
+        try {
+          ctx.assertEntityAccess('task', data.taskId, 'write');
+          assertTaskInputsWritable(db, data.taskId);
+        } catch (error) {
+          if (error instanceof TaskInputsFrozenError) return ipcErr(error.errorCode, error.message);
+          if ((error as { errorCode?: string })?.errorCode?.startsWith('ENTITY_')) {
+            return ipcErr('ENTITY_ACCESS_DENIED', '当前用户不可写入任务笔记');
+          }
+          throw error;
+        }
+        const { auditId, taskModelAllowed } = saveTaskNoteReceipt(db, actor, data);
+        const saved = ipcOk(true, auditId);
+        return data.allowTaskModel === true ? { ...saved, taskModelAllowed } : saved;
+      }).immediate();
+    } catch {
+      return ipcErr('AUDIT_UNAVAILABLE', '任务笔记未能保存，请稍后重试');
     }
-    auditRepository.writeAuditLog({
-      action_code: 'LOCAL_TASK_NOTES_SAVED',
-      action_target_type: 'analysis_task',
-      action_target_id: tid,
-      operator_name: opName(),
-      detail_json: JSON.stringify({
-        notes: notes.slice(0, 20000),
-        note_type: typeof noteType === 'string' && noteType ? noteType : 'other',
-      }),
-    });
-    return ipcOk(true);
   });
 }

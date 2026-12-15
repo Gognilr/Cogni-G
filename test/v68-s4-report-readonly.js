@@ -197,8 +197,8 @@ async function main() {
       assert.deepStrictEqual(w.scaleupDeductionService.listBasisTasks(w.projectId, 'nope'), []);
     });
 
-    // ═══ 偏置校正窗口不被放大任务占位 ═════════════════════════════════════════════════
-    await test('放大任务的执行反馈实测不占偏置校正的最近窗口：最近 5 条全是放大任务反馈时，较早的普通任务反馈仍被计入', () => {
+    // ═══ 旧偏置不冒充具名监测证据 ═════════════════════════════════════════════════
+    await test('Q027：未定稿的裸反馈与 5 条放大任务反馈均不能写全局偏置；有完整来源的正例见 v70-w53-feedback-evidence', () => {
       const { biasCorrectionService } = require(dist('services', 'bias-correction-service'));
       const ordinary = taskRepository.createTask({
         task_name: 'S42 偏置普通任务', task_type: 'current_optimization', task_source: 'manual_create', confidentiality_level: 'normal',
@@ -212,9 +212,10 @@ async function main() {
       for (let i = 0; i < 5; i++) feedback(dedId, { s42_bias_field: 99 });
       biasCorrectionService.recomputeAndStoreBias(ordinary.id, JSON.stringify({ s42_bias_field: 12 }));
       const row = db.prepare("SELECT bias_value, n_samples FROM pred_bias_state WHERE field_code='s42_bias_field'").get();
-      assert.ok(row, '普通任务的反馈应被计入（放大任务的 5 条不得把窗口占满）');
-      assert.strictEqual(row.n_samples, 1);
-      assert.strictEqual(row.bias_value, 2);
+      assert.strictEqual(row, undefined);
+      const legacy = biasCorrectionService.applyCorrection([{field_code:'s42_bias_field',predicted_value:1.123456789}]);
+      assert.strictEqual(legacy[0].corrected_value,1.123456789);
+      assert.strictEqual(legacy[0].n_samples,0);
     });
 
     // ═══ 报告判定 ═════════════════════════════════════════════════════════════════════

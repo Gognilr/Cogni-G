@@ -45,6 +45,7 @@ app.whenReady().then(async () => {
     app.setPath('userData', dir);
     database.initDatabase(path.join(dir, 'h18.db'));
     const db = database.getDatabase();
+    const seeds=require(dist('main','db-seeds-platform'));seeds.seedFieldTypeDimensions(db);seeds.seedUnitConversions(db);seeds.seedUnits(db);
     db.pragma('foreign_keys = OFF');
     const { ruleEngineService } = require(dist('services', 'rule-engine-service'));
     const { ConstraintCompilerService } = require(dist('services', 'constraint-compiler-service'));
@@ -55,8 +56,8 @@ app.whenReady().then(async () => {
     db.prepare('UPDATE expression_rules SET enabled = 0').run();
 
     const names = { [F.forbid]: '完全禁调参数', [F.step]: '限量禁调参数', [F.c]: '合计参数甲', [F.d]: '合计参数乙', [F.e]: '偏差设定值', [F.f]: '偏差实测值', [F.free]: '无规则参数', [F.legacy]: '旧文本规则参数' };
-    const addField = db.prepare(`INSERT INTO field_dictionary (field_code, field_name, unit, process_code, safe_range_min, safe_range_max, constraint_type, variable_role, decision_role)
-      VALUES (?, ?, 'C', ?, 0, 1000, 'hard', 'MV', 'MV')`);
+    const addField = db.prepare(`INSERT INTO field_dictionary (field_code, field_name,unit,process_code,safe_range_min,safe_range_max,constraint_type,variable_role,decision_role,standard_field_type,quantity_kind,canonical_unit,value_semantics,basis_mass_or_molar,basis_dry_or_wet)
+      VALUES(?,?,'kg/h',?,0,1000,'hard','MV','MV','flow','MASS_FLOW','kg/h','RATE','MASS','WET')`);
     for (const code of Object.values(F)) addField.run(code, names[code], P);
     const addNode = db.prepare('INSERT INTO cp_graph_nodes (node_id, display_name, node_code, linked_field_code, parent_stage_code, parent_area_code, is_active, process_code) VALUES (?,?,?,?,?,?,1,?)');
     addNode.run('h18-n1', '一号设备', 'H18-U-1', null, 'H18-STG', 'H18-AREA', P);
@@ -68,8 +69,8 @@ app.whenReady().then(async () => {
       addRule.run(code, name, type, st, sc, '文字描述', lo, hi, action, form, body ? JSON.stringify(body) : null);
     rule('H18-R-FORBID', '完全禁调规则', 'forbidden_adjustment', 'metric', F.forbid, null, null, 'block', 'forbidden', { form: 'forbidden', fields: [F.forbid], max_change: null, direction: 'both' });
     rule('H18-R-STEP', '限量禁调规则', 'forbidden_adjustment', 'unit', 'H18-U-1', -10, 10, 'block', 'forbidden', { form: 'forbidden', fields: [F.step], max_change: 10, direction: 'both' });
-    rule('H18-R-AGG', '工段合计规则', 'equipment_load', 'stage', 'H18-STG', null, 110, 'block', 'aggregate', { form: 'aggregate', fields: [F.c, F.d], method: 'sum', lower: 80, upper: 120, unit: 'C' });
-    rule('H18-R-DEV', '区域偏差规则', 'deviation_control', 'area', 'H18-AREA', null, 5, 'block', 'deviation', { form: 'deviation', field_a: F.e, field_b: F.f, max_deviation: 5, unit: 'C' });
+    rule('H18-R-AGG', '工段合计规则', 'equipment_load', 'stage', 'H18-STG', null, 110, 'block', 'aggregate', { form: 'aggregate', fields: [F.c, F.d], method: 'sum', lower: 80, upper: 120, unit: 'kg/h' });
+    rule('H18-R-DEV', '区域偏差规则', 'deviation_control', 'area', 'H18-AREA', null, 5, 'block', 'deviation', { form: 'deviation', field_a: F.e, field_b: F.f, max_deviation: 5, unit: 'kg/h' });
     rule('H18-R-TEXT', '旧文本禁调规则', 'forbidden_adjustment', 'metric', F.legacy, -10, 10, 'block');
 
     db.prepare("INSERT INTO analysis_tasks(task_code,task_name,task_type,task_source,creator_name,confidentiality_level,target_summary,process_code) VALUES('H18-T1','H18','current_optimization','manual','H18','normal','h18',?)").run(P);
@@ -77,15 +78,15 @@ app.whenReady().then(async () => {
     const area = db.prepare('INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?, ?, ?, 1)').run(taskId, 'h18a', 'H18区').lastInsertRowid;
     const stage = db.prepare('INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?, ?, ?, ?, 1)').run(taskId, area, 'h18s', 'H18阶段').lastInsertRowid;
     const unit = db.prepare('INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?, ?, ?, ?, ?, 1)').run(taskId, stage, 'h18u', 'H18单元', 'reactor').lastInsertRowid;
-    const addVal = db.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, is_external_send) VALUES (?, ?, ?, ?, ?, 50, 1)');
+    const addVal = db.prepare('INSERT INTO task_process_metric_values (task_id, task_process_stage_id, task_process_unit_id, field_code, field_name, actual_value, is_external_send,unit) VALUES (?, ?, ?, ?, ?, 50, 1,\'kg/h\')');
     for (const code of Object.values(F)) addVal.run(taskId, stage, unit, code, names[code]);
 
     const check = rec => ruleEngineService.checkRestoredRecommendations(taskId, { recommendations: Array.isArray(rec) ? rec : [rec] });
-    const rr = (code, lo, hi) => ({ field_code: code, suggested_range_min: lo, suggested_range_max: hi });
+    const rr = (code, lo, hi) => ({ field_code: code, suggested_range_min: lo, suggested_range_max: hi,unit:'kg/h' });
     const hard = res => res.violations.filter(v => v.violation_level === 'HARD_VIOLATION');
     const named = (res, name) => hard(res).filter(v => v.rule_description.includes(name));
     const current = Object.fromEntries(Object.values(F).map(c => [c, 50]));
-    const set = compiler.compileForProcess(P, { operation: 'INSPECT' }, db);
+    const set = compiler.compileForProcess(P, { operation: 'INSPECT',taskId }, db);
 
     await test('① 禁调：完全禁调出现即硬违规并指名；限量禁调两端各自判定，方向只限上调时下调放行', () => {
       const res = check(rr(F.forbid, 50, 50));
@@ -95,9 +96,10 @@ app.whenReady().then(async () => {
       assert.strictEqual(check(rr(F.free, 10, 20)).passed, true, '建议别的参数不受影响');
       assert.strictEqual(check(rr(F.step, 55, 58)).passed, true, '±10 内放行');
       const up = check(rr(F.step, 55, 65));
-      assert.strictEqual(up.passed, false); assert.ok(named(up, '限量禁调规则').some(v => v.actual_value === 65 && v.limit_value === 10), JSON.stringify(up.violations));
+      assert.strictEqual(up.passed, false); assert.ok(named(up, '限量禁调规则').some(v => v.actual_value === 15 && v.limit_value === 10 && v.rule_description.includes('65') && v.rule_description.includes('50')), JSON.stringify(up.violations));
       const down = check(rr(F.step, 35, 45));
       assert.strictEqual(down.passed, false, '双向：下调 15 也拦');
+      assert.ok(named(down,'限量禁调规则').some(v=>v.actual_value===15&&v.limit_value===10),'比较列都是非负绝对幅度，不拿端点或百分比比较');
       assert.strictEqual(check(rr(F.step, 40, 60)).passed, true, '恰好 ±10 含在内');
       const inc = binding.evaluateBinding({ form: 'forbidden', fields: [F.step], max_change: 10, direction: 'increase' }, { current, proposed: { [F.step]: { lo: 30, hi: 40 } } });
       assert.strictEqual(inc.state, 'passed', '只限上调：下调放行');
@@ -105,6 +107,9 @@ app.whenReady().then(async () => {
 
     await test('② 聚合量上下限：合计越下限 / 越上限各拦一次并指名；合规放行', () => {
       assert.strictEqual(check(rr(F.c, 45, 55)).passed, true, '合计 95~105 在 [80,120] 内');
+      const noSource=check({...rr(F.c,45,55),unit:null});
+      assert.strictEqual(noSource.determinate,false,'a dictionary unit alone is not evidence for these proposed coordinates');
+      assert.strictEqual(noSource.passed,false);assert.ok(named(noSource,'工段合计规则').some(v=>v.actual_value===null&&v.limit_value===null));
       const low = check(rr(F.c, 10, 20));
       assert.strictEqual(low.passed, false); assert.ok(named(low, '工段合计规则').some(v => v.actual_value === 60 && v.limit_value === 80), JSON.stringify(low.violations));
       const high = check(rr(F.d, 60, 80));
@@ -147,7 +152,7 @@ app.whenReady().then(async () => {
       let blocked = 0;
       for (const [code, v] of cases) {
         const second = check(rr(code, v, v));
-        const cand = compiler.evaluateCandidate(set, { [code]: v }, { currentValues: current });
+        const cand = compiler.evaluateCandidate(set, { [code]: v }); // actual task values/units frozen by compileForProcess
         for (const rc of Object.keys(ruleName)) {
           const s2 = named(second, ruleName[rc]).length > 0;
           const cc = cand.reasons.includes('STRUCTURED_RULE_VIOLATION:' + idOf(rc));

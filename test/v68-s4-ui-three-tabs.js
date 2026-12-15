@@ -46,6 +46,7 @@ function makeSandbox() {
     setAttribute() {}, getAttribute() { return null; }, closest() { return null; }, insertBefore() {}, remove() {},
   }, extra || {});
   const ctx = {
+    currentUserInfo: { id: 7 }, currentPage: 'page-scaleup-center',
     console, setTimeout: () => 0, clearTimeout() {},
     formatUtcDate: value => String(value || ''), // Isolated host; real UTC formatting has its own T20 gate.
     navigator: { userAgent: 'node' }, localStorage: { getItem() { return null; }, setItem() {} },
@@ -233,7 +234,7 @@ async function main() {
     s.run('_scaleupProjectId = 3');
     await s.run('window.scaleupDedAssess()');
     assert.deepStrictEqual(JSON.parse(JSON.stringify(s.calls.assess)), [{ project_id: 3, from_level: 'lab', to_level: 'pilot', base_task_id: 11 }]);
-    assert.ok(readiness.innerHTML.includes('条件已满足') && readiness.innerHTML.includes('放大倍数 37') && readiness.innerHTML.includes('可换算 2 个字段'));
+    assert.ok(readiness.innerHTML.includes('条件已满足') && readiness.innerHTML.includes('放大倍数 37') && readiness.innerHTML.includes('可带入 2 个字段'));
     assert.ok(readiness.innerHTML.includes('超出可信外推范围') && readiness.innerHTML.includes('没有对应关系'));
     assert.ok(!/secret_from_code/.test(readiness.innerHTML), '就绪清单不得露出字段编码');
     assert.strictEqual(start.disabled, false);
@@ -288,9 +289,10 @@ async function main() {
   await test('③ 任务列表：状态 / 方向 / 倍数 / 外推 / 先验证据一行看全；草稿显示「开始分析」；任务名转义；操作员看不到「开始分析」与「开始推演」', async () => {
     const s = makeSandbox();
     const box = s.el('suDedList');
+    s.run('_scaleupProjectId = 3');
     s.ctx.__list = [
-      { task_id: 5, task_name: '放大<img src=x onerror=1>', from_level: 'lab', to_level: 'pilot', scale_ratio: 37.123456, extrapolation_exceeded: 1, task_status: 'draft', ml_prior_status: null },
-      { task_id: 6, task_name: '已决策任务', from_level: 'pilot', to_level: 'prod', scale_ratio: 4, extrapolation_exceeded: 0, task_status: 'decision_finalized', ml_prior_status: 'available' },
+      { project_id: 3, task_id: 5, task_name: '放大<img src=x onerror=1>', from_level: 'lab', to_level: 'pilot', scale_ratio: 37.123456, extrapolation_exceeded: 1, task_status: 'draft', ml_prior_status: null },
+      { project_id: 3, task_id: 6, task_name: '已决策任务', from_level: 'pilot', to_level: 'prod', scale_ratio: 4, extrapolation_exceeded: 0, task_status: 'decision_finalized', ml_prior_status: 'available' },
     ];
     await s.run('window.scaleupRenderDeductionList(3)');
     const html = box.innerHTML;
@@ -310,6 +312,102 @@ async function main() {
     s.ctx.__list = [];
     await s.run('window.scaleupRenderDeductionList(3)');
     assert.ok(box.innerHTML.includes('还没有放大推演任务'));
+  });
+
+  await test('Q106 基准任务失败非空，重试只重读该级；换级不能借用旧就绪结果', async () => {
+    const s = makeSandbox();
+    const sel = s.el('suDedBase', { value: '11' });
+    const from = s.el('suDedFrom', { value: 'lab' });
+    s.el('suDedTo', { value: 'pilot' });
+    const ready = s.el('suDedReadiness');
+    const start = s.el('suDedStartBtn');
+    s.run('_scaleupProjectId = 3');
+    const api = s.ctx.api.scaleupDeduction;
+    let release, checks = 0;
+    api.assess = () => {
+      if (++checks > 1) return Promise.resolve({ ok: false });
+      return new Promise(resolve => { release = resolve; });
+    };
+    const old = s.run('window.scaleupDedAssess()');
+    from.value = 'pilot';
+    api.basisTasks = async () => { throw new Error('fixture-private-error'); };
+    await s.run('window.scaleupDedLoadBasis()');
+    release({ ok: true, data: { ready: true } });
+    await old;
+    assert.ok(sel.disabled && start.disabled && !sel.value);
+    assert.doesNotMatch(sel.innerHTML, /暂无可用任务|fixture-private-error/);
+    assert.match(sel.innerHTML, /读取失败/);
+    await s.run('window.scaleupDedAssess()');
+    assert.doesNotMatch(ready.innerHTML, /条件已满足|fixture-private-error/);
+    const retry = [];
+    api.basisTasks = async p => { retry.push({ ...p }); return { ok: true, data: [] }; };
+    s.fire(ready.innerHTML, 'scaleup.retryDedBasis');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepStrictEqual(retry, [{ project_id: 3, from_level: 'pilot' }]);
+    assert.match(sel.innerHTML, /该级别暂无可用任务/);
+    assert.doesNotMatch(ready.innerHTML, /重试/);
+    assert.ok(sel.disabled && start.disabled);
+    assert.equal(checks, 1, '基准任务未读到前不重新核对');
+    assert.equal(s.calls.create.length, 0);
+  });
+
+  await test('Q106 推演任务失败可单独重试，不虚报暂无任务或展示残缺记录', async () => {
+    const s = makeSandbox();
+    const box = s.el('suDedList');
+    s.run('_scaleupProjectId = 3');
+    const api = s.ctx.api.scaleupDeduction;
+    const row = { project_id: 3, task_id: 42, task_name: '样本', task_status: 'draft',
+      from_level: 'lab', to_level: 'pilot', scale_ratio: 1, extrapolation_exceeded: 0 };
+    for (const result of [null, { ok: false, errorMsg: 'fixture-private-error' },
+      { ok: true, data: [null] }, { ok: true, data: [{ ...row, project_id: 4 }] },
+      { ok: true, data: [{ ...row, scale_ratio: null }] }]) {
+      api.list = async () => result;
+      await s.run('window.scaleupRenderDeductionList(3)');
+      assert.match(box.innerHTML, /读取失败/);
+      assert.doesNotMatch(box.innerHTML, /还没有放大推演任务|开始分析|fixture-private-error/);
+    }
+    const calls = [];
+    api.list = async p => { calls.push({ ...p }); return { ok: true, data: [row] }; };
+    s.fire(box.innerHTML, 'scaleup.retryDedList');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepStrictEqual(calls, [{ project_id: 3 }]);
+    assert.match(box.innerHTML, /样本/);
+    assert.doesNotMatch(box.innerHTML, /读取失败/);
+    assert.equal(s.calls.basis.length + s.calls.create.length + s.calls.assess.length, 0);
+  });
+
+  await test('Q106 旧列表响应、换项目与离页均不覆盖新列表或启用开始按钮', async () => {
+    const s = makeSandbox();
+    s.run('_scaleupProjectId = 3');
+    const api = s.ctx.api.scaleupDeduction;
+    const sel = s.el('suDedBase'), box = s.el('suDedList');
+    const from = s.el('suDedFrom', { value: 'lab' });
+    s.el('suDedReadiness'); const start = s.el('suDedStartBtn');
+    let oldBasis, oldList;
+    api.basisTasks = () => new Promise(resolve => { oldBasis = resolve; });
+    api.list = () => new Promise(resolve => { oldList = resolve; });
+    const basis = s.run('window.scaleupDedLoadBasis()');
+    const list = s.run('window.scaleupRenderDeductionList(3)');
+    from.value = 'pilot';
+    api.basisTasks = async () => ({ ok: true, data: [{}] });
+    api.list = async () => { throw new Error('fixture-private-error'); };
+    await s.run('window.scaleupDedLoadBasis()');
+    await s.run('window.scaleupRenderDeductionList(3)');
+    oldBasis({ ok: true, data: [{ id: 9, task_name: '旧级', task_status: 'draft', created_at: '2026-01-01' }] });
+    oldList({ ok: true, data: [] });
+    await Promise.all([basis, list]);
+    assert.match(sel.innerHTML, /读取失败/);
+    assert.match(box.innerHTML, /读取失败/);
+    assert.ok(start.disabled && sel.disabled);
+    assert.equal(s.calls.assess.length, 0);
+    api.list = async () => ({ ok: true, data: [] });
+    for (const transition of ['_scaleupProjectId = 4', 'currentPage = "page-dashboard"', 'currentUserInfo = null']) {
+      s.run('_scaleupProjectId = 3; currentPage = "page-scaleup-center"');
+      const late = s.run('window.scaleupRenderDeductionList(3)');
+      s.run(transition);
+      await late;
+      assert.doesNotMatch(box.innerHTML, /还没有放大推演任务/);
+    }
   });
 
   // ═══ ④ 报告与实测 ═════════════════════════════════════════════════════════════════

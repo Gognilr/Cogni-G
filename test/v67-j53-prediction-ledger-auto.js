@@ -21,7 +21,7 @@
  *  ⑤ 登记不上时**指名真因**并留审计，不静默；
  *  ⑥ 资格进度（每目标缺口 / OOD 对照）是服务端现算的事实，门槛没冻结就直说没冻结；
  *  ⑦ 进度真的桥到渲染层并被调用（服务在、界面够不着 = J38/J41/J52 反复出现的那种死层）；
- *  ⑧ 资格评估数到的已核验标签真的随自动回填增加。
+ *  ⑧ 无定位旧回录不会自动成为已核验标签。
  */
 const assert = require('assert');
 const crypto = require('crypto');
@@ -32,7 +32,10 @@ const { app } = require('electron');
 
 function caught(fn) { try { fn(); return null; } catch (e) { return e; } }
 
-app.whenReady().then(() => {
+// 两组隔离窗口串行运行。关掉第一组的最后一个窗口不能让 Electron 提前以 0 退出。
+// 仅由下方 finally 的 app.exit(code) 按实际断言结果结束。
+app.on('window-all-closed', () => {});
+app.whenReady().then(async () => {
   const root = path.resolve(__dirname, '..');
   const dist = (...parts) => path.join(root, 'dist', ...parts);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v67-j53-'));
@@ -130,6 +133,7 @@ app.whenReady().then(() => {
       .run(taskId, stageId, TARGET_B, 'J53 汽油硫');
 
     // 侧车真实输出的形状：保形区间是 conf_lo/conf_hi，另有分位 q10/q90；两者不是一回事。
+    db.prepare("UPDATE analysis_tasks SET data_origin='IMPORTED' WHERE id=?").run(taskId);
     const predictionJson = (ron) => JSON.stringify({
       source: 'xgboost',
       predictions: [
@@ -259,23 +263,23 @@ app.whenReady().then(() => {
     assert.strictEqual(progress.thresholds_frozen, true);
     assert.strictEqual(progress.min_verified_labels_per_target, 3);
     assert.strictEqual(progress.total_required, 6, '两个目标 × 每目标 3 条');
-    assert.strictEqual(progress.total_verified, 2, '两个目标各回填了一条实绩');
-    assert.strictEqual(progress.total_shortfall, 4, '还差 4 条——「还差多少」必须说得出来，不能只说"不足"');
+    assert.strictEqual(progress.total_verified, 0, '两条无定位回录都不能用于资格');
+    assert.strictEqual(progress.total_shortfall, 6, '还差 6 条——「还差多少」必须说得出来，不能只说"不足"');
     const shortB = progress.targets.find(x => x.target_field_code === TARGET_B);
-    assert.strictEqual(shortB.verified_labels, 1);
-    assert.strictEqual(shortB.shortfall, 2, '每个目标各自的缺口都要给出来');
-    assert.ok(shortB.pending_observations >= 1, '已预测待回填的条数要看得见（化验一到就转成已核验标签）');
+    assert.strictEqual(shortB.verified_labels, 0);
+    assert.strictEqual(shortB.shortfall, 3, '每个目标各自的缺口都要给出来');
+    assert.ok(shortB.pending_observations >= 1, '已预测待回填的条数要看得见（不自动认证）');
     // J55：非证据来源（演示种子 / 取证回环）不得计入已核验标签，但**排除条数要看得见**。
     const roundtrip = observations.listByModel(model.id, 50)
       .filter(r => r.target_field_code === TARGET_A && r.actual_value != null)[0];
     db.prepare("UPDATE prediction_observations SET data_origin='TEST_ROUNDTRIP' WHERE id=?").run(roundtrip.id);
     const afterMark = qualification.readinessProgress(model.id);
     const markedA = afterMark.targets.find(x => x.target_field_code === TARGET_A);
-    assert.strictEqual(markedA.verified_labels, progress.targets.find(x => x.target_field_code === TARGET_A).verified_labels - 1,
+    assert.strictEqual(markedA.verified_labels, 0,
       '标成 TEST_ROUNDTRIP 之后，这一条不得再算进已核验标签——实绩不是独立产生的，拿它数标签等于自证');
     assert.strictEqual(markedA.excluded_non_evidence, 1,
       '被排除的条数必须显式给出来：台账里有行、进度却不涨而不说原因，用户只会以为坏了');
-    assert.strictEqual(afterMark.total_excluded_non_evidence, 1);
+    assert.strictEqual(afterMark.total_excluded_non_evidence, 2);
     const assessedAfterMark = JSON.parse(db.prepare('SELECT validation_metrics_json FROM model_qualifications WHERE model_registry_id=? ORDER BY created_at DESC LIMIT 1').get(model.id)?.validation_metrics_json || '{}');
     void assessedAfterMark;
     // 手工登记那一类（TEST_MANUAL：测试期人工敲入，连预测那一半也是编的）同样不得计入。
@@ -285,7 +289,7 @@ app.whenReady().then(() => {
     db.prepare("UPDATE prediction_observations SET data_origin='LEGACY_EXISTING' WHERE id=?").run(roundtrip.id);
     assert.strictEqual(qualification.readinessProgress(model.id).targets.find(x => x.target_field_code === TARGET_A).verified_labels,
       progress.targets.find(x => x.target_field_code === TARGET_A).verified_labels,
-      '改回可计入来源后要恢复——排除口径只看 data_origin，不许留下副作用');
+      'LEGACY_EXISTING 不能恢复标签；无定位仍然未知');
 
     assert.strictEqual(progress.observed_ood_rate, 0.02);
     assert.strictEqual(progress.max_ood_rate, 0.1);
@@ -299,13 +303,14 @@ app.whenReady().then(() => {
       'preload 必须把资格进度桥给渲染层');
     assert.ok(monitor.includes('window.api.modelQualification.readinessProgress'),
       '渲染层必须真的调用它（桥搭好没人走等于没搭）');
-    assert.ok(/_mlReadinessProgressHtml\(\s*progress\.data\[row\.id\]/.test(monitor),
-      '模型门每一行都要显示该模型的资格进度');
+    assert.ok(/var details = progress\.data\[row\.id\];\s*var sameModel = details && details\.model_registry_id === row\.id && details\.process_code === row\.process_code;/.test(monitor)
+      && /_mlReadinessProgressHtml\(\s*sameModel \? details : null,\s*sameModel \? null : progress\.errors\[row\.id\]/.test(monitor),
+      '模型门每一行只显示同登记模型且同工艺的资格进度，错配时只能显示错误');
     assert.ok(/_mlReadinessProgressHtml\(\s*ledgerProgress\.data\[modelId\]/.test(monitor),
       '预测台账弹层里也要显示缺口');
     passed += 1;
 
-    // ── ⑧ 资格评估数到的已核验标签真的随自动回填增加 ────────────────────────────
+    // ── ⑧ 资格评估不把无来源的自动回填误算为已核验标签 ────────────────────────────
     const gate = { passed: true, evidence_reference: sha };
     const assessed = qualification.assess(model.id, {
       actor_name: validator.name, actor_user_id: validator.userId, actor_role: 'admin',
@@ -322,8 +327,8 @@ app.whenReady().then(() => {
     });
     const derived = JSON.parse(db.prepare('SELECT validation_metrics_json FROM model_qualifications WHERE id=?')
       .get(assessed.id).validation_metrics_json).ml_readiness_derivation.readiness;
-    assert.strictEqual(derived.verified_labels_by_target[TARGET_A], 1,
-      '资格评估数到的已核验标签必须来自自动回填的台账，实际：' + JSON.stringify(derived.verified_labels_by_target));
+    assert.strictEqual(derived.verified_labels_by_target[TARGET_A], 0,
+      '无来源旧回录不得为资格计数，实际：' + JSON.stringify(derived.verified_labels_by_target));
     assert.ok(assessed.missing_evidence.some(x => new RegExp(TARGET_B).test(x)),
       '还差的目标必须被如实列出来（1 条 < 门槛 3 条），实际 missing=' + JSON.stringify(assessed.missing_evidence));
     const bad = caught(() => observations.recordPrediction({
@@ -332,7 +337,131 @@ app.whenReady().then(() => {
     assert.ok(bad && /created_at/.test(bad.message), '非法预测时刻必须被拒，实际：' + (bad ? bad.message : '没有抛错'));
     passed += 1;
 
-    console.log('v67-j53-prediction-ledger-auto: ' + passed + '/8 passed');
+    // W5-2 Q036：同一真实 SQLite 夹具，分析输入写入与执行反馈是两类事实。
+    // 草稿的化验结果/计量单位仍按既有链收录；归档后的输入、血缘和实绩台账保持原样。
+    const productRow = db.prepare('SELECT id FROM task_product_result_values WHERE task_id=? AND field_code=?')
+      .get(taskId, TARGET_A);
+    processRepo.updateTaskProductResultValue(productRow.id, { unit: '1' });
+    assert.strictEqual(db.prepare('SELECT unit FROM task_product_result_values WHERE id=?').get(productRow.id).unit, '1');
+    const beforeFreeze = (id) => ({
+      product: db.prepare('SELECT actual_value_number,unit,data_source,sampled_at FROM task_product_result_values WHERE id=?').get(id),
+      lineage: db.prepare("SELECT COUNT(*) AS n FROM data_lineage_records WHERE entity_type='task_product_result_value' AND entity_id=?").get(String(id)).n,
+      ledger: observations.listByModel(model.id, 50).map(row => [row.id, row.actual_value, row.actual_unit]),
+    });
+    const addRaw = db.prepare('INSERT INTO task_raw_materials (task_id,material_type_code,material_type_name) VALUES (?,?,?)');
+
+    const otherRaw = Number(addRaw.run(taskId, 'R02', '其它任务原料').lastInsertRowid);
+    const frozenValue = beforeFreeze(productRow.id);
+    const taskRepo = require(dist('repositories', 'task-repository')).taskRepository;
+    const labContract = {
+      sourceSystem: 'lab_report', sourceRecord: 'j53-lab-report-readonly.xlsx', sourceTimezone: 'Asia/Shanghai',
+      qualityCode: 'good', unitsConfirmed: true,
+    };
+    for (const status of ['result_generated', 'decision_finalized', 'archived']) {
+      assert.strictEqual(taskRepo.updateTaskStatus(taskId, status).task_status, status);
+      assert.throws(() => processRepo.updateTaskProductResultValue(productRow.id, { actual_value_number: 95 }), { errorCode: 'TASK_INPUTS_FROZEN' });
+      assert.throws(() => labReport.writeToTask(taskId, [{ field_code: TARGET_A, value: 95 }],
+        '2026-06-05T13:00:00', labContract, 'j53-lab'), { errorCode: 'TASK_INPUTS_FROZEN' });
+      assert.deepStrictEqual(beforeFreeze(productRow.id), frozenValue, '已分析的数据、单位、逐值血缘与实绩台账均不受被拒绝写入影响');
+    }
+    passed += 1;
+
+    // ⑩ 04-A：真实 preload + 注册 IPC。化验回写应在取模板或解析文件前就拒绝。
+    // 另有一份可编辑的草稿，防止把“所有操作都失败”误判为权限收紧生效。
+    const { BrowserWindow } = require('electron');
+    const identity = require(dist('main', 'ipc-context'));
+    const ctx = identity.createIpcContext();
+    const { withAuthGate } = require(dist('main', 'ipc-auth-gate'));
+    const { capabilityManager } = require(dist('main', 'ipc-capabilities'));
+    const { ipcMain } = require('electron');
+    const { EntityAccessError } = require(dist('shared','entity-access-error'));
+    const parentFailures = [];
+    withAuthGate(() => {
+      // Electron strips errorCode when serializing an exception. Observe only
+      // this handler inside the real auth gate; rethrow the original error.
+      const guarded = ipcMain.handle;
+      ipcMain.handle = (channel, handler) => guarded.call(ipcMain,channel,
+        channel !== 'process:saveRawMaterialMetrics' ? handler : (...args) => {
+          try { return handler(...args); }
+          catch (error) { parentFailures.push(error); throw error; }
+        });
+      try { require(dist('main', 'ipc', 'process')).registerProcessHandlers(ctx); }
+      finally { ipcMain.handle = guarded; }
+      require(dist('main', 'ipc', 'lab-report')).registerLabReportHandlers(ctx);
+    });
+    const draftId = Number(db.prepare(`INSERT INTO analysis_tasks
+      (task_code,task_name,task_type,creator_name,target_summary,process_code,task_status)
+      VALUES ('AT-J53-0002','J53 草稿','PRODUCTION','j53-trainer','J53 草稿目标',?,'draft')`)
+      .run(PROCESS).lastInsertRowid);
+    const draftRow = Number(db.prepare('INSERT INTO task_product_result_values (task_id,field_code,field_name) VALUES (?,?,?)')
+      .run(draftId, TARGET_A, 'J53 草稿').lastInsertRowid);
+    const ownRaw = Number(addRaw.run(draftId, 'R01', '草稿原料').lastInsertRowid);
+    const metric = [{ field_code: 'M01', field_name: 'J53 原料', value_number: 0, unit: 'kg' }];
+    const win = new BrowserWindow({ show: false, webPreferences: {
+      preload: dist('main', 'preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false,
+    } });
+    try {
+      identity.setMainWindow(win);
+      identity.setCurrentUser({ id: trainerId, username:'j53-trainer', display_name:'j53-trainer', role:'admin' });
+      await win.loadURL('data:text/html;charset=utf-8,<main></main>');
+      const invoke = (method, ...args) =>
+        win.webContents.executeJavaScript('window.api.' + method + '(...' + JSON.stringify(args) + ')');
+      const update = (id, value) => invoke('process.updateProductMetricValue', id, { actual_value_number:value });
+      assert.strictEqual(await update(draftRow, 0), true);
+      const readDraft = () => db.prepare('SELECT actual_value_number FROM task_product_result_values WHERE id=?').get(draftRow).actual_value_number;
+      assert.strictEqual(readDraft(), 0);
+      await assert.rejects(update(String(draftRow), 8), /正整数/);
+      assert.strictEqual(readDraft(), 0);
+      assert.strictEqual(await invoke('process.saveRawMaterialMetrics', draftId, ownRaw, metric), true);
+      // Same process is not a substitute for the same parent task. A foreign
+      // parent and an absent parent must be indistinguishable before any save.
+      const owner = db.prepare(`SELECT r.task_id,t.process_code FROM task_raw_materials r
+        JOIN analysis_tasks t ON t.id=r.task_id WHERE r.id=?`);
+      assert.notStrictEqual(taskId,draftId);
+      assert.deepStrictEqual(owner.get(ownRaw),{task_id:draftId,process_code:PROCESS});
+      assert.deepStrictEqual(owner.get(otherRaw),{task_id:taskId,process_code:PROCESS});
+      const absent = db.prepare('SELECT MAX(id)+1 AS id FROM task_raw_materials').get().id;
+      const rawRows = () => db.prepare('SELECT * FROM task_raw_material_metric_values ORDER BY id').all();
+      const before = rawRows();
+      for (const id of [otherRaw,absent]) {
+        await assert.rejects(invoke('process.saveRawMaterialMetrics',draftId,id,metric), {
+          message: "Error invoking remote method 'process:saveRawMaterialMetrics': EntityAccessError: 目标记录不存在",
+        });
+        assert.strictEqual(parentFailures.length,1);
+        const denied = parentFailures.shift();
+        assert.ok(denied instanceof EntityAccessError);
+        assert.strictEqual(denied.errorCode,'ENTITY_NOT_FOUND');
+        assert.strictEqual(denied.code,'ENTITY_NOT_FOUND');
+        assert.deepStrictEqual(rawRows(),before);
+      }
+      // The repository's fallback is a different, later denial.
+      assert.throws(() => processRepo.saveTaskRawMaterialMetrics(draftId,otherRaw,metric),
+        {errorCode:'INVALID_MATERIAL_PARENT',message:'原料记录不可用或与当前任务不符'});
+      assert.deepStrictEqual(rawRows(),before);
+      assert.strictEqual(db.prepare('SELECT count(*) n FROM task_raw_material_metric_values WHERE task_id=?').get(draftId).n, 1);
+      const frozen = /分析输入已锁定/;
+      await assert.rejects(update(productRow.id, 95), frozen);
+      await assert.rejects(invoke('process.clearTaskSection', taskId, 'product'), frozen);
+      const token = capabilityManager.issue('historian.import', trainerId);
+      const late = await invoke('labReport.writeToTask', taskId, path.join(dir,'not-read.xlsx'), 999, labContract, token);
+      assert.strictEqual(late.errorCode, 'TASK_INPUTS_FROZEN');
+      assert.deepStrictEqual(beforeFreeze(productRow.id), frozenValue);
+      // 固定的历史反例：草稿标签不能抹掉已有完成证据，软归档也不可改。
+      db.prepare("UPDATE analysis_tasks SET analysis_completed_at=datetime('now') WHERE id=?").run(draftId);
+      await assert.rejects(update(draftRow, 10), frozen);
+      db.prepare('UPDATE analysis_tasks SET analysis_completed_at=NULL,is_archived=1 WHERE id=?').run(draftId);
+      await assert.rejects(update(draftRow, 11), frozen);
+      assert.strictEqual(readDraft(), 0);
+      passed += 1;
+    } finally {
+      identity.setCurrentUser(null);
+      win.destroy();
+    }
+    assert.strictEqual(passed, 10);
+    await require('./helpers/w52-task-ml-receipt')({
+      db, dist, root, processRepo, processCode:PROCESS, targetA:TARGET_A, targetB:TARGET_B, modelId:model.id,
+    });
+    console.log('v67-j53-prediction-ledger-auto: ' + passed + '/10 passed; freeze + IPC ownership, not event matching');
   } catch (e) {
     console.error((e && e.stack) || e);
     code = 1;

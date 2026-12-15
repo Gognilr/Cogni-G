@@ -21,7 +21,7 @@ type PendingRecommendation = Omit<Recommendation, 'id' | 'created_at' | 'updated
  * - 有 max_step_change 且能取得任务当前值时，建议区间逐端裁剪到允许步长内；
  * - 过滤/裁剪一律写仅追加审计链，避免“看起来合规”却无法回放原始输出。
  */
-function enforceRecommendationActionSafety(taskId: number, items: PendingRecommendation[]): PendingRecommendation[] {
+function enforceRecommendationActionSafety(taskId: number, items: PendingRecommendation[], record = true): PendingRecommendation[] {
   const db = getDatabase();
   const hasTable = (name: string): boolean => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
   // 兼容历史最小夹具：没有 V6 字典表时维持旧路径，完整生产库必有该表并 fail-closed 执行 MV 门。
@@ -50,7 +50,7 @@ function enforceRecommendationActionSafety(taskId: number, items: PendingRecomme
     const meta = fieldCode ? metaStmt.get(fieldCode) as { variable_role?: string | null; is_manipulable?: number | null; max_step_change?: number | null } | undefined : undefined;
     const actionable = meta?.variable_role === 'MV' || meta?.is_manipulable === 1;
     if (!actionable) {
-      auditRepository.writeAuditLog({
+      if (record) auditRepository.writeAuditLog({
         action_code: 'RECOMMENDATION_NON_MV_FILTERED', action_target_type: 'analysis_task', action_target_id: taskId,
         operator_name: 'system', detail_json: JSON.stringify({ field_code: fieldCode || null, recommendation_code: item.recommendation_code, variable_role: meta?.variable_role ?? null }),
       });
@@ -64,7 +64,7 @@ function enforceRecommendationActionSafety(taskId: number, items: PendingRecomme
     const current = typeof currentRow?.value === 'number' && Number.isFinite(currentRow.value) ? currentRow.value : null;
     // 有步限却无权威当前值时无法计算变化量：fail-closed，绝不原样放行。
     if (current == null) {
-      auditRepository.writeAuditLog({
+      if (record) auditRepository.writeAuditLog({
         action_code: 'RECOMMENDATION_MAX_STEP_BASELINE_MISSING', action_target_type: 'analysis_task', action_target_id: taskId,
         operator_name: 'system', detail_json: JSON.stringify({ field_code: fieldCode, recommendation_code: item.recommendation_code, max_step_change: maxStep, reason: '任务无可用当前实测值，无法验证单次调整幅度' }),
       });
@@ -77,7 +77,7 @@ function enforceRecommendationActionSafety(taskId: number, items: PendingRecomme
     const min = clamp(item.suggested_range_min);
     const max = clamp(item.suggested_range_max);
     if (min !== item.suggested_range_min || max !== item.suggested_range_max) {
-      auditRepository.writeAuditLog({
+      if (record) auditRepository.writeAuditLog({
         action_code: 'RECOMMENDATION_MAX_STEP_CLIPPED', action_target_type: 'analysis_task', action_target_id: taskId,
         operator_name: 'system', detail_json: JSON.stringify({
           field_code: fieldCode, recommendation_code: item.recommendation_code, current_value: current,
@@ -105,7 +105,7 @@ function enforceRecommendationActionSafety(taskId: number, items: PendingRecomme
  *自洽的值（那会让错误的模型输出看起来是对的）。无法解析到当前值时不阻断创建——
  * 建到那一步就是"未留痕"的诚实状态，动作包生成阶段的 CURRENT_VALUE_MISSING 门仍会把关。
  */
-function attachCurrentValueAndValidateDirection(taskId: number, items: PendingRecommendation[]): PendingRecommendation[] {
+function attachCurrentValueAndValidateDirection(taskId: number, items: PendingRecommendation[], record = true): PendingRecommendation[] {
   const db = getDatabase();
   const kept: PendingRecommendation[] = [];
   for (const item of items) {
@@ -130,7 +130,7 @@ function attachCurrentValueAndValidateDirection(taskId: number, items: PendingRe
         const conflict = (direction === ActionDirection.INCREASE && targetReference <= current.value)
           || (direction === ActionDirection.DECREASE && targetReference >= current.value);
         if (conflict) {
-          auditRepository.writeAuditLog({
+          if (record) auditRepository.writeAuditLog({
             action_code: 'RECOMMENDATION_DIRECTION_VS_CURRENT_VALUE_CONFLICT',
             action_target_type: 'analysis_task', action_target_id: taskId,
             operator_name: 'system',
@@ -169,7 +169,13 @@ export class RecommendationRepository {
     return (db.prepare('SELECT * FROM recommendations WHERE id = ?').get(recommendationId) as Recommendation) || null;
   }
 
-  saveRecommendations(taskId: number, recommendations: PendingRecommendation[]): void {
+  // Speculation only. The actual write repeats both guards and records all refusals.
+  previewRecommendations(taskId: number, recommendations: PendingRecommendation[]): PendingRecommendation[] {
+    return attachCurrentValueAndValidateDirection(taskId,
+      enforceRecommendationActionSafety(taskId, recommendations, false), false);
+  }
+
+  saveRecommendations(taskId: number, recommendations: PendingRecommendation[], onInserted?: (ids: readonly number[]) => void): void {
     const db = getDatabase();
     const now = new Date().toISOString();
     const safeRecommendations = enforceRecommendationActionSafety(taskId, recommendations);
@@ -187,13 +193,14 @@ export class RecommendationRepository {
         self_check_flag, self_check_violation,
         template_version_id, citations_json,
         source_provider_id, source_model_name,
-        current_value_at_proposal, current_value_unit_at_proposal, current_value_source_table_at_proposal,
+        current_value_at_proposal, current_value_unit_at_proposal, current_value_source_table_at_proposal, completion_truncated,
         created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insertMany = db.transaction((items: typeof validatedRecommendations) => {
+      const ids: number[] = [];
       for (const r of items) {
-        stmt.run(
+        const inserted = stmt.run(
           taskId, r.recommendation_code, r.recommendation_type, r.goal_type, r.goal_text,
           r.action_target_type, r.action_target_code, r.action_target_name, r.action_direction,
           r.suggested_range_min ?? null, r.suggested_range_max ?? null, r.unit ?? null,
@@ -221,9 +228,12 @@ export class RecommendationRepository {
           r.current_value_at_proposal ?? null,
           r.current_value_unit_at_proposal ?? null,
           r.current_value_source_table_at_proposal ?? null,
+          r.completion_truncated ?? null,
           now, now
         );
+        if (onInserted) ids.push(Number(inserted.lastInsertRowid));
       }
+      onInserted?.(ids);
     });
     insertMany(validatedRecommendations);
   }

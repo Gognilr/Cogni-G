@@ -89,35 +89,10 @@ export function registerBatchLineageHandlers(ctx: IpcContext): void {
       return ipcErr((error as { errorCode?: string }).errorCode || 'BATCH_CONFIRM_FAILED', (error as Error).message);
     }
   });
-  ipcMain.handle('batchLineage:bindQualityEvents', (_e, batchId: unknown, eventIds: unknown, token: unknown) => {
-    const parsed = parseIpcInput(
-      z.object({ batchId: Id, eventIds: z.array(Id).min(1).max(500) }),
-      { batchId, eventIds },
-    );
-    if (!parsed.ok) return parsed.result;
-    try {
-      productionBatchAccessService.assert(ctx.currentUser(), parsed.data.batchId, 'write');
-      const auth = editable(token);
-      if (auth) return auth;
-      const result = getDatabase().transaction(() => {
-        const bound = batchLineageService.bindQualityEvents(parsed.data.batchId, parsed.data.eventIds);
-        auditRepository.writeAuditLog({
-          action_code: 'BATCH_QUALITY_EVENTS_BOUND',
-          action_target_type: 'production_batch',
-          action_target_uuid: parsed.data.batchId,
-          operator_name: operator(),
-          detail_json: JSON.stringify({ event_ids: parsed.data.eventIds, bound: bound.bound }),
-        });
-        return bound;
-      })();
-      return ipcOk(result);
-    } catch (error) {
-      return ipcErr((error as { errorCode?: string }).errorCode || 'BATCH_QUALITY_BIND_FAILED', (error as Error).message);
-    }
-  });
+
   /**
-   * R30：质量例外处理入口。鉴权与 bindQualityEvents 同级——本条会改写批次的
-   * 「未解决例外」计数，属于写操作，故同样要求 batch write 作用域 + graph.edit 能力令牌。
+   * R30：处理质量例外会改写批次的「未解决例外」计数，
+   * 所以要求批次写作用域和 graph.edit 能力令牌。
    * 处理说明没有对应列，落在审计明细里（本表只记处理人与处理时刻）。
    */
   ipcMain.handle('batchLineage:resolveQualityEvents', (_e, batchId: unknown, eventIds: unknown, note: unknown, token: unknown) => {

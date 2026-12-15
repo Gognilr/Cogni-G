@@ -7,6 +7,7 @@ import { industrialQuantityService } from './industrial-quantity-service';
 import { recordConsumption, recordOrigin, recordTransformation } from './data-provenance-service';
 import { autopublishEvidenceSnapshot } from './evidence-snapshot-autopublish';
 import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
+import { assertTaskInputsWritable } from '../shared/task-input-lifecycle';
 
 export interface TaskFileImportActor {
   userId: number;
@@ -249,6 +250,7 @@ export function importTaskTemplateFile(
   let snapshotId: string | null = null;
   let snapshotSha: string | null = null;
   db.transaction(() => {
+    assertTaskInputsWritable(db, taskId);
     const currentTask = db.prepare('SELECT process_code,production_batch_id FROM analysis_tasks WHERE id=?')
       .get(taskId) as { process_code: string | null; production_batch_id: string | null } | undefined;
     if (!currentTask || currentTask.process_code !== task.process_code) throw codedError('STATE_CONFLICT', '任务工艺在导入期间发生变化');

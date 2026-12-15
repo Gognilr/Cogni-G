@@ -3,7 +3,9 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { z } from 'zod';
+import { UtcTimestamp } from '../../shared/contracts/timestamp';
 import { IpcContext } from '../ipc-context';
+import { registerAuditStrategyTemplateHandlers } from './audit-strategy-templates';
 import { getDatabase } from '../database';
 import { auditRepository } from '../../repositories/audit-repository';
 import { auditPdfService } from '../../services/audit-pdf-service';
@@ -12,10 +14,11 @@ import { desensitizationPipeline } from '../../services/desensitization-pipeline
 import { dbReadWorkerService, resolveWorkerDatabasePath } from '../db-read-worker-service';
 import { taskRepository } from '../../repositories/task-repository';
 import { processRepository } from '../../repositories/process-repository';
-import { promptTemplateRepository } from '../../repositories/prompt-template-repository';
 import { settingsRepository } from '../../repositories/settings-repository';
 import { industrialLimitsRepository } from '../../repositories/industrial-limits-repository';
-import { promptRenderingService } from '../../services/prompt-rendering-service';
+import { cdpExportService } from '../../services/cdp-export-service';
+import { analysisEnrichmentService } from '../../services/analysis-enrichment-service';
+import { withTransientOutboundPreview } from '../../services/outbound/preview-context';
 import { capabilityManager, CapabilityError, CapabilityExpiredError } from '../ipc-capabilities';
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { v2ProtocolAdapter, V2SchemaValidationError } from '../../services/v2-protocol-adapter';
@@ -24,6 +27,7 @@ import { decodeTextBuffer } from '../../services/file-adapters/shared';
 import { parseIpcInput } from '../ipc-policy';
 import { complianceReportService } from '../../services/compliance-report-service';
 import { configurationChangeSetService, ConfigurationDomain } from '../../services/configuration-change-set-service';
+import { summarizeReidentificationRisk } from '../../services/reidentification-risk-service';
 
 export function registerAuditHandlers(ctx: IpcContext): void {
   const industrialCode = z.string().trim().min(1).max(200).regex(/^[^\u0000-\u001f\u007f]+$/);
@@ -53,6 +57,19 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   // 否则就出现"真相改了、痕迹没留下"的审计黑洞（这也是不 try/catch 吞掉它的原因）。
   const autoRegister = (domain: ConfigurationDomain, targetKey: string, before: unknown, after: unknown): void => {
     configurationChangeSetService.registerAutoApplied(domain, targetKey, before, after, actorName());
+  };
+  const applyClassificationBatch = (items: Parameters<typeof auditRepository.batchUpsertFieldClassifications>[0]): void => {
+    const db = getDatabase();
+    db.transaction(() => {
+      const getRow = db.prepare(`SELECT field_code, field_category, classification, restore_whitelist,
+        external_send_allowed, notes, enabled FROM field_classification WHERE field_code=?`);
+      const previous = new Map([...new Set(items.map(item => item.field_code))].map(code => [code, getRow.get(code) ?? null]));
+      auditRepository.batchUpsertFieldClassifications(items);
+      for (const [code, before] of previous) {
+        const after = getRow.get(code) ?? null;
+        if (JSON.stringify(before) !== JSON.stringify(after)) autoRegister('FIELD_CLASSIFICATION', code, before, after);
+      }
+    })();
   };
   const requireAuditAdmin = () => {
     try { ctx.requireAdmin(); return null; }
@@ -95,9 +112,20 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   });
 
   // 全局操作日志分页查询（审计中心"操作日志"Tab；后端方法早已存在，此处补注册）
-  ipcMain.handle('audit:listAuditLogs', (_event, params: { limit?: number; offset?: number } = {}) => {
+  const auditLogFilters = z.object({
+    limit: z.number().int().positive().max(500).optional(),
+    offset: z.number().int().nonnegative().optional(),
+    action_code: z.string().trim().max(200).optional(),
+    operator_name: z.string().trim().max(200).optional(),
+    from: UtcTimestamp.optional(),
+    to: UtcTimestamp.optional(),
+  }).strict().refine(value => !value.from || !value.to || Date.parse(value.from) < Date.parse(value.to), {
+    message: '开始时间必须早于结束时间', path: ['to'],
+  });
+  ipcMain.handle('audit:listAuditLogs', (_event, params: unknown = {}) => {
     const adminErr = requireAuditAdmin(); if (adminErr) return adminErr;
-    return auditRepository.listAuditLogs(params || {});
+    const parsed = parseIpcInput(auditLogFilters, params ?? {});
+    return parsed.ok ? auditRepository.listAuditLogs(parsed.data) : parsed.result;
   });
 
   ipcMain.handle('audit:complianceStats', (_event, fromIso: string, toIso: string) => {
@@ -149,6 +177,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
 
   // 问题#14①：删除脱敏规则（需 Capability Token 二次确认）
   ipcMain.handle('audit:deleteDesensitizationRule', (_event, id: number, capabilityToken?: string) => {
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     ctx.assertPositiveInt(id, 'id');
     const capErr = consumeCapabilityOrErr(capabilityToken, 'audit:deleteDesensitizationRule', { targetType: 'desensitization_rule', targetId: id });
     if (capErr) return capErr;
@@ -158,58 +187,15 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     return ipcOk({ deleted: true });
   });
 
-  ipcMain.handle('audit:upsertRuleForField', (_event, category: string, fieldCode: string, strategyType: string, allowExternalSend: boolean, configJson?: string) => {
+  ipcMain.handle('audit:upsertRuleForField', (_event, category: string, fieldCode: string, strategyType: string, allowExternalSend: boolean, configJson?: string, token?: string) => {
     // I3：直接决定单字段 allowExternalSend（是否允许出境），高敏感外发边界，仅管理员。
     try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const denied = consumeCapabilityOrErr(token, 'audit:upsertRuleForField', { targetType: 'system' });
+    if (denied) return denied;
     return auditRepository.upsertRuleForField(category, fieldCode, strategyType, allowExternalSend, configJson);
   });
 
-  ipcMain.handle('audit:listStrategyTemplates', () => {
-    return auditRepository.listStrategyTemplates();
-  });
-
-  ipcMain.handle('audit:createStrategyTemplate', (_event, data: any) => {
-    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
-    return auditRepository.createStrategyTemplate(data);
-  });
-
-  ipcMain.handle('audit:updateStrategyTemplate', (_event, id: number, data: any) => {
-    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
-    return auditRepository.updateStrategyTemplate(id, data);
-  });
-
-  // F6：策略模板按任务类型激活映射 IPC
-  ipcMain.handle('audit:listTemplateActivations', () => {
-    return auditRepository.listTemplateActivations();
-  });
-
-  ipcMain.handle('audit:activateTemplateForTaskType', (_event, taskType: string, templateId: number, _operator: string) => {
-    ctx.requireAdmin(); // I3：脱敏策略模板按任务类型激活=外发脱敏边界配置，管理员限定（原仅 requireAuth）
-    const operator = actorName();
-    auditRepository.activateTemplateForTaskType(taskType, templateId, operator);
-    auditRepository.writeAuditLog({
-      action_code: 'STRATEGY_TEMPLATE_ACTIVATED',
-      action_target_type: 'system', action_target_id: 0, operator_name: operator || '未知',
-      detail_json: JSON.stringify({ task_type: taskType, template_id: templateId }),
-    });
-    return { ok: true };
-  });
-
-  ipcMain.handle('audit:deactivateTemplateForTaskType', (_event, taskType: string, _operator: string) => {
-    ctx.requireAdmin(); // I3：同 activate，管理员限定
-    const operator = actorName();
-    const changed = auditRepository.deactivateTemplateForTaskType(taskType);
-    if (changed) auditRepository.writeAuditLog({
-      action_code: 'STRATEGY_TEMPLATE_DEACTIVATED',
-      action_target_type: 'system', action_target_id: 0, operator_name: operator || '未知',
-      detail_json: JSON.stringify({ task_type: taskType }),
-    });
-    return { ok: true, changed };
-  });
-
-  ipcMain.handle('audit:getActiveTemplateForTaskType', (_event, taskType: string) => {
-    return { template_id: auditRepository.getActiveTemplateIdForTaskType(taskType) };
-  });
+  registerAuditStrategyTemplateHandlers(ctx);
 
   ipcMain.handle('audit:listTaskFieldMappings', (_event, taskId: number) => {
     ctx.assertEntityAccess('task', taskId, 'read');
@@ -253,28 +239,24 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     return { ok: true };
   });
 
-  // G7: 组合重识别风险计算（基于外发字段数的 k-匿名性估算）
-  ipcMain.handle('audit:computeReidentificationRisk', (_event, taskId: number) => {
+  ipcMain.handle('audit:computeReidentificationRisk', async (_event, taskId: number) => {
     // 权限错误必须在降级 catch 之外抛出，不能伪装成 low risk。
     ctx.assertEntityAccess('task', taskId, 'execute');
     try {
-      const { auditRepository: ar } = require('../../repositories/audit-repository');
-      const mappings = ar.listTaskFieldMappings(taskId) as Array<{ strategy_type: string }>;
-      // 外发字段数 = 非 P0_BLOCK 的映射数
-      const externalCount = mappings.filter(m => m.strategy_type !== 'P0_BLOCK').length;
-      return desensitizationPipeline.computeReidentificationRisk(taskId, externalCount);
+      const evidence = await dbReadWorkerService.computeKAnonymity(resolveWorkerDatabasePath(getDatabase()), taskId);
+      return summarizeReidentificationRisk(evidence);
     } catch (e) {
       return {
         available: false,
         risk_score: 1,
         risk_level: 'high',
         quasi_id_count: 0,
-        k_anonymity_estimate: 1,
+        k_anonymity_estimate: 0,
         evidence_event_count: 0,
         independent_batch_count: 0,
         duplicate_event_count: 0,
         time_span_days: 0,
-        explanation: `重识别风险证据计算失败，已按高风险处理：${String(e)}`,
+        explanation: '重识别风险证据读取失败，请稍后重试。',
       };
     }
   });
@@ -286,48 +268,33 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     return desensitizationService.previewDesensitizedPayload(taskId);
   });
 
-  ipcMain.handle('desensitization:previewFull', (_event, taskId: number) => {
-    // 在读取任务详情、构建 prompt 和运行脱敏管线前完成实体授权。
+  ipcMain.handle('desensitization:previewFull', async (_event, taskId: number) => {
     ctx.assertEntityAccess('task', taskId, 'execute');
-    const task = taskRepository.getTaskById(taskId);
-    const taskDetail = processRepository.getTaskDetail(taskId);
-
-    let promptText: string | null = null;
-    let templateName: string | null = null;
-
-    if (task && taskDetail) {
-      const activeTemplate = promptTemplateRepository.getActiveTemplate(task.task_type as any);
-      if (activeTemplate) {
-        templateName = (activeTemplate as any).template_name || activeTemplate.template_code;
-        const activeVersion = promptTemplateRepository.getPromptTemplateVersionDetail(
-          activeTemplate.template_code,
-          activeTemplate.active_version_no
-        );
-        if (activeVersion) {
-          try {
-            const rendered = promptRenderingService.renderTemplate(activeVersion, taskDetail);
-            promptText = rendered.rendered_text;
-          } catch { /* ignore */ }
-        }
-      }
+    const detail = processRepository.getTaskDetail(taskId);
+    if (!detail) return null;
+    // V7.0 W3-4 底座：预览入口。完整预览内部同样会 ensure；这里先算一次，保证下方回退分支的 build()
+    // 也读到同一行增强证据（幂等，已算过只查表；绝不抛错）。
+    await analysisEnrichmentService.ensure(taskId);
+    let previewError: string | undefined;
+    try {
+      const preview = await cdpExportService.previewTaskOutbound(taskId, actorName());
+      if (preview) return preview;
+    } catch (error) {
+      previewError = (error as Error).message;
     }
 
-    // P4-2: 保真度评分 — 构建上下文包、运行脱敏、计算三分量保真度分
-    // V6.8 Z1（R5）：逐项预览取自本次真实管线运行写下的映射，与实际出境同一口径。
-    // 管线跑不起来时不再退回模拟算法——那会把「从未算过的值」当成将要发出去的值展示。
-    let fidelity: import('../../services/desensitization-pipeline').FidelityScoreResult | null = null;
-    if (!taskDetail) return null;
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { taskContextBuilder } = require('../../services/task-context-builder') as
-      { taskContextBuilder: { build(d: typeof taskDetail): import('../../shared/types').TaskContextPackage } };
-    const contextPkg = taskContextBuilder.build(taskDetail);
-    const desensitizedPkg = desensitizationPipeline.desensitize(taskId, contextPkg);
-    try {
-      fidelity = desensitizationPipeline.computeFidelityScore(contextPkg, desensitizedPkg);
-    } catch { /* ignore — fidelity 是增强信息，不影响主流程 */ }
-
-    const fieldPreview = desensitizationService.previewFromPipelineRun(taskId);
-    return fieldPreview ? { ...fieldPreview, prompt_text: promptText, template_name: templateName, fidelity } : null;
+    // 配置或上下文不足时仍允许本机查看规则，完整出境正文留到能够构建实际请求时展示。
+    const { taskContextBuilder } = require('../../services/task-context-builder') as typeof import('../../services/task-context-builder');
+    const context = taskContextBuilder.build(detail);
+    const templateId = auditRepository.getActiveTemplateIdForTaskType(detail.task.task_type) ?? undefined;
+    return withTransientOutboundPreview(() => {
+      const projected = desensitizationPipeline.desensitize(taskId, context, { templateId });
+      let fidelity: ReturnType<typeof desensitizationPipeline.computeFidelityScore> | null = null;
+      try { fidelity = desensitizationPipeline.computeFidelityScore(context, projected); }
+      catch { /* 保真度为可选说明。 */ }
+      const fields = desensitizationService.previewFromPipelineRun(taskId);
+      return fields ? { ...fields, prompt_text: null, template_name: null, fidelity, preview_error: previewError } : null;
+    });
   });
 
   ipcMain.handle('desensitization:confirmOutboundFields', (_event, taskId: number, confirmations: any[]) => {
@@ -378,16 +345,11 @@ export function registerAuditHandlers(ctx: IpcContext): void {
   ipcMain.handle('desensitization:pipelineProcess', (_event, taskId: number) => {
     ctx.assertEntityAccess('task', taskId, 'execute');
     const { taskContextBuilder } = require('../../services/task-context-builder');
-    const { settingsRepository: sr } = require('../../repositories/settings-repository');
     const taskDetail = processRepository.getTaskDetail(taskId);
     if (!taskDetail) throw new Error('任务详情获取失败');
     const contextPkg = taskContextBuilder.build(taskDetail);
-    // 读取激活的脱敏策略模板
-    const storedTemplateId = sr.get('active_strategy_template_id');
-    const templateId = (storedTemplateId && storedTemplateId.trim() !== '')
-      ? parseInt(storedTemplateId, 10) || undefined
-      : undefined;
-    return desensitizationPipeline.desensitize(taskId, contextPkg, { templateId });
+    const templateId = auditRepository.getActiveTemplateIdForTaskType(taskDetail.task.task_type) ?? undefined;
+    return withTransientOutboundPreview(() => desensitizationPipeline.desensitize(taskId, contextPkg, { templateId }));
   });
 
   ipcMain.handle('desensitization:pipelineRestore', (_event, taskId: number, modelResult: any, _operatorName?: string) => {
@@ -426,21 +388,6 @@ export function registerAuditHandlers(ctx: IpcContext): void {
     }
   });
 
-  /**
-   * V6.4 R3 · 批量分级通道的留痕范围（**明确声明，不是遗漏**）。
-   *
-   * `field:batchSet` / `field:markEconomicConfidential` / `field:importSafetyCsv` 三个
-   * **批量**通道只写 `audit_logs`，**不补记 APPLIED 变更集逐行快照**。单条通道
-   * （setClassification / deleteClassification / toggleClassificationEnabled）则两者都有。
-   *
-   * 取舍理由：这三个通道的 repository 方法是整批写入的，要拿到逐条 before/after 必须改
-   * 其签名（返回逐行前后值），属独立改动面；而按整批登记一条汇总快照又会让
-   * `before_json`/`after_json` 失去"这一行改前改后是什么"的语义——那正是快照的全部价值。
-   *
-   * **已知代价**：`audit_logs` 会被归档服务按 90 天清理，因此这三个通道的痕迹是**有期限的**，
-   * 而变更集台账不归档。若将来需要长期可追溯的批量分级历史，正确做法是改 repository
-   * 取逐行前后值后补记，而不是给归档开豁免。
-   */
   ipcMain.handle('field:batchSet', (_event, items: Array<{
     field_code: string; field_category: string; classification: 'A' | 'B' | 'C'; notes?: string;
   }>) => {
@@ -451,7 +398,7 @@ export function registerAuditHandlers(ctx: IpcContext): void {
       if (!['A', 'B', 'C'].includes(item.classification)) return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, `field_code=${item.field_code} 的 classification 必须为 A、B 或 C`);
     }
     try {
-      auditRepository.batchUpsertFieldClassifications(items);
+      applyClassificationBatch(items);
       return ipcOk({ count: items.length });
     } catch (e: any) {
       return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, e.message || '批量字段分级设置失败');
@@ -664,17 +611,18 @@ export function registerAuditHandlers(ctx: IpcContext): void {
         const shown = errors.slice(0, 30).join('\n');
         return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, '导入校验未通过，未写入任何数据：\n' + shown + (errors.length > 30 ? `\n…共 ${errors.length} 处错误` : ''));
       }
-      if (classRows.length) auditRepository.batchUpsertFieldClassifications(classRows);
-      const limitCount = limitRows.length ? industrialLimitsRepository.batchUpsert(limitRows) : 0;
-      let operator = '系统';
-      try { operator = ctx.currentUser().username; } catch { /* 未登录回落 */ }
-      auditRepository.writeAuditLog({
-        action_code: 'SAFETY_BATCH_IMPORTED',
-        action_target_type: 'field_classification',
-        action_target_id: 0,
-        operator_name: operator,
-        detail_json: JSON.stringify({ classifications: classRows.length, limits: limitCount }),
-      });
+      const limitCount = getDatabase().transaction(() => {
+        if (classRows.length) applyClassificationBatch(classRows);
+        const count = limitRows.length ? industrialLimitsRepository.batchUpsert(limitRows) : 0;
+        auditRepository.writeAuditLog({
+          action_code: 'SAFETY_BATCH_IMPORTED',
+          action_target_type: 'field_classification',
+          action_target_id: 0,
+          operator_name: actorName(),
+          detail_json: JSON.stringify({ classifications: classRows.length, limits: count }),
+        });
+        return count;
+      })();
       return ipcOk({ classifications: classRows.length, limits: limitCount });
     } catch (e) {
       return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, (e as Error).message || '批量导入失败');

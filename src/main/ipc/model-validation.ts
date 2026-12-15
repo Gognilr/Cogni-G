@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron';
+import { getDatabase } from '../database';
 import { z } from 'zod';
 import { IpcContext } from '../ipc-context';
 import { ipcErr, ipcOk } from '../ipc-result';
@@ -7,15 +8,17 @@ import { capabilityManager } from '../ipc-capabilities';
 import { championChallengerService } from '../../services/champion-challenger-service';
 
 const RecordSchema = z.object({
-  model_registry_id: z.number().int().positive(),
+  model_registry_id: z.number().int().positive().safe(),
   process_code: z.string().trim().min(1).max(120),
   validation_type: z.enum(['TIME_HOLDOUT', 'BATCH_HOLDOUT', 'OOD', 'ENGINEERING_TOLERANCE', 'SHADOW']),
   dataset_snapshot_id: z.string().trim().min(1).max(200),
-  metrics: z.record(z.unknown()),
+  metrics: z.record(z.string(), z.unknown()),
   pass: z.boolean(),
+  supersedes_validation_id: z.string().trim().min(1).max(128).optional(),
+  correction_reason: z.string().trim().min(1).max(500).optional(),
   capabilityToken: z.string().trim().min(1),
-});
-const ListSchema = z.object({ model_registry_id: z.number().int().positive() });
+}).strict();
+const ListSchema = z.object({ model_registry_id: z.number().int().positive().safe() });
 
 /**
  * S5：`model_validation_runs` 的唯一应用层写 IPC。晋级门、图谱/ML 就绪度与模型资格
@@ -24,7 +27,12 @@ const ListSchema = z.object({ model_registry_id: z.number().int().positive() });
  */
 export function registerModelValidationHandlers(ctx: IpcContext): void {
   const requireAdmin = (): ReturnType<typeof ipcErr> | null => {
-    try { ctx.requireAdmin(); return null; } catch (error) { return ipcErr('UNAUTHORIZED', (error as Error).message); }
+    try {
+      ctx.requireAdmin();
+      const user = ctx.currentUser();
+      return getDatabase().prepare("SELECT 1 FROM users WHERE id=? AND username=? AND is_active=1 AND role='admin' AND account_kind='human'").get(user.id, user.username)
+        ? null : ipcErr('UNAUTHORIZED', '管理员会话已变更，请重新登录。');
+    } catch { return ipcErr('UNAUTHORIZED', '无法确认管理员身份。'); }
   };
   const actor = () => {
     const user = ctx.currentUser();

@@ -1,3 +1,8 @@
+import { refreshProcessDag } from './background-evidence/dag';
+import { graphBalanceRuntime } from './graph-balance-runtime';
+import { graphBalanceFacts } from './graph-balance-facts';
+import { analysisEnrichmentService } from './analysis-enrichment-service';
+import { reconciliationService } from './reconciliation-service';
 /**
  * V6.8 S3-2（R22 / R28）· S3-c：数据引擎编排器——本厂数据 → 样本 → 训练 → 注册候选 → 验证记录 → 影子期 →
  * 资格评估 / 批准 / 激活 → 自动退回，全程后台、全程留审计、全程不弹窗不进待办。
@@ -84,6 +89,14 @@ export class MlEngineOrchestrator {
   private pending = new Map<string, EngineTrigger>();
   private shadowQueue: Array<{ taskId: number; processCode: string; rawPackage: Record<string, unknown> }> = [];
   private shadowDraining = false;
+  private queuedNudges = 0;
+
+  /** 只检查，不取消任何任务。nudge 在 setTimeout 与 runOnce 之间也属已排队。 */
+  busyForSecurityProfileChange(): boolean {
+    return this.queuedNudges > 0 || this.running.size > 0 || this.pending.size > 0 ||
+      this.shadowDraining || this.shadowQueue.length > 0;
+  }
+
   private timers: ReturnType<typeof setTimeout>[] = [];
   private started = false;
   /** 训练步的全局串行链：所有工艺共用一个侧车，训练提交与等待结果不得重叠（其余步骤各工艺可并行）。 */
@@ -99,6 +112,32 @@ export class MlEngineOrchestrator {
     try {
       return engineStartDecision({ productionMode: isProductionMode(), sandbox: false, smoke: false, securityProfile: securityProfileForAuthorization() }).start;
     } catch { return false; }
+  }
+
+  /** The real main-process composition root registers this in every profile;
+   * a disabled configuration produces explicit SKIPPED rather than false evidence. */
+  registerGraphBalanceProvider(): void {
+    analysisEnrichmentService.registerProvider({
+      kind: 'material_balance', applicable: () => true,
+      dependencies: d => graphBalanceFacts(d.task.id).fingerprint,
+      readyCurrent: (d,payload) => reconciliationService.currentGraphReceipt(d.task.id,payload),
+      compute: async view => {
+        const facts = graphBalanceFacts(view.taskId);
+        if (!facts.ok) return {status:'SKIPPED',reasonCode:facts.reason};
+        if (view.signal.aborted) return {status:'SKIPPED',reasonCode:'BUDGET'};
+        const modelId=this.ensureAutoBalanceModel(facts.value.processCode);
+        if (!modelId) return {status:'SKIPPED',reasonCode:'AUTO_MODEL_UNAVAILABLE'};
+        return reconciliationService.runGraphV2(view.taskId,modelId,view.signal);
+      },
+    });
+    const { registerBackgroundProviders } = require('./background-evidence/provider') as typeof import('./background-evidence/provider');
+    registerBackgroundProviders(analysisEnrichmentService);
+  }
+
+  /** There is no generic approval handle; derive from the current process only. */
+  ensureAutoBalanceModel(pc:string):string|null {
+    if (!pc.trim() || graphBalanceRuntime() !== 'ENABLED') return null;
+    return asEngine(() => reconciliationService.ensureSystemGraphModel(pc));
   }
 
   /** bootstrap 调用（已按 engineStartDecision 判定过）：标 INTERRUPTED、安排首轮空闲运行与每日一次。 */
@@ -129,7 +168,11 @@ export class MlEngineOrchestrator {
     const pc = String(processCode || '').trim();
     if (!pc || !this.enabled()) return false;
     runOutsideDataEngineContext(() => {
-      const timer = setTimeout(() => { void this.runOnce(pc, trigger).catch(error => log.warn(`引擎运行异常：${pretty(error)}`)); }, 0);
+      const timer = setTimeout(() => {
+        this.queuedNudges--;
+        void this.runOnce(pc, trigger).catch(error => log.warn(`引擎运行异常：${pretty(error)}`));
+      }, 0);
+      this.queuedNudges++;
       timer.unref?.();
     });
     return true;
@@ -167,7 +210,7 @@ export class MlEngineOrchestrator {
 
   private async sweepAll(trigger: string): Promise<void> {
     if (!this.enabled()) return;
-    const rows = getDatabase().prepare("SELECT DISTINCT process_code FROM steady_state_windows WHERE process_code IS NOT NULL AND trim(process_code)<>''").all() as Array<{ process_code: string }>;
+    const rows = getDatabase().prepare("SELECT DISTINCT process_code FROM steady_state_windows WHERE process_code IS NOT NULL AND trim(process_code)<>'' UNION SELECT process_code FROM cp_graph_nodes WHERE is_active=1 AND process_code IS NOT NULL").all() as Array<{ process_code: string }>;
     for (const row of rows) await this.runOnce(row.process_code, trigger).catch(error => log.warn(`引擎运行异常：${pretty(error)}`));
   }
 
@@ -248,9 +291,12 @@ export class MlEngineOrchestrator {
 
   // ───────────────────────── 主流程 ─────────────────────────
   private async pipeline(pc: string, runId: number, setStage: (s: string) => void): Promise<{ state: EngineState; code: string | null; text: string; current?: number; required?: number }> {
+    // R49 is independent of ML weights, readiness and the rest of the training pipeline.
+    try { this.ensureAutoBalanceModel(pc); } catch (e) { log.warn(`[${pc}] 图谱衡算跳过：${pretty(e)}`); }
     // 步骤 8（先做，便宜）：已上岗模型自动退回
     setStage('WATCH');
     const retired = this.watchActiveModel(pc, runId);
+    refreshProcessDag(pc);
     if (retired) return { state: 'RETIRED', code: retired.code, text: retired.text };
 
     // 有在影子期的候选 → 推进它（步骤 6–7）；没有才开新一轮（步骤 1–5）
@@ -263,8 +309,10 @@ export class MlEngineOrchestrator {
 
   /** 工艺内有化验方法重复性、可作为目标的标签字段（目标集的候选，缺 r 的目标不进）。 */
   private labelFieldsWithTolerance(pc: string): { withR: string[]; missing: string[] } {
-    const codes = (getDatabase().prepare("SELECT field_code FROM field_dictionary WHERE field_category IN ('product','intermediate') AND process_code=?")
-      .all(pc) as Array<{ field_code: string }>).map(r => r.field_code);
+    const codes = (getDatabase().prepare(`SELECT DISTINCT f.field_code FROM field_dictionary f WHERE f.field_category='product' AND
+      (f.process_code=? OR (f.process_code IS NULL AND EXISTS (SELECT 1 FROM cp_graph_node_metrics m
+       JOIN cp_graph_nodes n ON n.node_id=m.node_id WHERE m.field_code=f.field_code AND n.process_code=?)))`)
+      .all(pc,pc) as Array<{ field_code: string }>).map(r => r.field_code);
     const got = toleranceForTargets(codes);
     return { withR: Object.keys(got.tolerances).sort(), missing: got.missing.map(m => m.field_code) };
   }
@@ -272,7 +320,7 @@ export class MlEngineOrchestrator {
   private async newCycle(pc: string, runId: number, setStage: (s: string) => void) {
     // ① 冷启动计数 + S3-3 稳态窗自动确认
     setStage('COLD_START');
-    const notes = detectPendingEngineWindows(pc);
+    const notes = await detectPendingEngineWindows(pc);
     const classification = classifyCandidateWindows(pc, { allowImportReceiptGroups: true });
     if (classification.ambiguous.length > 0) {
       notes.push(`${classification.ambiguous.length} 个稳态窗有歧义未确认（${classification.ambiguous.map(v => `#${v.window_id} ${v.detail}`).join('；')}）`);
@@ -284,7 +332,7 @@ export class MlEngineOrchestrator {
       throw new StageFailure('PREREGISTER', 'ML_ENGINE_NO_REPEATABILITY', `未提供化验方法重复性：没有任何目标能确定工程精度门的容差${missing.length ? `（还差：${missing.join('、')}）` : ''}`);
     }
     const preview = await historianImportService.pairLabelsWithFeatures({
-      commit: false, admittedDataOrigins: ENGINE_ADMITTED_DATA_ORIGINS, restrictLabelFields: withR, allowImportReceiptGroups: true,
+      commit: false, admittedDataOrigins: ENGINE_ADMITTED_DATA_ORIGINS, restrictProcessCode: pc, restrictLabelFields: withR, allowImportReceiptGroups: true,
     });
     const pooled = mlReadinessService.getProductionColdStartStatus(pc).paired_sample_count ?? 0;
     const need = 30;
@@ -307,13 +355,17 @@ export class MlEngineOrchestrator {
     try {
       paired = await this.serialTraining(() => historianImportService.pairLabelsWithFeatures({
         commit: true, actor: sysActor, trainingApproval: { approvedBy: sysActor.name, note: AUTO_APPROVAL_NOTE },
-        admittedDataOrigins: ENGINE_ADMITTED_DATA_ORIGINS, restrictLabelFields: config.target_fields,
+        admittedDataOrigins: ENGINE_ADMITTED_DATA_ORIGINS, restrictProcessCode: pc, restrictLabelFields: config.target_fields,
         allowImportReceiptGroups: true,
       }));
     } catch (error) {
       throw new StageFailure('TRAIN', 'ML_ENGINE_TRAINING_BLOCKED', `样本准入或训练被拦：${pretty(error)}`);
     }
-    const run = (paired.training_runs || [])[0];
+    const runs = paired.training_runs || [];
+    if (runs.length > 1 || runs.some(row => row.process_code !== pc)) {
+      throw new StageFailure('TRAIN', 'ML_ENGINE_TRAINING_SCOPE_MISMATCH', '训练收据不唯一或归属另一工艺，拒绝注册');
+    }
+    const [run] = runs;
     if (!run) throw new StageFailure('TRAIN', 'ML_ENGINE_NO_TRAINING_RUN', '本轮没有产生训练收据');
     if (!run.trained) throw new StageFailure('TRAIN', 'ML_ENGINE_TRAINING_FAILED', `训练未成功：${run.failure_reason || '未知原因'}`);
 
@@ -344,7 +396,13 @@ export class MlEngineOrchestrator {
       const q = status[t]?.abs_error_p95;
       if (typeof q === 'number' && Number.isFinite(q) && q >= 0) p95[t] = q; else p95Missing.push(t);
     }
-    const d1 = assessProductionBacktest(verified.evidence.metrics, targets, config.min_interval_coverage);
+    let trainingTargets: unknown;
+    try {
+      const declaration = JSON.parse(verified.evidence.job.training_config_json || '{}') as Record<string, unknown>;
+      trainingTargets = declaration?.target_field_codes;
+    } catch { trainingTargets = null; }
+    const d1 = assessProductionBacktest(verified.evidence.metrics, trainingTargets, config.min_interval_coverage,
+      { registeredTargets: config.target_fields });
     const tol = config.engineering_tolerance_by_target || {};
     // 工程精度门：化验重复性 r 是「两次测量差的 95% 界」，所以拿时间滚动绝对误差的 P95 去比，不用更宽松的平均误差；
     // P95 缺失（样本不足 / 旧侧车没给）一律 fail-closed：该记录 pass=false 且原因明示，绝不用 MAE 顶替。
@@ -434,6 +492,7 @@ export class MlEngineOrchestrator {
       modelRegistryService.approve(model.id, '数据引擎自动：全部客观门通过', actor);
       modelRegistryService.activate(model.id, `数据引擎自动上岗${previous ? `，替换旧模型 #${previous}` : ''}`, actor);
     });
+    refreshProcessDag(pc);
     return { state: 'QUALIFIED' as EngineState, code: 'ACTIVATED', text: `全部客观门通过，已自动上岗${previous ? `（旧模型 #${previous} 已退役）` : ''}` };
   }
 

@@ -20,10 +20,11 @@ jobs:
       COGNIG_ONLINE_ML_GATE_EVIDENCE: .ci-evidence\online-ml-gate.json
 
     steps:
-      - name: Set runner-temp paths
+      - name: Initialize job-local ML paths
         shell: pwsh
         run: |
-          "COGNIG_ML_WHEELHOUSE=$env:RUNNER_TEMP\cognig-wheelhouse" >> $env:GITHUB_ENV
+          "PYTHONUTF8=1" >> $env:GITHUB_ENV
+          "COGNIG_ML_WHEELHOUSE=$(Join-Path $env:RUNNER_TEMP 'cognig-wheelhouse')" >> $env:GITHUB_ENV
 
       - name: Checkout exact commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -77,4 +78,5 @@ jobs:
         with:
           name: ci-nightly-evidence-${{ github.sha }}
           if-no-files-found: error
+          include-hidden-files: true
           path: .ci-evidence/**

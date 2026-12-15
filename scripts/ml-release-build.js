@@ -67,17 +67,19 @@ function assertPlainDirectory(directory, label) {
 }
 
 function run(executable, args, options = {}) {
+  const capture = options.capture || options.sensitive;
   const result = childProcess.spawnSync(executable, args, {
     cwd: options.cwd || ROOT,
     env: options.env || process.env,
     encoding: 'utf8',
     windowsHide: true,
-    stdio: options.capture ? ['ignore', 'pipe', 'pipe'] : 'inherit'
+    stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit'
   });
   if (result.error) releaseError(`命令启动失败：${executable} ${result.error.message}`);
   if (result.status !== 0) {
-    const detail = options.capture ? `${result.stdout || ''}\n${result.stderr || ''}`.trim() : '';
-    releaseError(`命令失败（exit ${result.status}）：${executable} ${args.join(' ')}${detail ? `\n${detail}` : ''}`);
+    const detail = options.capture && !options.sensitive ? `${result.stdout || ''}\n${result.stderr || ''}`.trim() : '';
+    const command = options.sensitive ? executable : `${executable} ${args.join(' ')}`;
+    releaseError(`命令失败（exit ${result.status}）：${command}${detail ? `\n${detail}` : ''}`);
   }
   return options.capture ? String(result.stdout || '').trim() : '';
 }
@@ -304,6 +306,58 @@ function prepareWheelhouse(options, contract) {
   return destination;
 }
 
+function findWindowsSignTool() {
+  const kitsRoot = process.env['ProgramFiles(x86)']
+    ? path.join(process.env['ProgramFiles(x86)'], 'Windows Kits', '10', 'bin')
+    : 'C:\\Program Files (x86)\\Windows Kits\\10\\bin';
+  if (!fs.existsSync(kitsRoot)) return null;
+  const versions = fs.readdirSync(kitsRoot, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && /^\d+\.\d+\.\d+\.\d+$/.test(entry.name))
+    .map(entry => entry.name)
+    .sort()
+    .reverse();
+  for (const ver of versions) {
+    const candidate = path.join(kitsRoot, ver, 'x64', 'signtool.exe');
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function signWindowsExecutableIfConfigured(executable, tempRoot) {
+  if (process.platform !== 'win32') return false;
+  const cscLink = String(process.env.CSC_LINK || '').trim();
+  const cscPassword = String(process.env.CSC_KEY_PASSWORD || '');
+  if (!cscLink) return false;
+  if (!cscPassword) releaseError('已设置 CSC_LINK 但缺少 CSC_KEY_PASSWORD，无法在封签前对 ml_server.exe 签名');
+  const signtool = findWindowsSignTool();
+  if (!signtool) releaseError('未找到 Windows SDK signtool.exe，无法在封签前对 ml_server.exe 签名');
+  let pfxPath = cscLink;
+  let tempPfx = null;
+  if (!fs.existsSync(cscLink)) {
+    const normalized = cscLink.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+    tempPfx = path.join(tempRoot, 'csc-signing.pfx');
+    fs.writeFileSync(tempPfx, Buffer.from(normalized, 'base64'), { mode: 0o600 });
+    pfxPath = tempPfx;
+  }
+  try {
+    run(signtool, [
+      'sign', '/fd', 'SHA256', '/td', 'SHA256',
+      '/tr', process.env.COGNIG_SIGN_TIMESTAMP_URL || 'http://timestamp.digicert.com',
+      '/f', pfxPath, '/p', cscPassword, executable
+    ], { sensitive: true });
+    const verifyStatus = run('powershell.exe', [
+      '-NoProfile', '-NonInteractive', '-Command',
+      `(Get-AuthenticodeSignature -LiteralPath '${executable.replace(/'/g, "''")}').Status`
+    ], { capture: true });
+    if (verifyStatus !== 'Valid') {
+      releaseError(`ml_server.exe 签名校验未通过：status=${verifyStatus}`);
+    }
+    return true;
+  } finally {
+    if (tempPfx && fs.existsSync(tempPfx)) fs.rmSync(tempPfx, { force: true });
+  }
+}
+
 function buildArtifactInTemp(options, contract) {
   const { python, wheelhouse } = resolveInputs(options, contract);
   assertNodeToolchain(contract);
@@ -350,13 +404,20 @@ function buildArtifactInTemp(options, contract) {
       path.join(staging, 'ml_server', process.platform === 'win32' ? 'ml_server.exe' : 'ml_server'),
       'ML 入口程序'
     );
+    // Q-237：必须在生成 ml-artifact.manifest.json 哈希封签之前完成 ml_server.exe 数字签名，
+    // 否则事后补签会破坏清单哈希，不签则导致已发布客户端携带未签名侧车二进制。
+    signWindowsExecutableIfConfigured(executable, tempRoot);
     const evidence = writeReleaseEvidence(staging, contract);
+    // R14：探针启动侧车时可能创建工艺子目录，不能让运行时写入待封签的 ml_models。
+    const probeModels = path.join(tempRoot, 'probe-models');
+    fs.mkdirSync(probeModels);
     run(isolatedPython, [
       path.join(ROOT, 'scripts', 'probe-ml-artifact.py'),
       executable,
-      path.join(staging, 'ml_models'),
+      probeModels,
       path.join(evidence, 'ml-capabilities.json')
     ]);
+    assertNoBundledModels(stagedModels, releaseError);
     const generated = generateArtifactManifest({ root: ROOT, staging });
     verifyArtifactManifest({ root: ROOT, staging, manifest: generated.manifestPath });
     return { tempRoot, staging, manifest: generated.manifestPath };
@@ -466,5 +527,6 @@ module.exports = {
   parseArgs,
   prepareWheelhouse,
   publishArtifact,
-  safeRemoveTemp
+  safeRemoveTemp,
+  signWindowsExecutableIfConfigured,
 };

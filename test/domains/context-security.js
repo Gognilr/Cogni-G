@@ -32,12 +32,16 @@ async function run(ctx) {
 
   // ══ S21 方案① 上下文包新字段 ═══════════════════════════════════════════════
   section('S21 上下文增强（偏差比/数值时滞/语义摘要/因果拓扑）');
+  const pc = 's21_fixture';
   let ctxBuilder = null, s21Tid = null, s21Detail = null;
   load('ctxBuilder', ()=>{ ({taskContextBuilder:ctxBuilder} = require(path.join(R,'dist/services/task-context-builder'))); });
   if(!ctxBuilder || !processRepo || !taskRepo){ skip('依赖缺失'); }
   else {
     await t('构造带完整层级的任务', ()=>{
-      const tr = taskRepo.createTask({task_name:'上下文增强测试',task_type:'current_optimization',task_source:'manual',confidentiality_level:'normal',creator_name:'数据流测试',target_summary:'验证新字段'});
+      // ml-task-feature-context.ts：必须有工艺；只有本工艺的产品字典项才是标签。
+      db.prepare('INSERT INTO process_defs(process_code,process_name) VALUES(?,?)').run(pc, 'S21上下文夹具');
+      graphRepo.upsertField({ field_code:'P1', field_name:'产品纯度', field_category:'product', process_code:pc });
+      const tr = taskRepo.createTask({process_code:pc,task_name:'上下文增强测试',task_type:'current_optimization',task_source:'manual',confidentiality_level:'normal',creator_name:'数据流测试',target_summary:'验证新字段'});
       s21Tid = tr.id;
       processRepo.saveTaskDeviceAreas(s21Tid, [{area_code:'A1',area_name:'反应区',area_index:0,constraint_summary:null,expert_note:null}]);
       const areaId = processRepo.getTaskDetail(s21Tid).device_areas[0].id;
@@ -101,8 +105,8 @@ async function run(ctx) {
     await t('④ causal_topology 节点代号化且不泄露真实名', ()=>{
       processRepo.getTaskDetail(s21Tid); // 确保图谱已建（下一步建）
       // 建图谱后重算
-      const n1 = graphRepo.addNode({displayName:'反应器R-101',nodeType:'reactor',linkedFieldCode:'TEMP_01'});
-      const n2 = graphRepo.addNode({displayName:'分离塔T-201',nodeType:'tank',linkedFieldCode:'P1'});
+      const n1 = graphRepo.addNode({displayName:'反应器R-101',nodeType:'reactor',linkedFieldCode:'TEMP_01',processCode:pc});
+      const n2 = graphRepo.addNode({displayName:'分离塔T-201',nodeType:'tank',linkedFieldCode:'P1',processCode:pc});
       graphRepo.addEdge({fromNode:n1.node_id,toNode:n2.node_id,edgeType:'material'});
       const pkg2 = ctxBuilder.build(s21Detail);
       assertNotNull(pkg2.causal_topology);
@@ -131,6 +135,10 @@ async function run(ctx) {
       assertNotNull(snap.feature_context, '快照应含 feature_context');
       assert('TEMP_01' in snap.feature_context.features, 'features 应含工艺参数 TEMP_01');
       assert('P1' in snap.feature_context.labels, 'labels 应含产品质量 P1');
+      assertEq(snap.feature_context.process_code, pc);
+      assertEq(snap.feature_context.features.TEMP_01, 90);
+      assertEq(snap.feature_context.labels.P1, 0.92, '实测优先于当前值');
+      assert(!('P1' in snap.feature_context.features), '产品标签不能变成输入特征');
       assertEq(typeof snap.feature_context.dq_flag_count, 'number', 'dq_flag_count 应为数字');
       assert(snap.feature_context.dq_flag_count >= 1, '应记录到 1 个数据质量标记');
     });
@@ -140,21 +148,39 @@ async function run(ctx) {
   section('S23 causal_topology DAG 融合开关');
   if(!ctxBuilder || !settingsRepo || !s21Detail){ skip('依赖缺失'); }
   else {
-    await t('开关开启 + 有缓存 → 合并 inferred_edges、source=merged', ()=>{
-      settingsRepo.set('dag_topology_fusion_enabled', '1');
-      settingsRepo.set('dag_cached_topology', JSON.stringify({edges:[{from:'TEMP_01',to:'P1',strength:0.82,direction:'causal'}]}));
-      const pkg = ctxBuilder.build(s21Detail);
-      assertNotNull(pkg.causal_topology);
-      assertArr(pkg.causal_topology.inferred_edges, 1);
-      assertEq(pkg.causal_topology.inferred_edges[0].from_field, 'TEMP_01');
-      assertEq(pkg.causal_topology.source, 'merged');
-    });
-    await t('开关关闭 → 无 inferred_edges、source=graph', ()=>{
-      settingsRepo.set('dag_topology_fusion_enabled', '0');
-      const pkg = ctxBuilder.build(s21Detail);
-      assert(!pkg.causal_topology.inferred_edges, '关闭后不应有 inferred_edges');
-      assertEq(pkg.causal_topology.source, 'graph');
-    });
+    const edge = {from:'TEMP_01',to:'P1',strength:0.82,direction:'causal'};
+    db.exec('SAVEPOINT s23_dag');
+    try {
+      await t('开关开启 + 旧全局缓存或无资格的工艺缓存 → 不融合', ()=>{
+        settingsRepo.set('dag_topology_fusion_enabled', '1');
+        const legacy = JSON.stringify({edges:[edge]});
+        settingsRepo.set('dag_cached_topology', legacy);
+        settingsRepo.set('dag_cached_topology:'+pc, legacy);
+        const pkg = ctxBuilder.build(s21Detail);
+        assertEq(pkg.causal_topology.inferred_edges, undefined);
+        assertEq(pkg.causal_topology.source, 'graph');
+        assertEq(pkg.causal_evidence, undefined);
+      });
+      await t('开关开启 + 同工艺同任务 DAG 消费 → 合并 inferred_edges、source=merged', ()=>{
+        settingsRepo.set('dag_topology_fusion_enabled', '1');
+        const pkg = withPinnedDag(ctx, pc, s21Tid, [edge], ()=>ctxBuilder.build(s21Detail));
+        assertNotNull(pkg.causal_topology);
+        assertArr(pkg.causal_topology.inferred_edges, 1);
+        assertEq(pkg.causal_topology.inferred_edges.length, 1);
+        assertEq(pkg.causal_topology.inferred_edges[0].from_field, 'TEMP_01');
+        assertEq(pkg.causal_topology.inferred_edges[0].to_field, 'P1');
+        assertEq(pkg.causal_topology.inferred_edges[0].strength, 0.82);
+        assertEq(pkg.causal_topology.source, 'merged');
+      });
+      await t('开关关闭 → 有同一份 DAG 也无 inferred_edges、source=graph', ()=>{
+        settingsRepo.set('dag_topology_fusion_enabled', '0');
+        const pkg = withPinnedDag(ctx, pc, s21Tid, [edge], ()=>ctxBuilder.build(s21Detail));
+        assertEq(pkg.causal_topology.inferred_edges, undefined);
+        assertEq(pkg.causal_topology.source, 'graph');
+      });
+    } finally {
+      db.exec('ROLLBACK TO s23_dag; RELEASE s23_dag');
+    }
   }
 
   // ══ S24 安全修复回归（本 Session 6 项） ═══════════════════════════════════════
@@ -276,4 +302,28 @@ async function run(ctx) {
   return { ctxBuilder };
 }
 
-module.exports = { run };
+// W4-4/R54：仅同步注入消费侧的合成读结果，非模型上岗、授权或生产缓存验收。
+// 真实 readProcessDag 的拒绝用例在注入范围外执行；不写任何正式模型或凭据。
+function withPinnedDag({R, path, assertEq, assertNotNull}, pc, taskId, edges, build) {
+  const dag = require(path.join(R, 'dist/services/background-evidence/dag'));
+  const { pin } = require(path.join(R, 'dist/services/background-evidence/contracts'));
+  const { contentSha256 } = require(path.join(R, 'dist/shared/contracts/canonical-hash'));
+  const model = { id:23, model_version:'fixture-v1', process_code:pc, status:'active',
+    training_run_id:'fixture-23', activated_at:'2026-01-01', evidence_sha256:'a'.repeat(64),
+    qualificationReceipt:'b'.repeat(64) };
+  const pinned = pin(model, pc);
+  assertNotNull(pinned);
+  assertEq(pin({...model, qualificationReceipt:null}, pc), null);
+  assertEq(pin(model, pc+'_other'), null);
+  const original = dag.readProcessDag;
+  try {
+    dag.readProcessDag = (processCode, id) => processCode === pc && id === taskId
+      ? {contract:'process_dag.v1', process:pc, source:contentSha256({pc, model:pinned, edges}), n_samples:321, edges}
+      : null;
+    return build();
+  } finally {
+    dag.readProcessDag = original;
+  }
+}
+
+module.exports = { run, withPinnedDag };

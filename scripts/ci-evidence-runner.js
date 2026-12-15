@@ -58,15 +58,20 @@ async function run(options) {
   const startedAt = new Date();
   const startedNs = process.hrtime.bigint();
   const logStream = fs.createWriteStream(logPath, { flags: 'wx' });
-  const child = childProcess.spawn(options.executable, options.args, {
+  const windowsNpm = process.platform === 'win32' && options.executable.toLowerCase() === 'npm.cmd';
+  const executable = windowsNpm ? process.execPath : options.executable;
+  const args = windowsNpm
+    ? [path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js'), ...options.args]
+    : options.args;
+  const child = childProcess.spawn(executable, args, {
     cwd: process.cwd(),
     env: process.env,
     shell: false,
     windowsHide: true,
     stdio: ['inherit', 'pipe', 'pipe']
   });
-  child.stdout.on('data', chunk => { process.stdout.write(chunk); logStream.write(chunk); });
-  child.stderr.on('data', chunk => { process.stderr.write(chunk); logStream.write(chunk); });
+  child.stdout?.on('data', chunk => { process.stdout.write(chunk); logStream.write(chunk); });
+  child.stderr?.on('data', chunk => { process.stderr.write(chunk); logStream.write(chunk); });
   const result = await new Promise(resolve => {
     child.on('error', error => resolve({ code: 1, signal: null, error: error.message }));
     child.on('close', (code, signal) => resolve({ code: Number.isInteger(code) ? code : 1, signal: signal || null, error: null }));

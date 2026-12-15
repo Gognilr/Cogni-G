@@ -19,10 +19,20 @@ async function run(ctx) {
     const appLog = path.join(testDir, 'logs', 'app.log');
     assert(fs.existsSync(appLog), 'app.log 应在首次写入时自动创建');
   });
-  await t('app.log 每次写入前均递归创建父目录', ()=>{
-    const loggerSource = fs.readFileSync(path.join(R, 'src', 'main', 'logger.ts'), 'utf8');
-    assert(/function write[\s\S]*?fs\.mkdirSync\(path\.dirname\(logFile\), \{ recursive: true \}\)[\s\S]*?\.write\(line \+ '\\n'\)/.test(loggerSource),
-      'write() 必须在写入 app.log 前执行 mkdirSync(path.dirname(logFile), { recursive: true })');
+  await t('迁盘后在新数据目录重建日志，停写期间的日志继续落盘', async () => {
+    const { makeLogger, closeLogStream, resumeLogStream } = require(path.join(R, 'dist', 'main', 'logger'));
+    const moved = path.join(testDir, '迁盘日志夹具');
+    const marker = 'log relocation fixture';
+    await closeLogStream();
+    try {
+      makeLogger('Test/LogDirectory').info(marker);
+      resumeLogStream(moved);
+      await closeLogStream();
+      const nextLog = path.join(moved, 'logs', 'app.log');
+      assert(fs.readFileSync(nextLog, 'utf8').includes(marker), '迁盘期间缓存的日志必须出现在新目录');
+    } finally {
+      resumeLogStream();
+    }
   });
 
   // ══ S1 数据库 Schema ══════════════════════════════════════════════════════

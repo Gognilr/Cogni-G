@@ -120,8 +120,8 @@ export async function confirmEligibleWindows(
   }
 }
 
-/** 导入触发时检测同工艺的回执；小时采样自动扩大观察窗，统计阈值与最少点数保持原值。 */
-export function detectPendingEngineWindows(processCode: string): string[] {
+/** 导入触发时检测同工艺的回执，稀疏采样按统一最少点数扩大观察窗。 */
+export async function detectPendingEngineWindows(processCode: string): Promise<string[]> {
   const db = getDatabase();
   const notes: string[] = [];
   const receipts = db.prepare(`SELECT b.batch_id FROM historian_import_batches b
@@ -172,7 +172,7 @@ export function detectPendingEngineWindows(processCode: string): string[] {
         const interval = list[Math.floor(list.length / 2)];
         actualHours = Math.max(actualHours, interval * MIN_WINDOW_POINTS / 3_600_000);
       }
-      const result = historianImportService.detectSteadyWindows(receipt.batch_id, { windowHours: actualHours }, processCode);
+      const result = await historianImportService.detectSteadyWindowsInBackground(receipt.batch_id, { windowHours: actualHours }, processCode);
       auditRepository.writeAuditLog({ action_code: 'ENGINE_STEADY_WINDOW_DETECTED', action_target_type: 'historian_batch',
         action_target_id: receipt.batch_id, operator_name: '数据引擎', detail_json: JSON.stringify({ process_code: processCode,
           configured_window_hours: configuredHours, actual_window_hours: actualHours, min_window_points: MIN_WINDOW_POINTS,

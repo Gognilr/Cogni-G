@@ -31,12 +31,14 @@ async function test(name, run) {
 function boot(over) {
   over = over || {};
   const view = { title: '', body: '', footer: '', opts: null };
-  const log = { imports: [], saves: [], tests: [], lists: 0, pages: [], opened: 0, copied: [], fingerprintReads: 0 };
+  const log = { imports: [], saves: [], tests: [], lists: 0, pages: [], opened: 0, copied: [], fingerprintReads: 0, profiles: [] };
+  const storage = over.storage || new Map();
+  if (over.seen) storage.set('__onboarding_completed_v2', '1');
   const keyBox = { value: 'sk-secret-123' };
   const licenseBox = { value: over.licenseText === undefined ? '{"lic":1}' : over.licenseText };
   const env = loadRenderer(['src/renderer/pages/onboarding-wizard.js'], {
     currentUserInfo: { role: over.role || 'admin' },
-    localStorage: { setItem: () => {}, getItem: () => (over.seen ? '1' : null) },
+    localStorage: { setItem: (key, value) => storage.set(key, value), getItem: key => storage.get(key) },
     fmtInt: (v) => String(v),
     gwButton: (o) => `<button${o.disabled ? ' disabled' : ''} data-on="${o.onclick}">${o.label}</button>`,
     gwAction: Object.assign(() => '', { on: (e, a) => `data-action="${e}:${a}"` }),
@@ -74,6 +76,12 @@ function boot(over) {
           listBundled: async () => ({ ok: true, data: over.packs || [{ file: 'fcc.cgpack', imported: !!over.packImported, manifest: { process_code: 'fcc', pack_name: '催化裂化' } }] }),
           importBundled: async () => ({ ok: true, data: { manifest: { process_code: 'fcc', pack_name: '催化裂化' } } }),
         },
+        sourceProfile: {
+          list: async filter => {
+            log.profiles.push(filter);
+            return { ok: true, data: over.profiles || [] };
+          },
+        },
         model: {
           listProviders: async () => { log.lists++; return over.providers || [{ id: 'p1', name: '云端A', model_name: 'm', enabled: false, is_default: false, provider_type: 'cloud' }]; },
           saveProvider: async (c) => { log.saves.push(c); return { ok: true }; },
@@ -85,7 +93,7 @@ function boot(over) {
     },
   });
   const open = async () => { await env.window.onboardingOpen(); };
-  return { env, view, log, keyBox, licenseBox, open };
+  return { env, view, log, keyBox, licenseBox, open, storage };
 }
 
 (async () => {
@@ -184,7 +192,33 @@ function boot(over) {
     t.env.window._owGoStep(4);
     assert.ok(t.view.body.includes('导入第一份数据') && t.view.footer.includes('打开数据导入'));
     t.env.window._owOpenImport();
-    assert.deepStrictEqual([t.env.context._dgPipelineView, t.log.pages[0]], ['operator', 'page-data-gateway']);
+    assert.deepStrictEqual([t.env.window._dgOnboardingImport.processCode, t.log.pages[0]], ['fcc', 'page-data-gateway']);
+  });
+
+  await test('首启：激活后中断仍继续，只有完成或明确跳过才记录', async () => {
+    const storage = new Map([['__onboarding_shown_v1', '1']]);
+    const initial = boot({ packaged: true, storage });
+    await initial.env.window.onboardingMaybeAutoShow();
+    await initial.env.window._owDoImportLicense();
+    assert.strictEqual(storage.size, 1, '打开或激活不表示完成');
+    const resumed = boot({ packaged: true, licenseValid: true, storage });
+    await resumed.env.window.onboardingMaybeAutoShow();
+    assert.ok(resumed.view.body.includes('选择随包工艺包'));
+    resumed.env.window._owSkip();
+    assert.strictEqual(storage.get('__onboarding_completed_v2'), '1');
+    const skipped = boot({ packaged: true, licenseValid: true, storage });
+    await skipped.env.window.onboardingMaybeAutoShow();
+    assert.strictEqual(skipped.view.body, '');
+  });
+
+  await test('首启：只按所选工艺已发布位号档案恢复到首份数据', async () => {
+    const t = boot({ licenseValid: true, packImported: true, profiles: [{ current_mapping_revision: 3 }] });
+    await t.open();
+    const filter = t.log.profiles[0];
+    assert.deepStrictEqual([filter.process_code, filter.status, filter.source_system_code], ['fcc', 'approved', 'PLANT_TAG_LIST']);
+    assert.ok(t.view.footer.includes('打开数据导入'));
+    t.env.window._owOpenImport();
+    assert.strictEqual(t.storage.get('__onboarding_completed_v2'), '1');
   });
 
   await test('⑧ 开工清单：按库状态打勾；读不到按未完成；全部完成后隐藏；操作员不显示', async () => {

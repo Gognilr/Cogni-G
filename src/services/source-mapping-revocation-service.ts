@@ -7,14 +7,14 @@ import { semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import { enqueueRebindJob } from './historian-rebind-service';
 
 export const RevokeMappingRevisionSchema = z.object({
-  profile_id: z.string().uuid(),
+  profile_id: z.guid(),
   profile_version: z.number().int().positive(),
   mapping_revision: z.number().int().positive(),
   reason: z.string().trim().min(4).max(1_000),
 }).strict();
 
 export const ListMappingRevocationsSchema = z.object({
-  profile_id: z.string().uuid(),
+  profile_id: z.guid(),
   profile_version: z.number().int().positive(),
 }).strict();
 

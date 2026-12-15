@@ -7,11 +7,12 @@
  * 从第一天全保真采集，将来微调零字段缺失。
  *
  * contains_raw_check：系统自动扫描疑似原始敏感词（应为 0；> 0 需人工复核才可入训练集）。
- * validated：经人工审核，可进入训练集（导出时强制 validated=1 的过滤）。
+ * Q163：库内 validated/by/at 仅保留历史人工复核，返回的 validated 为当前可用资格。
  * rule_vector_id = corpus_uuid，指向 Python 向量库（向量与明文分离）。
  */
 import crypto from 'crypto';
 import { getDatabase } from '../main/database';
+import { contentSha256 } from '../shared/contracts/canonical-hash';
 
 export interface CorpusEntry {
   id: number;
@@ -157,7 +158,90 @@ export function normalizeCorpusQualityWeights(value: unknown): CorpusQualityWeig
 /** V6.8 S4-2a（§3.6）：语料读取口径统一排除放大推演任务的行（写入处另有拦截；这里兜住演示种子等旁路写入）。 */
 const CORPUS_NOT_DEDUCTION = "(distillation_corpus.task_id IS NULL OR distillation_corpus.task_id NOT IN (SELECT id FROM analysis_tasks WHERE task_type = 'scale_up_deduction'))";
 
+// Q163 与提交入口共用 I7 的 COMPLETE 结论，不按人工勾选、样本分级、质量分猜反馈。
+// 在同一条查询中按提交协议重建内容摘要并对照工作流回执（独立于会转冷的审计库）。
+// 不缓存资格；回收、重开、补交、改判或证据被修改后，不得沿用旧结果。
+const registered = new WeakSet<ReturnType<typeof getDatabase>>();
+function corpusDatabase(): ReturnType<typeof getDatabase> {
+  const db = getDatabase();
+  if (!registered.has(db)) {
+    db.function('corpus_feedback_matches', { deterministic: true, directOnly: true },
+      (digest, actor_user_id, task_id, recommendation_id, actual_execution_note, actual_result_summary,
+        deviation_reason, actual_values_json, production_batch_id, trajectory, executed_at,
+        observation_started_at, observation_ended_at, windowJson, snapshot, quality, energy,
+        actual_revenue, abort_reason, feedback_evidence_status, feedback_evidence_sha256) => {
+        try {
+          const evidence = {
+            task_id, production_batch_id, execution_trajectory: JSON.parse(trajectory), executed_at,
+            observation_started_at, observation_ended_at, observation_window: JSON.parse(windowJson),
+            operating_snapshot: JSON.parse(snapshot), actual_quality: JSON.parse(quality),
+            actual_energy: JSON.parse(energy), actual_revenue, abort_reason, feedback_evidence_status,
+          };
+          return Number(contentSha256(evidence) === feedback_evidence_sha256 && digest === contentSha256({
+            ...evidence, recommendation_id, actual_execution_note, actual_result_summary,
+            deviation_reason, actual_values_json, feedback_evidence_sha256, actor_user_id,
+          }));
+        } catch { return 0; } // 损坏的一行不阻断其它历史记录的查阅
+      });
+    registered.add(db);
+  }
+  return db;
+}
+
+// 资格在分页、统计、导出及两条 Few-Shot 路径之前判定。任务级反馈允许未指定建议；
+// 指定时只认同一任务的已采纳建议。决策快照已提供时不得借用别的任务或上一轮。
+const ELIGIBLE = `(
+  (usable_for_sft=1 OR usable_for_dpo=1 OR usable_for_fewshot=1)
+  AND contains_raw_check=0 AND desens_state='desensitized' AND data_origin<>'SYNTHETIC_DEMO'
+  AND EXISTS (
+    SELECT 1 FROM analysis_tasks t
+    JOIN execution_feedbacks f ON f.id=(
+      SELECT MAX(id) FROM execution_feedbacks WHERE task_id=t.id)
+    JOIN workflow_action_logs w ON w.id=(
+      SELECT MAX(id) FROM workflow_action_logs WHERE entity_type='task'
+        AND entity_id=t.id AND action='submit_execution_feedback')
+    WHERE t.id=distillation_corpus.task_id AND COALESCE(t.is_archived,0)=0
+      AND t.task_type<>'scale_up_deduction' AND t.data_origin<>'SYNTHETIC_DEMO'
+      AND t.task_status IN ('feedback_completed','reviewing','review_completed','archived')
+      AND t.feedback_status='completed' AND f.feedback_status='completed'
+      AND f.data_origin<>'SYNTHETIC_DEMO' AND f.feedback_evidence_status='COMPLETE'
+      AND f.production_batch_id=t.production_batch_id AND f.abort_reason IS NULL
+      AND (distillation_corpus.snapshot_id IS NULL OR distillation_corpus.snapshot_id=(
+        SELECT snapshot_id FROM decision_snapshots WHERE task_id=t.id ORDER BY id DESC LIMIT 1))
+      AND EXISTS (SELECT 1 FROM recommendations r WHERE r.task_id=t.id
+        AND r.expert_decision_status IN ('accepted','partially_accepted')
+        AND r.data_origin<>'SYNTHETIC_DEMO' AND (f.recommendation_id IS NULL OR r.id=f.recommendation_id))
+      AND NOT EXISTS (SELECT 1 FROM recommendations p WHERE p.task_id=t.id
+        AND (p.expert_decision_status IS NULL OR p.expert_decision_status='pending'))
+      AND w.from_status='awaiting_feedback' AND w.to_status='feedback_completed'
+      AND w.actor_name=f.feedback_user AND corpus_feedback_matches(
+        w.content_sha256,w.actor_user_id,f.task_id,f.recommendation_id,f.actual_execution_note,
+        f.actual_result_summary,f.deviation_reason,f.actual_values_json,f.production_batch_id,
+        f.execution_trajectory_json,f.executed_at,f.observation_started_at,f.observation_ended_at,
+        f.observation_window_json,f.operating_snapshot_json,f.actual_quality_json,f.actual_energy_json,
+        f.actual_revenue,f.abort_reason,f.feedback_evidence_status,f.feedback_evidence_sha256)=1
+  )
+)`;
+const SFT_READY = `usable_for_sft=1 AND length(trim(cloud_response_full))>0`;
+const DPO_READY = `usable_for_dpo=1 AND preferred_label IN ('a','b')
+  AND length(trim(candidate_a))>0 AND length(trim(candidate_b))>0`;
+const PROJECT_ENTRY = `*, CASE WHEN ${ELIGIBLE} THEN 1 ELSE 0 END AS eligible`;
+type Projected = CorpusEntry & { eligible: number };
+function currentEntry({ eligible, ...entry }: Projected): CorpusEntry {
+  return { ...entry, validated: eligible };
+}
+
 export class DistillationCorpusRepository {
+  /** 驾驶舱统计独立来源批次：同任务多条语料、同批次多个任务只计一次，不计仅供 Few-Shot 的条目。 */
+  countEligibleForProcess(processCode: string): number {
+    const row = corpusDatabase().prepare(`SELECT COUNT(DISTINCT src.production_batch_id) AS cnt
+      FROM analysis_tasks src WHERE src.process_code IS ? AND EXISTS (
+        SELECT 1 FROM distillation_corpus WHERE task_id=src.id
+          AND ((${SFT_READY}) OR (${DPO_READY})) AND ${ELIGIBLE}
+      )`).get(processCode) as { cnt: number };
+    return row.cnt;
+  }
+
   /**
    * 新增语料条目（全保真采集，corpus_uuid 自动生成）。
    */
@@ -230,22 +314,23 @@ export class DistillationCorpusRepository {
 
   /** 按 corpus_uuid 查询单条。 */
   getByUuid(corpusUuid: string): CorpusEntry | null {
-    const db = getDatabase();
-    return db.prepare(
-      'SELECT * FROM distillation_corpus WHERE corpus_uuid = ?'
-    ).get(corpusUuid) as CorpusEntry | null;
+    const db = corpusDatabase();
+    const row = db.prepare(
+      `SELECT ${PROJECT_ENTRY} FROM distillation_corpus WHERE corpus_uuid = ?`
+    ).get(corpusUuid) as Projected | undefined;
+    return row ? currentEntry(row) : null;
   }
 
   /** 带过滤的列表查询（默认不含 full-text 字段，减少内存）。 */
   list(filter: CorpusFilter = {}): { entries: CorpusEntry[]; total: number } {
-    const db = getDatabase();
+    const db = corpusDatabase();
     const conds: string[] = [];
     const vals: unknown[] = [];
     if (filter.usable_for_rag)    { conds.push('usable_for_rag=1'); }
     if (filter.usable_for_fewshot){ conds.push('usable_for_fewshot=1'); }
     if (filter.usable_for_sft)    { conds.push('usable_for_sft=1'); }
     if (filter.usable_for_dpo)    { conds.push('usable_for_dpo=1'); }
-    if (filter.validated_only)    { conds.push('validated=1'); }
+    if (filter.validated_only)    { conds.push(ELIGIBLE); }
     if (filter.task_type)         { conds.push('task_type=?'); vals.push(filter.task_type); }
     conds.push(CORPUS_NOT_DEDUCTION);
     // B4 工艺隔离：源任务 process_code 须与目标工艺一致（null-safe IS）
@@ -258,21 +343,21 @@ export class DistillationCorpusRepository {
     const limit = filter.limit ?? 50;
     const offset = filter.offset ?? 0;
     const entries = db.prepare(
-      `SELECT * FROM distillation_corpus ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`
-    ).all(...vals, limit, offset) as CorpusEntry[];
-    return { entries, total };
+      `SELECT ${PROJECT_ENTRY} FROM distillation_corpus ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`
+    ).all(...vals, limit, offset) as Projected[];
+    return { entries: entries.map(currentEntry), total };
   }
 
   /**
-   * 人工标注为已验证（validated=1），允许进入训练集。
+   * 仅对当前达标条目记录人工复核；人工标注不能改变准入。
    * 操作人记录在 validated_by。
    */
   validate(corpusUuid: string, operator: string): boolean {
-    const db = getDatabase();
+    const db = corpusDatabase();
     const result = db.prepare(
       `UPDATE distillation_corpus
        SET validated=1, validated_by=?, validated_at=datetime('now')
-       WHERE corpus_uuid=?`
+       WHERE corpus_uuid=? AND ${ELIGIBLE}`
     ).run(operator, corpusUuid);
     return result.changes > 0;
   }
@@ -301,7 +386,7 @@ export class DistillationCorpusRepository {
   }
 
   /**
-   * P5-2：读取所有 usable_for_fewshot=1 AND validated=1 且有特征向量的条目
+   * P5-2：读取所有 已达标、usable_for_fewshot=1 且有特征向量的条目
    * （仅返回余弦检索所需的最小字段集，减少内存传输）。
    */
   listFewShotWithVectors(processIsolation?: { code: string | null }): Array<{
@@ -313,7 +398,7 @@ export class DistillationCorpusRepository {
     feature_vector_json: string;
     created_at: string;
   }> {
-    const db = getDatabase();
+    const db = corpusDatabase();
     // B4 工艺隔离：传入即按源任务 process_code 过滤（null-safe IS）；不传 = 全量（兼容旧调用）。
     const isoClause = processIsolation
       ? 'AND EXISTS (SELECT 1 FROM analysis_tasks at WHERE at.id = distillation_corpus.task_id AND at.process_code IS ?)'
@@ -322,7 +407,7 @@ export class DistillationCorpusRepository {
       SELECT corpus_uuid, task_type, fewshot_question, fewshot_answer,
              quality_score, feature_vector_json, created_at
       FROM distillation_corpus
-      WHERE usable_for_fewshot=1 AND validated=1
+      WHERE usable_for_fewshot=1 AND ${ELIGIBLE}
         AND feature_vector_json IS NOT NULL
         AND ${CORPUS_NOT_DEDUCTION}
         ${isoClause}
@@ -341,18 +426,16 @@ export class DistillationCorpusRepository {
   }
 
   /**
-   * 导出 SFT 训练集（usable_for_sft=1 AND validated=1）。
+   * 导出 SFT 训练集（达标且具备有效响应）。
    * 格式兼容 LlamaFactory instruction-response。
    */
   exportSFT(minScore?: number): SFTExportRow[] {
-    const db = getDatabase();
+    const db = corpusDatabase();
     const scoreFilter = typeof minScore === 'number' && Number.isFinite(minScore)
       ? ' AND (quality_score IS NULL OR quality_score >= ?)' : '';
     const rows = db.prepare(
       `SELECT corpus_uuid, system_prompt, desensitized_prompt, cloud_response_full
-       FROM distillation_corpus WHERE usable_for_sft=1 AND validated=1
-       AND ${CORPUS_NOT_DEDUCTION}
-       AND cloud_response_full IS NOT NULL${scoreFilter} ORDER BY created_at`
+       FROM distillation_corpus WHERE ${SFT_READY} AND ${ELIGIBLE}${scoreFilter} ORDER BY created_at`
     ).all(...(scoreFilter ? [minScore] : [])) as Array<{
       corpus_uuid: string;
       system_prompt: string | null;
@@ -368,19 +451,16 @@ export class DistillationCorpusRepository {
   }
 
   /**
-   * 导出 DPO 偏好对（usable_for_dpo=1 AND validated=1 AND preferred_label IS NOT NULL）。
+   * 导出 DPO 偏好对（达标、两项齐全且偏好有效）。
    */
   exportDPO(minScore?: number): DPOExportRow[] {
-    const db = getDatabase();
+    const db = corpusDatabase();
     const scoreFilter = typeof minScore === 'number' && Number.isFinite(minScore)
       ? ' AND (quality_score IS NULL OR quality_score >= ?)' : '';
     const rows = db.prepare(
       `SELECT corpus_uuid, desensitized_prompt, candidate_a, candidate_b, preferred_label
        FROM distillation_corpus
-       WHERE usable_for_dpo=1 AND validated=1
-         AND ${CORPUS_NOT_DEDUCTION}
-         AND preferred_label IS NOT NULL
-         AND candidate_a IS NOT NULL AND candidate_b IS NOT NULL
+       WHERE ${DPO_READY} AND ${ELIGIBLE}
        ${scoreFilter} ORDER BY created_at`
     ).all(...(scoreFilter ? [minScore] : [])) as Array<{
       corpus_uuid: string;
@@ -474,10 +554,11 @@ export class DistillationCorpusRepository {
 
   /** 按任务查询该任务的语料条目。 */
   listByTask(taskId: number): CorpusEntry[] {
-    const db = getDatabase();
-    return db.prepare(
-      'SELECT * FROM distillation_corpus WHERE task_id=? ORDER BY created_at DESC'
-    ).all(taskId) as CorpusEntry[];
+    const db = corpusDatabase();
+    const rows = db.prepare(
+      `SELECT ${PROJECT_ENTRY} FROM distillation_corpus WHERE task_id=? ORDER BY created_at DESC`
+    ).all(taskId) as Projected[];
+    return rows.map(currentEntry);
   }
 
   /** 统计各用途的语料数量（供 UI 展示）。 */
@@ -490,16 +571,16 @@ export class DistillationCorpusRepository {
     dpo: number;
     dpo_validated: number;
   } {
-    const db = getDatabase();
+    const db = corpusDatabase();
     const r = db.prepare(`
       SELECT
         COUNT(*) as total,
         SUM(usable_for_rag) as rag,
         SUM(usable_for_fewshot) as fewshot,
         SUM(usable_for_sft) as sft,
-        SUM(CASE WHEN usable_for_sft=1 AND validated=1 THEN 1 ELSE 0 END) as sft_validated,
+        COUNT(CASE WHEN ${SFT_READY} AND ${ELIGIBLE} THEN 1 END) as sft_validated,
         SUM(usable_for_dpo) as dpo,
-        SUM(CASE WHEN usable_for_dpo=1 AND validated=1 THEN 1 ELSE 0 END) as dpo_validated
+        COUNT(CASE WHEN ${DPO_READY} AND ${ELIGIBLE} THEN 1 END) as dpo_validated
       FROM distillation_corpus
     `).get() as {
       total: number; rag: number; fewshot: number;
@@ -516,7 +597,7 @@ export class DistillationCorpusRepository {
     validation_rate: number | null;
     score_distribution: { high: number; mid: number; low: number; unscored: number };
   } {
-    const db = getDatabase();
+    const db = corpusDatabase();
     const BUCKET_COUNT = 5;
     const BUCKET_DAYS = 6; // 5 * 6 = 30 天窗口
     const DAY_MS = 24 * 3600 * 1000;
@@ -545,7 +626,7 @@ export class DistillationCorpusRepository {
     });
 
     const totalRow = db.prepare(
-      'SELECT COUNT(*) as total, SUM(CASE WHEN validated=1 THEN 1 ELSE 0 END) as validated FROM distillation_corpus'
+      `SELECT COUNT(*) as total, COUNT(CASE WHEN ${ELIGIBLE} THEN 1 END) as validated FROM distillation_corpus`
     ).get() as { total: number; validated: number | null };
     const total = totalRow.total || 0;
     const validated = totalRow.validated || 0;

@@ -219,7 +219,14 @@
         "safe_range_min": 70,
         "safe_range_max": 110,
         "description": "环管/气相反应器温度，影响分子量分布",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_reactor_pressure",
@@ -231,7 +238,14 @@
         "safe_range_min": 2.5,
         "safe_range_max": 4.5,
         "description": "反应系统压力，维持液相/气相条件",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "PRESSURE",
+        "canonical_unit": "MPa",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_h2_c2_ratio",
@@ -243,7 +257,14 @@
         "safe_range_min": 0.001,
         "safe_range_max": 0.05,
         "description": "氢调剂比，精密控制熔融指数（MI）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_ethylene_conc",
@@ -255,7 +276,14 @@
         "safe_range_min": 30,
         "safe_range_max": 60,
         "description": "反应器内乙烯单体浓度",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "mol%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_comonomer_ratio",
@@ -267,7 +295,14 @@
         "safe_range_min": 0,
         "safe_range_max": 0.15,
         "description": "共单体(1-丁烯/1-己烯)与乙烯比，调密度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_catalyst_activity",
@@ -279,7 +314,14 @@
         "safe_range_min": 5000,
         "safe_range_max": 30000,
         "description": "催化剂单位产率，反映催化剂性能",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "gPE/gCat",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_residence_time",
@@ -291,7 +333,14 @@
         "safe_range_min": 1,
         "safe_range_max": 3,
         "description": "反应器平均停留时间",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DURATION",
+        "canonical_unit": "h",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_degassing_temp",
@@ -303,7 +352,14 @@
         "safe_range_min": 80,
         "safe_range_max": 110,
         "description": "粉料脱气仓温度，去除残余单体",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_rm_ethylene_purity",
@@ -315,7 +371,14 @@
         "safe_range_min": 99.9,
         "safe_range_max": 99.99,
         "description": "聚合级乙烯纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_rm_catalyst_type",
@@ -327,7 +390,14 @@
         "safe_range_min": 0,
         "safe_range_max": 0,
         "description": "催化剂类型编码",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_rm_comonomer_purity",
@@ -339,7 +409,14 @@
         "safe_range_min": 99,
         "safe_range_max": 99.9,
         "description": "1-丁烯/1-己烯纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_prod_mi",
@@ -351,7 +428,14 @@
         "safe_range_min": 0.01,
         "safe_range_max": 50,
         "description": "熔融指数（190℃/2.16kg），核心产品指标",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "g/10min",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_prod_density",
@@ -363,7 +447,14 @@
         "safe_range_min": 0.918,
         "safe_range_max": 0.965,
         "description": "聚乙烯密度，区分 LLDPE/HDPE",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DENSITY",
+        "canonical_unit": "g/cm³",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_prod_ash",
@@ -375,7 +466,14 @@
         "safe_range_min": 0,
         "safe_range_max": 200,
         "description": "聚烯烃灰分（催化剂残余）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "μg/g",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_prod_yellowness",
@@ -387,7 +485,14 @@
         "safe_range_min": -5,
         "safe_range_max": 5,
         "description": "产品色泽/黄度指数",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_raw_rm_poly_c2_amount",
@@ -395,12 +500,19 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "raw_material",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_raw_rm_poly_comon_amount",
@@ -408,12 +520,19 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "raw_material",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_product_prod_poly_pe_amount",
@@ -421,12 +540,19 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_energy_electricity_amount",
@@ -439,7 +565,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "ENERGY",
+        "canonical_unit": "kWh",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_energy_steam_amount",
@@ -447,12 +580,19 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "process",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "poly_energy_fuel_gas_amount",
@@ -465,7 +605,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm3",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       }
     ],
     "field_classification": [
@@ -1183,7 +1330,7 @@
         "node_id": "poly-r101",
         "field_code": "poly_h2_c2_ratio",
         "sort_order": 3,
-        "is_external_send": 1
+        "is_external_send": 0
       },
       {
         "node_id": "poly-r101",
@@ -1219,7 +1366,7 @@
         "node_id": "poly-sp01",
         "field_code": "poly_prod_mi",
         "sort_order": 1,
-        "is_external_send": 1
+        "is_external_send": 0
       },
       {
         "node_id": "poly-sp01",
@@ -1400,7 +1547,7 @@
     },
     "expression_rules": [
       {
-        "name": "演示·催化剂活性应高于共单体比",
+        "name": "演示·乙烯纯度应高于共单体纯度",
         "process_code": "polyolefin",
         "severity": "soft",
         "enabled": 0,
@@ -1409,15 +1556,27 @@
           "op": ">",
           "l": {
             "t": "field",
-            "code": "poly_catalyst_activity"
+            "code": "poly_rm_ethylene_purity"
           },
           "r": {
             "t": "field",
-            "code": "poly_comonomer_ratio"
+            "code": "poly_rm_comonomer_purity"
           }
         }
       }
+    ],
+    "instrument_precision_defaults": [
+      {
+        "instrument_class": "FLOW",
+        "relative_precision": 0.01,
+        "note": "流量计类默认相对精度 ±1%"
+      },
+      {
+        "instrument_class": "WEIGHING",
+        "relative_precision": 0.005,
+        "note": "称重/计量类默认相对精度 ±0.5%"
+      }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:bf09c7155fa6bde2e0f0f351ddde840c79e22fa6de0ca18513db3d6d4adbcfe5"
+  "sha256": "semantic-sha256:v1:pack.content:d067c2a23689df95ae0883c614c7f4b06aa2b84081ce75a7d4d2dd17aa9f4b7a"
 }

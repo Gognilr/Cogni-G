@@ -95,9 +95,45 @@ const selectorWiring = /if \(!window\.dgShouldShowProcessSelector\(list\)\) retu
 assert(selectorWiring, '下拉显示判据必须走同一个函数，否则两侧会再次走散');
 ok();
 
-// ── ⑥ 下游确实按工艺范围取数（空范围就是"没有范围"）──────────────────────
-assert(/limsImport\.preview\(\{[^)]*process_code: _dgProcess \|\| null/.test(source),
-  'LIMS 预览必须把当前工艺范围送给后端——这是 J20 在真机上暴露出来的那条链');
-ok();
-
-console.log(`v67-j20-process-scope-default: ${passed}/7 passed`);
+// ⑥ 旧 lab 页签已退役。执行真实流水线 → 三步导入 → 化验预览，只替换 IPC 端点。
+async function previewScopes(processes) {
+  const seen = [], host = {}, content = {};
+  const ctx = {
+    currentUserInfo: { role:'operator', id:1 }, t: s => s, escapeHtml: String,
+    document: { getElementById: id => id === 'dgTabContent' ? content : id === 'dgOperatorImportHost' ? host : null },
+    gwAction: Object.assign(s => s, {on: (_,s) => s}), gwRegisterActions() {}, gwSelect: () => '',
+    api: {
+      graph: { listProcesses: async () => ({ok:true, data:processes}) },
+      limsImport: {
+        pickFile: async () => ({ok:true, data:'lab.csv'}),
+        previewOperator: async input => {
+          seen.push([input.file_path,input.process_code]);
+          return {ok:true, data:{automaticMapping:{status:'BLOCKED', blockReason:'synthetic'}}};
+        },
+      },
+    },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(source,ctx);
+  vm.runInNewContext(fs.readFileSync(path.resolve(path.dirname(pagePath),'data-gateway/operator-import-panel.js'),'utf8'),ctx);
+  const render = ctx.GwOperatorImport.render;
+  let rendered;
+  ctx.GwOperatorImport.render = (el,opts) => {
+    assert.strictEqual(el,host);
+    assert.strictEqual(opts.processCode,ctx._dgProcess || undefined);
+    return rendered = render(el,opts);
+  };
+  await ctx._dgEnsureProcesses();
+  await ctx._dgRenderPipelineTab();
+  assert(rendered && content.innerHTML.includes('dgOperatorImportHost'));
+  await rendered;
+  assert(host.innerHTML.includes('op.pickLimsFile'));
+  await ctx.GwOperatorImport.pickFile('lims');
+  return seen;
+}
+(async () => {
+  assert.deepStrictEqual(await previewScopes([{process_code:'fcc'}]), [['lab.csv','fcc']]);
+  assert.deepStrictEqual(await previewScopes([{process_code:'fcc'},{process_code:'other'}]), [], '未选工艺不预览');
+  ok();
+  console.log('v67-j20-process-scope-default: ' + passed + '/7 passed');
+})().catch(error => { console.error(error); process.exitCode = 1; });

@@ -4,9 +4,9 @@
 
 实现文件：bootstrap.ts、calling-model-watchdog.ts、ipc/task.ts、page-task-center.js。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t2](green-t2.log)，数字exit0。
-- 回退 [t2-startup](red-t2-startup.log)，数字exit1；必须命中：`FAIL T2_`。
-- 回退 [t2-periodic](red-t2-periodic.log)，数字exit1；必须命中：`FAIL T2_`。
+- 恢复后专项 `green-t2.log`（原始日志未随此快照入库；[退出码回执](green-t2.exit)），数字exit0。
+- 回退 `red-t2-startup.log`（原始日志未随此快照入库；[退出码回执](red-t2-startup.exit)），数字exit1；必须命中：`FAIL T2_`。
+- 回退 `red-t2-periodic.log`（原始日志未随此快照入库；[退出码回执](red-t2-periodic.exit)），数字exit1；必须命中：`FAIL T2_`。
 
 
 

@@ -12,7 +12,7 @@ const electronRuntime = Boolean(process.versions.electron);
 const app = electronRuntime ? require('electron').app : null;
 
 const root = path.resolve(__dirname, '..');
-const scratchRoot = 'E:/CogniG-scratch/v69-i4-production-conflicts';
+const scratchRoot = require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-i4-production-conflicts');
 fs.mkdirSync(scratchRoot, { recursive: true });
 const runDir = process.env.I4_PRODUCTION_CONFLICT_RUN_DIR || null;
 const checks = [];

@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
 
-const runRoot = path.join('E:/CogniG-scratch/v69-lab-alignment-20261019', `run-${process.pid}`);
+const runRoot = path.join(require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-lab-alignment-20261019'), `run-${process.pid}`);
 const userData = path.join(runRoot, 'userData');
 fs.mkdirSync(runRoot, { recursive: true });
 app.setPath('userData', userData);

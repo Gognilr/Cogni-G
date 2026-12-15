@@ -115,7 +115,19 @@ app.whenReady().then(async () => {
     });
     const baseRule = ruleRepository.createConstraintRule(constraintInput('S3-BASE-RULE'));
     const baseExpert = ruleRepository.createExpertExperience(expertInput('S3-BASE-EXP'));
+    // T09：未反馈或没有完整决策分歧的任务不生成复盘。权限正例用真实可建档的偏差案例。
+    assert.strictEqual(ruleRepository.createCaseReviewFromTask(taskId), null);
+    db.prepare("UPDATE analysis_tasks SET task_status='feedback_completed' WHERE id=?").run(taskId);
+    assert.strictEqual(ruleRepository.createCaseReviewFromTask(taskId), null);
+    db.prepare("INSERT INTO recommendations(task_id,recommendation_code,recommendation_type,goal_type,goal_text," +
+      "action_target_type,action_target_code,action_target_name,action_direction,expert_decision_status) " +
+      "VALUES (?,'S3-REC','process_param','quality_target','fixture','metric','TEMP_S3','S3','increase','partially_accepted')")
+      .run(taskId);
     const baseCase = ruleRepository.createCaseReviewFromTask(taskId);
+    assert(baseCase);
+    assert.strictEqual(baseCase.case_type, 'deviation');
+    assert.strictEqual(baseCase.golden_flag, 0);
+    assert.strictEqual(ruleRepository.createCaseReviewFromTask(taskId), null);
     const deleteCaseId = Number(db.prepare(`INSERT INTO case_reviews
       (linked_task_id, case_code, case_name, case_type, golden_flag, result_summary)
       VALUES (?, 'S3-DELETE-CASE', 'S3 delete case', 'success', 0, 'fixture')`).run(taskId).lastInsertRowid);

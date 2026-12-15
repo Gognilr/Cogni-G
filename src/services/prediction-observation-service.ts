@@ -1,8 +1,19 @@
+import { verifiedCaptureSql } from '../shared/contracts/evidence-rule-scope';
 import { randomUUID } from 'crypto';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
-import { NON_EVIDENCE_DATA_ORIGINS } from '../shared/demo-provenance';
+import { ENGINE_ADMITTED_DATA_ORIGINS } from './ml-engine-contract';
 import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
+
+const ORIGIN_PARAMS = ENGINE_ADMITTED_DATA_ORIGINS.map(() => '?').join(',');
+// Do not use a task's current batch to complete a historical prediction. An
+// unbound attempt is retained for diagnostics, not counted as a measured case.
+const PINNED_SHADOW = `EXISTS (
+  SELECT 1 FROM analysis_tasks t
+  JOIN ml_model_registry m ON m.id=o.model_registry_id AND m.process_code=t.process_code
+  JOIN production_batches b ON b.id=o.batch_id AND b.process_code=t.process_code AND b.status='confirmed'
+  WHERE t.id=o.task_id AND t.production_batch_id=o.batch_id AND t.data_origin=o.data_origin
+)`;
 
 export interface PredictionInput {
   model_registry_id: number; task_id?: number | null; batch_id?: string | null; target_field_code: string;
@@ -18,6 +29,8 @@ export interface ObservationInput { actual_value: number; actual_unit?: string |
 export interface PredictionObservation {
   id: string; model_registry_id: number; task_id: number | null; batch_id: string | null; target_field_code: string;
   predicted_value: number | null; predicted_lower: number | null; predicted_upper: number | null; actual_value: number | null;
+  data_origin: string; purpose: ObservationPurpose;
+  actual_capture_method: 'UNKNOWN' | 'MANUAL_NOTE' | 'TASK_MEASUREMENT';
   actual_unit: string | null; actual_lineage_id: string | null; error_value: number | null; error_percent: number | null; observed_at: string | null; created_at: string;
 }
 export interface IntervalCoverage { total: number; with_interval: number; covered: number; coverage: number | null; }
@@ -70,6 +83,8 @@ export interface PredictionAutoRegisterResult {
 export interface ActualBackfillInput {
   task_id: number; field_code: string; actual_value: number;
   actual_unit?: string | null; observed_at?: string | null;
+  /** Internal task writer only. A pointer to a recorded cell, NOT a certification. */
+  task_cell_lineage_id?: string;
 }
 export interface ActualBackfillOutcome {
   field_code: string; filled: boolean; observation_id: string | null; reason: string | null;
@@ -89,6 +104,41 @@ const text = (value: unknown, label: string, max: number): string => {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > max) throw new Error(`${label}不能为空或过长`);
   return value.trim();
 };
+
+/** v124: corroborate one task cell as written inside the current transaction.
+ * File receipts are NOT production batches. Neither this pointer nor a sample
+ * timestamp proves availability at forecast time, verification or qualification.
+ */
+function sourceForCell(input: ActualBackfillInput, actor: string): { id: string; digest: string; unit: string | null } | null {
+  const db = getDatabase();
+  if (!db.inTransaction || !input.task_cell_lineage_id || !input.observed_at) return null;
+  const rows = db.prepare(`SELECT l.id,l.entity_id,l.unit,l.current_value_json,l.original_value_json,l.source_locator,
+    l.source_file_sha256,l.import_batch_id,u.purpose
+    FROM data_lineage_records l
+    JOIN data_usage_links u ON u.lineage_id=l.id
+    JOIN historian_import_batches b ON b.batch_id=l.import_batch_id
+    WHERE l.id=? AND l.field_code=? AND l.source_declared_by=? AND l.acquisition_source='FILE'
+    AND l.value_kind='OBSERVED' AND l.source_system='LIMS_FILE_EXPORT'
+    AND u.consumer_type='task' AND u.consumer_id=?`).all(
+    input.task_cell_lineage_id, input.field_code, actor, String(input.task_id),
+  ) as Array<{ id: string; entity_id: string; unit: string | null; current_value_json: string;
+    original_value_json: string; source_locator: string; source_file_sha256: string;
+    import_batch_id: number; purpose: string }>;
+  if (rows.length !== 1) return null;
+  const row = rows[0];
+  const loc = JSON.parse(row.source_locator);
+  const original = JSON.parse(row.original_value_json);
+  const origin = loc.origin === 'lims_import' ? 'lims_import' : 'lab_report_task';
+  if (!/^[a-f0-9]{64}$/i.test(row.source_file_sha256) || loc.file_sha256 !== row.source_file_sha256 ||
+      loc.field_code !== input.field_code || String(loc.target_row_id) !== row.entity_id ||
+      loc.sampled_at !== input.observed_at || loc.value_column !== loc.target_column ||
+      row.purpose !== [origin, loc.target_table, row.entity_id, loc.value_column].join(':') ||
+      original.dataClass !== 'LAB_RESULT' || original.originalValue !== input.actual_value ||
+      JSON.parse(row.current_value_json) !== input.actual_value) return null;
+  if (origin === 'lims_import' && (loc.import_batch_id !== row.import_batch_id ||
+      loc.candidate_count !== 1 || loc.basis !== 'LAG_ALIGNED_TO_EVIDENCE_WINDOW')) return null;
+  return { id: row.id, digest: row.source_file_sha256, unit: row.unit };
+}
 
 export interface ParsedPredictionTarget {
   field_code: string; predicted_value: number | null;
@@ -133,6 +183,10 @@ export function parsePredictionTargets(rawJson: string | null | undefined): Pars
 
 export class PredictionObservationService {
   recordPrediction(raw: PredictionInput, actor: string): PredictionObservation {
+    return this.persistPrediction(raw, actor, 'TEST_MANUAL');
+  }
+
+  private persistPrediction(raw: PredictionInput, actor: string, origin: string): PredictionObservation {
     const db = getDatabase();
     const modelId = positiveInt(raw.model_registry_id, 'model_registry_id');
     const target = text(raw.target_field_code, 'target_field_code', 128);
@@ -154,30 +208,43 @@ export class PredictionObservationService {
     const id = randomUUID();
     const now = raw.created_at == null ? new Date().toISOString() : text(raw.created_at, 'created_at', 64);
     if (!Number.isFinite(Date.parse(now))) throw new Error('created_at必须是有效 ISO 时间');
-    db.prepare(`INSERT INTO prediction_observations (id,model_registry_id,task_id,batch_id,target_field_code,predicted_value,predicted_lower,predicted_upper,created_at)
-      VALUES (?,?,?,?,?,?,?,?,?)`).run(id, modelId, taskId, batchId, target, predicted, lower, upper, now);
+    db.prepare(`INSERT INTO prediction_observations (id,model_registry_id,task_id,batch_id,target_field_code,predicted_value,predicted_lower,predicted_upper,created_at,data_origin)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(id, modelId, taskId, batchId, target, predicted, lower, upper, now, origin);
     auditRepository.writeAuditLog({ action_code: 'PREDICTION_OBSERVATION_RECORDED', action_target_type: 'prediction_observation', action_target_uuid: id, operator_name: actor,
       detail_json: JSON.stringify({ model_registry_id: modelId, task_id: taskId, batch_id: batchId, target_field_code: target }) });
     return this.get(id)!;
   }
 
   recordActual(idRaw: unknown, raw: ObservationInput, actor: string): PredictionObservation {
+    const row = this.get(idRaw);
+    if (!row) throw new Error('预测观察记录不存在');
+    if (row.purpose !== 'ANALYSIS' || row.data_origin !== 'TEST_MANUAL') {
+      throw new Error('自动预测或来源未确认的台账不可手工回录实绩，请从任务化验回录；手工备忘可另行登记。');
+    }
+    return this.saveActual(row.id, raw, actor, 'MANUAL_NOTE');
+  }
+
+  private saveActual(idRaw: unknown, raw: ObservationInput, actor: string, method: PredictionObservation['actual_capture_method']): PredictionObservation {
     const id = text(idRaw, 'id', 128); const actual = finiteOrNull(raw.actual_value, 'actual_value');
     if (actual == null) throw new Error('actual_value不能为空');
     const unit = raw.actual_unit == null ? null : text(raw.actual_unit, 'actual_unit', 64);
     const lineage = raw.actual_lineage_id == null ? null : text(raw.actual_lineage_id, 'actual_lineage_id', 128);
     const observedAt = raw.observed_at == null ? new Date().toISOString() : text(raw.observed_at, 'observed_at', 64);
     if (!Number.isFinite(Date.parse(observedAt))) throw new Error('observed_at必须是有效 ISO 时间');
-    const db = getDatabase(); const row = this.get(id);
-    if (!row) throw new Error('预测观察记录不存在'); if (row.actual_value != null) throw new Error('实际值已回录，不允许静默覆盖');
-    if (lineage != null && !db.prepare('SELECT 1 FROM data_lineage_records WHERE id=?').get(lineage)) throw new Error('实际值血缘记录不存在');
-    const error = row.predicted_value == null ? null : actual - row.predicted_value;
-    const errorPercent = error == null || row.predicted_value == null || row.predicted_value === 0 ? null : error / Math.abs(row.predicted_value) * 100;
-    db.prepare(`UPDATE prediction_observations SET actual_value=?,actual_unit=?,actual_lineage_id=?,error_value=?,error_percent=?,observed_at=? WHERE id=?`)
-      .run(actual, unit, lineage, error, errorPercent, observedAt, id);
-    auditRepository.writeAuditLog({ action_code: 'PREDICTION_OBSERVATION_ACTUAL_RECORDED', action_target_type: 'prediction_observation', action_target_uuid: id, operator_name: actor,
-      detail_json: JSON.stringify({ actual_lineage_id: lineage, observed_at: observedAt }) });
-    return this.get(id)!;
+    const db = getDatabase();
+    return db.transaction(() => {
+      const row = this.get(id);
+      if (!row) throw new Error('预测观察记录不存在'); if (row.actual_value != null) throw new Error('实际值已回录，不允许静默覆盖');
+      if (lineage != null && !db.prepare('SELECT 1 FROM data_lineage_records WHERE id=?').get(lineage)) throw new Error('实际值血缘记录不存在');
+      const error = row.predicted_value == null ? null : actual - row.predicted_value;
+      const errorPercent = error == null || row.predicted_value == null || row.predicted_value === 0 ? null : error / Math.abs(row.predicted_value) * 100;
+      const changed = db.prepare(`UPDATE prediction_observations SET actual_value=?,actual_unit=?,actual_lineage_id=?,error_value=?,error_percent=?,observed_at=?,actual_capture_method=? WHERE id=? AND actual_value IS NULL`)
+        .run(actual, unit, lineage, error, errorPercent, observedAt, method, id);
+      if (changed.changes !== 1) throw new Error('实际值已回录，或预测记录不再可写');
+      auditRepository.writeAuditLog({ action_code: 'PREDICTION_OBSERVATION_ACTUAL_RECORDED', action_target_type: 'prediction_observation', action_target_uuid: id, operator_name: actor,
+        detail_json: JSON.stringify({ actual_lineage_id: lineage, observed_at: observedAt, actual_capture_method: method }) });
+      return this.get(id)!;
+    })();
   }
 
   /**
@@ -222,9 +289,11 @@ export class PredictionObservationService {
     const targets = parsePredictionTargets(input.prediction_json);
     if (!targets.length) return empty('PREDICTION_JSON_HAS_NO_TARGETS');
 
-    const task = db.prepare('SELECT process_code,production_batch_id FROM analysis_tasks WHERE id=?').get(taskId) as
-      { process_code: string | null; production_batch_id: string | null } | undefined;
+    const task = db.prepare('SELECT process_code,production_batch_id,data_origin FROM analysis_tasks WHERE id=?').get(taskId) as
+      { process_code: string | null; production_batch_id: string | null; data_origin: string | null } | undefined;
     if (!task) return empty('TASK_NOT_FOUND');
+    // v124 无独立的制单方式列。TEST_MANUAL 专供手工备忘，不写入与它无法区分的自动分析行。
+    if (task.data_origin === 'TEST_MANUAL') return empty('MANUAL_TASK_NOT_AUTOMATIC');
     if (isScaleupDeductionTask(db, taskId)) return empty('SCALEUP_DEDUCTION_TASK');
     if (!task.process_code) return empty('TASK_HAS_NO_PROCESS_CODE');
 
@@ -244,20 +313,20 @@ export class PredictionObservationService {
       model_registry_id: model.id, batch_id: batchId,
       registered: [], duplicated: [], skipped: [], blocked_reason: null,
     };
-    const dedupe = db.prepare("SELECT 1 FROM prediction_observations WHERE task_id=? AND target_field_code=? AND created_at=? AND purpose='ANALYSIS'");
+    const dedupe = db.prepare("SELECT 1 FROM prediction_observations WHERE task_id=? AND target_field_code=? AND created_at=? AND purpose='ANALYSIS' AND model_registry_id=? AND data_origin=?");
     for (const target of targets) {
       if (target.predicted_value == null) { result.skipped.push({ field_code: target.field_code, reason: 'NO_PREDICTED_VALUE' }); continue; }
       if (!db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=?').get(target.field_code)) {
         result.skipped.push({ field_code: target.field_code, reason: 'FIELD_NOT_IN_DICTIONARY' }); continue;
       }
-      if (dedupe.get(taskId, target.field_code, createdAt)) { result.duplicated.push(target.field_code); continue; }
+      if (dedupe.get(taskId, target.field_code, createdAt, model.id, task.data_origin || 'LEGACY_EXISTING')) { result.duplicated.push(target.field_code); continue; }
       try {
-        this.recordPrediction({
+        this.persistPrediction({
           model_registry_id: model.id, task_id: taskId, batch_id: batchId,
           target_field_code: target.field_code, predicted_value: target.predicted_value,
           predicted_lower: target.predicted_lower, predicted_upper: target.predicted_upper,
           created_at: createdAt,
-        }, actor);
+        }, actor, task.data_origin || 'LEGACY_EXISTING');
         result.registered.push(target.field_code);
       } catch (e) {
         result.skipped.push({ field_code: target.field_code, reason: `RECORD_FAILED:${(e as Error).message}` });
@@ -300,21 +369,45 @@ export class PredictionObservationService {
     // 若只取「最近一条」，晚于分析预测落下的影子行会把分析行永远挡在回填之外。返回值仍是分析行的结果（沿用既有语义）；
     // 没有分析行时返回影子行的结果。
     const openRows = getDatabase().prepare(`SELECT id,purpose FROM prediction_observations
-      WHERE task_id=? AND target_field_code=? AND actual_value IS NULL
+      WHERE task_id=? AND target_field_code=? AND actual_value IS NULL AND data_origin <> 'TEST_MANUAL'
       ORDER BY created_at DESC,rowid DESC`).all(taskId, field) as Array<{ id: string; purpose: string }>;
     const latest = new Map<string, string>();
     for (const open of openRows) if (!latest.has(open.purpose)) latest.set(open.purpose, open.id);
     if (latest.size === 0) return skip('NO_OPEN_OBSERVATION');
+    let source: ReturnType<typeof sourceForCell> = null;
+    if (input.task_cell_lineage_id !== undefined) {
+      try { source = sourceForCell(input, actor.trim()); }
+      catch { return skip('TASK_CELL_SOURCE_UNAVAILABLE'); }
+      if (!source) return skip('TASK_CELL_SOURCE_UNVERIFIED');
+      if (latest.size !== openRows.length) return skip('TASK_CELL_AMBIGUOUS_PREDICTION');
+      // Don't let an old or reassigned prediction absorb a new source. A
+      // second import creates a new lineage UUID, so compare file identity.
+      const db = getDatabase();
+      for (const [purpose, id] of latest) {
+        if (!db.prepare(`SELECT 1 FROM prediction_observations o WHERE o.id=?
+            AND o.data_origin IN (${ORIGIN_PARAMS}) AND ${PINNED_SHADOW}`).get(id, ...ENGINE_ADMITTED_DATA_ORIGINS)) {
+          return skip('TASK_CELL_SCOPE_UNVERIFIED');
+        }
+        if (db.prepare(`SELECT 1 FROM prediction_observations o
+            JOIN data_lineage_records l ON l.id=o.actual_lineage_id
+            WHERE o.task_id=? AND o.target_field_code=? AND o.purpose=?
+            AND o.data_origin IN (${ORIGIN_PARAMS}) AND l.source_file_sha256=? AND o.observed_at=?`)
+            .get(taskId, field, purpose, ...ENGINE_ADMITTED_DATA_ORIGINS, source.digest, input.observed_at)) {
+          return skip('TASK_CELL_ALREADY_USED');
+        }
+      }
+    }
     const outcomes: ActualBackfillOutcome[] = [];
     for (const purpose of ['ANALYSIS', 'SHADOW']) {
       const id = latest.get(purpose);
       if (!id) continue;
       try {
-        this.recordActual(id, {
+        this.saveActual(id, {
           actual_value: input.actual_value,
-          actual_unit: input.actual_unit ?? null,
+          actual_unit: source ? source.unit : input.actual_unit ?? null,
+          actual_lineage_id: source?.id ?? null,
           observed_at: input.observed_at ?? null,
-        }, actor.trim());
+        }, actor.trim(), source ? 'TASK_MEASUREMENT' : 'UNKNOWN');
         outcomes.push({ field_code: field, filled: true, observation_id: id, reason: null });
       } catch (e) {
         outcomes.push({ field_code: field, filled: false, observation_id: id, reason: `RECORD_ACTUAL_FAILED:${(e as Error).message}` });
@@ -338,20 +431,24 @@ export class PredictionObservationService {
     if ((lower == null) !== (upper == null)) throw new Error('预测区间必须同时给出上下界');
     if (lower != null && upper != null && lower > upper) throw new Error('预测区间下界不能大于上界');
     if (predicted == null && (lower != null || upper != null)) throw new Error('没有预测值时不能带区间');
-    const model = db.prepare('SELECT status FROM ml_model_registry WHERE id=?').get(modelId) as { status: string } | undefined;
+    const model = db.prepare('SELECT status,process_code FROM ml_model_registry WHERE id=?').get(modelId) as { status: string; process_code: string } | undefined;
     if (!model) throw new Error('模型注册记录不存在');
     if (model.status !== 'candidate' && model.status !== 'validated') {
       throw new Error(`影子预测只接受候选或已验证（未批准）的模型，当前状态为 ${model.status}`);
     }
-    const task = db.prepare('SELECT production_batch_id, data_origin FROM analysis_tasks WHERE id=?').get(taskId) as
-      { production_batch_id: string | null; data_origin: string | null } | undefined;
+    const task = db.prepare('SELECT process_code, production_batch_id, data_origin FROM analysis_tasks WHERE id=?').get(taskId) as
+      { process_code: string; production_batch_id: string | null; data_origin: string | null } | undefined;
     if (!task) throw new Error('分析任务不存在');
+    if (task.process_code !== model.process_code || (raw.batch_id != null && raw.batch_id !== task.production_batch_id)) throw new Error('影子预测的模型、任务和批次必须属于同一工艺和任务');
     if (isScaleupDeductionTask(db, taskId)) throw new Error('放大推演任务不进预测台账');
     if (!db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=?').get(target)) throw new Error('目标字段不存在于字典');
     if (db.prepare("SELECT 1 FROM prediction_observations WHERE model_registry_id=? AND task_id=? AND target_field_code=? AND purpose='SHADOW'")
       .get(modelId, taskId, target)) return null;
     const batchCandidate = raw.batch_id ?? task.production_batch_id;
-    const batchId = batchCandidate && db.prepare('SELECT 1 FROM production_batches WHERE id=?').get(batchCandidate) ? String(batchCandidate) : null;
+    if (batchCandidate && !db.prepare('SELECT 1 FROM production_batches WHERE id=? AND process_code=? AND status=\'confirmed\'').get(batchCandidate, model.process_code)) {
+      throw new Error('影子观测所属批次须已确认，与该模型、任务的工艺必须一致');
+    }
+    const batchId = batchCandidate ? String(batchCandidate) : null;
     const createdAt = raw.created_at == null ? new Date().toISOString() : text(raw.created_at, 'created_at', 64);
     if (!Number.isFinite(Date.parse(createdAt))) throw new Error('created_at必须是有效 ISO 时间');
     const id = randomUUID();
@@ -368,25 +465,27 @@ export class PredictionObservationService {
   /** 影子期逐目标统计（服务端现算，影子评估的唯一数据来源）。 */
   shadowStats(modelIdRaw: unknown, targets: readonly string[]): ShadowTargetStats[] {
     const modelId = positiveInt(modelIdRaw, 'model_registry_id'); const db = getDatabase();
-    const placeholders = NON_EVIDENCE_DATA_ORIGINS.map(() => '?').join(',');
-    const one = db.prepare(`SELECT COUNT(*) AS attempts,
-        SUM(CASE WHEN o.predicted_value IS NULL THEN 1 ELSE 0 END) AS failed,
-        SUM(CASE WHEN o.predicted_value IS NOT NULL AND o.actual_value IS NOT NULL AND COALESCE(o.data_origin,'') NOT IN (${placeholders}) THEN 1 ELSE 0 END) AS observed,
-        SUM(CASE WHEN o.predicted_value IS NOT NULL AND o.actual_value IS NOT NULL AND o.predicted_lower IS NOT NULL AND o.predicted_upper IS NOT NULL
-                 AND COALESCE(o.data_origin,'') NOT IN (${placeholders}) THEN 1 ELSE 0 END) AS with_interval,
-        SUM(CASE WHEN o.predicted_value IS NOT NULL AND o.actual_value IS NOT NULL AND o.predicted_lower IS NOT NULL AND o.predicted_upper IS NOT NULL
-                 AND o.actual_value BETWEEN o.predicted_lower AND o.predicted_upper AND COALESCE(o.data_origin,'') NOT IN (${placeholders}) THEN 1 ELSE 0 END) AS covered,
-        AVG(CASE WHEN o.predicted_value IS NOT NULL AND o.actual_value IS NOT NULL AND COALESCE(o.data_origin,'') NOT IN (${placeholders})
-                 THEN ABS(o.actual_value - o.predicted_value) END) AS mae,
-        COUNT(DISTINCT CASE WHEN o.predicted_value IS NOT NULL AND o.actual_value IS NOT NULL AND COALESCE(o.data_origin,'') NOT IN (${placeholders})
-                 THEN COALESCE(o.batch_id, t.production_batch_id) END) AS batches,
-        SUM(CASE WHEN o.ood_flag=1 THEN 1 ELSE 0 END) AS ood_flagged,
-        SUM(CASE WHEN o.ood_flag IS NOT NULL THEN 1 ELSE 0 END) AS ood_judged
-      FROM prediction_observations o LEFT JOIN analysis_tasks t ON t.id=o.task_id
-      WHERE o.model_registry_id=? AND o.purpose='SHADOW' AND o.target_field_code=?`);
-    const origins = [...NON_EVIDENCE_DATA_ORIGINS];
+    const one = db.prepare(`WITH scoped AS (
+        SELECT o.*, ${PINNED_SHADOW} AS pinned, ${verifiedCaptureSql()} AS verified FROM prediction_observations o
+        JOIN ml_model_registry model ON model.id=o.model_registry_id
+        JOIN analysis_tasks task ON task.id=o.task_id AND task.process_code=model.process_code
+        WHERE o.model_registry_id=? AND o.purpose='SHADOW' AND o.target_field_code=?
+          AND o.data_origin IN (${ORIGIN_PARAMS}) AND task.data_origin=o.data_origin
+      ), marked AS (
+        SELECT *, (pinned AND verified AND predicted_value IS NOT NULL AND actual_value IS NOT NULL) AS measured
+        FROM scoped
+      ) SELECT COUNT(*) AS attempts,
+        SUM(CASE WHEN predicted_value IS NULL THEN 1 ELSE 0 END) AS failed,
+        SUM(CASE WHEN measured THEN 1 ELSE 0 END) AS observed,
+        SUM(CASE WHEN measured AND predicted_lower IS NOT NULL AND predicted_upper IS NOT NULL THEN 1 ELSE 0 END) AS with_interval,
+        SUM(CASE WHEN measured AND actual_value BETWEEN predicted_lower AND predicted_upper THEN 1 ELSE 0 END) AS covered,
+        AVG(CASE WHEN measured THEN ABS(actual_value - predicted_value) END) AS mae,
+        COUNT(DISTINCT CASE WHEN measured THEN batch_id END) AS batches,
+        SUM(CASE WHEN pinned AND ood_flag=1 THEN 1 ELSE 0 END) AS ood_flagged,
+        SUM(CASE WHEN pinned AND ood_flag IS NOT NULL THEN 1 ELSE 0 END) AS ood_judged
+      FROM marked`);
     return Array.from(new Set(targets.map(String))).sort().map(target => {
-      const row = one.get(...origins, ...origins, ...origins, ...origins, ...origins, modelId, target) as Record<string, number | null>;
+      const row = one.get(modelId, target, ...ENGINE_ADMITTED_DATA_ORIGINS) as Record<string, number | null>;
       const withInterval = Number(row.with_interval || 0); const covered = Number(row.covered || 0);
       return {
         target_field_code: target, attempts: Number(row.attempts || 0), failed: Number(row.failed || 0),
@@ -404,11 +503,11 @@ export class PredictionObservationService {
    */
   recentCoverage(modelIdRaw: unknown, limit: number): { n: number; covered: number; coverage: number | null } {
     const modelId = positiveInt(modelIdRaw, 'model_registry_id');
-    const placeholders = NON_EVIDENCE_DATA_ORIGINS.map(() => '?').join(',');
-    const rows = getDatabase().prepare(`SELECT actual_value, predicted_lower, predicted_upper FROM prediction_observations
-      WHERE model_registry_id=? AND actual_value IS NOT NULL AND predicted_lower IS NOT NULL AND predicted_upper IS NOT NULL
-        AND COALESCE(data_origin,'') NOT IN (${placeholders})
-      ORDER BY COALESCE(observed_at, created_at) DESC, rowid DESC LIMIT ?`).all(modelId, ...NON_EVIDENCE_DATA_ORIGINS, limit) as
+    const rows = getDatabase().prepare(`SELECT actual_value, predicted_lower, predicted_upper FROM prediction_observations o
+      WHERE model_registry_id=? AND actual_value IS NOT NULL AND predicted_value IS NOT NULL
+        AND predicted_lower IS NOT NULL AND predicted_upper IS NOT NULL
+        AND data_origin IN (${ORIGIN_PARAMS}) AND ${verifiedCaptureSql()}
+      ORDER BY COALESCE(observed_at, created_at) DESC, o.rowid DESC LIMIT ?`).all(modelId, ...ENGINE_ADMITTED_DATA_ORIGINS, limit) as
       Array<{ actual_value: number; predicted_lower: number; predicted_upper: number }>;
     const covered = rows.filter(row => row.actual_value >= row.predicted_lower && row.actual_value <= row.predicted_upper).length;
     return { n: rows.length, covered, coverage: rows.length >= limit ? covered / rows.length : null };
@@ -421,7 +520,8 @@ export class PredictionObservationService {
     const purpose = purposeRaw === 'ALL' ? null : purposeRaw === 'SHADOW' ? 'SHADOW' : 'ANALYSIS';
     const row = db.prepare(`SELECT COUNT(*) AS total, SUM(CASE WHEN actual_value IS NOT NULL AND predicted_lower IS NOT NULL AND predicted_upper IS NOT NULL THEN 1 ELSE 0 END) AS with_interval,
       SUM(CASE WHEN actual_value IS NOT NULL AND predicted_lower IS NOT NULL AND predicted_upper IS NOT NULL AND actual_value BETWEEN predicted_lower AND predicted_upper THEN 1 ELSE 0 END) AS covered
-      FROM prediction_observations WHERE model_registry_id=? AND (? IS NULL OR target_field_code=?) AND (? IS NULL OR purpose=?)`).get(modelId, target, target, purpose, purpose) as { total: number; with_interval: number | null; covered: number | null };
+      FROM prediction_observations o WHERE model_registry_id=? AND (? IS NULL OR target_field_code=?) AND (? IS NULL OR purpose=?)
+        AND data_origin IN (${ORIGIN_PARAMS}) AND ${verifiedCaptureSql()}`).get(modelId, target, target, purpose, purpose, ...ENGINE_ADMITTED_DATA_ORIGINS) as { total: number; with_interval: number | null; covered: number | null };
     const withInterval = Number(row.with_interval || 0); const covered = Number(row.covered || 0);
     return { total: Number(row.total || 0), with_interval: withInterval, covered, coverage: withInterval ? covered / withInterval : null };
   }
@@ -433,7 +533,7 @@ export class PredictionObservationService {
       AVG(CASE WHEN error_percent IS NOT NULL THEN ABS(error_percent) END) AS error_percent,
       SUM(CASE WHEN actual_value IS NOT NULL AND predicted_lower IS NOT NULL AND predicted_upper IS NOT NULL THEN 1 ELSE 0 END) AS with_interval,
       SUM(CASE WHEN actual_value IS NOT NULL AND predicted_lower IS NOT NULL AND predicted_upper IS NOT NULL AND actual_value BETWEEN predicted_lower AND predicted_upper THEN 1 ELSE 0 END) AS covered
-      FROM prediction_observations WHERE task_id=? AND purpose='ANALYSIS'`).get(taskId) as { observations: number; error_percent: number | null; with_interval: number | null; covered: number | null };
+      FROM prediction_observations o WHERE task_id=? AND purpose='ANALYSIS' AND data_origin IN (${ORIGIN_PARAMS}) AND ${verifiedCaptureSql()}`).get(taskId, ...ENGINE_ADMITTED_DATA_ORIGINS) as { observations: number; error_percent: number | null; with_interval: number | null; covered: number | null };
     const withInterval = Number(row.with_interval || 0); const covered = Number(row.covered || 0);
     return { observations: Number(row.observations || 0), error_percent: row.error_percent == null ? null : Number(row.error_percent), with_interval: withInterval, coverage: withInterval ? covered / withInterval : null };
   }

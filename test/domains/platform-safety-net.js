@@ -39,23 +39,23 @@ async function run(ctx) {
         assert(r.upper_bound != null, 'upper_bound 应有阈值');
       });
 
-      await t('S58-4 可燃介质边(高压氢气) + 落入爆炸区间氧含量 → 预警（含别名归一，按工艺隔离）', () => {
+      await t('S58-4 合成介质匹配不等于有组分实测；氧测点不得被当作燃料浓度', () => {
         const PC = 'S58_PROC_FLAM';
         const tr = taskRepo.createTask({ task_name: 'S58燃爆', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'S58测试', target_summary: 'flam' });
         xdb.prepare("UPDATE analysis_tasks SET process_code=? WHERE id=?").run(PC, tr.id);
         const a = graphRepo.addNode({ displayName: 'S58源', nodeType: 'source', x: 0, y: 0, processCode: PC }).node_id;
         const b = graphRepo.addNode({ displayName: 'S58反应器', nodeType: 'reactor', x: 100, y: 0, processCode: PC }).node_id;
-        // 边介质用中文俗名"高压氢气" → 须归一匹配 fluid='Hydrogen'（LEL4/UEL75）
-        const e = graphRepo.addEdge({ fromNode: a, toNode: b, edgeType: 'material' });
-        xdb.prepare("UPDATE cp_graph_edges SET medium='高压氢气' WHERE edge_id=?").run(e.edge_id);
-        // 氧含量 30 vol% 落入 [4,75] 爆炸区间
-        insMetric58(tr.id, 'S58_O2', '反应器氧含量', 30, '%');
-        const res = ruleEngine.evaluateGlobalConstraints(tr.id);
-        const flam = res.violations.filter(x => /燃爆裕度/.test(x.rule_description));
-        assertArr(flam, 1, '应命中燃爆裕度预警');
-        // 工艺隔离：本任务子图只有 Hydrogen 一种可燃介质，不应混入其它工艺的介质
-        assert(flam.every(x => /Hydrogen/.test(x.rule_description)), '本任务子图应仅含 Hydrogen（别名归一 高压氢气→Hydrogen，工艺隔离生效）');
-        assert(flam.some(x => x.field_code === 'S58_O2'), '应定位到氧含量字段 S58_O2');
+        // An intentionally fictional reference and alias: no plant threshold or real fuel values.
+        xdb.prepare("INSERT INTO substance_safety_props(fluid,aliases_json,hazard_class,pack_id,enabled) VALUES('Fixture-S58-A','[\"合成代号甲\"]','flammable_gas','fixture-s58',1)").run();
+        const e=graphRepo.addEdge({fromNode:a,toNode:b,edgeType:'material'});
+        xdb.prepare("UPDATE cp_graph_edges SET medium='合成代号甲' WHERE edge_id=?").run(e.edge_id);
+        insMetric58(tr.id,'S58_O2','氧含量',12,'%');
+        const res=ruleEngine.evaluateGlobalConstraints(tr.id);
+        assert(res.summary.includes('未作浓度安全判定'),'目录匹配只证明介质标识，不能证明被测组分或浓度基准');
+        assert(!res.violations.some(v=>v.field_code==='S58_O2'&&/燃爆|浓度安全/.test(v.rule_description)),'不能把氧测点判为燃料浓度超限');
+        xdb.prepare("UPDATE cp_graph_edges SET medium='无关合成代号' WHERE edge_id=?").run(e.edge_id);
+        const other=ruleEngine.evaluateGlobalConstraints(tr.id);
+        assert(!other.summary.includes('未作浓度安全判定'),'撤掉匹配后，本规则不应把其它工艺或介质纳入当前任务');
       });
 
       await t('S58-5 无可燃介质（循环水）/ 无氧含量 metric → 不误报', () => {
@@ -96,30 +96,33 @@ async function run(ctx) {
         assert(!mediumContainsAlias('轻循环油lco', 'co'), 'LCO 不得命中 CO');
       });
 
-      await t('S58-6c 自燃点兜底只看介质流经设备上的测点，燃烧设备不适用', () => {
+      await t('S58-6c 仅在同介质、同设备、经确认的温度测点上联结合成参考值；不作浓度判定', () => {
         const PC = 'S58_PROC_AUTOIGN';
         const tr = taskRepo.createTask({ task_name: 'S58自燃', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: 'S58测试', target_summary: 'ai' });
         xdb.prepare("UPDATE analysis_tasks SET process_code=? WHERE id=?").run(PC, tr.id);
-        const a = graphRepo.addNode({ displayName: 'S58氢源', nodeType: 'source', x: 0, y: 0, processCode: PC }).node_id;
-        const b = graphRepo.addNode({ displayName: 'S58加氢反应器', nodeType: 'reactor', x: 100, y: 0, processCode: PC }).node_id;
+        const a = graphRepo.addNode({ displayName: 'S58合成源', nodeType: 'source', x: 0, y: 0, processCode: PC }).node_id;
+        const b = graphRepo.addNode({ displayName: 'S58合成容器', nodeType: 'reactor', x: 100, y: 0, processCode: PC }).node_id;
         const other = graphRepo.addNode({ displayName: 'S58无关换热器', nodeType: 'heat-exchanger', x: 200, y: 0, processCode: PC }).node_id;
         const burner = graphRepo.addNode({ displayName: 'S58加热炉', nodeType: 'reactor', x: 300, y: 0, processCode: PC }).node_id;
         xdb.prepare("UPDATE cp_graph_nodes SET equipment_class='furnace' WHERE node_id=?").run(burner);
         const e1 = graphRepo.addEdge({ fromNode: a, toNode: b, edgeType: 'material' });
         const e2 = graphRepo.addEdge({ fromNode: a, toNode: burner, edgeType: 'material' });
-        xdb.prepare("UPDATE cp_graph_edges SET medium='高压氢气' WHERE edge_id IN (?, ?)").run(e1.edge_id, e2.edge_id);
-        const hot = 900; // 高于氢气自燃点
-        for (const [fc, node] of [['S58_AI_ON', b], ['S58_AI_OFF', other], ['S58_AI_BURN', burner]]) {
-          insMetric58(tr.id, fc, fc + '温度', hot, '℃');
-          xdb.prepare('INSERT INTO cp_graph_node_metrics (node_id, field_code) VALUES (?, ?)').run(node, fc);
+        xdb.prepare("INSERT INTO substance_safety_props(fluid,aliases_json,hazard_class,pack_id,enabled,autoignition_c) VALUES('Fixture-S58-B','[]','flammable_gas','fixture-s58',1,12.5)").run();
+        xdb.prepare("UPDATE cp_graph_edges SET medium='Fixture-S58-B' WHERE edge_id IN (?,?)").run(e1.edge_id,e2.edge_id);
+        xdb.prepare('INSERT OR IGNORE INTO process_defs(process_code,process_name) VALUES(?,?)').run(PC,'S58合成工艺');
+        const dictionary=xdb.prepare(`INSERT INTO field_dictionary(field_code,field_name,standard_field_type,process_code,unit,canonical_unit,quantity_kind,mapping_status,mapping_confidence,value_semantics)
+          VALUES(?,?,'temperature',?,'℃','℃','TEMPERATURE','APPROVED',1,'INSTANT')`);
+        for(const [fc,node] of [['S58_AI_ON',b],['S58_AI_OFF',other],['S58_AI_BURN',burner],['S58_AI_UNBOUND',null]]){
+          dictionary.run(fc,fc+'温度',PC);
+          insMetric58(tr.id,fc,fc+'温度',14,'℃'); // arbitrary toy values, not an operating envelope
+          if(node)xdb.prepare('INSERT INTO cp_graph_node_metrics(node_id,field_code) VALUES(?,?)').run(node,fc);
         }
-        insMetric58(tr.id, 'S58_AI_UNBOUND', '未绑定温度', hot, '℃');
-        const fields = ruleEngine.evaluateGlobalConstraints(tr.id).violations
-          .filter(x => /自燃点/.test(x.rule_description || '')).map(x => x.field_code);
-        assert(fields.includes('S58_AI_ON'), '介质流经设备上的超温测点必须报');
-        assert(!fields.includes('S58_AI_OFF'), '不在该介质流经设备上的测点不报');
-        assert(!fields.includes('S58_AI_BURN'), '燃烧设备（加热炉）不适用自燃点兜底');
-        assert(!fields.includes('S58_AI_UNBOUND'), '未绑定设备的测点无法定位，不报');
+        const temp=()=>ruleEngine.evaluateGlobalConstraints(tr.id).violations.filter(v=>v.rule_description.includes('[平台·温度提示]'));
+        const found=temp();assertEq(found.length,1,'非邻接、排除设备类型、未绑定三者都不可形成温度证据');
+        assertEq(found[0].field_code,'S58_AI_ON','必须同设备同工艺且单位已验证');
+        assert(Math.abs(found[0].actual_value-14)<1e-9 && Math.abs(found[0].limit_value-12.5)<1e-9,'两列应使用同一温标');
+        xdb.prepare("UPDATE field_dictionary SET mapping_confidence=0 WHERE field_code='S58_AI_ON'").run();
+        assertEq(temp().length,0,'撤掉语义确认后不得再得出肯定温度结论');
       });
 
       // ── 阶段二：能量平衡 GLOBAL-ENERGY-BALANCE ───────────────────────────────

@@ -3,7 +3,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {spawnSync}=require('node:child_process');
 const root=path.resolve(__dirname,'..');
-const scratch='E:/CogniG-scratch/v69-g3-request-disclosure';
+const scratch=require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g3-request-disclosure');
 fs.mkdirSync(scratch,{recursive:true});
 const runDir=fs.mkdtempSync(path.join(scratch,'run-'));
 const env={...process.env,G3_REQUEST_RUN_DIR:runDir};

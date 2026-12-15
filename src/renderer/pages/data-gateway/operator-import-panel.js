@@ -56,7 +56,7 @@
   var _tsMappingConfirming = false;
   var _tsMappingStopped = false;
   // V6.9 I0 / R31：本次会话里选了「以后再说」的列（规范化位号 → true）。这些列不对应、不忽略，
-  // 原值随导入暂存；之后在同格式文件上确认，可在数据网关「重跑映射」补进字段数据。
+  // 原值随导入暂存；同格式文件上发布新对应后会自动补进字段数据。
   var _tsDeferred = Object.create(null);
   // V6.9 I2：按位号前缀只列同类参数时，操作员点了「显示全部参数」的列
   var _tsShowAll = Object.create(null);
@@ -71,6 +71,14 @@
   // LIMS 分支（V6.8 S3-5）：化验文件，沿用来源档案 + 映射版本口径（首次点选、确认后零询问、可撤销）
   var _limsPreview = null;       // limsImport.previewOperator() 返回：与时序预览同形的 automaticMapping + 文件概况
   var _limsImporting = false;
+  var _limsTimezone = '';
+  var _limsOwner = null;
+  function _limsActor() { return typeof currentUserInfo === 'undefined' ? null : currentUserInfo; }
+  function _currentLims(owner) {
+    var actor = _limsActor();
+    return owner && owner === _limsOwner && owner.process === _process &&
+      owner.actor === actor && owner.id === (actor && actor.id);
+  }
   var _limsReport = null;        // limsImport.importOperator() 成功后的结果
 
   /** 当前分支用来逐项确认的预览（时序 = 历史预览；化验 = 化验预览）。 */
@@ -116,7 +124,7 @@
     // V6.8 B3 补：数据接入页切换标签会重新调用 render()。此前这里无条件 _resetFile()，
     // 跳到「高级数据工具」再回来，已选文件、预览和逐列选择全部丢失。只有工艺范围变了、
     // 或本来就没有进行中的文件时才重置。
-    var keepInProgress = !!_filePath && nextProcess === _process;
+    var keepInProgress = !!_filePath && nextProcess === _process && (!_limsOwner || _currentLims(_limsOwner));
     _process = nextProcess;
     _processOptions = null;
     if (!keepInProgress) _resetFile();
@@ -196,6 +204,7 @@
       _tsReport = {
         batchId: Number(batch.batch_id),
         insertedSamples: sampleCount || Number(draft.summary && draft.summary.insertedSamples) || 0,
+        conflictSamples: Number(detail.data.conflict_samples) || 0,
         unmappedTags: Array.from({ length: Math.min(unmappedCount, 1000) }, function () { return {}; }),
       };
     } else if (draft.mode === 'LIMS') {
@@ -258,6 +267,8 @@
     _factsPreview = null;
     _factsCommitting = false;
     _factsResult = null;
+    _limsOwner = null;
+    _limsTimezone = '';
     _limsPreview = null;
     _limsImporting = false;
     _limsReport = null;
@@ -418,7 +429,7 @@
     if (tagPrefilled) body += '<div class="text-xs">' + escapeHtml(t('已按位号表预填 {n} 列，确认一次即可；仍需选择 {m} 列', { n: tagPrefilled, m: needsConfirm.length - tagPrefilled })) + '</div>';
     if (deferredCount) {
       body += '<div style="margin:6px 0;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
-        escapeHtml(t('{n} 列选了以后再说：这次不导入到参数，原值会先保存；以后在同格式文件上确认对应后，可在数据网关点「重跑映射」补进来', { n: deferredCount })) + '</div>';
+        escapeHtml(t('{n} 列的原值将暂存。同格式文件确认新对应后，系统自动补齐，可在回执列表查看进度。', { n: deferredCount })) + '</div>';
     }
     if (s.ignored) {
       body += '<div style="margin:6px 0;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
@@ -964,6 +975,12 @@
         escapeHtml(t('入库样本点 {n} 个', { n: rep.insertedSamples == null ? t('未知') : rep.insertedSamples })) + '<br>' +
         escapeHtml(t('未映射位号 {n} 个', { n: unmapped == null ? t('未知') : unmapped })) +
       '</div>' +
+      (rep.collapsedSamples > 0 ? '<div>' + escapeHtml(t('同位号同秒保留文件末值，合并 {n} 条原值。', { n: rep.collapsedSamples })) + '</div>' : '') +
+      (rep.duplicateSamples > 0 ? '<div>' + escapeHtml(t('复用 {n} 条同值读数。', { n: rep.duplicateSamples })) + '</div>' : '') +
+      (rep.badRows > 0 ? '<div style="color:var(--warning)">' + escapeHtml(t('已跳过 {n} 行无效数据。', { n: rep.badRows })) +
+        ((rep.badRowExamples || []).length ? '<div>' + escapeHtml(rep.badRowExamples.join('；')) + '</div>' : '') + '</div>' : '') +
+      (rep.conflictSamples > 0 ? '<div style="color:var(--warning)">' + escapeHtml(t('有 {n} 条读数冲突，任务按当前规范值读取。', { n: rep.conflictSamples })) + '</div>' : '') +
+      (rep.qualityAssessmentError ? '<div style="color:var(--warning)">' + escapeHtml(t('导入后质量评估未完成：{reason}', { reason: rep.qualityAssessmentError })) + '</div>' : '') +
       (unmapped > 0
         ? '<div style="margin-top:8px"><button class="gw-btn" ' + gwAction('op.openUnmappedException', rep.batchId) + '>' +
             escapeHtml(t('处理未映射位号')) + '</button></div>'
@@ -1018,9 +1035,16 @@
 
   function _limsConfirmHtml() {
     if (_limsReport) return _limsReceiptHtml();
+    var zone = !_limsPreview.previewNonce ? '' :
+      '<label>' + escapeHtml(t('本文件的采样时区')) + ' ' +
+      gwSelect({ id: 'opLimsTimezone', value: _limsTimezone,
+        options: [{ value: '', label: t('未声明，仅采信文件内明确偏移') }].concat(
+          ['Asia/Shanghai', 'Asia/Tokyo', 'UTC'].map(function (z) { return { value: z, label: z }; })),
+        attrs: gwAction.on('change', 'op.setLimsTimezone') + (_limsImporting ? ' disabled' : '') }) +
+      '</label><p>' + escapeHtml(t('仅在确认来源时选择。缺少可靠时区、时间冲突或原文丢失的记录可导入，但不能作为核验时间证据。')) + '</p>';
     return '<div style="font-size:calc(12px*var(--font-scale));color:var(--text-secondary);margin-bottom:8px">' +
       escapeHtml(t('将按已确认的化验项目对应关系写入历史库；建任务时再按采样时间与时滞落到任务的产品层。')) + '</div>' +
-    '<button class="gw-btn primary" ' + (_limsImporting ? 'disabled' : '') + ' ' + gwAction('op.confirmLimsImport') + '>' +
+    zone + '<button class="gw-btn primary" ' + (_limsImporting ? 'disabled' : '') + ' ' + gwAction('op.confirmLimsImport') + '>' +
       escapeHtml(_limsImporting ? t('导入中…') : t('确认导入')) +
     '</button>';
   }
@@ -1221,6 +1245,11 @@
       _paint();
     },
 
+    'op.setLimsTimezone': function (el) {
+      if (!_limsImporting && _currentLims(_limsOwner) && _limsPreview && _limsPreview.previewNonce) {
+        _limsTimezone = el && ['Asia/Shanghai', 'Asia/Tokyo', 'UTC'].indexOf(el.value) >= 0 ? el.value : '';
+      }
+    },
     'op.setTimezone': function (el) { _tsTimezone = (el && el.value) || 'Asia/Shanghai'; },
     'op.setSheet': async function (el) {
       _tsSheet = (el && el.value) || null;
@@ -1441,6 +1470,7 @@
 
   async function _confirmOperatorMappings() {
     var currentPreview = _mappingPreview();
+    var owner = _limsOwner;
     var automatic = currentPreview && currentPreview.automaticMapping;
     var plan = automatic && automatic.plan;
     if (_tsMappingConfirming || !plan || automatic.status !== 'READY' || plan.summary.blocked > 0) return;
@@ -1455,6 +1485,7 @@
     }
     var token = await _requestToken();
     if (!token) return;
+    if ((owner || _mode === 'LIMS') && (!_currentLims(owner) || _mappingPreview() !== currentPreview || _tsMappingConfirming)) return;
     var choices = decisions.map(function (decision) {
       var choice = _tsChoices[decision.raw_tag];
       if (choice.skip) return { raw_tag: decision.raw_tag, skip: true };
@@ -1488,13 +1519,17 @@
         ? await window.api.limsImport.confirmOperatorMappings(confirmPayload, token)
         : await window.api.sourceProfile.confirmOperatorMappings(confirmPayload, token);
     } catch (e) { r = null; }
+    if ((owner || _mode === 'LIMS') && (!_currentLims(owner) || _mappingPreview() !== currentPreview)) return;
     _tsMappingConfirming = false;
     if (!r || !r.ok || !r.data || !r.data.preview) {
       showToast(gwApiErr(r, t('保存映射确认失败')), 'error');
       _paint();
       return;
     }
-    if (_mode === 'LIMS') _limsPreview = r.data.preview; else _tsPreview = r.data.preview;
+    if (_mode === 'LIMS') {
+      _limsTimezone = '';
+      _limsPreview = r.data.preview;
+    } else _tsPreview = r.data.preview;
     if (_mode !== 'LIMS') choices.forEach(function (choice) { if (choice.defer) _tsDeferred[_deferKey(choice.raw_tag)] = true; });
     _tsChoices = Object.create(null);
     _seedDefaultChoices();
@@ -1512,24 +1547,31 @@
 
   // V6.8 S3-5：选化验文件——主进程文件选择器授权后，由主进程重新解析、生成逐项决策计划。
   async function _pickLimsFile() {
-    if (!_process || _classifying) return;
+    if (!_process || _classifying || _limsImporting) return;
+    if (_limsOwner) { _resetFile(); _paint(); }
+    var actor = _limsActor();
+    var owner = _limsOwner = { actor: actor, id: actor && actor.id, process: _process };
     var r = null;
     try { r = await window.api.limsImport.pickFile(); } catch (e) { r = null; }
-    if (!r || !r.ok || !r.data) return;
+    if (!_currentLims(owner)) return;
+    if (!r || !r.ok || !r.data) { _limsOwner = null; return; }
     _clearReceiptRecovery();
     _resetFile();
+    _limsOwner = owner;
     _filePath = r.data;
     _fileName = String(_filePath).split(/[\\/]/).pop();
     _classifying = true;
     _paint();
-    await _runLimsPreview();
+    await _runLimsPreview(owner);
+    if (!_currentLims(owner)) return;
     _classifying = false;
     _paint();
   }
 
-  async function _runLimsPreview() {
+  async function _runLimsPreview(owner) {
     var r = null;
     try { r = await window.api.limsImport.previewOperator({ file_path: _filePath, process_code: _process }); } catch (e) { r = null; }
+    if (!_currentLims(owner)) return;
     if (!r || !r.ok) {
       _classifyError = gwApiErr(r, t('预览失败，请重新选择文件。'));
       return;
@@ -1547,23 +1589,40 @@
 
   async function _confirmLimsImport() {
     if (_limsImporting || !_limsPreview || !_limsPreview.automaticMapping || _limsPreview.automaticMapping.status !== 'READY') return;
+    var owner = _limsOwner;
+    var preview = _limsPreview;
+    var zone = _limsTimezone;
+    if (!_currentLims(owner) || _limsReport) return;
     var token = await _requestToken();
-    if (!token) return;
+    if (!token || !_currentLims(owner) || _limsImporting || _limsReport || preview !== _limsPreview || zone !== _limsTimezone) return;
+    var binding = {};
+    if (preview.previewNonce || preview.fileSha256) {
+      if (!preview.previewNonce || !preview.fileSha256) {
+        showToast(t('化验预览已失效，请重新选择文件'), 'error');
+        return;
+      }
+      binding.preview_nonce = preview.previewNonce;
+      binding.expected_file_sha256 = preview.fileSha256;
+      if (zone) binding.source_timezone = zone;
+    }
     _limsImporting = true;
     _paint();
     var r = null;
     try {
       r = await window.api.limsImport.importOperator({
+        ...binding,
         file_path: _filePath,
         process_code: _process,
         source_declared_at: new Date().toISOString(),
       }, token);
     } catch (e) { r = null; }
+    if (!_currentLims(owner) || _limsPreview !== preview) return;
     _limsImporting = false;
     // 同一份化验文件已导入过：接回那份回执的完成页（建任务 / 补进已有任务），与时序文件同口径。
     if (r && !r.ok && r.errorCode === 'LIMS_FILE_ALREADY_IMPORTED' && r.duplicateBatchId) {
       var detail = null;
       try { detail = await window.api.historian.getBatchDetail(r.duplicateBatchId); } catch (e) { detail = null; }
+      if (!_currentLims(owner) || _limsPreview !== preview) return;
       var data = detail && detail.ok ? detail.data : null;
       if (data) {
         var fields = Array.isArray(data.fields) ? data.fields : [];
@@ -1693,6 +1752,7 @@
         _tsReport = {
           batchId: Number(r.duplicateBatchId),
           insertedSamples: fields.reduce(function (sum, f) { return sum + (Number(f.sample_count) || 0); }, 0),
+          conflictSamples: Number(data.conflict_samples) || 0,
           unmappedTags: [],
           duplicateImportedAt: r.duplicateImportedAt || '',
         };
@@ -1708,7 +1768,13 @@
     }
     _tsReport = r.data;
     _persistReceiptDraft();
-    showToast(t('导入完成：入库 {n} 个样本点', { n: _tsReport.insertedSamples }), 'success');
+    // Q-083：有坏行 / 冲突 / 质量评估失败时不能报成纯绿色成功，提示改成提醒样式并说明排除了什么
+    var excludedBits = [];
+    if (Number(_tsReport.badRows) > 0) excludedBits.push(t('跳过 {n} 行无效数据', { n: Number(_tsReport.badRows) }));
+    if (Number(_tsReport.conflictSamples) > 0) excludedBits.push(t('{n} 条读数冲突', { n: Number(_tsReport.conflictSamples) }));
+    if (_tsReport.qualityAssessmentError) excludedBits.push(t('质量评估未完成'));
+    if (excludedBits.length) showToast(t('导入完成：入库 {n} 个样本点；', { n: _tsReport.insertedSamples }) + excludedBits.join('；'), 'warning');
+    else showToast(t('导入完成：入库 {n} 个样本点', { n: _tsReport.insertedSamples }), 'success');
     if (window.GwPipelineShell && typeof window.GwPipelineShell.refresh === 'function') window.GwPipelineShell.refresh();
     _paint();
   }

@@ -1,6 +1,8 @@
 # W2-2 拆分自 server.py（2026-07-02 逐字搬运，行为不变）。
 # 训练引擎：数据管理/训练/漂移/版本/黄金批次等。
 import os
+import hashlib
+import io
 import json
 import math
 import time
@@ -13,6 +15,12 @@ from engines.common import (ML_MODEL_DIR, _now_iso, _try_import_ml, _predict_mod
 from engines.safe_artifact_loader import (safe_joblib_load, verify_ml_artifacts, write_trust_manifest,
     atomic_write_json, MlArtifactIntegrityError, integrity_cause, VERSIONS_DIR_NAME,
     _is_reparse_point)
+from engines.model_generation import GenerationStore, GenerationUnavailable
+from engines.generation_adapter import (NO_PUBLICATION_TOKEN, capture_model_state,
+    load_generation_state, pin_model_engine, write_generation)
+from engines.chain_evidence import ScopedChain, EvidenceUnavailable
+from engines.fold_pipeline import prepare as prepare_fold, stable_centers, encode_centers
+from engines.training_contract import MODEL_CONTRACT, valid_process, valid_revision, run_config, observed_stats, admit_observations, feature_gain_weights, observed_coverage
 import re
 import shutil
 import tempfile
@@ -72,7 +80,33 @@ XGB_EARLY_STOPPING_ROUNDS = 20
 XGB_MIN_BOOST_ROUNDS = 10
 
 
-def _select_boost_rounds(np, xgb, params, X, y, weight_of, cv_splits, target=''):
+def _defined_fold_r2(np, scorer, actual, predicted):
+    # 单行或常数验证折没有可识别的 R²；不可把 sklearn 兼容占位 0/1 当成绩。
+    y = np.asarray(actual, dtype=float)
+    if y.size < 2 or not np.isfinite(y).all() or np.min(y) == np.max(y):
+        return None
+    score = float(scorer(actual, predicted))
+    return score if math.isfinite(score) else None
+
+
+def _validation_error_summary(np, maes, scores):
+    # MAE 保留计算精度；R² 不挑折：任何一折未定义，整项不评级。
+    if not maes or len(maes) != len(scores) or any(not math.isfinite(v) or v < 0 for v in maes):
+        raise ValueError('Invalid validation errors')
+    defined = all(v is not None and math.isfinite(v) for v in scores)
+    mean = float(np.mean(maes))
+    deviation = float(np.std(maes))
+    if not math.isfinite(mean) or not math.isfinite(deviation):
+        raise ValueError('Invalid validation aggregate')
+    r2 = float(np.mean(scores)) if defined else None
+    spread = float(np.std(scores)) if defined else None
+    if defined and not (math.isfinite(r2) and math.isfinite(spread)):
+        r2 = spread = None
+    return {'mae': mean, 'mae_std': deviation, 'mae_precision': 'full_float',
+            'r2': r2, 'r2_std': spread}
+
+
+def _select_boost_rounds(np, xgb, params, X, y, weight_of, cv_splits, target='', prepared=None):
     """R55：用 CV 折早停选一个**代表轮数**，返回 `(rounds, info)`。
 
     形状（负责人 2026-09-08 裁定的方向 C）：每折在自己的验证折上早停，取
@@ -113,11 +147,12 @@ def _select_boost_rounds(np, xgb, params, X, y, weight_of, cv_splits, target='')
         return XGB_BOOST_ROUNDS, info
     best_iters = []
     try:
-        for tr_idx, vl_idx in cv_splits:
+        for fold_id,(tr_idx, vl_idx) in enumerate(cv_splits):
             if len(tr_idx) < 2 or len(vl_idx) < 2:
                 continue
-            _dtr = xgb.DMatrix(X[tr_idx], label=y[tr_idx], weight=weight_of(tr_idx))
-            _dvl = xgb.DMatrix(X[vl_idx], label=y[vl_idx])
+            fold=prepared[fold_id] if prepared is not None else None
+            _dtr = xgb.DMatrix(fold.train_x if fold else X[tr_idx],label=fold.train_y if fold else y[tr_idx],weight=weight_of(tr_idx))
+            _dvl = xgb.DMatrix(fold.valid_x if fold else X[vl_idx],label=fold.valid_y if fold else y[vl_idx])
             _probe = xgb.train(params, _dtr, num_boost_round=XGB_BOOST_ROUNDS,
                                evals=[(_dtr, 'tr'), (_dvl, 'vl')],
                                early_stopping_rounds=XGB_EARLY_STOPPING_ROUNDS,
@@ -361,9 +396,11 @@ class TrainingEngine:
 
     def __init__(self, process_code: str = None, version_run_id: str = None):
         # #18/#25 P2：工艺隔离——每个工艺一个独立引擎实例 + 独立 models/<process_code>/ 目录。
-        self._process_code = process_code or self.DEFAULT_PROCESS_CODE
+        self._process_code = self.DEFAULT_PROCESS_CODE if process_code is None else process_code
+        if not valid_process(self._process_code): raise ValueError('PROCESS_CODE_INVALID')
         _process_dir = os.path.join(ML_MODEL_DIR, self._process_code)
         self._versions_root = os.path.join(_process_dir, VERSIONS_DIR_NAME)
+        self._generation_store = GenerationStore(_process_dir, self._process_code)
         # V6.8 H10：只读「版本引擎」——模型目录指向 versions/<run_id>/，只用于按版本预测。
         # 它不迁移旧文件、不建目录、不写任何东西（add_samples / clear_data 等写入口不会路由到它）。
         self._version_run_id = None
@@ -403,11 +440,12 @@ class TrainingEngine:
         self._status = self.STATUS_IDLE
         self._progress = 0          # 0-100
         self._message = ''
-        self._last_metrics = {}     # 最新训练指标
+        self._last_metrics = {}     # 当前模型指标
         self._models = {}           # target_name -> xgb.Booster
         self._scaler = None
         self._feature_cols = []
         self._target_cols = []
+        self._excel_outcomes = {}   # 主进程训练 ID -> 此 ID 的终态；不能从最近模型倒推
         self._data_pool = []        # list of sample dicts
         self._next_sid = 1          # P6-8：数据池样本稳定自增 ID（_sid），入池时分配
         self._ml_available = None   # None=未检测, True/False
@@ -440,7 +478,13 @@ class TrainingEngine:
         self._cvar_calibration = {}
         self._model_card_evidence = {}
         self._error_drift = {}            # W3-6：target -> ADWIN 误差漂移结论（训练期 OOF 残差）
+        self._target_ref_stats = {}
+        self._feature_gains = {}
+        self._training_coverage = {}
         self._training_ref_stats = {}     # feature -> {mean,std,...}（PSI 参考分布）
+        self._config_confirmed = False  # disk cache never authorizes a formal run after restart
+        self._config_revision = None
+        self._schema_cache_path = os.path.join(self._model_dir,'schema_config.json')
         self._schema_override = None      # {feature_cols, label_cols, model_type}（动态 schema）
         self._model_type = 'xgboost'      # 当前训练使用的算法：xgboost | random_forest | lightgbm
         self._version_log = []            # 训练版本历史（最近 20 条）
@@ -464,39 +508,36 @@ class TrainingEngine:
         self._chained_enabled = False     # 是否启用链式多目标
         self._chain_order = []            # 实际训练成功的目标链序（预测时按此顺序）
         self._chain_cols_for = {}         # target -> [其训练时实际使用的前序链特征目标名]
+        self._is_prediction_view = False
+        self._model_state_epoch = 0
+        self._model_load_failure = None
+        self._empty_model_bundle = capture_model_state(self)
+        self._loaded_model_bundle = self._empty_model_bundle
         self._load_persisted_state()
+        if self._version_run_id is None and os.path.isfile(self._schema_cache_path):
+            try:
+                with open(self._schema_cache_path,encoding='utf-8') as fp: saved=json.load(fp)
+                if saved.get('process_code')==self._process_code and valid_revision(saved.get('config_revision')):
+                    self._config_revision=saved['config_revision']
+                    self._schema_override=saved.get('config') if isinstance(saved.get('config'),dict) else None
+            except (ValueError, OSError, TypeError, AttributeError):
+                pass  # SQLite is canonical; only the next explicit /set_schema can authorize training.
 
     def _migrate_legacy_flat_files(self):
-        """#18/#25 P2：把工艺隔离前的扁平持久化文件（models/ 根目录）一次性迁入默认工艺子目录。
-        仅默认工艺（needle_coke）执行；幂等——目标已存在或源不存在则跳过，绝不覆盖已隔离文件。"""
+        """Only migrate mutable JSON data. R56 leaves obsolete model files untouched."""
         if self._process_code != self.DEFAULT_PROCESS_CODE:
             return
-        try:
-            import shutil
-            for src, dst in [
-                (self.LEGACY_DATA_POOL_FILE, self.DATA_POOL_FILE),
-                (self.LEGACY_SCALER_FILE, self.SCALER_FILE),
-                (self.LEGACY_META_FILE, self.META_FILE),
-                (self.LEGACY_OOD_DETECTOR_FILE, self.OOD_DETECTOR_FILE),
-            ]:
+        for src, dst in ((self.LEGACY_DATA_POOL_FILE, self.DATA_POOL_FILE),
+                         (self.LEGACY_VERSION_SNAPSHOTS_DIR, self.VERSION_SNAPSHOTS_DIR)):
+            try:
                 if os.path.exists(src) and not os.path.exists(dst):
                     shutil.move(src, dst)
-            for f in os.listdir(ML_MODEL_DIR):
-                if f.startswith('xgb_model_') and f.endswith('.pkl'):
-                    s = os.path.join(ML_MODEL_DIR, f)
-                    d = os.path.join(self._model_dir, f)
-                    if os.path.isfile(s) and not os.path.exists(d):
-                        shutil.move(s, d)
-            for src_dir, dst_dir in [
-                (self.LEGACY_CLUSTER_DIR, self.CLUSTER_DIR),
-                (self.LEGACY_VERSION_SNAPSHOTS_DIR, self.VERSION_SNAPSHOTS_DIR),
-            ]:
-                if os.path.isdir(src_dir) and not os.path.exists(dst_dir):
-                    shutil.move(src_dir, dst_dir)
-        except Exception as e:
-            print(f'[ML] 旧模型文件迁移跳过（非致命）: {e}')
+            except OSError as exc:
+                print(f'[ML] 旧纯数据迁移跳过: {exc}')
 
-    # ── 公开接口 ──────────────────────────────
+    def pin_for_inference(self):
+        """Snapshot the generation once for prediction and all of its explanations."""
+        return pin_model_engine(self)
 
     def _readiness_snapshot(self) -> dict:
         with self._prewarm_lock:
@@ -563,13 +604,25 @@ class TrainingEngine:
                 return self._readiness_snapshot()
 
             # 每个工艺有独立模型目录；依赖导入成功后再恢复该工艺模型。
-            self._restore_persisted_model(modules)
+            with self._lock:
+                restore_epoch = self._model_state_epoch
+            try:
+                self._restore_persisted_model(modules, restore_epoch)
+            except GenerationUnavailable as exc:
+                # Loading is denied, but working dependencies still allow explicit retraining.
+                with self._lock:
+                    if restore_epoch == self._model_state_epoch:
+                        self._model_load_failure = exc
             with self._prewarm_lock:
                 self._ml_available = True
                 self._ml_modules = modules
                 self._dependency_state = 'ready'
-                self._readiness_code = 'ML_READY'
-                self._readiness_message = 'ML 依赖与模型恢复流程已完成'
+                if self._model_load_failure is not None:
+                    self._readiness_code = self._model_load_failure.code
+                    self._readiness_message = str(self._model_load_failure)
+                else:
+                    self._readiness_code = 'ML_READY'
+                    self._readiness_message = 'ML 依赖与模型恢复流程已完成'
                 self._prewarm_finished_at = _now_iso()
             return self._readiness_snapshot()
         except Exception as e:
@@ -659,6 +712,7 @@ class TrainingEngine:
                 'targets': self._target_cols,
                 'feature_count': len(self._feature_cols),
                 'metrics': self._last_metrics,
+                'training_coverage': self._training_coverage,
                 'training_code': (
                     'TRAINING_IN_PROGRESS' if self._status == self.STATUS_TRAINING
                     else 'TRAINING_FAILED' if self._status == self.STATUS_FAILED
@@ -677,7 +731,7 @@ class TrainingEngine:
             return {'ok': True, 'available': True, 'targets': self._model_card_evidence}
 
     def add_samples(self, samples: list, training_run_id: str = None,
-                    replace_pool: bool = False, feature_schema_hash: str = None) -> dict:
+                    replace_pool: bool = False, feature_schema_hash: str = None, config_revision=None, validation_override=None) -> dict:
         """追加 JSON 样本到数据池，异步触发训练。
 
         V6.7 J30：`feature_schema_hash` 是本批样本的稳态窗特征契约哈希（winfeat.vN）。
@@ -704,8 +758,14 @@ class TrainingEngine:
         # M2：必须先取得训练槽位再写数据池。旧逻辑会在已有训练时先追加样本、随后
         # _start_training_async 静默不启 worker，导致某个实验作业的数据无 run_id 收据可追溯。
         with self._lock:
+            if config_revision is not None and (not valid_revision(config_revision) or not self._config_confirmed or config_revision!=self._config_revision):
+                return {'ok':False,'code':'TRAINING_CONFIG_REVISION_MISMATCH','error':'训练配置已变更或尚未由主进程确认'}
+            try: captured = run_config(self._schema_override, validation_override)
+            except ValueError as exc: return {'ok':False,'code':str(exc),'error':'临时验证策略不符合已审配置'}
             if self._status == self.STATUS_TRAINING:
                 return {'ok': False, 'error': '已有训练进行中，未写入数据池；请稍后重试'}
+            publication_token = self._generation_store.token()
+            captured_revision = self._config_revision or 0
             self._status = self.STATUS_TRAINING
             self._progress = 0
             self._message = '准备训练数据…'
@@ -767,72 +827,141 @@ class TrainingEngine:
                         'error': f'数据池落盘失败，未写入且未启动训练: {persist_error}'}
             count = len(self._data_pool)
         t = threading.Thread(target=self._train_worker, args=('json_samples',),
-                             kwargs={'training_run_id': training_run_id}, daemon=True)
+                             kwargs={'training_run_id': training_run_id, 'schema_snapshot': captured,
+                                     'schema_revision': captured_revision,
+                                     'publication_token': publication_token}, daemon=True)
         t.start()
-        return {'ok': True, 'added': len(samples), 'total': count}
+        return {'ok': True, 'added': len(samples), 'total': count, 'process_code':self._process_code, 'config_revision':config_revision, 'validation_mode':captured.get('validation_mode')}
 
-    def train_from_excel(self, file_path: str) -> dict:
-        """从 Excel 文件加载样本并异步训练"""
-        if not self.check_ml_available():
-            return {'ok': False, 'error': f'ML 依赖未安装: {self._ml_modules.get("error", "unknown")}'}
-        if not os.path.exists(file_path):
-            return {'ok': False, 'error': f'文件不存在: {file_path}'}
+    def is_training(self) -> bool:
         with self._lock:
+            return self._status == self.STATUS_TRAINING
+
+    def _excel_contract(self, config: dict) -> dict:
+        if not isinstance(config, dict):
+            raise ValueError('Excel 训练需声明当前工艺字段')
+        feats, labels = config.get('feature_cols'), config.get('label_cols')
+        revision = config.get('config_revision')
+        if (not all(isinstance(cols, list) and 0 < len(cols) <= 1000 and
+                    all(isinstance(c, str) and c.strip() == c and 0 < len(c) <= 200 for c in cols)
+                    for cols in (feats, labels)) or len(set(feats + labels)) != len(feats + labels) or
+                type(revision) is not int or revision < 0):
+            raise ValueError('Excel 特征、目标或配置版本无效')
+        algorithm = config.get('model_type')
+        if algorithm not in ('xgboost', 'random_forest', 'lightgbm', 'pls', 'gaussian_process'):
+            raise ValueError('Excel 研发训练算法不受支持')
+        # Excel 数据不能借用正式批次、时间轴及其他未经该工作簿证明的训练定义。
+        return {'feature_cols': feats, 'label_cols': labels, 'config_revision': revision,
+                'model_type': algorithm, 'validation_mode': 'random_kfold', 'validation_folds': 5}
+
+    def _read_preflight_excel(self, file_path: str, expected_sha: str, pd, config: dict):
+        if not isinstance(expected_sha, str) or re.fullmatch(r'[0-9a-f]{64}', expected_sha) is None:
+            raise ValueError('缺少主进程核验的 Excel 摘要，请重新预检')
+        # 保持主进程读限额以外的请求不进入解析；解析同一次捕获的字节，不再次按路径打开。
+        limit = 32 * 1024 * 1024
+        with open(file_path, 'rb') as source:
+            data = source.read(limit + 1)
+        if len(data) > limit or hashlib.sha256(data).hexdigest() != expected_sha:
+            raise ValueError('Excel 文件内容有变化或超出大小限制，请重新选择并预检')
+        return self._parse_excel_df(io.BytesIO(data), pd, config)
+
+    def train_from_excel(self, file_path: str, expected_sha: str, config: dict, training_run_id: str) -> dict:
+        """预检过的工作簿只进入选中工艺，训练 ID 在占用 worker 前确定。"""
+        run_id = self.normalize_version_id(training_run_id)
+        if run_id is None:
+            return {'ok': False, 'error': '缺少本次 Excel 训练 ID'}
+        with self._lock:
+            existing = self._excel_outcomes.get(run_id)
+            if existing is not None:
+                # 网络重试不重复入池或创建第二个 worker。
+                return {'ok': True, 'process_code': self._process_code, 'training_run_id': run_id,
+                        'message': '本次 Excel 训练已受理'}
+        try:
+            if not self.check_ml_available():
+                raise RuntimeError(f'ML 依赖未安装: {self._ml_modules.get("error", "unknown")}')
+            schema = self._excel_contract(config)
+            pd = self._ml_modules['pd']
+            df, report = self._read_preflight_excel(file_path, expected_sha, pd, schema)
+            if report['feat_cols'] and report['label_cols']:
+                df = df.loc[df[report['feat_cols']].notna().any(axis=1) & df[report['label_cols']].notna().any(axis=1)].copy()
+            if (report['missing_features'] or report['missing_labels'] or len(df) < 5 or
+                    any(df[col].notna().sum() < 5 for col in schema['label_cols'])):
+                raise ValueError('Excel 列与工艺模板不一致，或可训练样本少于 5 条')
+        except Exception as exc:
+            return {'ok': False, 'error': str(exc)}
+
+        with self._lock:
+            if run_id in self._excel_outcomes:
+                return {'ok': True, 'process_code': self._process_code, 'training_run_id': run_id,
+                        'message': '本次 Excel 训练已受理'}
             if self._status == self.STATUS_TRAINING:
-                return {'ok': False, 'error': '正在训练中，请稍后'}
-        self._start_training_async('excel', file_path=file_path)
-        return {'ok': True, 'message': '已启动 Excel 训练任务'}
+                return {'ok': False, 'error': '本工艺已有训练进行中，请稍后'}
+            publication_token = self._generation_store.token()
+            self._status = self.STATUS_TRAINING
+            self._message = '准备 Excel 研发训练…'
+            self._progress = 0
+            if len(self._excel_outcomes) >= 64:
+                del self._excel_outcomes[next(iter(self._excel_outcomes))]
+            self._excel_outcomes[run_id] = {'status': 'training', 'message': self._message}
+        try:
+            threading.Thread(target=self._train_worker, args=('excel',), kwargs={
+                'excel_frame': df, 'training_run_id': run_id, 'schema_snapshot': schema,
+                'schema_revision': schema['config_revision'], 'publication_token': publication_token,
+            }, daemon=True).start()
+        except RuntimeError as exc:
+            with self._lock:
+                self._status = self.STATUS_FAILED
+                self._message = f'Excel 训练未启动: {exc}'
+                self._excel_outcomes[run_id] = {'status': 'failed', 'message': self._message}
+            return {'ok': False, 'error': self._message}
+        return {'ok': True, 'process_code': self._process_code, 'training_run_id': run_id,
+                'message': '已启动 Excel 研发训练'}
+
+    def _complete_excel_research(self, run_id, labels, models, metrics):
+        if not models or set(metrics) != set(labels) or set(models) != set(labels):
+            raise ValueError('本次研发结果缺少声明的目标，不能登记为完成')
+        with self._lock:
+            if self._excel_outcomes.get(run_id, {}).get('status') != 'training':
+                raise ValueError('不是本次已受理的研发任务')
+            self._status = self.STATUS_DONE
+            self._progress = 100
+            self._message = 'Excel 研发评估已结束；仅记录本次指标，未入池、未替换当前模型'
+            self._excel_outcomes[run_id] = {'status': 'done', 'message': self._message, 'metrics': metrics}
+
+    def excel_training_outcome(self, run_id: str) -> dict:
+        key = self.normalize_version_id(run_id)
+        with self._lock:
+            outcome = self._excel_outcomes.get(key, {'status': 'unknown', 'message': '未找到本次 Excel 训练'})
+            return {'process_code': self._process_code, 'training_run_id': key, **outcome}
 
     def clear_data(self) -> dict:
-        """清空数据池并删除所有模型文件"""
+        """Reset current ML data and eligibility; retain historical files as inert evidence."""
         with self._lock:
             if self._status == self.STATUS_TRAINING:
                 return {'ok': False, 'error': '训练进行中，无法清空'}
+            self._generation_store.deactivate(revoke_archives=True)
+            self._model_state_epoch += 1
             self._data_pool = []
-            self._models = {}
-            self._scaler = None
-            self._feature_cols = []
-            self._target_cols = []
-            self._last_metrics = {}
+            self._next_sid = 1
+            self.__dict__.update(self._empty_model_bundle.fields())
+            self._loaded_model_bundle = self._empty_model_bundle
+            self._model_load_failure = None
             self._status = self.STATUS_IDLE
             self._progress = 0
-            self._message = '数据池已清空'
-            # 同步清空训练版本历史（否则会残留指向已删除模型的过期记录）
+            self._message = '数据池已清空，模型已停用'
             self._version_log = []
-        # 清空内存中的 OOD 检测器
-        self._ood_detector = None
-        # 删除持久化文件
-        for path in [self.DATA_POOL_FILE, self.VERSION_LOG_FILE, self.SCALER_FILE, self.META_FILE, self.OOD_DETECTOR_FILE]:
+            with self._prewarm_lock:
+                if self._readiness_code == 'MODEL_RETRAIN_REQUIRED':
+                    self._readiness_code = 'ML_READY'
+                    self._readiness_message = 'ML 依赖就绪，尚未训练模型'
             try:
-                if os.path.exists(path):
-                    os.remove(path)
-            except Exception:
-                pass
-        # 删除本工艺模型文件（#18/#25 P2：仅清本工艺子目录，不影响其它工艺）
-        try:
-            for f in os.listdir(self._model_dir):
-                if f.startswith('xgb_model_') and f.endswith('.pkl'):
-                    try:
-                        os.remove(os.path.join(self._model_dir, f))
-                    except Exception:
-                        pass
-        except Exception:
-            pass
-        # V6.8 H10：清空是显式的整体重置——按版本保留的模型一并删除（否则会留下无人可见、仍可被
-        # 带 training_run_id 的预测加载的旧权重）。工艺目录清单本就不含 versions/，无需重签。
-        try:
-            if os.path.isdir(self._versions_root) and not os.path.islink(self._versions_root):
-                shutil.rmtree(self._versions_root, ignore_errors=True)
-        except Exception:
-            pass
-        # R33：删文件同样会让清单与磁盘对不上（清单仍登记已删除的工件 →
-        # 下次校验报"文件缺失"）。清空后立即按磁盘实际内容重签，保持成对。
-        try:
-            with self._artifact_lock:
-                write_trust_manifest(self._model_dir)
-        except Exception as e:
-            print(f'[ML] 清空后重签工件清单失败: {e}')
-        return {'ok': True, 'message': '数据池和模型已全部清空'}
+                self._save_data_pool()
+                self._persist_json_artifact(self.VERSION_LOG_FILE, self._version_log)
+            except (OSError, RuntimeError, ValueError) as exc:
+                self._status = self.STATUS_FAILED
+                self._message = f'模型已停用，但数据池重置未完整落盘：{exc}'
+                return {'ok': False, 'code': 'ML_DATA_POOL_PERSIST_FAILED', 'error': self._message}
+            return {'ok': True, 'message': self._message}
 
     def export_template(self, output_path: str, feature_cols=None, label_cols=None, col_meta=None) -> dict:
         """生成训练样本 Excel 模板文件。
@@ -873,21 +1002,16 @@ class TrainingEngine:
                 [1.03, 0.45, 0.28, 1.1, 98, 48, 275, 375, 515, 4.5, 7.5, 11.5, 3.8, 2.09, 0.38, 4.6, 95.5, 0.28, 7.5],
             ]
 
-            # ── #4：有效列（优先级：已应用 schema_override > 调用方传入 field_dictionary 列 > 针状焦硬编码）──
-            # 若该工艺尚未应用 schema 但传入了动态列，则顺带写入 _schema_override，
-            # 保证「导出模板→填数→train_from_excel」往返时 _load_excel / 训练用同一套列。
+            # 主进程给出的当前工艺字段优先；旧侧车 schema 不得覆盖模板，也不更改配置。
             _ov = self._schema_override or {}
-            if _ov.get('feature_cols') or _ov.get('label_cols'):
-                eff_features = list(_ov.get('feature_cols') or [])
-                eff_labels = list(_ov.get('label_cols') or [])
-                is_dynamic = True
-            elif feature_cols or label_cols:
+            if feature_cols or label_cols:
                 eff_features = list(feature_cols or [])
                 eff_labels = list(label_cols or [])
                 is_dynamic = True
-                self._schema_override = {
-                    'feature_cols': eff_features, 'label_cols': eff_labels, 'model_type': 'xgboost',
-                }
+            elif _ov.get('feature_cols') or _ov.get('label_cols'):
+                eff_features = list(_ov.get('feature_cols') or [])
+                eff_labels = list(_ov.get('label_cols') or [])
+                is_dynamic = True
             else:
                 eff_features = list(self.EXCEL_FEATURE_COLS)
                 eff_labels = list(self.EXCEL_LABEL_COLS)
@@ -1038,15 +1162,10 @@ class TrainingEngine:
         为每行最近邻归簇，追加为第 N+1 列；否则原样返回（向后兼容：未分群 / 簇子模型路径无需此列）。
         ⚠ 契约：训练侧 X_scaled 在 K-Means 之后、section 4 训练与 OOD 拟合之前完成同样的列追加，
         本方法是 predict/SHAP/reverse_infer 三处的唯一对应实现，维度必须与训练时一致。"""
-        if not self._cluster_feature_active or not self._cluster_centers:
+        if not self._cluster_feature_active:
             return X_scaled
         np = self._ml_modules['np']
-        centers = np.array(self._cluster_centers, dtype=np.float32)
-        cluster_ids = np.array([
-            [float(np.argmin(np.sum((centers - row) ** 2, axis=1)))]
-            for row in X_scaled
-        ], dtype=np.float32)
-        return np.hstack([np.asarray(X_scaled, dtype=np.float32), cluster_ids])
+        return encode_centers(X_scaled,self._cluster_centers,8)
 
     def _chain_augment_batch(self, X_base_cluster, target, raw_unscaled=None):
         """P6-6：为 batch 矩阵 X_base_cluster（M×D=base(+cluster) 维）按链序前向预测 target
@@ -1071,28 +1190,31 @@ class TrainingEngine:
             if et not in self._models:
                 continue
             et_cc = self._chain_cols_for.get(et, [])
-            if et_cc and all(c in vals for c in et_cc):
+            if any(c not in vals for c in et_cc): raise EvidenceUnavailable('CHAIN_PREDECESSOR_UNAVAILABLE')
+            if et_cc:
                 extra = np.column_stack([vals[c] for c in et_cc]).astype(np.float32)
                 X_et = np.hstack([base, extra])
             else:
                 X_et = base
             resid = np.asarray(_predict_model(self._models[et], X_et, self._model_type, xgb), dtype=np.float32)
             bl = self._baselines.get(et)
-            if bl and raw is not None:
-                try:
-                    bvals = _baselines.eval_baseline_batch(np, bl, self._feature_cols, raw)
-                    resid = resid + np.asarray(bvals, dtype=np.float32)
-                except Exception:
-                    pass
+            if bl:
+                if raw is None: raise EvidenceUnavailable('CHAIN_BASELINE_INPUT_UNAVAILABLE')
+                bvals=_baselines.eval_baseline_batch(np,bl,self._feature_cols,raw)
+                resid=resid+np.asarray(bvals,dtype=np.float32)
             vals[et] = resid
         usable = [c for c in cc if c in vals]
-        if not usable:
-            return base
+        if len(usable)!=len(cc): raise EvidenceUnavailable('CHAIN_PREDECESSOR_UNAVAILABLE')
         extra_t = np.column_stack([vals[c] for c in usable]).astype(np.float32)
         return np.hstack([base, extra_t])
 
     def predict_with_model(self, context: dict):
         """使用已训练模型预测，包含分位数区间和 Conformal 置信区间"""
+        if not self._is_prediction_view:
+            return self.pin_for_inference().predict_with_model(context)
+        if self._model_load_failure is not None:
+            return {'blocked': True, 'blocked_code': self._model_load_failure.code,
+                    'error': str(self._model_load_failure)}
         if not self._models or not self._scaler or not self._feature_cols:
             return None
         try:
@@ -1150,7 +1272,9 @@ class TrainingEngine:
                 if _chain_on:
                     _cc = self._chain_cols_for.get(target, [])
                     if _cc:
-                        _extra = np.array([[_chain_vals.get(et, 0.0) for et in _cc]], dtype=np.float32)
+                        if any(c not in _chain_vals or not np.isfinite(_chain_vals[c]) for c in _cc):
+                            return {'blocked':True,'blocked_code':'CHAIN_PREDECESSOR_UNAVAILABLE','error':'缺少可信前序目标预测'}
+                        _extra = np.array([[_chain_vals[et] for et in _cc]], dtype=np.float32)
                         X_in = np.hstack([np.asarray(X_scaled, dtype=np.float32), _extra])
                     else:
                         X_in = X_scaled
@@ -1182,52 +1306,28 @@ class TrainingEngine:
                         q90 = round(_residual + 1.645 * _gp_std_val + _baseline_val, 4)
                     except Exception:
                         pass  # 保留 q10/q90=None，由 conformal 兜底
-                # B1c：优先使用 CQR。工况只能由 A3s 已标出的 regime_index 提供；
-                # 未提供或该组样本不足时，显式降为 global，不把它描述成分组覆盖保证。
-                cqr = self._cqr_calibration.get(target)
-                if cqr and q10 is not None and q90 is not None:
-                    _regime = context.get('regime_index')
-                    margin, cqr_source = select_margin(cqr, _regime)
-                    if margin is not None:
-                        conf_lo = round(min(q10, q90) - margin, 4)
-                        conf_hi = round(max(q10, q90) + margin, 4)
-                    else:
-                        conf_lo = conf_hi = None
-                else:
-                    cqr_source = None
-                    # 旧模型/非分位数模型的向后兼容路径。
-                    cal = self._calibration_residuals.get(target, [])
-                    if cal:
-                        n_cal = len(cal)
-                        idx = min(int(__import__('math').ceil((n_cal + 1) * 0.9)), n_cal) - 1
-                        margin = cal[idx]
-                        conf_lo = round(pred - margin, 4)
-                        conf_hi = round(pred + margin, 4)
-                    else:
-                        conf_lo = conf_hi = None
-                # H5 adaptive interval selection is applied after the existing
-                # CQR/Mondrian path. The existing q10/q90 bounds remain the
-                # base interval; the OOF residual margin is the only added
-                # width and its source is recorded in interval_calibration.
-                _interval_evidence = self._interval_calibration.get(target)
-                if isinstance(_interval_evidence, dict):
-                    _interval_evidence = dict(_interval_evidence)
-                    _adaptive = _interval_evidence.get('adaptive')
-                    if isinstance(_adaptive, dict):
-                        _adaptive_result = calibrate_interval(
-                            pred, q10, q90, {'adaptive': _adaptive},
-                            context=context, process_code=self._process_code,
-                        )
-                        _interval_evidence['adaptive_status'] = _adaptive_result.get('status')
-                        _interval_evidence['adaptive_source'] = _adaptive_result.get('source')
-                        _interval_evidence['adaptive_scope_key'] = _adaptive_result.get('scope_key')
-                        _interval_evidence['adaptive_margin'] = _adaptive_result.get('margin')
-                        if _adaptive_result.get('status') == 'available':
-                            conf_lo = _adaptive_result.get('lower')
-                            conf_hi = _adaptive_result.get('upper')
+                # Select one score family and one margin, never an absolute residual on top of CQR.
+                _interval_evidence=dict(self._interval_calibration.get(target) or {})
+                _adaptive=_interval_evidence.get('adaptive') or {}
+                cqr_source=None
+                conf_lo=conf_hi=None
+                if _interval_evidence.get('status')=='available':
+                    _is_cqr = target in self._cqr_calibration
+                    _quantiles = q10 is not None and q90 is not None
+                    if not _is_cqr or _quantiles:
+                        _chosen=calibrate_interval(pred,q10 if _is_cqr else None,q90 if _is_cqr else None,
+                                                   _adaptive,context=context,process_code=self._process_code)
+                        if _chosen.get('status')=='available':
+                            conf_lo,conf_hi=_chosen['lower'],_chosen['upper']
+                            cqr_source=_chosen.get('source') if _is_cqr else None
+                            _interval_evidence.update(adaptive_status='available',adaptive_source=_chosen.get('source'),
+                                adaptive_margin=_chosen.get('margin'),adaptive_scope_key=_chosen.get('scope_key'),
+                                score_family='quantile_nonconformity' if _is_cqr else 'point_absolute_residual')
+                if conf_lo is None: _interval_evidence.update(status='unavailable',calibrated=False)
 
                 results[target] = {
                     'value':   round(pred, 4),
+                    'target_scale': self._target_ref_stats.get(target,{}).get('std'),
                     'q10':     round(q10, 4) if q10 is not None else None,
                     'q90':     round(q90, 4) if q90 is not None else None,
                     'conf_lo': conf_lo,
@@ -1455,24 +1555,21 @@ class TrainingEngine:
 
     # ── 异步训练 ──────────────────────────────
 
-    def _start_training_async(self, source: str, **kwargs):
-        # 并发门：已在训练时不再 spawn 第二个 worker 线程，避免两线程同时改
-        # self._models/_scaler/_progress 等共享态导致竞争、卡死或模型损坏。
-        with self._lock:
-            if self._status == self.STATUS_TRAINING:
-                self._message = '已有训练进行中，本次追加样本将在下次训练时纳入'
-                return
-            self._status = self.STATUS_TRAINING  # 抢占状态，防止并发 spawn 竞态
-        t = threading.Thread(target=self._train_worker, args=(source,), kwargs=kwargs, daemon=True)
-        t.start()
-
-    def _train_worker(self, source: str, file_path: str = None, training_run_id: str = None):
+    def _train_worker(self, source: str, file_path: str = None, training_run_id: str = None,
+                      schema_snapshot=None, schema_revision=None,
+                      publication_token=NO_PUBLICATION_TOKEN, excel_frame=None):
         with self._lock:
             self._status = self.STATUS_TRAINING
             self._progress = 0
             self._message = '准备训练数据…'
 
         try:
+            if (source == 'excel') != (excel_frame is not None):
+                raise ValueError('Excel 研发训练缺少已预检的输入')
+            if publication_token is NO_PUBLICATION_TOKEN:
+                publication_token = self._generation_store.token()
+            if schema_revision is None:
+                schema_revision = self._config_revision or 0
             if not self.check_ml_available():
                 raise RuntimeError(f'ML 依赖未安装: {self._ml_modules.get("error", "")}')
 
@@ -1490,7 +1587,7 @@ class TrainingEngine:
             r2_fn   = self._ml_modules['r2']
 
             # 读取本次训练使用的算法
-            schema = self._schema_override or {}
+            schema = run_config(self._schema_override) if schema_snapshot is None else schema_snapshot
             _model_type = schema.get('model_type', 'xgboost')
             if _model_type == 'lightgbm' and lgb is None:
                 print('[ML] LightGBM 未安装，降级为 XGBoost')
@@ -1514,16 +1611,15 @@ class TrainingEngine:
             self._set_progress(5, '加载数据…')
             # P6-8：训练开始时对当前数据池做快照 SHA256（用于版本可复现性审计）
             import hashlib as _hashlib
-            _pool_snapshot_list = sorted(self._data_pool, key=lambda s: s.get('_sid', 0))
+            # 研发工作簿不读入原样本池；只有正式工作流需要版本快照。
+            _pool_snapshot_list = ([] if excel_frame is not None else
+                                   sorted(self._data_pool, key=lambda s: s.get('_sid', 0)))
             _pool_bytes = json.dumps(_pool_snapshot_list, sort_keys=True, ensure_ascii=False).encode('utf-8')
             _pool_sha256 = _hashlib.sha256(_pool_bytes).hexdigest()
             # 轻量化样本 ID 列表（_sid + _task_id），供快照文件记录，避免写入完整样本数据
             _snap_sample_ids = [{'_sid': s.get('_sid'), '_task_id': s.get('_task_id')}
-                                 for s in self._data_pool]
-            if source == 'excel' and file_path:
-                df = self._load_excel(file_path, pd)
-            else:
-                df = self._pool_to_dataframe(pd)
+                                 for s in _pool_snapshot_list]
+            df = excel_frame if excel_frame is not None else self._pool_to_dataframe(pd, schema)
 
             if df is None or len(df) < 5:
                 raise ValueError(f'有效样本不足（当前 {len(df) if df is not None else 0} 条，至少需要 5 条）')
@@ -1535,19 +1631,16 @@ class TrainingEngine:
             #   · 已配置 schema.label_cols → 用配置列（平台主路径，set_schema 写入）
             #   · source=='excel' 且无 schema → 旧版固定 Excel 模板（针状焦专属）按模板契约列解析
             #   · 其余（数据池/历史归档且无 schema）→ 阻断，不静默猜测标签列（避免误用其它装置的列）
-            schema = self._schema_override or {}  # noqa: F841（已在上方重新赋值）
             # 容错：已配置 schema 但其列与本次数据完全不匹配（如用字段字典 schema 训练内置/导出模板 Excel，
             # 两套列名不同）→ 本次训练视为无 schema，回退自动检测，避免 0 特征/0 标签崩溃。
             _schema_fell_back = False   # 是否发生「Schema 与数据不匹配 → 回退自动检测」（供完成消息提示用户）
             if schema and source == 'excel':
                 _sf = [c for c in (schema.get('feature_cols') or []) if c in df.columns]
                 _sl = [c for c in (schema.get('label_cols') or []) if c in df.columns]
-                if not _sf or not _sl:
-                    print('[ML] 已配置的 Schema 与本次 Excel 列不匹配，本次训练回退自动检测（不改动已保存 Schema）')
-                    schema = {}
-                    _schema_fell_back = True
+                if not _sf or not _sl or _sf != schema['feature_cols'] or _sl != schema['label_cols']:
+                    raise ValueError('当前工艺的特征或目标不完整，请重新预检')
             if schema.get('label_cols'):
-                label_cols = [c for c in schema['label_cols'] if c in df.columns]
+                label_cols = list(schema['label_cols'])
             elif source == 'excel':
                 label_cols = [c for c in self.EXCEL_LABEL_COLS if c in df.columns]
             else:
@@ -1558,7 +1651,7 @@ class TrainingEngine:
                 )
 
             if schema.get('feature_cols'):
-                feature_cols = [c for c in schema['feature_cols'] if c in df.columns]
+                feature_cols = list(schema['feature_cols'])
             else:
                 # 仅 excel 固定模板路径会走到这里（数据池/归档无 schema 已在上方阻断）
                 feature_cols = [c for c in df.columns if c not in label_cols and not c.startswith('_')]
@@ -1572,13 +1665,24 @@ class TrainingEngine:
                                  '若用内置或导出的训练模板，请到「ML 服务监控 → 高级分析 → 指标 Schema」点'
                                  '「恢复自动检测」清除手动 Schema 后重试；或改用与该 Schema 字段一致的数据。')
 
+            # Count observations before imputation and without dropping absent configured columns.
+            df = df.reindex(columns=list(dict.fromkeys(list(df.columns) + feature_cols + label_cols)))
+            for column in feature_cols + label_cols:
+                df[column] = pd.to_numeric(df[column], errors='coerce').replace([np.inf,-np.inf], np.nan)
+            admitted, coverage_receipt = admit_observations(np, df[feature_cols].to_numpy(dtype=float), feature_cols)
+            df = df.loc[admitted].reset_index(drop=True)
+            if len(df)<5:
+                raise ValueError(f'INSUFFICIENT_OBSERVED_ROWS: {coverage_receipt}')
+            if not any(df[label].notna().sum()>=5 for label in label_cols):
+                raise ValueError('INSUFFICIENT_OBSERVED_LABELS')
             # P2-T9: 提取样本权重（_sample_weight 列，以 _ 开头不会被当成特征）
             if '_sample_weight' in df.columns:
                 sample_weights_raw = df['_sample_weight'].fillna(1.0).values.astype(np.float32)
             else:
                 sample_weights_raw = None
 
-            X_raw = df[feature_cols].values.astype(np.float32)
+            X_observed = df[feature_cols].to_numpy(dtype=np.float64, copy=True)
+            X_raw = X_observed.copy()
 
             # ── 3. 中位数填充 + 标准化 ──
             self._set_progress(22, '计算中位数填充缺失值，标准化特征…')
@@ -1597,15 +1701,8 @@ class TrainingEngine:
             # X_scaled 为 N+1 维（hstack 新数组），_X_base_scaled 仍引用 N 维原矩阵。
             _X_base_scaled = X_scaled
 
-            # PSI 参考分布（用于漂移检测）
-            psi_ref_stats = {}
-            for i, col in enumerate(feature_cols):
-                col_sc = X_scaled[:, i]
-                psi_ref_stats[col] = {
-                    'mean': float(np.mean(col_sc)),
-                    'std': float(np.std(col_sc)),
-                    'percentiles': [float(np.percentile(col_sc, p)) for p in [10, 25, 50, 75, 90]],
-                }
+            psi_ref_stats=observed_stats(np, X_observed, feature_cols)
+            target_ref_stats=observed_stats(np, df[label_cols].to_numpy(dtype=float), label_cols)
 
             # XGBoost 基础超参（K-Means 簇子模型与逐目标全量模型共用，须在 K-Means 块之前定义）
             xgb_base_params = {
@@ -1682,34 +1779,11 @@ class TrainingEngine:
             cluster_sample_counts_new = []
             if len(df) >= self.KMEANS_MIN_SAMPLES:
                 try:
-                    from sklearn.cluster import KMeans as _KMeans
-                    self._set_progress(28, f'ADV-4 K-Means 自适应分群（样本量={len(df)}）…')
-                    os.makedirs(self.CLUSTER_DIR, exist_ok=True)
-
-                    # 肘部法则自动选 K（范围 3-8，上限 sqrt(N/30)）
-                    k_max = min(8, max(3, int((len(df) / 30) ** 0.5)))
-                    k_range = list(range(3, k_max + 1))
-                    inertias = []
-                    for k in k_range:
-                        km_test = _KMeans(n_clusters=k, random_state=42, n_init=5, max_iter=100)
-                        km_test.fit(X_scaled)
-                        inertias.append(km_test.inertia_)
-
-                    # 找到边际收益 < 15% 的拐点
-                    best_k = k_range[0]
-                    for idx in range(1, len(inertias)):
-                        if inertias[0] < 1e-9:
-                            break
-                        reduction = (inertias[idx - 1] - inertias[idx]) / inertias[0]
-                        if reduction < 0.15:
-                            break
-                        best_k = k_range[idx]
-
-                    # 最终 K-Means 拟合
-                    kmeans = _KMeans(n_clusters=best_k, random_state=42, n_init=10, max_iter=300)
-                    cluster_labels_arr = kmeans.fit_predict(X_scaled)
-                    cluster_centers_new = kmeans.cluster_centers_.tolist()
-                    n_clusters_new = best_k
+                    centers=stable_centers(X_scaled,self.KMEANS_MIN_SAMPLES)
+                    if not len(centers): raise ValueError('INSUFFICIENT_DISTINCT_CENTERS')
+                    cluster_centers_new=centers.tolist()
+                    cluster_labels_arr=np.argmin(((X_scaled[:,None,:]-centers[None,:,:])**2).sum(axis=2),axis=1)
+                    best_k=n_clusters_new=len(centers)
 
                     # P6-4：簇子模型训练默认关闭（cluster_submodels_enabled=False）——
                     # cluster_sample_counts_new 仍对全部簇采集（/cluster_info 展示用），
@@ -1739,8 +1813,7 @@ class TrainingEngine:
                             # P6-2：簇子模型恒用 xgb，按目标施加单调约束（feature_cols 顺序对齐）
                             m_c = xgb.train(_xgb_params_for(target), dm_c, num_boost_round=60, verbose_eval=False)
                             cluster_models_new[c][target] = m_c
-                            # 持久化到 clusters/ 目录
-                            joblib.dump(m_c, os.path.join(self.CLUSTER_DIR, f'c{c}_{target}.pkl'))
+                            # Published with the rest of the generation, not written during fitting.
 
                     print(f'[ML] ADV-4 K-Means: {best_k} 簇，各簇样本量: {cluster_sample_counts_new}'
                           + ('（子模型已训练）' if cluster_submodels_enabled else '（子模型未训练，按 P6-4 走特征路径）'))
@@ -1757,12 +1830,12 @@ class TrainingEngine:
             #   使训练矩阵 X_t（含 OOD fit）与 predict 侧 _append_cluster_feature() 维度严格一致。
             #   self._feature_cols（N 维）保持不变——scaler/PSI/drift/reverse_infer 均按
             #   self._feature_cols 寻址，_cluster_id 列不在其中，自动被各处忽略。
-            cluster_feature_active = (cluster_labels_arr is not None) and (not cluster_submodels_enabled)
+            cluster_feature_active = len(df)>=self.KMEANS_MIN_SAMPLES and not cluster_submodels_enabled
             if cluster_feature_active:
-                X_scaled = np.hstack([X_scaled, cluster_labels_arr.reshape(-1, 1).astype(np.float32)])
+                X_scaled = encode_centers(X_scaled,cluster_centers_new,8)
                 # target_mono 元组同步追加 0（_cluster_id 不参与单调约束，P6-2 契约：长度=特征维度）
                 for _t in list(target_mono.keys()):
-                    target_mono[_t] = target_mono[_t] + (0,)
+                    target_mono[_t] = target_mono[_t] + (0,)*8
                 print(f'[ML] P6-4: _cluster_id 序数特征已加入（{n_clusters_new} 簇），'
                       f'训练特征维度 {len(feature_cols)} -> {X_scaled.shape[1]}')
 
@@ -1785,7 +1858,6 @@ class TrainingEngine:
             # ⚠ 防泄漏铁律：链特征用的是前序目标的 out-of-fold CV 预测（折外预测），
             #   绝不能用 in-sample 预测——否则后续目标会"看到答案"，CV 指标虚高、上线崩盘。
             chained_targets_enabled = bool(schema.get('chained_targets', False))
-            chain_oof = {}          # target -> np.array(len(df))，完整空间 OOF 预测（无效行 NaN）
             chain_cols_for = {}     # target -> [其实际使用的前序链特征目标名（仅成功训练的）]
             _chain_done = []        # 已成功训练的目标（链序），后续目标取其为链特征
             if chained_targets_enabled:
@@ -1793,14 +1865,64 @@ class TrainingEngine:
                 for _t in label_cols:
                     _yv = df[_t].values.astype(np.float32)
                     _miss[_t] = float(np.isnan(_yv).mean())
-                _train_order = sorted(label_cols, key=lambda c: (_miss[c], label_cols.index(c)))
+                _train_order = list(label_cols)  # immutable configured order; never rank labels on holdout evidence
                 print(f'[ML] P6-6 链式多目标已启用，链序（缺失率升序）= {_train_order}')
             else:
                 _train_order = list(label_cols)
 
+            # Nested stacking: outer validation IDs are never eligible for a predecessor fit.
+            # Upstream surrogate fits use fixed budgets, not parameters chosen using outer labels.
+            def _chain_split(rows):
+                gv=df[validation_group_field].to_numpy()[rows] if validation_group_field in df else None
+                tv=df[validation_time_field].to_numpy()[rows] if validation_time_field in df else None
+                if len(rows)<5: return []
+                splits,info=self._build_validation_splits(np,pd,KFold,len(rows),validation_mode,validation_folds,
+                    group_values=gv,time_values=tv)
+                return splits if info['available'] else []
+            def _pred_in_fold(which,tr,vl,prior_tr,prior_vl):
+                labels=np.full(len(df),np.nan)
+                labels[tr]=df[which].to_numpy(dtype=float)[tr]
+                part=prepare_fold(X_observed,labels,tr,vl,feature_cols,which,baseline_specs.get(which),
+                    self.KMEANS_MIN_SAMPLES,8 if cluster_feature_active else 0,prior_tr,prior_vl)
+                w=sample_weights_raw[tr] if sample_weights_raw is not None else None
+                if _model_type=='xgboost':
+                    par=dict(xgb_base_params)
+                    if which in target_mono: par['monotone_constraints']=target_mono[which]
+                    est=xgb.train(par,xgb.DMatrix(part.train_x,label=part.train_y,weight=w),
+                                  num_boost_round=XGB_BOOST_ROUNDS,verbose_eval=False)
+                    residual=est.predict(xgb.DMatrix(part.valid_x))
+                else:
+                    if _model_type=='random_forest':
+                        est=RandomForestRegressor(n_estimators=100,max_depth=8,random_state=42,n_jobs=-1)
+                    elif _model_type=='lightgbm':
+                        est=lgb.LGBMRegressor(n_estimators=200,max_depth=4,learning_rate=.1,subsample=.8,
+                            colsample_bytree=.8,monotone_constraints=_lgb_mono_for(which),random_state=42,verbose=-1)
+                    elif _model_type=='pls':
+                        est=PLSRegression(n_components=1)
+                    elif _model_type=='gaussian_process':
+                        est=GaussianProcessRegressor(kernel=ConstantKernel(1.)*RBF()+WhiteKernel(noise_level=.1),
+                            normalize_y=True,random_state=42,n_restarts_optimizer=3)
+                    else: raise EvidenceUnavailable('CHAIN_ESTIMATOR_UNSUPPORTED')
+                    fit_kw={'sample_weight':w} if w is not None and _model_type in ('random_forest','lightgbm') else {}
+                    est.fit(part.train_x,part.train_y,**fit_kw)
+                    residual=np.asarray(est.predict(part.valid_x)).reshape(-1)
+                return np.asarray(residual).reshape(-1)+part.valid_base
+            _stack=ScopedChain(_train_order,{t:df[t].to_numpy(dtype=float) for t in _train_order},_chain_split,_pred_in_fold)
+            def _fit_previous_in_partition(target,mask,tr,vl,previous):
+                pos=np.flatnonzero(mask)
+                return _stack.oof(previous,pos[tr]),_stack.matrix(previous,pos[tr],pos[vl])
+
             for i, target in enumerate(_train_order):
                 y = df[target].values.astype(np.float32)
-                valid_mask = ~np.isnan(y)
+                valid_mask = np.isfinite(y)
+                _previous=_train_order[:i] if chained_targets_enabled else []
+                if _previous:
+                    gr=np.flatnonzero(valid_mask)
+                    _full_chain=_stack.oof(_previous,gr)
+                    complete=np.isfinite(_full_chain).all(axis=1)
+                    valid_mask[gr[~complete]]=False
+                    if valid_mask.sum()<5: raise EvidenceUnavailable('CHAIN_INSUFFICIENT_OUT_OF_FOLD_SUPPORT:'+target)
+                    _chain_fit_x=_full_chain[complete]
                 n_valid = int(valid_mask.sum())
                 if n_valid < 5:
                     continue
@@ -1846,15 +1968,9 @@ class TrainingEngine:
                 _oof_q10 = np.full(n_valid, np.nan, dtype=np.float32)
                 _oof_q90 = np.full(n_valid, np.nan, dtype=np.float32)
                 if chained_targets_enabled:
-                    _chain_cols_used = list(_chain_done)   # 前序已训练目标
+                    _chain_cols_used = list(_previous)
                     if _chain_cols_used:
-                        _cm = np.zeros((n_valid, len(_chain_cols_used)), dtype=np.float32)
-                        for _ci, _et in enumerate(_chain_cols_used):
-                            _col = chain_oof[_et][valid_mask]            # 该目标有效行上的前序 OOF
-                            _vv = _col[~np.isnan(_col)]
-                            _med = float(np.median(_vv)) if _vv.size else 0.0  # 前序无值的行用中位数填充
-                            _cm[:, _ci] = np.where(np.isnan(_col), _med, _col)
-                        X_t = np.hstack([X_t, _cm]).astype(np.float32)
+                        X_t=np.column_stack((X_t,_chain_fit_x))
                         # P6-2 契约：单调约束元组追加 0（链特征不参与单调约束）
                         if target in target_mono:
                             target_mono[target] = target_mono[target] + (0,) * len(_chain_cols_used)
@@ -1866,7 +1982,7 @@ class TrainingEngine:
                 _base_t = np.zeros(n_valid, dtype=np.float32)
                 if target in baseline_specs:
                     _bl = _baselines.fit_baseline(
-                        np, baseline_specs[target], feature_cols, X_raw[valid_mask], y_t, target,
+                        np, baseline_specs[target], feature_cols, X_observed[valid_mask], y_t, target,
                     )
                     if _bl is None:
                         raise ValueError(f'H2 基线 {target} 未生成，拒绝静默切换为纯 ML')
@@ -1878,7 +1994,7 @@ class TrainingEngine:
                         raise ValueError(f'H2 基线 {target} 输出含非有限数值')
                     y_t = (y_t - _base_t).astype(np.float32)   # 残差成为训练目标
                 # G1：PLS 成分数（CV 自动选 2~min(10, n/5, 特征数)）
-                _pls_ncomp = _select_pls_components(np, PLSRegression, KFold, mae_fn, X_t, y_t) if _model_type == 'pls' else None
+                _pls_ncomp = 1 if _model_type == 'pls' else None
                 self._set_progress(25 + int(55 * i / n_targets),
                                    f'[{_model_type}] 训练目标 [{i+1}/{n_targets}]: {target}（{n_valid} 样本）'
                                    + (f'，PLS 成分 {_pls_ncomp}' if _pls_ncomp else ''))
@@ -1920,7 +2036,25 @@ class TrainingEngine:
                                if _model_type == 'xgboost' else
                                {'status': 'not_applicable', 'model_type': _model_type,
                                 'reason': 'ALGORITHM_HAS_NO_BOOST_ROUNDS'})
+                prepared_folds=[]
                 if cv_splits:
+                    _verified_splits=[]
+                    for _tr,_vl in cv_splits:
+                        _extra_train=_extra_valid=None
+                        if _chain_cols_used:
+                            _extra_train,_extra_valid=_fit_previous_in_partition(target,valid_mask,_tr,_vl,_chain_cols_used)
+                            a_ok=np.isfinite(_extra_train).all(axis=1);b_ok=np.isfinite(_extra_valid).all(axis=1)
+                            if a_ok.sum()<5 or b_ok.sum()<2: continue
+                            _tr,_vl=_tr[a_ok],_vl[b_ok]
+                            _extra_train,_extra_valid=_extra_train[a_ok],_extra_valid[b_ok]
+                        _verified_splits.append((_tr,_vl))
+                        prepared_folds.append(prepare_fold(X_observed[valid_mask],_y_eval_t,_tr,_vl,
+                            feature_cols,target,baseline_specs.get(target),self.KMEANS_MIN_SAMPLES,
+                            8 if cluster_feature_active else 0,_extra_train,_extra_valid))
+                    cv_splits=_verified_splits; n_folds=len(cv_splits)
+                    if _chain_cols_used and n_folds<2: raise EvidenceUnavailable('CHAIN_INSUFFICIENT_VALIDATION_FOLDS:'+target)
+                    if _model_type=='pls':
+                        _pls_ncomp=_select_pls_components(np,PLSRegression,KFold,mae_fn,X_t,y_t,prepared=prepared_folds)
                     # 超参搜索只接受 sklearn KFold 实例。非独立数据不得拿随机搜索 CV
                     # 替代 group/time 验证，以免搜索阶段重新引入泄漏。
                     kf = KFold(n_splits=n_folds, shuffle=True, random_state=42) if validation_mode == 'random_kfold' else None
@@ -1933,7 +2067,7 @@ class TrainingEngine:
                     # 会选出"另一个估计器的最优超参"。
                     if _model_type == 'xgboost':
                         _boost_rounds, _boost_info = _select_boost_rounds(
-                            np, xgb, _xgb_params_for(target), X_t, y_t, _wslice, cv_splits, target=target)
+                            np, xgb, _xgb_params_for(target), X_t, y_t, _wslice, cv_splits,target=target,prepared=prepared_folds)
 
                     # ── P6-3：超参轻量搜索（仅 xgboost，样本 > 50，hyperparam_search 默认开）──
                     if _model_type == 'xgboost' and hyperparam_search_enabled and n_valid > 50 and kf is not None:
@@ -1941,7 +2075,7 @@ class TrainingEngine:
                             _ov, _best_mae, _n_eval, _elapsed = _search_xgb_hyperparams(
                                 np, xgb, X_t, y_t, kf, mae_fn, xgb_base_params,
                                 mono_constraints=target_mono.get(target),
-                                n_trials=30, time_budget_s=60.0, seed=42,
+                                n_trials=30, time_budget_s=60.0, seed=42, prepared=prepared_folds,
                                 sample_weight=_w_fit,   # R51：搜索期与最终拟合同口径
                                 num_boost_round=_boost_rounds,   # R54/R55：轮数也同口径
                             )
@@ -1957,13 +2091,14 @@ class TrainingEngine:
                             print(f'[ML] P6-3 超参搜索[{target}]失败（跳过，使用默认参数）: {_se}')
 
                     for _fold_id, (tr_idx, vl_idx) in enumerate(cv_splits):
+                        fold=prepared_folds[_fold_id]
                         # 朴素基线固定为该折训练集历史均值，绝不读取验证折标签。
                         _oof_baseline[vl_idx] = float(np.mean(_y_eval_t[tr_idx]))
                         if _model_type == 'xgboost':
                             # R51：折内训练集与最终全量模型同口径带权；验证折不带权
                             # （评分与 conformal 分位数保持无权，见上方口径说明）。
-                            _dtr = xgb.DMatrix(X_t[tr_idx], label=y_t[tr_idx], weight=_wslice(tr_idx))
-                            _dvl = xgb.DMatrix(X_t[vl_idx], label=y_t[vl_idx])
+                            _dtr = xgb.DMatrix(fold.train_x, label=fold.train_y, weight=_wslice(tr_idx))
+                            _dvl = xgb.DMatrix(fold.valid_x, label=fold.valid_y)
                             # P6-2：CV 折也施加约束，使 CV-R² 如实反映"约束 vs 数据"匹配度（验收依据）
                             # R54：**不早停、不传 evals**。早停会让折内模型的树数由验证折决定，
                             # 而上线模型是另一个树数：公布的 CV-MAE 于是系统性优于实际会上线的
@@ -1990,44 +2125,44 @@ class TrainingEngine:
                                                     'quantile_alpha': 0.9,
                                                     'eval_metric': 'quantile'},
                                                  _dtr, num_boost_round=XGB_BOOST_ROUNDS, verbose_eval=False).predict(_dvl)
-                                _oof_q10[vl_idx] = _q_lo + _base_t[vl_idx]
-                                _oof_q90[vl_idx] = _q_hi + _base_t[vl_idx]
+                                _oof_q10[vl_idx] = _q_lo + fold.valid_base
+                                _oof_q90[vl_idx] = _q_hi + fold.valid_base
                             except Exception as _qerr:
                                 print(f'[ML] B1c OOF 分位数训练失败（{target}，回退既有 conformal）：{_qerr}')
                         elif _model_type == 'random_forest':
                             _b = RandomForestRegressor(n_estimators=100, max_depth=8, random_state=42, n_jobs=-1)
-                            _b.fit(X_t[tr_idx], y_t[tr_idx], sample_weight=_wslice(tr_idx))
-                            _p = _b.predict(X_t[vl_idx])
+                            _b.fit(fold.train_x, fold.train_y, sample_weight=_wslice(tr_idx))
+                            _p = _b.predict(fold.valid_x)
                         elif _model_type == 'lightgbm':
                             _b = lgb.LGBMRegressor(n_estimators=200, max_depth=4, learning_rate=0.1,
                                                     subsample=0.8, colsample_bytree=0.8, random_state=42, verbose=-1,
                                                     monotone_constraints=_lgb_mono_for(target))
-                            _b.fit(X_t[tr_idx], y_t[tr_idx], sample_weight=_wslice(tr_idx))
-                            _p = _b.predict(X_t[vl_idx])
+                            _b.fit(fold.train_x, fold.train_y, sample_weight=_wslice(tr_idx))
+                            _p = _b.predict(fold.valid_x)
                         elif _model_type == 'pls':
                             _k = min(_pls_ncomp or 2, max(1, len(tr_idx) - 1))
                             _b = PLSRegression(n_components=max(1, _k))
-                            _b.fit(X_t[tr_idx], y_t[tr_idx])
-                            _p = np.asarray(_b.predict(X_t[vl_idx])).ravel()
+                            _b.fit(fold.train_x, fold.train_y)
+                            _p = np.asarray(_b.predict(fold.valid_x)).ravel()
                         elif _model_type == 'gaussian_process':
                             # P6-7：GPR CV 折（n_restarts_optimizer=3 兼顾速度与精度）
                             _b = GaussianProcessRegressor(
                                 kernel=ConstantKernel(1.0) * RBF(length_scale=1.0) + WhiteKernel(noise_level=0.1),
                                 normalize_y=True, random_state=42, n_restarts_optimizer=3,
                             )
-                            _b.fit(X_t[tr_idx], y_t[tr_idx])
-                            _p = _b.predict(X_t[vl_idx])
+                            _b.fit(fold.train_x, fold.train_y)
+                            _p = _b.predict(fold.valid_x)
                         else:
                             break
                         # P6-5：残差预测 + 基线 = 完整预测，对照真值算 CV 指标（无基线时 _base_t=0）
-                        _p_full = _p + _base_t[vl_idx]
+                        _p_full = _p + fold.valid_base
                         # P6-6：折外预测累积为本目标 OOF（供后续链目标作为防泄漏特征）
                         if _oof_this is not None:
                             _oof_this[vl_idx] = _p_full
                             _oof_fold_ids[vl_idx] = _fold_id
                         cv_maes.append(float(mae_fn(_y_eval_t[vl_idx], _p_full)))
                         cv_abs_errors.extend(np.abs(np.asarray(_y_eval_t[vl_idx], dtype=float) - np.asarray(_p_full, dtype=float)).tolist())
-                        cv_r2s.append(float(r2_fn(_y_eval_t[vl_idx], _p_full)))
+                        cv_r2s.append(_defined_fold_r2(np, r2_fn, _y_eval_t[vl_idx], _p_full))
                         # V6.7 J33：R² 的隐含基线是**验证折自身均值**——那个基线偷看了答案。
                         # R55 白纸黑字写的是"不如直接取**训练集**均值"，那才是模型真能做到的基线。
                         # 同分布下两者几乎没差；跨生产批次留出时天差地别：留出折内 y 近乎常数
@@ -2081,18 +2216,18 @@ class TrainingEngine:
                                 cv_previous_skills.append(None)
                     if cv_maes:
                         metrics[target] = {
-                            'mae': round(float(np.mean(cv_maes)), 4),
+                            **_validation_error_summary(np, cv_maes, cv_r2s),
                             # V6.8 S3-c：验证折合并后的绝对误差 P95。化验方法重复性 r 是「两次测量差的 95% 界」，
                             # 工程精度门拿同口径的 P95 去比，而不是更宽松的平均误差。样本不足 20 条按缺失（None）。
                             'abs_error_p95': (round(float(np.percentile(cv_abs_errors, 95)), 6) if len(cv_abs_errors) >= 20 else None),
                             'abs_error_n': len(cv_abs_errors),
-                            'mae_std': round(float(np.std(cv_maes)), 4),
-                            'r2':  round(float(np.mean(cv_r2s)), 4),
-                            'r2_std': round(float(np.std(cv_r2s)), 4),
                             'samples': n_valid, 'cv_folds': n_folds,
                             'model_type': _model_type,
                             'validation_mode': validation_mode,
                             'validation_available': True,
+                            'preprocessing_fit':'training_partition_only',
+                            'search_metric_optimism':'SELECTION_USES_REPORTED_FOLDS' if (target in hyperparam_search_info or _model_type in ('pls','xgboost')) else None,
+                            'fold_baselines':[fold.baseline for fold in prepared_folds],
                             # J33：**逐折**公布，不只给均值。折间差异本身就是"外推可靠性"的信息：
                             # 首客实测三折技能分 0.01 / 0.83 / 0.46 —— 模型在见过的工况内很准，
                             # 跨到没见过的苛刻度时几乎退化成"背训练集平均数"。均值会把这件事抹平。
@@ -2296,7 +2431,7 @@ class TrainingEngine:
                 _oof_m = ~np.isnan(_oof_this)
                 _valid_fold_ids = sorted({int(v) for v in _oof_fold_ids[_oof_m] if int(v) >= 0})
                 _nominal = 0.90
-                _min_calibration_n = 10
+                _min_calibration_n = 9
                 _min_evaluation_n = 10
                 _calibration_fold = None
                 _calibration_mask = np.zeros(n_valid, dtype=bool)
@@ -2337,10 +2472,9 @@ class TrainingEngine:
                             'window': _wlabel,
                             'max_age_days': _wmax,
                             'n': _wn,
-                            'mae': (round(float(mae_fn(_y_eval_t[_wmask], _oof_this[_wmask])), 4)
-                                    if _wn >= 1 else None),
-                            'r2': (round(float(r2_fn(_y_eval_t[_wmask], _oof_this[_wmask])), 4)
-                                   if _wn >= 2 else None),
+                            'mae': float(mae_fn(_y_eval_t[_wmask], _oof_this[_wmask])) if _wn >= 1 else None,
+                            'mae_precision': 'full_float',
+                            'r2': _defined_fold_r2(np, r2_fn, _y_eval_t[_wmask], _oof_this[_wmask]),
                             'status': 'available' if _wn >= 2 else 'insufficient_samples',
                         })
                     _windowed_metrics_payload = {
@@ -2467,16 +2601,32 @@ class TrainingEngine:
                 # groups remain unavailable instead of being presented as a
                 # subgroup coverage guarantee.
                 try:
-                    _adaptive_rows = df[valid_mask].to_dict(orient='records')
-                    _adaptive = build_adaptive_calibration(
-                        _y_eval_t, _oof_this, _adaptive_rows,
-                        nominal_coverage=_nominal,
-                        min_group_n=_min_calibration_n,
-                        process_code=self._process_code,
-                    ) if _oof_this is not None else {
-                        'contract': 'adaptive_uq.v1', 'status': 'unavailable',
-                        'reason': 'OOF_RESIDUALS_UNAVAILABLE',
-                    }
+                    # Use only the calibration partition (evaluation OOF remains unseen).
+                    # Adaptive axes choose scores of the same family; do not widen twice.
+                    _is_cqr=target in cqr_calibration
+                    _mask=_cqr_cal_mask if _is_cqr else _calibration_mask
+                    _ys=_y_eval_t[_mask]
+                    if _is_cqr:
+                        _lo=np.minimum(_oof_q10[_mask],_oof_q90[_mask])
+                        _hi=np.maximum(_oof_q10[_mask],_oof_q90[_mask])
+                        _scores=np.maximum(np.maximum(_lo-_ys,_ys-_hi),0.)
+                    else:
+                        _scores=np.abs(_ys-_oof_this[_mask])
+                    _adaptive_rows=df.loc[valid_mask].iloc[np.where(_mask)[0]].to_dict(orient='records')
+                    _adaptive=build_adaptive_calibration(_scores,np.zeros(len(_scores)),_adaptive_rows,
+                        nominal_coverage=_nominal,min_group_n=_min_calibration_n,process_code=self._process_code)
+                    _adaptive['method']='adaptive_cqr_oof' if _is_cqr else 'adaptive_abs_residual_oof'
+                    _used_eval=(_cqr_eval_mask if _is_cqr else _evaluation_mask)
+                    _covered=[]
+                    for _pos in np.where(_used_eval)[0]:
+                        _row=df.loc[valid_mask].iloc[_pos].to_dict()
+                        _at=calibrate_interval(float(_oof_this[_pos]),
+                            float(_oof_q10[_pos]) if _is_cqr else None,float(_oof_q90[_pos]) if _is_cqr else None,
+                            _adaptive,context=_row,process_code=self._process_code)
+                        if _at.get('status')=='available':
+                            _covered.append(_at['lower']<=_y_eval_t[_pos]<=_at['upper'])
+                    interval_calibration[target]['empirical_coverage']=float(np.mean(_covered)) if _covered else None
+                    interval_calibration[target]['evaluation_n']=len(_covered)
                     _interval_payload = interval_calibration.get(target)
                     if isinstance(_interval_payload, dict):
                         _interval_payload['adaptive'] = _adaptive
@@ -2509,6 +2659,17 @@ class TrainingEngine:
                         _margin = float(_interval['margin'])
                         _card_lo[_evaluation_mask] = _oof_this[_evaluation_mask] - _margin
                         _card_hi[_evaluation_mask] = _oof_this[_evaluation_mask] + _margin
+                # Reuse exactly the production margin selection for model-card held-out bands.
+                if _interval.get('status')=='available':
+                    _cqr=target in cqr_calibration
+                    for j in np.flatnonzero(_evaluation_mask):
+                        if not np.isfinite(_oof_this[j]): continue
+                        if _cqr and (not np.isfinite(_oof_q10[j]) or not np.isfinite(_oof_q90[j])): continue
+                        deployed=calibrate_interval(float(_oof_this[j]),float(_oof_q10[j]) if _cqr else None,
+                            float(_oof_q90[j]) if _cqr else None,_interval.get('adaptive') or {},
+                            context=df.loc[valid_mask].iloc[j].to_dict(),process_code=self._process_code)
+                        _card_lo[j]=deployed.get('lower') if deployed.get('status')=='available' else np.nan
+                        _card_hi[j]=deployed.get('upper') if deployed.get('status')=='available' else np.nan
                 # C1r：只用 OOF 校准折，把残差按 q10-q90 半宽标准化后取双尾 5% 均值。
                 # 缺分位预测、退化区间或样本不足时只登记不可用，绝不以训练内残差伪造 CVaR。
                 _cvar_mask = (_calibration_mask & np.isfinite(_oof_q10) & np.isfinite(_oof_q90)
@@ -2543,18 +2704,6 @@ class TrainingEngine:
 
                 # ── P6-6 链式：固化本目标 OOF（完整空间）+ 登记链特征列，供后续目标使用 ──
                 if chained_targets_enabled:
-                    _oof_full = np.full(len(df), np.nan, dtype=np.float32)
-                    if _oof_this is not None and bool(np.any(~np.isnan(_oof_this))):
-                        # KFold 折外预测覆盖全部有效行
-                        _oof_full[valid_mask] = _oof_this
-                    else:
-                        # 小样本（n<10）未跑 CV：用全量模型预测填充（轻微泄漏，小样本可接受，已注明）
-                        try:
-                            _fp = np.asarray(_predict_model(booster, X_t, _model_type, xgb), dtype=np.float32)
-                            _oof_full[valid_mask] = _fp + _base_t
-                        except Exception as _oe:
-                            print(f'[ML] P6-6 OOF 回退填充失败（{target}）: {_oe}')
-                    chain_oof[target] = _oof_full
                     chain_cols_for[target] = _chain_cols_used
                     _chain_done.append(target)
 
@@ -2637,22 +2786,6 @@ class TrainingEngine:
 
             # ── 5. 持久化 ──
             self._set_progress(88, '保存模型文件…')
-            # V6.8 H10：版本目录占位检查必须在**任何**落盘之前——同一 training_run_id 重复训练是调用方
-            # 的身份碰撞，拒绝训练（不覆盖旧版本、也不顶掉「最近一次训练」入口），而不是静默覆盖。
-            _version_id = self._assert_version_slot_free(training_run_id)
-            for target, b in models.items():
-                joblib.dump(b, self.MODEL_FILE_PREFIX + target + '.pkl')
-            for target, b in q10_models.items():
-                joblib.dump(b, self.MODEL_FILE_PREFIX + target + '_q10.pkl')
-            for target, b in q90_models.items():
-                joblib.dump(b, self.MODEL_FILE_PREFIX + target + '_q90.pkl')
-            joblib.dump(scaler, self.SCALER_FILE)
-            if ood_detector is not None:
-                try:
-                    joblib.dump(ood_detector, self.OOD_DETECTOR_FILE)
-                except Exception as e:
-                    print(f'[ML] OOD 检测器保存失败: {e}')
-
             _valid_r2 = [m.get('r2') for m in metrics.values() if isinstance(m.get('r2'), (int, float))]
             avg_r2 = round(sum(_valid_r2) / len(_valid_r2), 4) if _valid_r2 else None
             meta = {
@@ -2666,7 +2799,12 @@ class TrainingEngine:
                 'trained_at': _now_iso(),
                 'training_run_id': training_run_id,
                 'feature_medians': feature_medians,
+                'prediction_contract': MODEL_CONTRACT,
+                'config_revision': schema.get('config_revision'),
+                'training_coverage': coverage_receipt,
                 'psi_ref_stats': psi_ref_stats,
+                'target_ref_stats': target_ref_stats,
+                'feature_gains': feature_gain_weights(feature_cols, models, gp_feature_importances),
                 'calibration_residuals': calibration_residuals,
                 'conformal_method': conformal_method,
                 'interval_calibration': interval_calibration,  # V5.5 M2
@@ -2684,8 +2822,10 @@ class TrainingEngine:
                     'n_clusters': n_clusters_new,
                     'cluster_centers': cluster_centers_new,
                     'cluster_sample_counts': cluster_sample_counts_new,
-                    'cluster_feature_active': cluster_feature_active,  # P6-4: _cluster_id 是否已作为序数特征训练
-                } if cluster_centers_new is not None else None,
+                    'cluster_feature_active': cluster_feature_active,
+                    'encoding':'pca_sorted_one_hot' if cluster_feature_active else None,
+                    'width':8 if cluster_feature_active else 0,
+                } if cluster_centers_new is not None or cluster_feature_active else None,
                 # P6-4: 簇子模型开关状态（独立于 kmeans_info，分群失败时仍需恢复该开关）
                 'cluster_submodels_enabled': cluster_submodels_enabled,
                 # P6-2：单调约束信息（无约束时 null）
@@ -2726,18 +2866,18 @@ class TrainingEngine:
                     'chain_cols_for': {t: list(chain_cols_for.get(t, [])) for t in _chain_done},
                 } if chained_targets_enabled and _chain_done else None),
             }
-            # R33：模型元数据同样原子落盘（临时名 + rename），避免进程被杀时留下
-            # 半个 model_meta.json 顶着正式名。清单在本 worker 收尾处统一重签。
-            atomic_write_json(self.META_FILE, meta, indent=2)
-
-            # V6.8 H10：把本次训练产物发布到不可覆盖的版本目录（自带清单，发布前已自校验）。
-            # 上面写在工艺目录里的那一份仍是「最近一次训练」的兼容入口（旧调用方不带版本时用它）。
-            _version_dir = None
-            if _version_id is not None:
-                _version_dir = self._publish_version_dir(
-                    _version_id, list(models.keys()), ood_detector is not None,
-                    n_clusters_new if cluster_models_new else 0, cluster_models_new,
-                    set(q10_models.keys()), set(q90_models.keys()))
+            if excel_frame is not None:
+                # 研发工作簿只给出本次结果。不能改写当前池、正式版本、推理缓存与线上资格。
+                self._complete_excel_research(training_run_id, label_cols, models, metrics)
+                return
+            self._save_data_pool()
+            generation = self._generation_store.publish(
+                schema_revision, schema, list(models),
+                lambda directory: write_generation(directory, joblib, meta, scaler, models,
+                                                   q10_models, q90_models, ood_detector, cluster_models_new),
+                generation_id=training_run_id, expected_token=publication_token)
+            training_run_id = generation.generation_id
+            _version_dir = str(generation.directory)
 
             # ── 6. 更新内存状态 + 版本日志 ──
             with self._lock:
@@ -2749,6 +2889,9 @@ class TrainingEngine:
                 self._target_cols  = list(models.keys())
                 self._last_metrics = metrics
                 self._feature_medians     = feature_medians
+                self._target_ref_stats = target_ref_stats
+                self._feature_gains = meta['feature_gains']
+                self._training_coverage = coverage_receipt
                 self._training_ref_stats  = psi_ref_stats
                 self._calibration_residuals = calibration_residuals
                 self._conformal_method = conformal_method
@@ -2761,8 +2904,7 @@ class TrainingEngine:
                 self._window_feature_schema = meta.get('window_feature_schema')  # V6.1 M9
                 self._loaded_training_run_id = training_run_id           # V6.8 H10
                 self._support_sample_count = meta.get('support_sample_count')
-                if ood_detector is not None:
-                    self._ood_detector = ood_detector
+                self._ood_detector = ood_detector  # never carry forward an old detector
                 self._mspc = mspc_model  # G1：MSPC 控制限（None=未拟合）
                 self._applicability_domain = applicability_domain
                 self._hierarchical_batch_models = hierarchical_batch_models
@@ -2792,6 +2934,12 @@ class TrainingEngine:
                     self._chained_enabled = False
                     self._chain_order = []
                     self._chain_cols_for = {}
+                self._model_state_epoch += 1
+                self._model_load_failure = None
+                self._loaded_model_bundle = capture_model_state(self)
+                with self._prewarm_lock:
+                    self._readiness_code = 'ML_READY'
+                    self._readiness_message = 'ML 依赖与模型已就绪'
                 self._status   = self.STATUS_DONE
                 self._progress = 100
                 _valid_r2_std = [m.get('r2_std') for m in metrics.values()
@@ -2915,21 +3063,6 @@ class TrainingEngine:
                 except Exception as _se:
                     print(f'[ML] P6-8 写快照文件失败（不影响训练）: {_se}')
 
-            # 五.6 修复：数据池持久化不得只限 json_samples 源。
-            # excel / 种子文件等源训练时 _data_pool 已在加载阶段被填充（见 _load_excel 末尾
-            # self._data_pool.extend(pool_records)），但此前仅 json_samples 落盘，导致 excel/种子
-            # 训练后一旦重启 ML 服务，data_pool.json 缺失 → sample_count=0 → 工况分群/机理发现/
-            # 主动采样等"按样本量解锁"的功能被误锁（用户现象：训练当时解锁、重启后又锁）。
-            # 改为无条件持久化当前内存数据池（写盘幂等，内容恒为本次训练实际使用的样本）。
-            self._save_data_pool()
-            # S2：训练产生的全部可持久化工件（含 JSON 版本快照）必须以同目录
-            # 哈希清单原子发布；下次预热不会加载清单外或被篡改的 pickle。
-            # V6.8 H10：必须与 data_pool.json 的「原子写盘 + 重签」互斥（_artifact_lock，同 _persist_json_artifact）。
-            # 状态在此之前已置为完成，调用方一旦立刻提交下一次训练，其 add_samples 的写池 / 重签会与这里的
-            # 重签并发：Windows 下 os.replace 撞上读句柄报 WinError 5，或 os.walk 撞见对方的清单临时文件报「路径不在白名单」。
-            with self._artifact_lock:
-                write_trust_manifest(self._model_dir)
-
             print(f'[ML] 训练完成: {list(models.keys())} 样本={len(df)} CV-R²={avg_r2}')
 
         except Exception as e:
@@ -2938,12 +3071,14 @@ class TrainingEngine:
             with self._lock:
                 self._status  = self.STATUS_FAILED
                 self._message = f'训练失败: {e}'
+                if excel_frame is not None:
+                    self._excel_outcomes[training_run_id] = {'status': 'failed', 'message': self._message}
 
     # ── Excel 加载 ────────────────────────────
 
-    def _parse_excel_df(self, file_path: str, pd):
+    def _parse_excel_df(self, file_path, pd, config=None):
         """
-        纯解析样本 Excel（【无副作用】——不写数据池；供 _load_excel 与 validate_excel 共用）：
+        纯解析样本 Excel；预检和训练共用显式工艺配置与解析规则：
           Row 0 = 英文字段名（header）
           Row 1 = 中文标签（跳过）
           Row 2 = 格式提示（跳过）
@@ -2952,8 +3087,53 @@ class TrainingEngine:
         """
         try:
             # 读取所有行，用第 0 行作为列名
-            df_raw = pd.read_excel(file_path, header=0, skiprows=[1, 2])
-            df_raw.columns = [str(c).strip() for c in df_raw.columns]
+            if config is not None:
+                # pandas 在混列里可能把 False 与数值 0 合并；在类型推断前核验原格。
+                # 不直接跳行：没有模板说明时不能把前两条样本悄悄丢掉。
+                from openpyxl import load_workbook
+                book = load_workbook(file_path, read_only=True, data_only=False, keep_links=False)
+                try:
+                    sheet = book.worksheets[0]
+                    sheet.reset_dimensions()
+                    rows = sheet.iter_rows()
+                    headers = [str(c.value).strip() if c.value is not None else '' for c in next(rows, ())]
+                    if not headers or not all(headers) or len(set(headers)) != len(headers) or len(headers) > 2048:
+                        raise ValueError('研发数据表头重复、为空或过宽，请按所选工艺模板核对')
+                    columns = set(config['feature_cols'] + config['label_cols'])
+                    selected = [i for i, name in enumerate(headers) if name in columns]
+                    for number in (2, 3):
+                        meta = next(rows, ())
+                        for i in selected:
+                            text = meta[i].value if i < len(meta) else None
+                            if (not isinstance(text, str) or not text.strip() or meta[i].data_type not in ('s', 'inlineStr')
+                                    or (number == 3 and not pd.isna(pd.to_numeric(text, errors='coerce')))):
+                                raise ValueError('请保留模板第 2、3 行说明，从第 4 行开始填写样本')
+                    data = []
+                    for row, cells in enumerate(rows, start=4):
+                        if row > 500001 or row * len(headers) > 2000000 or len(cells) > len(headers):
+                            raise ValueError('研发数据超出模板或工作表安全范围')
+                        for i in selected:
+                            if i < len(cells) and cells[i].data_type in ('b', 'e', 'f', 'd'):
+                                raise ValueError(f'第 {row} 行不是可核对的数值，请核对后填写数字或留空')
+                        data.append([cells[i].value if i < len(cells) else None for i in selected])
+                    df_raw = pd.DataFrame(data, columns=[headers[i] for i in selected])
+                finally:
+                    book.close()
+            else:
+                df_raw = pd.read_excel(file_path, header=0, skiprows=[1, 2])
+                df_raw.columns = [str(c).strip() for c in df_raw.columns]
+
+            if config is not None:
+                # 明确工艺时不猜列，不回退针状焦旧列，不把第二个目标重命名为第一个。
+                feats, labels = config['feature_cols'], config['label_cols']
+                found_f = [c for c in feats if c in df_raw]
+                found_l = [c for c in labels if c in df_raw]
+                df = df_raw[found_f + found_l].apply(pd.to_numeric, errors='coerce')
+                df.replace([math.inf, -math.inf], float('nan'), inplace=True)
+                df.dropna(how='all', inplace=True)
+                return df, {'feat_cols': found_f, 'label_cols': found_l,
+                            'missing_features': [c for c in feats if c not in found_f],
+                            'missing_labels': [c for c in labels if c not in found_l], 'fuzzy_applied': []}
 
             # ── #4：期望列按 schema 感知（有 _schema_override 用其列，否则针状焦硬编码）──
             # 与 export_template 同源，保证「动态模板导出→填数→导入」表头按工艺对齐。
@@ -3056,17 +3236,10 @@ class TrainingEngine:
         except Exception as e:
             raise ValueError(f'Excel 解析失败: {e}')
 
-    def _load_excel(self, file_path: str, pd):
-        """解析 Excel 并【写入数据池】（训练路径用）；解析逻辑复用 _parse_excel_df。"""
-        df, _report = self._parse_excel_df(file_path, pd)
-        with self._lock:
-            self._data_pool.extend(df.to_dict(orient='records'))
-        return df
-
-    def validate_excel(self, file_path: str) -> dict:
+    def validate_excel(self, file_path: str, expected_sha: str, config: dict) -> dict:
         """
         训练前【只读】预检：解析 Excel（不写数据池），返回列匹配 + 行级有效性 + 与池内重复统计，
-        供前端在真正训练前弹确认卡。任何缺列/无标签/全重复都不在此阻断，由用户看清后决定是否训。
+        供前端在真正训练前弹确认卡。缺列或有效数据不足不能进入训练。
         """
         if not self.check_ml_available():
             return {'ok': False, 'error': f'ML 依赖未安装: {self._ml_modules.get("error", "unknown")}'}
@@ -3074,7 +3247,8 @@ class TrainingEngine:
             return {'ok': False, 'error': f'文件不存在: {file_path}'}
         try:
             pd = self._ml_modules['pd']
-            df, report = self._parse_excel_df(file_path, pd)
+            schema = self._excel_contract(config)
+            df, report = self._read_preflight_excel(file_path, expected_sha, pd, schema)
             df = df.reset_index(drop=True)   # dropna 后索引可能不连续，重置以对齐回退 Series
             feat_cols = report['feat_cols']
             label_cols = report['label_cols']
@@ -3136,14 +3310,17 @@ class TrainingEngine:
                 'missing_labels': report['missing_labels'],
                 'fuzzy_applied': report['fuzzy_applied'],
                 'pool_size': len(self._data_pool),
-                'enough': trainable >= 5,
+                'enough': bool(trainable >= 5 and not (report['missing_features'] or report['missing_labels'])
+                               and all(df.loc[trainable_mask, col].notna().sum() >= 5 for col in label_cols)),
+                'process_code': self._process_code,
+                'file_sha256': expected_sha,
             }
         except Exception as e:
             return {'ok': False, 'error': f'预检失败: {e}'}
 
     # ── 数据池 <-> DataFrame ──────────────────
 
-    def _pool_to_dataframe(self, pd):
+    def _pool_to_dataframe(self, pd, schema_snapshot=None):
         with self._lock:
             pool = list(self._data_pool)
         if not pool:
@@ -3178,10 +3355,10 @@ class TrainingEngine:
         # group/time 验证看似配置成功却必然不可用。只为显式验证字段保留原始列值；
         # 特征/标签仍在后续按 schema 显式转为 float。
         validation_fields = []
-        if isinstance(self._schema_override, dict):
+        cfg = self._schema_override if schema_snapshot is None else schema_snapshot
+        if isinstance(cfg, dict):
             validation_fields = [
-                f for f in [self._schema_override.get('validation_group_field'),
-                             self._schema_override.get('validation_time_field')]
+                f for f in [cfg.get('validation_group_field'),cfg.get('validation_time_field')]
                 if f and f in df.columns
             ]
         validation_columns = {f: df[f].copy() for f in validation_fields}
@@ -3206,7 +3383,7 @@ class TrainingEngine:
         features = []
         for col in self._feature_cols:
             val = row.get(col)
-            if isinstance(val, (int, float)) and not math.isnan(float(val)):
+            if type(val) in (int,float) and math.isfinite(float(val)):
                 features.append(float(val))
             else:
                 features.append(self._feature_medians.get(col, 0.0))
@@ -3219,22 +3396,7 @@ class TrainingEngine:
         导致"看起来完成分析、实际只部分数据参与"。此处产出 covered/total/coverage 供下游对
         低覆盖输入的预测及其经济衍生显式降级提示（不改变填充行为，只让填充可感知）。
         """
-        if not self._feature_cols:
-            return {'covered': 0, 'total': 0, 'coverage': None, 'filled_cols': []}
-        import math
-        row = _extract_feature_row(context)
-        total = len(self._feature_cols)
-        covered = 0
-        filled_cols = []
-        for col in self._feature_cols:
-            val = row.get(col)
-            if isinstance(val, (int, float)) and not math.isnan(float(val)):
-                covered += 1
-            else:
-                filled_cols.append(col)
-        coverage = round(covered / total, 4) if total > 0 else None
-        return {'covered': covered, 'total': total, 'coverage': coverage,
-                'filled_cols': filled_cols[:50]}
+        return observed_coverage(_extract_feature_row(context), self._feature_cols, self._feature_gains)
 
     def compute_feature_alignment(self, context: dict) -> dict:
         """V6.1 M9：模型特征契约 vs 运行时 payload 的对齐判定（winfeat.v1）。
@@ -3320,158 +3482,39 @@ class TrainingEngine:
                     print(f'[ML] 已恢复训练版本历史: {len(self._version_log)} 条')
         except Exception as e:
             print(f'[ML] 恢复训练版本历史失败（跳过）: {e}')
-        self._model_restore_pending = os.path.exists(self.META_FILE)
+        self._model_restore_pending = True  # only the publication store can decide what is loadable
 
-    def _restore_persisted_model(self, modules: dict):
-        """预热线程中恢复模型工件；调用时不得持有状态锁或训练锁。
-
-        V6.7 J30 现场：整池替换写入 8.3MB data_pool.json 时，训练直接失败在
-        「ML 工件哈希不匹配: data_pool.json」——而事后磁盘上的池与清单其实逐位一致。
-        真因是**读写并发**：写侧 _persist_json_artifact 在 _artifact_lock 内
-        「原子写盘 + 重签清单」成对完成（R33 已修过“写盘与签名不成对”），
-        但读侧这里的 verify_ml_artifacts / safe_joblib_load **一把锁都不持**。
-        侧车冷启动那次 prewarm 正在 import xgboost（慢），等它走到恢复模型时，
-        恰好落在写盘完成、清单尚未重签完的那一瞬 ⇒ 校验必然失败。
-        窗口的根因不是“校验太严”，是读侧没有和写侧互斥——所以修在这里。
-
-        锁序：写侧是 self._lock → _artifact_lock，读侧只取 _artifact_lock，
-        单向无环，不会与状态锁/训练锁形成死锁。
-        """
+    def _restore_persisted_model(self, modules: dict, restore_epoch):
+        """Load one verified generation without writing/re-signing any model file."""
         if not self._model_restore_pending:
             return
-        with self._artifact_lock:
-            self._restore_persisted_model_locked(modules)
-
-    def _restore_persisted_model_locked(self, modules: dict):
+        loader = (self._generation_store.open_version(self._version_run_id)
+                  if self._version_run_id is not None else self._generation_store.open_current())
         try:
-            with open(self.META_FILE, 'r', encoding='utf-8') as f:
-                meta = json.load(f)
-            joblib = modules['joblib']
-
-            # S2：模型目录必须先通过应用生成的哈希清单，之后才允许任何
-            # joblib/pickle 反序列化。这里保留 joblib 依赖句柄只用于训练路径，
-            # 恢复路径一律走 safe_joblib_load。
-            # R33：只有 data_pool.json 这一个纯样本缓存可以被"隔离后继续"，
-            # 其余任何工件（含全部 pickle 与 model_meta.json）一律 fail-closed。
-            try:
-                verify_ml_artifacts(self._model_dir)
-            except MlArtifactIntegrityError as integrity_error:
-                # V6.8 H10：版本目录是不可变的信任根——不得「隔离后重签」，任何不一致一律 fail-closed。
-                if self._version_run_id is not None or not self._quarantine_untrusted_data_pool(integrity_error):
-                    raise
-                verify_ml_artifacts(self._model_dir)
-
-            if not os.path.exists(self.SCALER_FILE):
-                return
-            scaler = safe_joblib_load(self.SCALER_FILE, self._model_dir, 'scaler')
-
-            models = {}
-            for target in meta.get('target_cols', []):
-                model_path = self.MODEL_FILE_PREFIX + target + '.pkl'
-                if os.path.exists(model_path):
-                    models[target] = safe_joblib_load(model_path, self._model_dir, 'model')
-
-            if models:
-                self._models = models
-                self._scaler = scaler
-                self._feature_cols = meta.get('feature_cols', [])
-                self._target_cols = meta.get('target_cols', [])
-                self._last_metrics = meta.get('metrics', {})
-                self._feature_medians = meta.get('feature_medians', {})
-                # V6.8 H10：这套权重的身份与训练时数据池规模（版本引擎据此复现「样本支持度」，不依赖当前数据池）。
-                self._loaded_training_run_id = meta.get('training_run_id')
-                self._support_sample_count = meta.get('support_sample_count', meta.get('sample_count'))
-                # V6.1 M9：恢复模型工件的特征契约身份；旧模型无此键 → None（legacy 如实标记）。
-                self._window_feature_schema = meta.get('window_feature_schema')
-                self._training_ref_stats = meta.get('psi_ref_stats', {})
-                self._calibration_residuals = meta.get('calibration_residuals', {})
-                self._conformal_method = meta.get('conformal_method', {})   # W3-6
-                self._interval_calibration = meta.get('interval_calibration', {})
-                self._cqr_calibration = meta.get('cqr_calibration', {})
-                self._cvar_calibration = meta.get('cvar_calibration', {})
-                self._model_card_evidence = meta.get('model_card_evidence', {})
-                self._error_drift = meta.get('error_drift', {})             # W3-6
-                # Load quantile models
-                q10_models = {}
-                q90_models = {}
-                for target in meta.get('target_cols', []):
-                    q10_path = self.MODEL_FILE_PREFIX + target + '_q10.pkl'
-                    q90_path = self.MODEL_FILE_PREFIX + target + '_q90.pkl'
-                    if os.path.exists(q10_path):
-                        q10_models[target] = safe_joblib_load(q10_path, self._model_dir, 'model')
-                    if os.path.exists(q90_path):
-                        q90_models[target] = safe_joblib_load(q90_path, self._model_dir, 'model')
-                self._q10_models = q10_models
-                self._q90_models = q90_models
-                self._model_type = meta.get('model_type', 'xgboost')
-                # G1：恢复 MSPC 控制限（存于 meta，无需独立文件）
-                self._mspc = meta.get('mspc_info')
-                if self._mspc:
-                    print(f'[ML] G1 已恢复 MSPC（{self._mspc.get("n_components")} 主成分）')
-                self._applicability_domain = meta.get('applicability_domain')
-                if self._applicability_domain:
-                    print('[ML] L1 已恢复应用域三重证据工件')
-                self._hierarchical_batch_models = meta.get('hierarchical_batch_models') or {}
-                self._hierarchical_batch_field = meta.get('hierarchical_batch_field')
-                # P6-5：恢复灰箱物理基线（系数随 meta 持久化）
-                self._baselines = meta.get('baselines') or {}
-                if self._baselines:
-                    print(f'[ML] P6-5 已恢复 {len(self._baselines)} 个目标的物理基线')
-                # 加载 OOD 检测器（可选）
-                if os.path.exists(self.OOD_DETECTOR_FILE):
-                    try:
-                        self._ood_detector = safe_joblib_load(self.OOD_DETECTOR_FILE, self._model_dir, 'detector')
-                        print('[ML] 已恢复 OOD 检测器')
-                    except Exception as e:
-                        print(f'[ML] OOD 检测器加载失败（跳过）: {e}')
-                # ADV-4: 恢复 K-Means 分群信息
-                kmeans_info = meta.get('kmeans_info')
-                # P6-4: 恢复簇特征/子模型开关状态（cluster_centers/n_clusters/sample_counts 由下方既有逻辑恢复）
-                self._cluster_submodels_enabled = bool(meta.get('cluster_submodels_enabled', False))
-                self._cluster_feature_active = bool(kmeans_info.get('cluster_feature_active', False)) if kmeans_info else False
-                if kmeans_info and kmeans_info.get('n_clusters', 0) > 0:
-                    try:
-                        n_c = kmeans_info['n_clusters']
-                        self._cluster_centers = kmeans_info.get('cluster_centers')
-                        self._cluster_sample_counts = kmeans_info.get('cluster_sample_counts', [])
-                        self._n_clusters = n_c
-                        if os.path.exists(self.CLUSTER_DIR):
-                            for c in range(n_c):
-                                c_models = {}
-                                for target in meta.get('target_cols', []):
-                                    c_path = os.path.join(self.CLUSTER_DIR, f'c{c}_{target}.pkl')
-                                    if os.path.exists(c_path):
-                                        c_models[target] = safe_joblib_load(c_path, self._model_dir, 'cluster')
-                                if c_models:
-                                    self._cluster_models[c] = c_models
-                        if self._cluster_feature_active:
-                            print(f'[ML] P6-4 已恢复 {n_c} 个工况簇中心（_cluster_id 序数特征路径）')
-                        else:
-                            print(f'[ML] ADV-4 已恢复 {n_c} 个工况簇子模型')
-                    except Exception as _ce:
-                        print(f'[ML] ADV-4/P6-4 簇信息恢复失败（跳过）: {_ce}')
-                # P6-7：恢复 GPR permutation importance（存于 meta）
-                self._gp_feature_importances = meta.get('gp_feature_importances') or {}
-                if self._gp_feature_importances:
-                    print(f'[ML] P6-7 已恢复 GPR permutation importance（{len(self._gp_feature_importances)} 个目标）')
-                # P6-6：恢复链式多目标链序与链特征列定义（meta.chained_info）
-                _ci = meta.get('chained_info')
-                if _ci and _ci.get('enabled') and _ci.get('chain_order'):
-                    self._chained_enabled = True
-                    self._chain_order = list(_ci.get('chain_order') or [])
-                    self._chain_cols_for = {k: list(v) for k, v in (_ci.get('chain_cols_for') or {}).items()}
-                    print(f'[ML] P6-6 已恢复链式多目标（链序 {len(self._chain_order)} 项）')
-                else:
-                    self._chained_enabled = False
-                    self._chain_order = []
-                    self._chain_cols_for = {}
-                self._status = self.STATUS_DONE
-                self._message = f'已恢复 [{self._model_type}] 模型（训练于 {meta.get("trained_at", "未知")}）'
+            with loader as generation:
+                if generation is None:
+                    if (not os.path.isfile(self._generation_store.pointer)
+                            and self._process_code == self.DEFAULT_PROCESS_CODE) and (
+                            os.path.isfile(self.LEGACY_META_FILE) or os.path.isfile(self.LEGACY_SCALER_FILE)):
+                        raise GenerationUnavailable('MODEL_RETRAIN_REQUIRED', '旧模型格式不受支持，请重新训练')
+                    self._model_restore_pending = False
+                    return
+                state, trained_at = load_generation_state(generation.directory, generation.generation_id)
+            # No publication/artifact lock may be held while taking the runtime state lock.
+            with self._lock:
+                if restore_epoch != self._model_state_epoch:
+                    return  # clear or publish won while the old generation was being loaded
+                self.__dict__.update(state)
+                self._loaded_model_bundle = capture_model_state(self)
+                if self._status != self.STATUS_TRAINING:
+                    self._status = self.STATUS_DONE
+                    self._message = f'已恢复 [{self._model_type}] 模型（训练于 {trained_at}）'
                 self._model_restore_pending = False
-                print(f'[ML] 已恢复 {len(models)} 个 {self._model_type} 模型: {list(models.keys())}')
-        except Exception as e:
-            # 模型工件损坏属于预热失败，不能静默伪装成“无模型”。
-            raise RuntimeError(f'恢复模型失败: {e}') from e
+        except GenerationUnavailable:
+            raise
+        except (OSError, RuntimeError, ValueError, TypeError, KeyError) as exc:
+            raise GenerationUnavailable('MODEL_RETRAIN_REQUIRED',
+                                        '模型代校验或读取失败，请重新训练') from exc
 
     # V6.5 R33：受信目录内的纯数据 JSON 工件——写盘与清单重签必须成对 ───────
 
@@ -3579,104 +3622,33 @@ class TrainingEngine:
 
     def support_sample_count(self) -> int:
         """预测「样本支持度」用的样本规模。版本引擎取训练时记录的数据池规模（可复现），其余取当前数据池。"""
-        if self._version_run_id is not None and isinstance(self._support_sample_count, int) \
+        if (self._version_run_id is not None or self._is_prediction_view) and isinstance(self._support_sample_count, int) \
                 and not isinstance(self._support_sample_count, bool):
             return self._support_sample_count
         return len(self._data_pool)
 
-    def _assert_version_slot_free(self, training_run_id):
-        """训练落盘前的占位检查：返回可用的版本号；无 / 非法 training_run_id → None（沿用旧行为，不建版本目录）。"""
-        if not training_run_id:
-            return None
-        vid = self.normalize_version_id(training_run_id)
-        if vid is None:
-            print(f'[ML] H10 training_run_id 不是合法目录名，本次训练不建版本目录（兼容旧调用方）: {training_run_id!r}')
-            return None
-        if os.path.lexists(os.path.join(self._versions_root, vid)):
-            raise RuntimeError(f'训练版本目录已存在（{vid}）：同一 training_run_id 不得重复训练，拒绝覆盖已发布的版本')
-        return vid
-
-    def _publish_version_dir(self, vid: str, target_cols: list, has_ood: bool, n_clusters: int,
-                             cluster_models: dict, q10_targets=(), q90_targets=()) -> str:
-        """把本次训练产物逐字节复制到临时目录 → 写清单并自校验 → 原子 rename 成 versions/<vid>/。
-
-        只复制本次**新训练**的工件（目标主模型 / 分位数模型 / 簇子模型 / 尺度器 / OOD / meta），
-        不拾取工艺目录里可能残留的旧文件。任何一步失败都清掉临时目录并抛出（训练按失败处理）。
-        """
-        with self._artifact_lock:
-            os.makedirs(self._versions_root, exist_ok=True)
-            final = os.path.join(self._versions_root, vid)
-            if os.path.lexists(final):
-                raise RuntimeError(f'训练版本目录已存在（{vid}），拒绝覆盖')
-            tmp = tempfile.mkdtemp(prefix='.tmp-', dir=self._versions_root)
-            try:
-                def put(src, rel):
-                    dst = os.path.join(tmp, *rel.split('/'))
-                    os.makedirs(os.path.dirname(dst), exist_ok=True)
-                    shutil.copyfile(src, dst)
-                put(self.META_FILE, 'model_meta.json')
-                put(self.SCALER_FILE, 'feature_scaler.pkl')
-                if has_ood and os.path.exists(self.OOD_DETECTOR_FILE):
-                    put(self.OOD_DETECTOR_FILE, 'ood_detector.pkl')
-                for t in target_cols:
-                    put(self.MODEL_FILE_PREFIX + t + '.pkl', f'xgb_model_{t}.pkl')
-                    if t in q10_targets:
-                        put(self.MODEL_FILE_PREFIX + t + '_q10.pkl', f'xgb_model_{t}_q10.pkl')
-                    if t in q90_targets:
-                        put(self.MODEL_FILE_PREFIX + t + '_q90.pkl', f'xgb_model_{t}_q90.pkl')
-                for c, per_target in (cluster_models or {}).items():
-                    for t in per_target:
-                        src = os.path.join(self.CLUSTER_DIR, f'c{c}_{t}.pkl')
-                        if os.path.exists(src):
-                            put(src, f'clusters/c{c}_{t}.pkl')
-                write_trust_manifest(tmp)
-                verify_ml_artifacts(tmp)
-                last_error = None
-                for attempt in range(4):
-                    try:
-                        os.rename(tmp, final)
-                        last_error = None
-                        break
-                    except PermissionError as exc:   # Windows：索引器 / 杀软偶发占用刚写完的目录
-                        last_error = exc
-                        time.sleep(0.25 * (attempt + 1))
-                if last_error is not None:
-                    raise last_error
-            except BaseException:
-                shutil.rmtree(tmp, ignore_errors=True)
-                raise
-        print(f'[ML] H10 已发布不可覆盖的模型版本目录: {final}')
-        return final
-
     @classmethod
     def load_version(cls, process_code: str, training_run_id: str):
-        """加载一个版本目录为只读「版本引擎」。任何一步不成立都抛 ModelVersionUnavailable，不回退别的版本。
-
-        信任强度与「最近一次训练」恢复同级：版本目录自带清单，先 verify_ml_artifacts 全量校验，
-        再经 safe_joblib_load（白名单 + 哈希，同一句柄再核验）反序列化；版本目录不走「隔离后重签」。
-        """
-        engine = cls(process_code, version_run_id=training_run_id)   # VERSION_ID_INVALID / VERSION_NOT_FOUND
-        vid = engine._version_run_id
-        if not os.path.isfile(engine.META_FILE) or not os.path.isfile(engine.SCALER_FILE):
-            raise ModelVersionUnavailable('VERSION_ARTIFACTS_INCOMPLETE', f'模型版本工件不全（缺 model_meta.json 或 feature_scaler.pkl）：{vid}')
+        """Load only the requested committed generation, never a substitute."""
+        engine = cls(process_code, version_run_id=training_run_id)
         engine.prewarm_dependencies()
-        message = ''
-        if isinstance(engine._ml_modules, dict):
-            message = str(engine._ml_modules.get('error') or '')
-        if engine._dependency_state == 'failed':
-            integrity = engine._artifact_integrity is not None or re.search('信任清单|哈希|白名单|信任目录|越过', message)
-            raise ModelVersionUnavailable(
-                'VERSION_INTEGRITY_FAILED' if integrity else 'VERSION_LOAD_FAILED',
-                f'模型版本无法加载（{vid}）：{message}')
+        if engine._model_load_failure is not None:
+            exc = engine._model_load_failure
+            raise ModelVersionUnavailable(exc.code, str(exc)) from exc
         if engine._dependency_state != 'ready':
-            raise ModelVersionUnavailable('VERSION_LOAD_FAILED', f'模型版本无法加载（{vid}）：ML 依赖不可用 {message}')
-        if not engine._models or set(engine._target_cols) != set(engine._models.keys()):
-            raise ModelVersionUnavailable('VERSION_ARTIFACTS_INCOMPLETE', f'模型版本工件不全（目标模型缺失）：{vid}')
-        if engine._loaded_training_run_id != vid:
-            raise ModelVersionUnavailable(
-                'VERSION_RUN_ID_MISMATCH',
-                f'模型版本身份对不上：目录 {vid}，工件记录的 training_run_id 是 {engine._loaded_training_run_id!r}')
+            message = engine._ml_modules.get('error') if isinstance(engine._ml_modules, dict) else ''
+            raise ModelVersionUnavailable('VERSION_LOAD_FAILED', f'模型版本无法加载：{message}')
+        if engine._loaded_training_run_id != engine._version_run_id or not engine._models:
+            raise ModelVersionUnavailable('VERSION_RUN_ID_MISMATCH', '模型版本身份不匹配，请重新训练')
         return engine
+
+    @classmethod
+    def assert_version_committed(cls, process_code, training_run_id):
+        directory = os.path.join(ML_MODEL_DIR, process_code)
+        try:
+            GenerationStore(directory, process_code).assert_committed(training_run_id)
+        except GenerationUnavailable as exc:
+            raise ModelVersionUnavailable(exc.code, str(exc)) from exc
 
     @staticmethod
     def version_dir_path(process_code: str, vid: str) -> str:
@@ -3736,30 +3708,20 @@ class TrainingEngine:
         protected = {self.normalize_version_id(x) for x in (protected_run_ids or [])}
         protected.discard(None)
         removed, kept = [], []
-        with self._artifact_lock:
-            entries = self.list_version_dirs()
+        with self._artifact_lock, self._generation_store.locked():
+            # Operate only on known committed versions, never legacy or interrupted directories.
+            committed = self._generation_store.committed_ids_locked()
+            entries = [entry for entry in self.list_version_dirs() if entry['training_run_id'] in committed]
             recent = {e['training_run_id'] for e in (entries[-keep:] if keep else [])}
-            latest = self._loaded_training_run_id
-            if latest is None:
-                # 预热尚未完成时内存里还没有身份：从工艺目录的 model_meta.json 读，宁可多留不可误删。
-                try:
-                    with open(self.META_FILE, 'r', encoding='utf-8') as handle:
-                        latest = (json.load(handle) or {}).get('training_run_id')
-                except Exception:
-                    latest = None
+            latest = self._generation_store.active_id_locked()
             for entry in entries:
                 rid = entry['training_run_id']
-                if rid in protected or rid in recent or rid == latest:
+                if rid in protected or rid in recent or rid == latest or rid == self._loaded_training_run_id:
                     kept.append(rid)
                     continue
                 shutil.rmtree(entry['path'])
                 removed.append(rid)
-            if os.path.isdir(self._versions_root):
-                for name in os.listdir(self._versions_root):
-                    path = os.path.join(self._versions_root, name)
-                    if name.startswith('.tmp-') and os.path.isdir(path) and not os.path.islink(path) \
-                            and time.time() - os.stat(path).st_mtime > 3600:
-                        shutil.rmtree(path, ignore_errors=True)
+            self._generation_store.forget_locked(removed)
         return {'removed': removed, 'kept': kept,
                 'protected_present': sorted(p for p in protected if p in set(kept))}
 
@@ -3772,7 +3734,7 @@ class TrainingEngine:
                    monotonic: dict = None, hyperparam_search: bool = True, baselines: dict = None,
                    chained_targets: bool = False, validation_mode: str = 'random_kfold',
                    validation_group_field: str = None, validation_time_field: str = None,
-                   validation_folds: int = 5, window_feature_schema: dict = None) -> dict:
+                   validation_folds: int = 5, window_feature_schema: dict = None, config_revision=None) -> dict:
         """
         动态设置训练特征、标签列和算法类型。
         model_type 可选值：xgboost（默认）| random_forest | lightgbm | pls（G1 潜变量回归）
@@ -3826,13 +3788,17 @@ class TrainingEngine:
                     or not window_feature_schema.get('hash', '').strip():
                 return {'ok': False, 'error': 'window_feature_schema 必须是 {version: str, hash: str} 且均非空'}
         with self._lock:
+            if config_revision is not None and not valid_revision(config_revision):
+                return {'ok':False,'code':'TRAINING_CONFIG_REVISION_REQUIRED','error':'配置版本无效'}
+            if self._status == self.STATUS_TRAINING:
+                return {'ok':False,'code':'TRAINING_CONFIG_BUSY','error':'训练正在使用已确认配置'}
             if not feature_cols or not label_cols:
-                self._schema_override = None
-                self._model_type = 'xgboost'
+                next_schema = None
             else:
-                self._schema_override = {
+                next_schema = {
                     'feature_cols': feature_cols,
                     'label_cols': label_cols,
+                    'config_revision':config_revision,
                     'model_type': model_type,
                     'monotonic': monotonic or {},
                     'hyperparam_search': bool(hyperparam_search),
@@ -3847,8 +3813,15 @@ class TrainingEngine:
                     # V6.1 M9：训练侧声明的特征契约（未声明 → 训练落 meta 时用内置镜像当前版本兜底）。
                     'window_feature_schema': window_feature_schema,
                 }
-                self._model_type = model_type
-        return {'ok': True, 'feature_count': len(feature_cols), 'label_count': len(label_cols),
+            if config_revision is not None:
+                if (self._config_confirmed and (config_revision < self._config_revision or
+                        (config_revision == self._config_revision and self._schema_override != next_schema))):
+                    return {'ok':False,'code':'TRAINING_CONFIG_REVISION_MISMATCH','error':'同代配置不可变或版本落后'}
+                self._persist_json_artifact(self._schema_cache_path, {'process_code':self._process_code,'config_revision':config_revision,'config':next_schema})
+            self._schema_override = next_schema
+            self._config_revision = config_revision
+            self._config_confirmed = config_revision is not None
+        return {'ok': True, 'process_code':self._process_code, 'config_revision':config_revision, 'feature_count': len(feature_cols), 'label_count': len(label_cols),
                 'model_type': model_type,
                 'monotonic_features': len(monotonic or {}),
                 'hyperparam_search': bool(hyperparam_search),
@@ -4020,11 +3993,13 @@ class TrainingEngine:
                 val = row.get(col)
                 if ref is None or val is None:
                     continue
-                std = max(ref.get('std', 1.0), 1e-6)
-                z = abs(float(val) - ref.get('mean', 0.0)) / std
+                std=ref.get('std'); mean=ref.get('mean')
+                if _num_finite(std) is None or std<=0 or _num_finite(mean) is None or _num_finite(val) is None: continue
+                z=abs(float(val)-mean)/std
                 novelty_scores[col] = round(float(z), 3)
                 flags[col] = 'high' if z > 3 else ('medium' if z > 2 else 'low')
-            max_z = max(novelty_scores.values()) if novelty_scores else 0.0
+            if not novelty_scores: return {'ok':False,'drift':'unknown','reason':'NO_OBSERVED_VARIABLE_SCALE'}
+            max_z = max(novelty_scores.values())
             result = {
                 'ok': True,
                 'metric': 'standardized_novelty',

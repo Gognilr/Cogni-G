@@ -22,6 +22,14 @@ const check = (name, fn) => { fn(); passed += 1; console.log(`  ✓ ${name}`); }
 
 function database() {
   const db = new Database(':memory:');
+  // Q-125：真实查询按 v047 生产批次左联。保留该表的必填列与唯一约束，提示事件仍不绑定批次。
+  db.exec(`CREATE TABLE production_batches (
+    id TEXT PRIMARY KEY, process_code TEXT NOT NULL, batch_type TEXT NOT NULL, batch_no TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+  const batch = db.prepare(`INSERT INTO production_batches(id,process_code,batch_type,batch_no,status,created_at,updated_at)
+    VALUES (?,?,'process',?,'confirmed','2026-06-01T00:00:00Z','2026-06-01T00:00:00Z')`);
+  batch.run('qa-b1','qa-p1','QA-001');
+  batch.run('qa-b2','qa-p2','QA-002');
   db.exec(`CREATE TABLE data_quality_events (
     id TEXT PRIMARY KEY, assessment_id TEXT, batch_id TEXT, field_code TEXT,
     event_type TEXT NOT NULL, severity TEXT NOT NULL, message TEXT NOT NULL,
@@ -32,6 +40,9 @@ function database() {
   // 较早的阻断 / 严重各一条，之后 210 条较新的「提示」
   ins.run('crit-old', 'fcc_rxn_temp', 'range_hard_violation', 'critical', '越物理极值', '2026-06-01T00:00:00Z');
   ins.run('major-old', 'fcc_cat_to_oil', 'detector_mad_outlier', 'major', 'MAD 突跳', '2026-06-01T00:00:01Z');
+  const bind = db.prepare('UPDATE data_quality_events SET batch_id=? WHERE id=?');
+  bind.run('qa-b1','crit-old');
+  bind.run('qa-b2','major-old');
   for (let i = 0; i < 210; i += 1) {
     ins.run(`info-${i}`, 'fcc_energy_steam_amount', 'calibration_unregistered', 'info', '仪表校准状态未登记',
       new Date(Date.UTC(2026, 8, 1, 0, 0, i)).toISOString());
@@ -53,6 +64,10 @@ check('严重度筛选在服务端生效：只要阻断 + 严重时不混入提�
   const db = database();
   const rows = listQualityEvents(db, { resolved: false, severities: ['critical', 'major'], limit: 200 });
   assert.deepStrictEqual(rows.map(r => r.id).sort(), ['crit-old', 'major-old']);
+  assert.deepStrictEqual(rows.map(r => [r.batch_no,r.process_code]), [['QA-001','qa-p1'],['QA-002','qa-p2']]);
+  assert.deepStrictEqual(listQualityEvents(db,{processCode:'qa-p1'}).map(r=>r.id),['crit-old']);
+  assert.deepStrictEqual(listQualityEvents(db,{batchIds:['qa-b2']}).map(r=>r.id),['major-old']);
+  assert.deepStrictEqual(listQualityEvents(db,{batchIds:[]}),[],'空回执范围不能退回全库');
   db.close();
 });
 

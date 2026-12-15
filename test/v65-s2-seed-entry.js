@@ -24,8 +24,42 @@ async function runOne(dbPath) {
   const database = require(path.join(root, 'dist', 'main', 'database'));
   database.initDatabase(dbPath);
   const mod = require(path.join(root, 'dist', 'tools', 'seed-factory', 'service'));
-  const report = await mod.seedFactoryService.generate({ scenario: 'needle-coke', spanDays: 3, seed: 654321, dryRun: false });
   const db = database.getDatabase();
+  const { productionEvidenceGateService: gate } = require(path.join(root, 'dist', 'services', 'production-evidence-gate-service'));
+  const { productionActionAdmission } = require(path.join(root, 'dist', 'services', 'pinned-production-evidence'));
+  const original = gate.createV2;
+  let checked = 0;
+  let report;
+  // 同一条已绑批次的待决建议：发布前缺证必须拒绝。保留真实授权、C1 和正式批准逻辑。
+  gate.createV2 = function (input) {
+    if (input.consumer_refs?.source !== 'short_demo_input') return original.call(this, input);
+    const pending = db.prepare(`SELECT r.id FROM recommendations r JOIN analysis_tasks t ON r.task_id=t.id
+      WHERE r.task_id=? AND t.production_batch_id=? AND r.expert_decision_status='pending'
+      ORDER BY r.id DESC LIMIT 1`).get(input.task_id, input.batch_id);
+    assert.ok(pending);
+    assert.throws(() => productionActionAdmission(db, input.task_id, pending.id, null),
+      err => err.message === 'PRODUCTION_BATCH_EVIDENCE_REQUIRED');
+    const result = original.call(this, input);
+    assert.ok(result.persisted, JSON.stringify(result.reasons));
+    const snapshot = db.prepare('SELECT evidence_status,evidence_json FROM production_evidence_snapshots WHERE id=?').get(result.id);
+    assert.strictEqual(snapshot.evidence_status, 'CONDITIONAL');
+    const body = JSON.parse(snapshot.evidence_json);
+    assert.strictEqual(body.consumer_refs.evidence_gate.scope, 'BATCH_INPUT');
+    assert.strictEqual(body.consumer_refs.evidence_gate.model.status, 'NOT_USED');
+    assert.ok(body.lineage_ids.length > 0 && body.model_refs.length === 0);
+    checked++;
+    return result;
+  };
+  try {
+    report = await mod.seedFactoryService.generate({ scenario: 'needle-coke', spanDays: 3, seed: 654321, dryRun: false });
+  } finally {
+    delete gate.createV2;
+  }
+  assert.strictEqual(checked, report.plan.expectedFeedbacks);
+  assert.strictEqual(db.prepare(`SELECT COUNT(DISTINCT t.id) n FROM analysis_tasks t
+    JOIN recommendations r ON r.task_id=t.id AND r.expert_decision_status='accepted'
+    JOIN production_evidence_snapshots s ON s.task_id=t.id AND s.batch_id=t.production_batch_id
+    WHERE s.snapshot_contract_version=2 AND s.data_origin='SYNTHETIC_DEMO' AND s.pack_id=t.pack_id`).get().n, checked);
   const keyCounts = {
     historian: countCanonicalDemoReadings(db),
     batches: Number(db.prepare("SELECT COUNT(*) n FROM production_batches WHERE source_system='V65_SYNTHETIC_DEMO'").get().n),

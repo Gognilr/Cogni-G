@@ -12,6 +12,7 @@ import {
 import {
   measurementStateService,
 } from '../../services/measurement-state-service';
+import { MEASUREMENT_GATE_CODES } from '../../shared/types/measurement-state';
 import {
   ACTUAL_OR_STANDARD,
   CONTROL_RELATIONS,
@@ -192,15 +193,21 @@ export function registerMeasurementHandlers(ctx: IpcContext): void {
       const node = graphRepository.getNode(parsed.data.node_id);
       if (!node) return ipcErr('GRAPH_NODE_NOT_FOUND', '图谱节点不存在');
       const gate = measurementStateService.evaluateBinding(parsed.data.field_code, node.process_code);
-      if (!gate.allowed) {
-        return ipcErr('MEASUREMENT_BIND_BLOCKED', `测点契约未通过：${gate.reasons.join(', ')}`);
+      // R50/Q-144：绑定只要求字段存在且属于本工艺；映射确认、量程、采样、标定等契约缺项
+      // 在测点徽标上标「计量阻断」、在组态检查里逐项列出，不再把「建得出字段、挂不到设备」卡死在绑定处。
+      const hardReasons = gate.reasons.filter(reason =>
+        reason === MEASUREMENT_GATE_CODES.FIELD_NOT_FOUND || reason === MEASUREMENT_GATE_CODES.PROCESS_MISMATCH);
+      if (hardReasons.length > 0) {
+        return ipcErr('MEASUREMENT_BIND_BLOCKED', hardReasons.includes(MEASUREMENT_GATE_CODES.FIELD_NOT_FOUND)
+          ? '字段字典中没有这个测点，请先在字典里建立。'
+          : '这个测点属于其它工艺，不能绑定到当前工艺的节点。');
       }
       const otherNodes = graphRepository.listNodesByField(parsed.data.field_code)
         .filter(nodeId => nodeId !== parsed.data.node_id);
       if (otherNodes.length > 0) {
         return ipcErr('FIELD_ALREADY_BOUND', `field_code 已绑定到其他节点：${otherNodes.join(', ')}`);
       }
-      return ipcOk({ metric: graphRepository.bindMetric(parsed.data) });
+      return ipcOk({ metric: graphRepository.bindMetric(parsed.data), contract_gaps: gate.reasons, contract_ready: gate.allowed });
     } catch (error) {
       return serviceError(error, 'MEASUREMENT_BIND_FAILED');
     }

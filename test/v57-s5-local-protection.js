@@ -27,6 +27,7 @@ app.whenReady().then(() => {
     const { runManifestService } = require(dist('services', 'run-manifest-service'));
     const settingKey = 'backup_password_enc';
     const password = 'SafePass1';
+    assert.strictEqual(backupService.hasStoredPassword(), false);
 
     // safeStorage 正常时仍走 OS keystore 格式。
     safeStorage.isEncryptionAvailable = () => true;
@@ -38,6 +39,7 @@ app.whenReady().then(() => {
     };
     assert.deepStrictEqual(backupService.setStoredPassword(password), { success: true });
     assert(settingsRepository.get(settingKey).startsWith('enc:'), 'safeStorage 可用时必须写 enc:');
+    assert.strictEqual(backupService.hasStoredPassword(), true);
     assert.strictEqual(backupService.getStoredPassword(), password);
 
     // safeStorage 不可用时必须走认证 AES-GCM envelope，绝不能新写 plain: / Base64。
@@ -45,6 +47,7 @@ app.whenReady().then(() => {
     assert.deepStrictEqual(backupService.setStoredPassword(password), { success: true });
     const aesValue = settingsRepository.get(settingKey);
     assert(aesValue.startsWith('aes:v1:'), 'safeStorage 不可用时必须写 aes:v1:');
+    assert.strictEqual(backupService.hasStoredPassword(), true);
     assert(!aesValue.startsWith('plain:'), '禁止新写 plain:');
     assert.notStrictEqual(aesValue, `plain:${Buffer.from(password).toString('base64')}`);
     assert.strictEqual(backupService.getStoredPassword(), password);
@@ -68,6 +71,8 @@ app.whenReady().then(() => {
 
     // 历史 plain: 仅允许受控的一次迁移；迁移后 DB 中不得留下该格式，且必须留最小审计。
     settingsRepository.set(settingKey, `plain:${Buffer.from(password).toString('base64')}`);
+    assert.strictEqual(backupService.hasStoredPassword(), true);
+    assert.ok(settingsRepository.get(settingKey).startsWith('plain:'), '状态查询不得迁移旧口令');
     assert.strictEqual(backupService.getStoredPassword(), password, '历史 plain: 应仅在成功迁移后可读');
     const migrated = settingsRepository.get(settingKey);
     assert(migrated.startsWith('aes:v1:'), '历史 plain: 必须迁移为 AES-GCM');
@@ -77,6 +82,7 @@ app.whenReady().then(() => {
 
     // 无法解密的密文不得降级为明文或被自动备份继续使用。
     settingsRepository.set(settingKey, 'aes:v1:not-valid-ciphertext');
+    assert.strictEqual(backupService.hasStoredPassword(), false, '损坏密文不可显示为已设置');
     assert.strictEqual(backupService.getStoredPassword(), null, '损坏密文必须阻断读取');
     assert.strictEqual(settingsRepository.get(settingKey), 'aes:v1:not-valid-ciphertext', '失败不得改写为 plain:');
     safeStorage.isEncryptionAvailable = () => true;
@@ -84,6 +90,7 @@ app.whenReady().then(() => {
     safeStorage.decryptString = () => { throw new Error('keystore failure'); };
     settingsRepository.set(settingKey, `enc:${Buffer.from('safe:' + password).toString('base64')}`);
     assert.strictEqual(backupService.getStoredPassword(), null, '已有 enc: 在 keystore 故障时必须阻断，不能用 Base64 回退');
+    assert.strictEqual(backupService.hasStoredPassword(), false, '不可解密的已有密文不能显示为可用');
 
     // 现有运行快照的 C 类值在 safeStorage 不可用时也应保持 AES-GCM，不把原值写入 SQLite。
     safeStorage.isEncryptionAvailable = () => false;

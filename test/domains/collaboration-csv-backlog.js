@@ -121,6 +121,52 @@ async function run(ctx) {
         cdb.prepare('DELETE FROM cp_graph_nodes WHERE node_id=?').run(n0);
       });
 
+      await t('协作包另存新工艺：字典 / 区域工段 / 图谱绑定 / 结构化规则一起改码', () => {
+        const source = 'cgx_source_' + st98;
+        const target = 'cgx_copy_' + st98;
+        const area = 'cgx_a_' + st98;
+        const stage = 'cgx_s_' + st98;
+        const node = 'cgx_n_' + st98;
+        const binding = JSON.stringify({ form: 'forbidden', fields: [f1], max_change: null, direction: 'both' });
+        cdb.prepare('INSERT INTO process_defs (process_code, process_name) VALUES (?,?)').run(source, '测试工艺');
+        cdb.prepare('INSERT INTO cp_graph_area_defs (area_code, area_name, process_code) VALUES (?,?,?)').run(area, '测试区域', source);
+        cdb.prepare('INSERT INTO cp_graph_stage_defs (stage_code, stage_name, area_code, process_code) VALUES (?,?,?,?)').run(stage, '测试工段', area, source);
+        cdb.prepare('UPDATE field_dictionary SET process_code=?, variable_role=?, repeatability_r=? WHERE field_code=?').run(source, 'MV', 0.125, f1);
+        cdb.prepare("UPDATE constraint_rules SET binding_form='forbidden', binding_json=? WHERE rule_code=?").run(binding, rc98);
+        cdb.prepare(`INSERT INTO cp_graph_nodes (node_id,node_type,display_name,parent_area_code,parent_stage_code,process_code,linked_field_code)
+          VALUES (?,'reactor','测试节点',?,?,?,?)`).run(node, area, stage, source, f1);
+        cdb.prepare('INSERT INTO cp_graph_node_metrics (node_id,field_code) VALUES (?,?)').run(node, f1);
+        try {
+          collabSvc.exportPack({ kinds: ['dictionary', 'rules', 'graph'], processCode: source,
+            machineLabel: 'S98机', outPath: packGraph });
+          assertEq(collabSvc.parsePack(packGraph).signatureVerified, true, '原机签名校验');
+          const result = collabSvc.commitImport(packGraph, { graph: 'new_process', newProcessCode: target });
+          assertEq(result.graphProcessCode, target, '新工艺');
+          const copied = target + '__' + f1;
+          const field = cdb.prepare('SELECT process_code,variable_role,repeatability_r FROM field_dictionary WHERE field_code=?').get(copied);
+          assertEq(field.process_code, target, '字典工艺');
+          assertEq(field.variable_role, 'MV', '变量角色保真');
+          assertEq(field.repeatability_r, 0.125, '测量重复性保真');
+          const graph = cdb.prepare('SELECT linked_field_code,parent_area_code,parent_stage_code FROM cp_graph_nodes WHERE process_code=?').get(target);
+          assertEq(graph.linked_field_code, copied, '图谱指向新字段');
+          assertEq(graph.parent_area_code, target + '__' + area, '区域改码');
+          assertEq(graph.parent_stage_code, target + '__' + stage, '工段改码');
+          const rule = cdb.prepare('SELECT target_scope_code,binding_form,binding_json FROM constraint_rules WHERE rule_code=?').get(target + '__' + rc98);
+          assertEq(rule.target_scope_code, copied, '规则作用域改码');
+          assertEq(rule.binding_form, 'forbidden', '禁调类型保真');
+          assertEq(JSON.parse(rule.binding_json).fields[0], copied, '结构绑定改码');
+          assertEq(cdb.prepare('SELECT process_code FROM field_dictionary WHERE field_code=?').get(f1).process_code, source, '原字典未挪走');
+        } finally {
+          cdb.prepare('DELETE FROM constraint_rules WHERE rule_code=?').run(target + '__' + rc98);
+          cdb.prepare('DELETE FROM cp_graph_node_metrics WHERE node_id IN (SELECT node_id FROM cp_graph_nodes WHERE process_code IN (?,?))').run(source, target);
+          cdb.prepare('DELETE FROM cp_graph_nodes WHERE process_code IN (?,?)').run(source, target);
+          cdb.prepare('DELETE FROM cp_graph_stage_defs WHERE process_code IN (?,?)').run(source, target);
+          cdb.prepare('DELETE FROM cp_graph_area_defs WHERE process_code IN (?,?)').run(source, target);
+          cdb.prepare('DELETE FROM field_dictionary WHERE field_code=?').run(target + '__' + f1);
+          cdb.prepare('DELETE FROM process_defs WHERE process_code IN (?,?)').run(source, target);
+        }
+      });
+
       // 清理
       cdb.prepare('DELETE FROM constraint_rules WHERE rule_code=?').run(rc98);
       cdb.prepare('DELETE FROM field_dictionary WHERE field_code IN (?,?)').run(f1, f2);

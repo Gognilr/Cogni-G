@@ -20,14 +20,40 @@ var _selectedProviderId = null;
 // 渲染目标随宿主切换：在系统设置 Tab 内渲染到 #settingsModelConfigBody，
 // 否则（兼容旧入口/直接调用）回退到页面内容容器。
 function _mcTargetEl() {
-  return document.getElementById('settingsModelConfigBody') || getPageContentEl();
+  if (typeof currentPage !== 'undefined' && currentPage !== 'page-settings' && currentPage !== 'page-model-config') return null;
+  var host = document.getElementById('settingsModelConfigBody');
+  if (typeof currentPage !== 'undefined' && currentPage === 'page-settings') return host;
+  return host || getPageContentEl();
+}
+
+var _mcListRevision = 0;
+function _mcListActor() {
+  return typeof currentUserInfo === 'undefined' ? null : currentUserInfo;
 }
 
 async function renderModelConfig() {
+  var revision = ++_mcListRevision;
   var el = _mcTargetEl();
   if (!el) return;
-  var providers = [];
-  try { providers = await window.api.model.listProviders(); } catch (e) { /* ignore */ }
+  var actor = _mcListActor();
+  var actorId = actor && actor.id;
+  var providers = null;
+  // 列表失败不是“尚无模型”。刷新时先移除旧抽屉，避免仍能操作过期配置。
+  window._providersCache = [];
+  el.innerHTML = '<p role="status">' + escapeHtml(t('加载中...')) + '</p>';
+  try { providers = await window.api.model.listProviders(); } catch (e) { /* 统一处理失败 */ }
+  if (revision !== _mcListRevision || el !== _mcTargetEl() || actor !== _mcListActor() ||
+      (actor && actor.id !== actorId)) return;
+  var ids = new Set();
+  if (!Array.isArray(providers) || !providers.every(function(p) {
+    if (!p || typeof p.id !== 'string' || !p.id.trim() || ids.has(p.id)) return false;
+    ids.add(p.id);
+    return true;
+  })) {
+    _selectedProviderId = null;
+    el.innerHTML = '<p role="alert">' + escapeHtml(t('模型配置读取失败，请重新打开配置。')) + '</p>';
+    return;
+  }
   window._providersCache = providers;
 
   // 画廊浏览态优先：不再自动选中，点击卡片才滑出编辑抽屉。
@@ -167,15 +193,15 @@ function renderProviderDetailPanel(p) {
       // API 地址
       '<div style="grid-column:1/-1">' +
         '<label class="form-label">' + t('API 地址') + '</label>' +
-        '<input class="form-input" id="mpDetailBaseUrl" value="' + escapeHtml(p.api_base_url || p.endpoint_url || '') + '" ' +
-          gwAction.on('change', 'mc.markDirty') + ' placeholder="https://api.example.com/v1/chat/completions">' +
+        '<input class="form-input" id="mpDetailBaseUrl" value="' + escapeHtml(p.endpoint_url || p.api_base_url || '') + '" ' +
+          gwAction.on('input', 'mc.markDirty') + ' placeholder="https://api.example.com/v1/chat/completions">' +
       '</div>' +
 
       // API Key（已改为安全模式：不显示明文，「显示」按钮已移除）
       '<div>' +
         '<label class="form-label">API Key &nbsp;' + keyStatus + '</label>' +
         '<div style="display:flex;gap:8px">' +
-          '<input class="form-input" id="mpDetailApiKey" type="password" value="" placeholder="' + escapeHtml(hasKey ? t('已配置，留空保留原有密钥') : t('请输入 API Key')) + '" style="flex:1" ' + gwAction.on('change', 'mc.markDirty') + '>' +
+          '<input class="form-input" id="mpDetailApiKey" type="password" value="" placeholder="' + escapeHtml(hasKey ? t('已配置，留空保留原有密钥') : t('请输入 API Key')) + '" style="flex:1" ' + gwAction.on('input', 'mc.markDirty') + '>' +
           /* 安全修复：API Key 不再显示明文，「显示」按钮已移除 */
         '</div>' +
       '</div>' +
@@ -198,10 +224,10 @@ function renderProviderDetailPanel(p) {
       '</div>' +
       '<div id="mpAdvancedBody" style="display:none;padding:14px">' +
         '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;align-items:end">' +
-          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px">' + t('采样温度') + ' Temperature</label><input class="form-input" id="mpDetailTemp" type="number" step="0.1" min="0" max="2" value="' + (p.temperature != null ? p.temperature : 0.7) + '" ' + gwAction.on('change', 'mc.markDirty') + '></div>' +
-          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px">' + t('Max Tokens (输出)') + '</label><input class="form-input" id="mpDetailMaxTokens" type="number" value="' + (p.max_tokens || 4096) + '" ' + gwAction.on('change', 'mc.markDirty') + '></div>' +
-          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px" title="' + escapeHtml(t('模型上下文窗口大小，用于自动压缩过大的上下文')) + '">' + t('输入 Token 上限') + '</label><input class="form-input" id="mpDetailInputLimit" type="number" value="' + (p.input_token_limit || 32768) + '" ' + gwAction.on('change', 'mc.markDirty') + '></div>' +
-          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px">' + t('超时(ms)') + '</label><input class="form-input" id="mpDetailTimeout" type="number" value="' + (p.timeout_ms || 30000) + '" ' + gwAction.on('change', 'mc.markDirty') + '></div>' +
+          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px">' + t('采样温度') + ' Temperature</label><input class="form-input" id="mpDetailTemp" type="number" step="0.1" min="0" max="2" value="' + (p.temperature != null ? p.temperature : 0.7) + '" ' + gwAction.on('input', 'mc.markDirty') + '></div>' +
+          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px">' + t('Max Tokens (输出)') + '</label><input class="form-input" id="mpDetailMaxTokens" type="number" value="' + (p.max_tokens || 4096) + '" ' + gwAction.on('input', 'mc.markDirty') + '></div>' +
+          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px" title="' + escapeHtml(t('模型上下文窗口大小，用于自动压缩过大的上下文')) + '">' + t('输入 Token 上限') + '</label><input class="form-input" id="mpDetailInputLimit" type="number" value="' + (p.input_token_limit || 32768) + '" ' + gwAction.on('input', 'mc.markDirty') + '></div>' +
+          '<div style="display:flex;flex-direction:column"><label class="form-label" style="min-height:calc(2.6em * var(--font-scale));margin-bottom:4px">' + t('超时(ms)') + '</label><input class="form-input" id="mpDetailTimeout" type="number" value="' + (p.timeout_ms || 30000) + '" ' + gwAction.on('input', 'mc.markDirty') + '></div>' +
         '</div>' +
       '</div>' +
     '</div>' +
@@ -213,12 +239,14 @@ function renderProviderDetailPanel(p) {
       '<button class="btn btn-outline" id="mpDiagBtn" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('mc.diagnoseConnection', p.id) + '>' + icon('activity', { size: 14 }) + t('真实负载诊断') + '</button>' +
       // 本地模型健康检查按钮（Phase 8 · 8.2）
       (p.provider_type === 'local'
-        ? '<button class="btn btn-outline" id="mpHealthBtn" ' + gwAction('mc.pingLocal', p.id, p.endpoint_url || '') + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('activity', { size: 14 }) + t('服务检测') + '</button>' +
+        ? '<button class="btn btn-outline" id="mpHealthBtn" ' + gwAction('mc.pingLocal', p.id) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('activity', { size: 14 }) + t('服务检测') + '</button>' +
           '<span id="mpHealthResult" style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">—</span>'
         : '') +
-      // 微调热插拔验证按钮（Phase 8 · B4，仅微调 provider）
-      (p.is_finetuned
-        ? '<button class="btn btn-outline btn-sm" ' + gwAction('mc.verifyHotswap', p.id) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('link', { size: 13 }) + t('热插拔验证') + '</button>'
+      (_mcPreviewAllowed(p)
+        ? '<button class="btn btn-outline btn-sm" id="mpPreviewBtn" ' + gwAction('mc.verifyHotswap', p.id) + '>' +
+          t('只读路由预览') + '</button>' +
+          '<div style="flex-basis:100%;color:var(--text-muted);white-space:pre-wrap;overflow-wrap:anywhere" role="status" id="mpPreviewResult">' +
+          escapeHtml(t('仅模拟交互槽选择，不调用模型、不启用服务、不更改路由。')) + '</div>'
         : '') +
       '<div style="flex:1"></div>' +
       '<div style="flex-basis:100%;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('轻量测试仅验证端点、密钥和短响应；正式分析请运行真实负载诊断。') + '</div>' +
@@ -247,61 +275,167 @@ window.toggleAdvancedParams = function() {
   if (arrow) arrow.textContent = isHidden ? '▼' : '▶';
 };
 
-// Phase 8 · B4 微调热插拔验证
+// 主窗和管理员的真实鉴权在主进程。仅对既有的本机微调配置展示预览。
+function _mcPreviewAllowed(p) {
+  var actor = _mcListActor();
+  return actor && actor.role === 'admin' && typeof currentPage !== 'undefined' && currentPage === 'page-settings' &&
+    typeof currentSettingsTab !== 'undefined' && currentSettingsTab === 'model_config' &&
+    p && p.provider_type === 'local' && p.is_finetuned === true;
+}
+
+function _mcPreviewMatches(data, p) {
+  function optionalText(value) { return value === null || (typeof value === 'string' && !!value.trim()); }
+  var info = data && data.finetune_info;
+  var name = typeof p.name === 'string' && p.name.trim() ? p.name.trim() : p.id;
+  return !!(data && data.simulation_only === true && data.gd7_verification === undefined &&
+    data.provider_id === p.id && data.provider_name === name && data.is_finetuned === true &&
+    typeof data.provider_enabled === 'boolean' && data.provider_enabled === p.enabled &&
+    info && optionalText(info.base_model) && optionalText(info.finetune_method) &&
+    typeof data.decision_will_escalate === 'boolean' &&
+    data.decision_selected_provider === (data.decision_will_escalate ? null : p.id));
+}
+
 window.verifyFinetuneHotswap = async function(providerId) {
-  if (!window.api.finetune) { showToast(t('热插拔验证 API 不可用'), 'error'); return; }
+  var host = _mcTargetEl();
+  var btn = document.getElementById('mpPreviewBtn');
+  var box = document.getElementById('mpPreviewResult');
+  var p = (window._providersCache || []).find(function(item) { return item.id === providerId; });
+  if (!host || !btn || btn.disabled || !box || providerId !== _selectedProviderId || !_mcPreviewAllowed(p)) return;
+  var actor = _mcListActor(), actorId = actor.id;
+  var enabled = document.getElementById('mpDetailEnabled');
+  function ready() {
+    return _mcReady(providerId) === p && enabled && enabled === document.getElementById('mpDetailEnabled') &&
+      enabled.checked === p.enabled;
+  }
+  if (![p.id, p.endpoint_url, p.model_name].every(function(v) { return typeof v === 'string' && v.trim(); }) ||
+      typeof p.enabled !== 'boolean') {
+    box.textContent = t('缺少本地模型配置，请核对服务地址与模型名称。');
+    return;
+  }
+  if (!ready()) { box.textContent = t('请先保存修改，再预览路由。'); return; }
+  var revision = _mcListRevision;
+  function current() {
+    return actor === _mcListActor() && actor.id === actorId && _mcPreviewAllowed(p) &&
+      revision === _mcListRevision && host === _mcTargetEl() && btn === document.getElementById('mpPreviewBtn') &&
+      box === document.getElementById('mpPreviewResult') && _mcProbeOwners.get(box) === btn && ready();
+  }
+  _mcProbeOwners.set(box, btn);
+  btn.disabled = true;
+  box.textContent = t('预览中…');
+  var failure = t('未能预览，请刷新并核对当前模型配置。');
   try {
-    var r = await window.api.finetune.verifyHotswap(providerId);
-    var data = (r && r.data) ? r.data : r;
-    if (!data) { showToast(t('验证失败'), 'error'); return; }
-    var gd7 = data.gd7_verification || {};
-    var lines = [
-      t('热插拔链路验证结果'),
-      '',
-      '· Provider：' + (data.provider_name || providerId),
-      '· is_finetuned：' + (data.is_finetuned ? t('是') : t('否')),
-      '· ' + t('基底模型：') + ((data.finetune_info && data.finetune_info.base_model) || '—'),
-      '· ' + t('微调方法：') + ((data.finetune_info && data.finetune_info.finetune_method) || '—'),
-      '',
-      t('路由决策（高 trust 时）：'),
-      '· ' + t('选定 provider：') + (data.decision_selected_provider || '—'),
-      '· ' + t('是否升级：') + (data.decision_will_escalate ? t('是') : t('否')),
-      '',
-      t('GD-7 不变量：'),
-      '· ' + t('热插拔生效：') + (gd7.hot_swap_works ? t('是') : t('否')),
-      '· ' + t('血缘追踪微调：') + (gd7.lineage_tracks_finetune ? t('是') : t('否')),
-      '· ' + t('零代码改动：') + (gd7.zero_code_change_required ? t('是') : t('否')),
-    ];
-    showModal(t('微调热插拔验证报告'), '<pre style="font-size:calc(12px * var(--font-scale));font-family:var(--font-mono);white-space:pre-wrap">' + escapeHtml(lines.join('\n')) + '</pre>',
-      '<button class="btn btn-primary" ' + gwAction('mc.closeModal') + '>' + t('关闭') + '</button>');
-  } catch (e) { showToast(t('验证异常：') + gwApiErr(e, t('未知错误')), 'error'); }
+    var reply = await window.api.finetune.verifyHotswap(providerId);
+    if (!current()) return;
+    if (!reply || reply.ok !== true || reply.errorCode || !_mcPreviewMatches(reply.data, p)) {
+      box.textContent = reply && reply.ok === false && reply.errorCode === 'PROVIDER_NOT_READY'
+        ? t('配置不完整，无法预览路由。') : failure;
+      return;
+    }
+    var data = reply.data, info = data.finetune_info;
+    box.textContent = [
+      t('模拟条件：交互槽使用此配置，信任分 0.9。'),
+      data.decision_will_escalate ? t('模拟转交，不选择此配置。') : t('模拟选择此配置。'),
+      data.provider_enabled ? t('当前配置已启用。') : t('当前配置未启用。'),
+      t('基底模型：') + (info.base_model || '—') + ' · ' + t('微调方法：') + (info.finetune_method || '—'),
+      t('仅模拟交互槽选择，不调用模型、不启用服务、不更改路由。'),
+    ].join('\n');
+  } catch (e) {
+    if (current()) box.textContent = failure;
+  } finally {
+    if (_mcProbeOwners.get(box) === btn) {
+      if (!current()) box.textContent = '—';
+      _mcProbeOwners.delete(box);
+    }
+    btn.disabled = false;
+  }
 };
 
-// Phase 8 · 8.2 本地模型服务健康检查
-window.pingLocalProvider = async function(providerId, endpointUrl) {
+// 只检测当前已保存的配置。服务检测有单独结果栏，轻测和诊断共用另一栏。
+var _mcProbeOwners = new WeakMap();
+var _mcEditRevision = 0;
+function _mcInvalidateProbes() {
+  ['mpDetailTestResult', 'mpHealthResult', 'mpPreviewResult'].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) { _mcProbeOwners.delete(el); el.textContent = '—'; }
+  });
+}
+function _mcReady(id) {
+  var p = (window._providersCache || []).find(function (item) { return item.id === id; });
+  var addr = document.getElementById('mpDetailBaseUrl');
+  var save = document.getElementById('mpSaveBtn');
+  if (!p || id !== _selectedProviderId || !addr || !save || save.disabled || save.dataset.refreshRequired === '1' ||
+      addr.value.trim() !== (p.endpoint_url || p.api_base_url || '')) return null;
+  var changed = ['mpDetailApiKey', 'mpDetailModel', 'mpDetailTemp', 'mpDetailMaxTokens',
+    'mpDetailInputLimit', 'mpDetailTimeout'].some(function (key) {
+      var field = document.getElementById(key);
+      return !field || field.value !== field.defaultValue;
+    });
+  return changed ? null : p;
+}
+function _mcStartProbe(id, btn, target) {
+  var p = _mcReady(id);
+  if (!btn || !target || btn.disabled) return null;
+  if (!p) {
+    _mcInvalidateProbes();
+    showToast(t('请先保存修改，再检测当前配置。'), 'warning');
+    return null;
+  }
+  var probe = {
+    provider: p,
+    current: function () {
+      return _mcProbeOwners.get(target) === probe && document.getElementById(target.id) === target &&
+        _mcReady(id) === p;
+    }
+  };
+  _mcProbeOwners.set(target, probe);
+  return probe;
+}
+
+// 探测仅验证型号列表响应，不能据此推断模型已驻留或能执行推理。
+window.pingLocalProvider = async function(providerId) {
   var btn = document.getElementById('mpHealthBtn');
   var resultEl = document.getElementById('mpHealthResult');
-  if (btn) { btn.disabled = true; btn.innerHTML = icon('search', { size: 14 }) + ' ' + t('检测中…'); }
-  if (resultEl) resultEl.innerHTML = '<span style="color:var(--text-muted)">' + t('检测中…') + '</span>';
+  var probe = _mcStartProbe(providerId, btn, resultEl);
+  if (!probe || probe.provider.provider_type !== 'local') return;
+  var endpoint = probe.provider.endpoint_url;
+  if (!endpoint) { resultEl.textContent = t('检测失败'); return; }
+  btn.disabled = true;
+  resultEl.textContent = t('检测中…');
   try {
-    var res = await window.api.local.ping(providerId, endpointUrl);
-    var data = (res && res.data) ? res.data : res;
-    if (data && data.reachable) {
-      var models = data.loaded_models || [];
-      var modelsText = models.length > 0
-        ? t('已加载: ') + models.map(function(m) { return m.model_name; }).join(', ')
-        : t('（未检测到已加载模型）');
-      if (resultEl) resultEl.innerHTML =
-        '<span style="color:var(--success)">✓ ' + t('在线 · ') + (data.latency_ms || 0) + 'ms</span>' +
-        '<span style="color:var(--text-muted);font-size:calc(10px * var(--font-scale));margin-left:8px">' + escapeHtml(modelsText) + '</span>';
-    } else {
-      var errMsg = (data && data.error) || t('服务不可达');
-      if (resultEl) resultEl.innerHTML = '<span style="color:var(--danger)">✕ ' + t('离线: ') + escapeHtml(errMsg) + '</span>';
+    var res = await window.api.local.ping(providerId, endpoint);
+    if (!probe.current()) return;
+    if (!res || res.ok !== true || !res.data) {
+      resultEl.textContent = gwApiErr(res, t('检测失败'));
+      return;
     }
+    var data = res.data;
+    if (data.endpoint !== endpoint || data.provider_id !== providerId) {
+      resultEl.textContent = t('检测结果与当前地址不符，请在 30 秒后重试。');
+      return;
+    }
+    if (data.failure_kind === 'http' && Number.isInteger(data.http_status)) {
+      resultEl.textContent = t('模型清单请求失败：') + 'HTTP ' + data.http_status;
+      return;
+    }
+    if (data.failure_kind === 'invalid_listing') {
+      resultEl.textContent = t('响应不是有效模型清单');
+      return;
+    }
+    if (data.reachable !== true) { resultEl.textContent = t('检测失败'); return; }
+    if (data.listing_verified !== true || !Number.isInteger(data.http_status) ||
+        data.http_status < 200 || data.http_status >= 300 || data.http_status === 206 || !Array.isArray(data.loaded_models) ||
+        data.loaded_models.some(function(m) { return !m || typeof m.model_name !== 'string' || !m.model_name.trim(); })) {
+      resultEl.textContent = t('端点有响应，未核验 HTTP 状态或模型可用性（可能缓存 30 秒）');
+      return;
+    }
+    var models = data.loaded_models;
+    resultEl.textContent = t('已读取模型清单，未测试推理（可能缓存 30 秒）') +
+      (Number.isFinite(data.latency_ms) ? ' · ' + data.latency_ms + 'ms' : '') +
+      (models.length ? ' · ' + models.map(function(m) { return m.model_name; }).join(', ') : t('（清单为空）'));
   } catch (e) {
-    if (resultEl) resultEl.innerHTML = '<span style="color:var(--danger)">✕ ' + escapeHtml(e.message || t('检测失败')) + '</span>';
+    if (probe.current()) resultEl.textContent = t('检测失败');
   } finally {
-    if (btn) { btn.disabled = false; btn.innerHTML = icon('activity', { size: 14 }) + ' ' + t('服务检测'); }
+    btn.disabled = false;
   }
 };
 
@@ -316,6 +450,8 @@ window.fillModelName = function(modelName) {
 };
 
 window.markProviderDirty = function() {
+  _mcEditRevision++;
+  _mcInvalidateProbes();
   var btn = document.getElementById('mpSaveBtn');
   if (btn) { btn.innerHTML = icon('save', { size: 14 }) + ' ' + t('保存修改 *'); btn.style.boxShadow = '0 0 0 2px var(--accent)'; }
 };
@@ -337,39 +473,56 @@ window.saveProviderDetail = async function(id) {
     enabled: p ? p.enabled : true,
     is_default: p ? p.is_default : false,
   };
+  var btn = document.getElementById('mpSaveBtn');
+  if (!p || !btn || btn.disabled || _selectedProviderId !== id) return;
+  var revision = _mcEditRevision;
+  var current = function () { return _selectedProviderId === id && document.getElementById('mpSaveBtn') === btn; };
+  btn.disabled = true;
+  _mcInvalidateProbes();
   try {
-    await window.api.model.saveProvider(data);
-    var btn = document.getElementById('mpSaveBtn');
-    if (btn) { btn.innerHTML = icon('save', { size: 14 }) + ' ' + t('保存修改'); btn.style.boxShadow = ''; }
-    showToast(t('配置已保存'), 'success');
-    var providers = await window.api.model.listProviders();
-    window._providersCache = providers;
+    var saved = await window.api.model.saveProvider(data);
+    if (!current() || _mcFailed(saved, t('保存失败: '))) return;
+    if (saved.id !== id || saved.endpoint_url !== data.endpoint_url) {
+      showToast(t('未确认保存结果，请重新打开配置。'), 'error');
+      return;
+    }
+    // 仅使用脱敏回执；等待期间如再次输入，不得覆盖较新的编辑。
+    window._providersCache = window._providersCache.map(function(item) { return item.id === id ? saved : item; });
+    if (revision !== _mcEditRevision) { btn.dataset.refreshRequired = '1'; return; }
     var el = _mcTargetEl();
-    if (el) el.innerHTML = renderModelConfigLayout(providers);
-  } catch (e) { showToast(t('保存失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
+    if (el) el.innerHTML = renderModelConfigLayout(window._providersCache);
+    showToast(t('配置已保存'), 'success');
+  } catch (e) {
+    if (current()) showToast(t('保存失败: ') + gwApiErr(e, t('未知错误')), 'error');
+  } finally { btn.disabled = false; }
 };
 
 window.toggleProviderEnabled = async function(id, enabled) {
   var p = (window._providersCache || []).find(function(x) { return x.id === id; });
   if (!p) return;
   try {
-    await window.api.model.saveProvider({ id: id, enabled: enabled });
+    var saved = await window.api.model.saveProvider({ id: id, enabled: enabled });
+    if (_mcFailed(saved, t('操作失败: ')) || saved.id !== id || saved.enabled !== enabled) {
+      if (saved && saved.ok !== false) showToast(t('未确认保存结果，请重新打开配置。'), 'error');
+      await renderModelConfig();
+      return;
+    }
     showToast(enabled ? t('已启用') : t('已禁用'), 'success');
-    var providers = await window.api.model.listProviders();
-    window._providersCache = providers;
-    var el = _mcTargetEl();
-    if (el) el.innerHTML = renderModelConfigLayout(providers);
+    await renderModelConfig();
   } catch (e) { showToast(t('操作失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.testProviderFromDetail = async function(id) {
   var btn = document.getElementById('mpTestBtn');
   var resultEl = document.getElementById('mpDetailTestResult');
+  var probe = _mcStartProbe(id, btn, resultEl);
+  if (!probe) return;
   if (btn) { btn.disabled = true; btn.innerHTML = icon('plug', { size: 14 }) + ' ' + t('测试中…'); }
   if (resultEl) resultEl.innerHTML = '<span style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + t('连接测试中…') + '</span>';
   var t0 = Date.now();
   try {
     var result = await window.api.model.testConnection(id);
+    if (!probe.current()) return;
     var elapsed = result && result.latency_ms ? result.latency_ms : (Date.now() - t0);
     if (result && result.success) {
       if (resultEl) resultEl.innerHTML = '<span style="color:var(--success);font-size:calc(12px * var(--font-scale))">✓ ' + t('轻量连接成功 · ') + elapsed + 'ms</span>';
@@ -380,6 +533,7 @@ window.testProviderFromDetail = async function(id) {
       showToast(t('连接失败: ') + errMsg, 'error');
     }
   } catch (e) {
+    if (!probe.current()) return;
     var msg = e.message || t('连接失败');
     if (resultEl) resultEl.innerHTML = '<span style="color:var(--danger);font-size:calc(12px * var(--font-scale))">✕ ' + escapeHtml(msg) + '</span>';
     showToast(t('连接测试失败: ') + msg, 'error');
@@ -391,10 +545,13 @@ window.testProviderFromDetail = async function(id) {
 window.diagnoseProviderFromDetail = async function(id) {
   var btn = document.getElementById('mpDiagBtn');
   var resultEl = document.getElementById('mpDetailTestResult');
+  var probe = _mcStartProbe(id, btn, resultEl);
+  if (!probe) return;
   if (btn) { btn.disabled = true; btn.innerHTML = icon('activity', { size: 14 }) + ' ' + t('诊断中…'); }
   if (resultEl) resultEl.innerHTML = '<span style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + t('真实负载诊断中…') + '</span>';
   try {
     var raw = await window.api.model.diagnoseConnection(id);
+    if (!probe.current()) return;
     if (raw && raw.ok === false) throw new Error(gwApiErr(raw, t('诊断失败')));
     var result = raw && raw.data ? raw.data : raw;
     var diag = result && result.diagnostic || {};
@@ -434,6 +591,7 @@ window.diagnoseProviderFromDetail = async function(id) {
       showToast(timedOut ? t('真实负载诊断失败: ') + failText : failText, 'error');
     }
   } catch (e) {
+    if (!probe.current()) return;
     var msg = e && e.message || t('诊断失败');
     if (resultEl) resultEl.innerHTML = '<span style="color:var(--danger);font-size:calc(12px * var(--font-scale))">✕ ' + escapeHtml(msg) + '</span>';
     showToast(t('真实负载诊断失败: ') + msg, 'error');
@@ -467,10 +625,7 @@ window.setDefaultProvider = async function(id) {
     var res = await window.api.model.setDefaultProvider(id, token);
     if (_mcFailed(res, t('设置默认失败：'))) return;
     showToast(t('已设为默认'), 'success');
-    var providers = await window.api.model.listProviders();
-    window._providersCache = providers;
-    var el = _mcTargetEl();
-    if (el) el.innerHTML = renderModelConfigLayout(providers);
+    await renderModelConfig();
   } catch (e) { showToast(t('设置失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
@@ -506,6 +661,11 @@ window.showCreateProviderModal = function() {
 
   var body =
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
+      '<div style="grid-column:1/-1"><label class="form-label" for="cpType">' + t('接入方式') + '</label>' +
+        '<select id="cpType" class="form-select" ' + gwAction.on('change', 'mc.onTypeChange') + '>' +
+          '<option value="cloud">' + t('云端 API') + '</option>' +
+          '<option value="local">' + t('本地推理服务') + '</option>' +
+        '</select><div id="cpLocalHint" hidden>' + t('请填写 localhost、回环或内网 IP 地址。新建后默认停用，不更改当前模型。') + '</div></div>' +
       '<div><label class="form-label">' + t('名称') + ' <span style="color:var(--danger)">*</span></label><input class="form-input" id="cpName" placeholder="' + escapeHtml(t('如 DeepSeek-V4-Pro')) + '"></div>' +
       '<div><label class="form-label">' + t('厂商') + '</label>' +
         '<select class="form-select" id="cpVendor" ' + gwAction.on('change', 'mc.onVendorChange') + '>' + vendorOptions + '</select>' +
@@ -518,8 +678,19 @@ window.showCreateProviderModal = function() {
 
   showModal(t('新增模型配置'), body,
     '<button class="btn btn-outline" ' + gwAction('mc.closeModal') + '>' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" ' + gwAction('mc.createProvider') + '>' + t('创建') + '</button>');
+    '<button class="btn btn-primary" id="cpCreateBtn" ' + gwAction('mc.createProvider') + '>' + t('创建') + '</button>');
 };
+
+function _mcChangeType() {
+  var local = document.getElementById('cpType').value === 'local';
+  var vendor = document.getElementById('cpVendor');
+  if (local) vendor.value = 'custom';
+  vendor.disabled = local;
+  document.getElementById('cpLocalHint').hidden = !local;
+  document.getElementById('cpBaseUrl').placeholder = local ? 'http://127.0.0.1:11434/v1/chat/completions' : 'https://api.deepseek.com/v1/chat/completions';
+  document.getElementById('cpApiKey').placeholder = local ? t('本地服务无需必填密钥') : t('输入 API Key');
+  onCreateVendorChange();
+}
 
 window.onCreateVendorChange = function() {
   var vendorEl = document.getElementById('cpVendor');
@@ -536,6 +707,10 @@ window.onCreateVendorChange = function() {
 };
 
 window.createProvider = async function() {
+  var button = document.getElementById('cpCreateBtn');
+  var type = document.getElementById('cpType');
+  if (!button || button.disabled || !type || ['local', 'cloud'].indexOf(type.value) < 0) return;
+  var local = type.value === 'local';
   var name = document.getElementById('cpName') ? document.getElementById('cpName').value.trim() : '';
   var vendor = document.getElementById('cpVendor') ? document.getElementById('cpVendor').value : 'custom';
   var baseUrl = document.getElementById('cpBaseUrl') ? document.getElementById('cpBaseUrl').value.trim() : '';
@@ -543,19 +718,28 @@ window.createProvider = async function() {
   var model = document.getElementById('cpModel') ? document.getElementById('cpModel').value.trim() : '';
   if (!name || !baseUrl) { showToast(t('请填写名称和 API 地址'), 'error'); return; }
   var data = {
-    name: name, vendor: vendor,
+    name: name, vendor: local ? 'custom' : vendor, provider_type: type.value,
     endpoint_url: baseUrl,
     api_key: apiKey || null,
     model_name: model || null,
-    enabled: true, is_default: false,
+    enabled: !local, is_default: false,
   };
+  button.disabled = true;
   try {
     var saved = await window.api.model.saveProvider(data);
+    if (document.getElementById('cpCreateBtn') !== button || _mcFailed(saved, t('创建失败: '))) return;
+    if (!saved.id || saved.provider_type !== data.provider_type || saved.endpoint_url !== baseUrl ||
+        (local && (saved.enabled !== false || saved.is_default !== false))) {
+      showToast(t('未确认保存结果，请重新打开配置。'), 'error');
+      return;
+    }
     closeModal();
     showToast(t('模型配置已创建'), 'success');
     _selectedProviderId = saved ? saved.id : null;
     renderModelConfig();
-  } catch (e) { showToast(t('创建失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
+  } catch (e) {
+    if (document.getElementById('cpCreateBtn') === button) showToast(t('创建失败: ') + gwApiErr(e, t('未知错误')), 'error');
+  } finally { button.disabled = false; }
 };
 
 // 兼容旧代码调用（不再使用但保留接口）
@@ -587,10 +771,11 @@ gwRegisterActions({
   'mc.saveDetail': function (id) { saveProviderDetail(id); },
   'mc.testConnection': function (id) { testProviderFromDetail(id); },
   'mc.diagnoseConnection': function (id) { diagnoseProviderFromDetail(id); },
-  'mc.pingLocal': function (id, endpointUrl) { pingLocalProvider(id, endpointUrl); },
-  'mc.verifyHotswap': function (id) { verifyFinetuneHotswap(id); },
+  'mc.pingLocal': function (id) { return pingLocalProvider(id); },
+  'mc.verifyHotswap': function (id) { return verifyFinetuneHotswap(id); },
   'mc.deleteProvider': function (id) { deleteProvider(id); },
   'mc.closeModal': function () { closeModal(); },
+  'mc.onTypeChange': function () { _mcChangeType(); },
   'mc.onVendorChange': function () { onCreateVendorChange(); },
   'mc.createProvider': function () { createProvider(); },
   // 原内联：document.getElementById('cpModel').value = m

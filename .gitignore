@@ -111,3 +111,10 @@ resources/cognig-ml-release/
 
 # 运行产物：跑门禁时写出的知识库索引（非源码，每次 verify 都会重写）
 ml/engines/models/
+
+# 独立打包工具构建产物与根目录本地过程草稿（不纳入正式源码交付树）
+scripts/license-tool.exe
+/desensitization_report.docx
+/prediction_report.docx
+/i18n-audit-output.txt
+/工智策应用图标生成1024x1024.html

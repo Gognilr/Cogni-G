@@ -96,7 +96,22 @@ export interface ConstraintRuleImportPreview {
   total_rows: number;
   valid_rows: number;
   errors: ConstraintRuleImportError[];
+  identical_rows: number;
+  conflicts: ConstraintRuleImportConflict[];
   expires_at: string | null;
+}
+
+export interface ConstraintRuleImportConflict {
+  row: number;
+  code: string;
+  fields: Array<(typeof importColumns)[number]>;
+}
+
+interface ComparedImportRow {
+  row: number;
+  code: string;
+  id: number;
+  existing: string;
 }
 
 interface PreparedImportRow {
@@ -112,6 +127,8 @@ interface StoredPreview {
   createdAtMs: number;
   expiresAtMs: number;
   rows: PreparedImportRow[];
+  identical: ComparedImportRow[];
+  conflicts: ComparedImportRow[];
 }
 
 export class RuleGovernanceError extends Error {
@@ -215,6 +232,29 @@ function assertBindingInput(db: ReturnType<typeof getDatabase>, input: BindingIn
   catch (error) { throw new RuleGovernanceError('SCHEMA_VALIDATION_FAILED', (error as Error).message); }
 }
 
+// Compare workbook-visible values. Source and audit metadata are never taken from a workbook or overwritten.
+const importColumns = [
+  'rule_code', 'rule_name', 'rule_type', 'target_scope_type', 'target_scope_code', 'trigger_expression',
+  'lower_bound', 'upper_bound', 'priority_level', 'hit_action', 'rule_description', 'enabled', 'binding_form', 'binding_json',
+] as const;
+
+function importValues(rule: Omit<ConstraintRule, 'id'>): unknown[] {
+  return importColumns.map(column => {
+    const value = rule[column];
+    if (column === 'enabled') return Boolean(value);
+    if (column === 'rule_description') return nullableStringCell(value);
+    if (column === 'binding_form') return value ?? null;
+    if (column === 'binding_json') {
+      if (!rule.binding_form) return value || null; // orphan JSON is a conflict, never an automatic skip
+      const input = bindingCell(value);
+      const parsed = parseBinding(rule.binding_form, input);
+      return parsed.ok ? canonicalBindingJson(parsed.binding) : { invalid: value ?? null };
+    }
+    if (column === 'upper_bound' || column === 'lower_bound') return value ?? null;
+    return stringCell(value);
+  });
+}
+
 export class ConstraintRuleGovernanceService {
   private readonly previews = new Map<string, StoredPreview>();
 
@@ -237,9 +277,14 @@ export class ConstraintRuleGovernanceService {
     const errors: ConstraintRuleImportError[] = [];
     const prepared: PreparedImportRow[] = [];
     const seenCodes = new Map<string, number>();
-    const existingCodes = new Set(
-      ruleRepository.listConstraintRules().map(rule => String(rule.rule_code).toLowerCase()),
-    );
+    const identical: ComparedImportRow[] = [];
+    const conflicting: ComparedImportRow[] = [];
+    const conflicts: ConstraintRuleImportConflict[] = [];
+    const existingCodes = new Map<string, ConstraintRule[]>();
+    for (const record of ruleRepository.listConstraintRules()) {
+      const code = record.rule_code.toLowerCase();
+      existingCodes.set(code, [...(existingCodes.get(code) ?? []), record]);
+    }
 
     if (rawRows.length === 0) {
       errors.push({ row: 1, code: '', errorCode: 'RULE_IMPORT_EMPTY', message: '工作表没有数据行' });
@@ -298,20 +343,29 @@ export class ConstraintRuleGovernanceService {
         return;
       }
       seenCodes.set(normalizedCode, rowNumber);
-      if (existingCodes.has(normalizedCode)) {
-        errors.push({
-          row: rowNumber,
-          code: parsed.data.rule_code,
-          errorCode: 'DUPLICATE_RULE_CODE',
-          message: '规则编码已存在',
-        });
+      const rule = { ...withoutBindingObject(parsed.data), ...bindingColumns(parsed.data) } as Omit<ConstraintRule, 'id'>;
+      const matches = existingCodes.get(normalizedCode) ?? [];
+      if (matches.length > 1) {
+        errors.push({ row: rowNumber, code, errorCode: 'DUPLICATE_RULE_CODE',
+          message: '现有规则含多个同码记录；请先在规则管理中核对' });
+        return;
+      }
+      if (matches.length === 1) {
+        const before = importValues(matches[0]);
+        const incoming = importValues(rule);
+        const snapshot = { row: rowNumber, code, id: matches[0].id, existing: JSON.stringify(before) };
+        const fields = importColumns.filter((_column, index) => JSON.stringify(before[index]) !== JSON.stringify(incoming[index]));
+        if (fields.length) {
+          conflicting.push(snapshot);
+          conflicts.push({ row: rowNumber, code, fields });
+        } else identical.push(snapshot);
         return;
       }
       try { assertBindingInput(getDatabase(), parsed.data); } catch (error) {
-        errors.push({ row: rowNumber, code: parsed.data.rule_code, errorCode: 'SCHEMA_VALIDATION_FAILED', message: (error as Error).message });
+        errors.push({ row: rowNumber, code, errorCode: 'SCHEMA_VALIDATION_FAILED', message: (error as Error).message });
         return;
       }
-      prepared.push({ row: rowNumber, rule: { ...withoutBindingObject(parsed.data), ...bindingColumns(parsed.data) } as Omit<ConstraintRule, 'id'> });
+      prepared.push({ row: rowNumber, rule });
     });
 
     if (errors.length > 0) {
@@ -335,6 +389,8 @@ export class ConstraintRuleGovernanceService {
         total_rows: rawRows.length,
         valid_rows: prepared.length,
         errors,
+        identical_rows: identical.length,
+        conflicts,
         expires_at: null,
       };
     }
@@ -342,6 +398,13 @@ export class ConstraintRuleGovernanceService {
     // 同一操作者只保留最近一份待确认预览，避免陈旧文件被误确认。
     for (const [id, preview] of this.previews) {
       if (preview.actorUserId === actor.userId) this.previews.delete(id);
+    }
+    if (!prepared.length) {
+      return {
+        preview_id: null, valid: true, file_name: file.name, file_sha256: file.sha256,
+        total_rows: rawRows.length, valid_rows: 0, identical_rows: identical.length,
+        conflicts, errors: [], expires_at: null,
+      };
     }
     const now = Date.now();
     const preview: StoredPreview = {
@@ -352,6 +415,8 @@ export class ConstraintRuleGovernanceService {
       createdAtMs: now,
       expiresAtMs: now + PREVIEW_TTL_MS,
       rows: prepared,
+      identical,
+      conflicts: conflicting,
     };
     this.previews.set(preview.id, preview);
     return {
@@ -361,21 +426,38 @@ export class ConstraintRuleGovernanceService {
       file_sha256: preview.fileSha256,
       total_rows: rawRows.length,
       valid_rows: prepared.length,
+      identical_rows: identical.length,
+      conflicts,
       errors: [],
       expires_at: new Date(preview.expiresAtMs).toISOString(),
     };
   }
 
-  commitPreview(previewId: string, actor: IpcActor): { imported: number; file_sha256: string } {
+  commitPreview(previewId: string, actor: IpcActor, skipRows: number[] = []): { imported: number; skipped: number; file_sha256: string } {
     this.prunePreviews();
     const preview = this.previews.get(previewId);
     if (!preview || preview.actorUserId !== actor.userId) {
       throw new RuleGovernanceError('RULE_IMPORT_PREVIEW_NOT_FOUND', '导入预览不存在、已过期或不属于当前管理员');
     }
 
+    const selected = new Set(skipRows);
+    if (selected.size !== skipRows.length || selected.size !== preview.conflicts.length
+        || preview.conflicts.some(item => !selected.has(item.row))) {
+      throw new RuleGovernanceError('RULE_IMPORT_SKIP_CONFIRMATION_REQUIRED', '请逐行确认跳过所有同码差异规则；本次未写入');
+    }
     const db = getDatabase();
     const commit = db.transaction(() => {
       const successes: Array<{ row: number; code: string; id: number }> = [];
+      const skipped = [
+        ...preview.identical.map(item => ({ ...item, reason: 'identical' })),
+        ...preview.conflicts.map(item => ({ ...item, reason: 'explicit_skip' })),
+      ];
+      for (const item of skipped) {
+        const matches = db.prepare('SELECT * FROM constraint_rules WHERE lower(rule_code) = lower(?)').all(item.code) as ConstraintRule[];
+        if (matches.length !== 1 || matches[0].id !== item.id || JSON.stringify(importValues(matches[0])) !== item.existing) {
+          throw new RuleGovernanceError('RULE_IMPORT_CONFLICT', `第 ${item.row} 行规则编码 ${item.code} 在确认前已有变化，请重新预览`);
+        }
+      }
       for (const item of preview.rows) {
         const duplicate = db.prepare(
           'SELECT 1 FROM constraint_rules WHERE lower(rule_code) = lower(?) LIMIT 1',
@@ -398,12 +480,13 @@ export class ConstraintRuleGovernanceService {
           preview_id: preview.id,
           file_name: preview.fileName,
           file_sha256: preview.fileSha256,
-          total: preview.rows.length,
+          total: preview.rows.length + skipped.length,
           successes,
+          skipped: skipped.map(({ row, code, id, reason }) => ({ row, code, id, reason })),
           failures: [],
         }),
       });
-      return { imported: successes.length, file_sha256: preview.fileSha256 };
+      return { imported: successes.length, skipped: skipped.length, file_sha256: preview.fileSha256 };
     });
 
     const result = commit();

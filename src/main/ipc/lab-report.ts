@@ -13,6 +13,8 @@ import type { IpcContext } from '../ipc-context';
 import { labReportService } from '../../services/lab-report-service';
 import type { LabFieldMapping, LabAnchorConfig } from '../../services/lab-report-service';
 import { ipcOk, ipcErr } from '../ipc-result';
+import { assertTaskInputsWritable, TaskInputsFrozenError } from '../../shared/task-input-lifecycle';
+import { getDatabase } from '../database';
 import { capabilityManager } from '../ipc-capabilities';
 import type { IndustrialDataContractInput } from '../../services/industrial-data-contract-service';
 import { auditRepository } from '../../repositories/audit-repository';
@@ -88,18 +90,6 @@ export function registerLabReportHandlers(ctx: IpcContext): void {
     }
   });
 
-  // ── 解析 + 映射预览（读操作，免 token）────────────────────────────────────
-
-  ipcMain.handle('labReport:parseFile', async (_event, filePath: string) => {
-    if (!filePath || typeof filePath !== 'string') {
-      return ipcErr('INVALID_PARAM', 'filePath 不能为空');
-    }
-    try {
-      return ipcOk(await labReportService.parseLabFile(filePath));
-    } catch (e) {
-      return ipcErr('PARSE_FAILED', (e as Error).message);
-    }
-  });
 
   ipcMain.handle('labReport:applyAndPreview', async (_event, params: {
     file_path: string;
@@ -126,6 +116,7 @@ export function registerLabReportHandlers(ctx: IpcContext): void {
     capabilityToken?: string;
   }) => {
     if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
+    ctx.assertPositiveInt(params.task_id, 'task_id');
     ctx.assertEntityAccess('task', params.task_id, 'write');
     const guard = requireImportToken(params.capabilityToken);
     if (guard) return guard;
@@ -133,11 +124,18 @@ export function registerLabReportHandlers(ctx: IpcContext): void {
       return ipcErr('INVALID_PARAM', 'task_id / file_path / template_id 均不能为空');
     }
     try {
+      const session = ctx.currentUser();
+      // 先挡已冻结输入，避免晚到文件被无谓解析；事务内仍须再验，防止等待读取期间结案。
+      assertTaskInputsWritable(getDatabase(), params.task_id);
       const tpl = labReportService.getTemplate(params.template_id);
       if (!tpl) return ipcErr('NOT_FOUND', `模板 ${params.template_id} 不存在`);
       const mapping: LabFieldMapping[] = JSON.parse(tpl.mapping_json);
       const anchor: LabAnchorConfig | null = tpl.anchor_json ? JSON.parse(tpl.anchor_json) : null;
       const parsed = await labReportService.parseLabFile(params.file_path);
+      if (ctx.currentUser() !== session) return ipcErr('UNAUTHORIZED', '会话已切换，请重新选择');
+      const recheck = requireImportToken(params.capabilityToken);
+      if (recheck) return recheck;
+      ctx.assertEntityAccess('task', params.task_id, 'write');
       const applied = labReportService.applyMapping(parsed.cells, mapping, anchor);
       // V6.7 J53：回录人由主进程注入——台账的实绩回填要记真名，服务层不自己找替身。
       const operatorName = ctx.currentUser().display_name || ctx.currentUser().username;
@@ -159,7 +157,7 @@ export function registerLabReportHandlers(ctx: IpcContext): void {
       });
       return ipcOk({ ...result, failures: applied.failures });
     } catch (e) {
-      return ipcErr('WRITE_FAILED', (e as Error).message);
+      return ipcErr(e instanceof TaskInputsFrozenError ? e.errorCode : 'WRITE_FAILED', (e as Error).message);
     }
   });
 

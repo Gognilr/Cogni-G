@@ -2,57 +2,67 @@
 // 提示词中心 — 依赖: app.js 核心工具函数
 // ============================================================
 
-// 加载模板数据到 promptCenterState（供独立页面与审计中心 Tab 复用）
-async function loadPromptTemplates() {
-  try {
-    var result = await window.api.prompt.listTemplates();
-    promptCenterState.templates = Array.isArray(result) ? result : (result && result.templates ? result.templates : []);
-  } catch (e) {
-    promptCenterState.templates = [];
-  }
-  promptCenterState.selectedTemplate = null;
-  promptCenterState.versions = [];
-}
-
-// 构建提示词中心双栏面板 HTML（嵌入式：不含 page-container 外壳，自带高度，供审计中心 Tab 复用）
-function buildPromptCenterPaneHtml() {
-  return '<div class="data-panel flex overflow-hidden" style="height:calc(100vh - 220px);min-height:420px">' +
-    '<div style="width:260px;flex-shrink:0;border-right:1px solid var(--color-border-base);overflow-y:auto;padding:12px;font-size:calc(12px * var(--font-scale))" id="pcLeft">' + renderPromptTemplateList() + '</div>' +
-    '<div style="flex:1;overflow-y:auto;padding:20px" id="pcRight">' +
-      gwEmpty({ icon: 'list', title: t('请选择左侧模板查看详情') }) +
-    '</div>' +
-  '</div>';
-}
-
+// 独立入口和审计子页都只挂一次；后续动作绝不重绘宿主。
 var _pcActiveTab = 'templates';
+var _pcRevision = 0;
+var _pcOverlay = 0;
+var _pcSelectedCode = null;
+var _pcHost = null;
 
-async function renderPromptCenter() {
+function buildPromptCenterPaneHtml() {
+  return '<div data-prompt-host class="flex-col h-full" style="min-height:420px;display:flex"></div>';
+}
+
+function _pcCurrent(revision) {
+  var page = getPageContentEl();
+  return revision === _pcRevision && _pcHost && page && page.contains(_pcHost) &&
+    (!_pcHost.closest('#page-audit-center') || auditCenterTab === 'prompt');
+}
+
+function _pcNode(selector) {
+  return _pcCurrent(_pcRevision) ? _pcHost.querySelector(selector) : null;
+}
+
+function renderPromptCenter() {
   var el = getPageContentEl();
   if (!el) return;
-  showSkeleton(el, 4);
-  await loadPromptTemplates();
-  // #18: 首次进入若无选中模板，自动选第一条，避免右侧空荡
-  var _tpls = promptCenterState.templates;
-  if (_pcActiveTab === 'templates' && _tpls.length > 0 && !promptCenterState.selectedTemplate) {
-    try {
-      var _d = await window.api.prompt.getTemplateDetail(_tpls[0].template_code);
-      promptCenterState.selectedTemplate = _d;
-      var _vs = await window.api.prompt.listVersions(_tpls[0].template_code);
-      promptCenterState.versions = Array.isArray(_vs) ? _vs : [];
-    } catch (e) { /* 预选失败不阻断 */ }
-  }
-  // V6.8 S1-9（R23）：软件升级带来新的出厂版本、而某个模板当前用的是客户自建版本时，顶部提示，不自动覆盖
-  var _factoryNotices = [];
+  el.innerHTML = '<div class="page-container flex-col h-full">' + buildPromptCenterPaneHtml() + '</div>';
+  return mountPromptCenter(el);
+}
+
+function mountPromptCenter(page) {
+  _pcHost = page.querySelector('[data-prompt-host]');
+  _pcActiveTab = 'templates';
+  _pcSelectedCode = null;
+  _domainSelectedCode = null;
+  _domainProcessList = [];
+  return _pcReload();
+}
+
+async function _pcReload(preferredCode) {
+  if (!_pcCurrent(_pcRevision)) return;
+  var revision = ++_pcRevision;
+  showSkeleton(_pcHost, 4);
+  var templates = [], notices = [], failed = false;
   try {
-    var _fnRes = await window.api.prompt.getFactoryNotices();
-    _factoryNotices = (_fnRes && _fnRes.ok && Array.isArray(_fnRes.data)) ? _fnRes.data : [];
-  } catch (e) { _factoryNotices = []; }
-  el.innerHTML =
-    '<div class="page-container flex-col h-full">' +
-    _factoryNoticeBannerHtml(_factoryNotices) +
-    // V6.7 I1：这两个页签原本自己用内联三元拼「主色 + 下划线」，是全仓库第四套页签写法，
-    // 改 CSS 时改不到它（`.tab-btn` 这个类在 styles.css 里根本没有规则）。现改用与
-    // 模型治理/备份中心同一套 `pm-tab-bar` / `pm-tab-btn`，选中态由 CSS 统一给。
+    var result = await window.api.prompt.listTemplates();
+    if (!_pcCurrent(revision)) return;
+    templates = Array.isArray(result) ? result : result && result.templates;
+    if (!Array.isArray(templates)) { templates = []; failed = true; }
+  } catch (e) { failed = true; }
+  if (!_pcCurrent(revision)) return;
+  try {
+    var response = await window.api.prompt.getFactoryNotices();
+    if (response && response.ok && Array.isArray(response.data)) notices = response.data;
+  } catch (e) { /* 升级提示不可用不影响选择模板 */ }
+  if (!_pcCurrent(revision)) return;
+  promptCenterState.templates = templates;
+  promptCenterState.selectedTemplate = null;
+  promptCenterState.versions = [];
+  promptCenterState.diffVersions = [];
+  promptCenterState.winRates = {};
+  _pcHost.innerHTML =
+    _factoryNoticeBannerHtml(notices) +
     '<div class="pm-tab-bar">' +
       '<button class="pm-tab-btn' + (_pcActiveTab === 'templates' ? ' pm-tab-active' : '') + '" ' + gwAction('prompt.switchTab', 'templates') + '>' + t('骨架模板') + '</button>' +
       '<button class="pm-tab-btn' + (_pcActiveTab === 'domain' ? ' pm-tab-active' : '') + '" ' + gwAction('prompt.switchTab', 'domain') + '>' + t('工艺领域提示词') + '</button>' +
@@ -60,17 +70,20 @@ async function renderPromptCenter() {
     '<div id="pcTabContent" style="flex:1;overflow:hidden;display:flex;flex-direction:column">' +
       (_pcActiveTab === 'templates' ? _buildPromptTemplatesTab() : '') +
       (_pcActiveTab === 'domain' ? '<div id="pcDomainWrap" style="flex:1;overflow-y:auto"></div>' : '') +
-    '</div>' +
     '</div>';
-  if (_pcActiveTab === 'domain') {
-    renderDomainBlockPanel();
+  if (_pcActiveTab === 'domain') return renderDomainBlockPanel();
+  if (failed) {
+    _pcNode('#pcLeft').innerHTML = gwEmpty({ icon: 'alert', title: t('加载失败') });
+    return;
   }
+  var selected = templates.find(function(item) { return item.template_code === preferredCode; }) || templates[0];
+  if (selected) return selectPromptTemplate(selected.template_code);
 }
 
 function _factoryNoticeBannerHtml(notices) {
   if (!notices || !notices.length) return '';
   var names = notices.map(function(n) { return escapeHtml(n.template_name || n.template_code); }).join('、');
-  return '<div role="status" style="display:flex;align-items:center;gap:10px;padding:9px 12px;margin-bottom:10px;border:1px solid var(--warning,#EF9F27);border-radius:6px;background:color-mix(in srgb, var(--warning) 8%, transparent);font-size:calc(12px * var(--font-scale))">' +
+  return '<div data-prompt-notice role="status" style="display:flex;align-items:center;gap:10px;padding:9px 12px;margin-bottom:10px;border:1px solid var(--warning,#EF9F27);border-radius:6px;background:color-mix(in srgb, var(--warning) 8%, transparent);font-size:calc(12px * var(--font-scale))">' +
     '<span style="flex:1">' + window.t('有新的出厂版本，可对比后决定：') + names + '。' +
       window.t('你正在使用的是本厂版本，系统不会自动替换；可在版本列表里对比出厂版本，或点「恢复出厂」。') + '</span>' +
     '<button class="btn btn-outline btn-sm" ' + gwAction('prompt.ackFactoryNotices') + '>' + window.t('知道了') + '</button>' +
@@ -100,8 +113,9 @@ function _buildPromptTemplatesTab() {
 }
 
 window.pcSwitchTab = function(tab) {
+  if ((tab !== 'templates' && tab !== 'domain') || tab === _pcActiveTab || !_pcCurrent(_pcRevision)) return;
   _pcActiveTab = tab;
-  renderPromptCenter();
+  return _pcReload(_pcSelectedCode);
 };
 
 function renderPromptTemplateList() {
@@ -123,30 +137,47 @@ function renderPromptTemplateList() {
 }
 
 window.selectPromptTemplate = async function(templateCode) {
+  var right = _pcNode('#pcRight');
+  if (!right) return;
+  var revision = ++_pcRevision;
+  _pcSelectedCode = templateCode;
+  _promptVersionPage = 1;
   promptCenterState.diffVersions = [];
+  promptCenterState.selectedTemplate = null;
+  promptCenterState.versions = [];
+  promptCenterState.winRates = {};
+  right.textContent = t('加载中…');
+  var stats = {};
   try {
-    var detail = await window.api.prompt.getTemplateDetail(templateCode);
-    promptCenterState.selectedTemplate = detail;
-    var versions = await window.api.prompt.listVersions(templateCode);
-    promptCenterState.versions = Array.isArray(versions) ? versions : [];
-    // P5-1：胜率统计（可选加载，失败不影响主流程）
+    var pair = await Promise.all([
+      window.api.prompt.getTemplateDetail(templateCode),
+      window.api.prompt.listVersions(templateCode)
+    ]);
+    if (!_pcCurrent(revision)) return;
+    if (!pair[0] || pair[0].template_code !== templateCode || !Array.isArray(pair[1])) throw new Error();
     try {
       var winRates = await window.api.prompt.getVersionWinRates(templateCode);
-      promptCenterState.winRates = {};
-      if (Array.isArray(winRates)) {
-        winRates.forEach(function(wr) { promptCenterState.winRates[wr.version_no] = wr; });
-      }
-    } catch (e2) { promptCenterState.winRates = {}; }
+      if (Array.isArray(winRates)) winRates.forEach(function(row) { stats[row.version_no] = row; });
+    } catch (e) { /* 可选统计 */ }
+    if (!_pcCurrent(revision)) return;
+    promptCenterState.selectedTemplate = pair[0];
+    promptCenterState.versions = pair[1];
+    promptCenterState.winRates = stats;
+    right.innerHTML = renderPromptTemplateDetail();
   } catch (e) {
-    promptCenterState.selectedTemplate = null;
-    promptCenterState.versions = [];
-    promptCenterState.winRates = {};
+    if (!_pcCurrent(revision)) return;
+    right.innerHTML = gwEmpty({ icon: 'alert', title: t('加载失败') });
   }
-  var leftEl = document.getElementById('pcLeft');
-  var rightEl = document.getElementById('pcRight');
-  if (leftEl) leftEl.innerHTML = renderPromptTemplateList();
-  if (rightEl) rightEl.innerHTML = renderPromptTemplateDetail();
+  _pcNode('#pcLeft').innerHTML = renderPromptTemplateList();
 };
+
+function _pcPage(delta) {
+  var right = _pcNode('#pcRight');
+  if (!right || !promptCenterState.selectedTemplate) return;
+  var total = Math.ceil(promptCenterState.versions.length / _promptVersionPageSize);
+  _promptVersionPage = Math.max(1, Math.min(total, _promptVersionPage + delta));
+  right.innerHTML = renderPromptTemplateDetail();
+}
 
 var _promptVersionPage = 1, _promptVersionPageSize = 12;
 function renderPromptTemplateDetail() {
@@ -233,36 +264,49 @@ window.activatePromptVersion = async function(templateCode, versionNo) {
   // V6.4 B1：`prompt.activate` 是 single_use 能力，handler 一直在 consumeCapabilityOrErr，
   // 而 preload 从未透传 token —— 与「设为默认模型」同一个缺陷，激活 Prompt 版本此前
   // 100% 失败；这里连返回值都没检查，所以同样只会看到「版本已激活」的假成功。
+  var revision = _pcRevision;
+  if (!_pcCurrent(revision)) return;
   var token = await requestCapabilityToken('prompt.activate', t('激活 Prompt 版本会改变后续所有模型调用使用的提示词，请输入密码确认'));
-  if (!token) return;
+  if (!token || !_pcCurrent(revision)) return;
   try {
     var res = await window.api.prompt.activateVersion(templateCode, versionNo, token);
-    if (res && res.ok === false) { showToast(t('激活失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
+    if (!_pcCurrent(revision)) return;
+    if (!res || res.ok === false) { showToast(t('激活失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     showToast(t('版本已激活'), 'success');
-    selectPromptTemplate(templateCode);
-  } catch (e) { showToast(t('激活失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
+    return _pcReload(templateCode);
+  } catch (e) { if (_pcCurrent(revision)) showToast(t('激活失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // V6.8 S1-9：恢复出厂 = 激活最新出厂版本（与「激活」同一道一次性令牌门槛）；客户自己的版本全部保留
 window.restorePromptFactory = async function(templateCode) {
+  var revision = _pcRevision;
+  if (!_pcCurrent(revision)) return;
   var token = await requestCapabilityToken('prompt.activate', t('恢复出厂会切换到最新出厂版本，改变后续所有模型调用使用的提示词（你自己的版本都会保留），请输入密码确认'));
-  if (!token) return;
+  if (!token || !_pcCurrent(revision)) return;
   try {
     var res = await window.api.prompt.restoreFactory(templateCode, token);
-    if (res && res.ok === false) { showToast(t('恢复出厂失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
+    if (!_pcCurrent(revision)) return;
+    if (!res || res.ok !== true) { showToast(t('恢复出厂失败：') + gwApiErr(res, t('未知错误')), 'error'); return; }
     showToast(t('已恢复到最新出厂版本'), 'success');
-    renderPromptCenter();
-  } catch (e) { showToast(t('恢复出厂失败：') + gwApiErr(e, t('未知错误')), 'error'); }
+    return _pcReload(templateCode);
+  } catch (e) { if (_pcCurrent(revision)) showToast(t('恢复出厂失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.ackPromptFactoryNotices = async function() {
-  try { await window.api.prompt.ackFactoryNotices(); } catch (e) { /* 提示是次要信息，失败不打扰 */ }
-  renderPromptCenter();
+  var notice = _pcNode('[data-prompt-notice]');
+  if (!notice) return;
+  try {
+    var result = await window.api.prompt.ackFactoryNotices();
+    if (result && result.ok && notice === _pcNode('[data-prompt-notice]')) notice.remove();
+  } catch (e) { /* 未确认时保留横幅，不能重载并清空正在编辑的领域块 */ }
 };
 
 window.viewPromptVersionDetail = async function(templateCode, versionNo) {
+  var revision = _pcRevision, request = ++_pcOverlay;
+  if (!_pcCurrent(revision)) return;
   try {
     var v = await window.api.prompt.getVersionDetail(templateCode, versionNo);
+    if (!_pcCurrent(revision) || request !== _pcOverlay) return;
     var body = '<div class="detail-grid" style="margin-bottom:16px">' +
       '<div class="detail-item"><div class="label">' + t('版本号') + '</div><div class="value">v' + escapeHtml(v.version_no) + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('创建者') + '</div><div class="value">' + escapeHtml(v.created_by) + '</div></div>' +
@@ -286,7 +330,7 @@ window.viewPromptVersionDetail = async function(templateCode, versionNo) {
       body += '<div class="five-part-section"><h4>' + t('附加提示词') + '</h4>' + codeBlockWithCopy(v.extra_prompt) + '</div>';
     }
     showModal(t('版本详情 v') + escapeHtml(v.version_no), body, '<button class="btn btn-outline" ' + gwAction('prompt.closeModal') + '>' + t('关闭') + '</button>');
-  } catch (e) { showToast(t('获取版本详情失败'), 'error'); }
+  } catch (e) { if (_pcCurrent(revision) && request === _pcOverlay) showToast(t('获取版本详情失败'), 'error'); }
 };
 
 // B22: 版本对比 Diff
@@ -301,16 +345,19 @@ window.toggleDiffVersion = function(versionNo) {
     sel.shift();
     sel.push(versionNo);
   }
-  var rightEl = document.getElementById('pcRight');
+  var rightEl = _pcNode('#pcRight');
   if (rightEl) rightEl.innerHTML = renderPromptTemplateDetail();
 };
 
 window.showPromptVersionDiff = async function(templateCode, vA, vB) {
+  var revision = _pcRevision, request = ++_pcOverlay;
+  if (!_pcCurrent(revision)) return;
   try {
     var results = await Promise.all([
       window.api.prompt.getVersionDetail(templateCode, vA),
       window.api.prompt.getVersionDetail(templateCode, vB)
     ]);
+    if (!_pcCurrent(revision) || request !== _pcOverlay) return;
     var dataA = results[0], dataB = results[1];
     var sections = [
       { key: 'role_prompt', label: t('角色提示词'), locked: false },
@@ -335,7 +382,7 @@ window.showPromptVersionDiff = async function(templateCode, vA, vB) {
     });
     if (!anyDiff) body += '<div class="empty-state"><p>' + t('两版本内容完全相同') + '</p></div>';
     showDrawer(t('版本对比 v') + vA + ' vs v' + vB, body, '<button class="btn btn-outline" ' + gwAction('prompt.closeDrawer') + '>' + t('关闭') + '</button>');
-  } catch (e) { showToast(t('获取版本数据失败'), 'error'); }
+  } catch (e) { if (_pcCurrent(revision) && request === _pcOverlay) showToast(t('获取版本数据失败'), 'error'); }
 };
 
 function renderLineDiff(textA, textB) {
@@ -398,24 +445,33 @@ function computeLineDiff(linesA, linesB) {
   return result;
 }
 
+// 只在本次草稿所属的登录会话中提交。不让旧抽屉或相同编号的新会话接手。
+var _pcCreating = new Set();
 window.showCreateVersionModal = async function(templateCode) {
+  var revision = _pcRevision, request = ++_pcOverlay;
+  if (!_pcCurrent(revision)) return;
+  var actor = currentUserInfo, actorId = actor && actor.id;
+  if (!Number.isSafeInteger(actorId) || actorId <= 0) return;
+  function activeDraft() {
+    return _pcCurrent(revision) && request === _pcOverlay && currentUserInfo === actor && actor.id === actorId;
+  }
   // 预填：从当前激活版本读取内容，用户只需修改需要变更的段落
-  var prefill = { role_prompt: '', task_prompt: '', data_prompt: '', reasoning_prompt: '', output_prompt: '' };
-  try {
-    // 不能用 var t（会函数级遮蔽全局翻译函数 t()，导致下方 t('…') 崩溃）
-    var tpl = promptCenterState.selectedTemplate;
-    if (tpl && tpl.active_version_no) {
-      var activeVer = await window.api.prompt.getVersionDetail(templateCode, tpl.active_version_no);
-      if (activeVer) {
-        prefill.role_prompt = activeVer.role_prompt || '';
-        prefill.task_prompt = activeVer.task_prompt || '';
-        prefill.data_prompt = activeVer.data_prompt || '';
-        prefill.reasoning_prompt = activeVer.reasoning_prompt || '';
-        prefill.output_prompt = activeVer.output_prompt || '';
-      }
+  var tpl = promptCenterState.selectedTemplate;
+  if (!tpl || tpl.template_code !== templateCode) return;
+  var prefill = { role_prompt: '', task_prompt: '', data_prompt: '', reasoning_prompt: '', output_prompt: '', extra_prompt: '' };
+  if (tpl.active_version_no) {
+    try {
+      var active = await window.api.prompt.getVersionDetail(templateCode, tpl.active_version_no);
+      if (!active || active.template_code !== templateCode || active.version_no !== tpl.active_version_no ||
+          !Object.prototype.hasOwnProperty.call(active, 'extra_prompt')) throw new Error();
+      prefill = active;
+    } catch (e) {
+      if (activeDraft()) showToast(t('获取版本详情失败'), 'error');
+      return;
     }
-  } catch (e) { /* 预填失败不阻断流程 */ }
+  }
 
+  if (!activeDraft()) return;
   var body = '<div class="form-row">' +
     '<div class="form-group"><label class="form-label">' + t('版本备注') + '</label><input class="form-input" id="cvNote" placeholder="' + escapeHtml(t('描述此版本的变更内容')) + '"></div>' +
     '</div>' +
@@ -423,6 +479,7 @@ window.showCreateVersionModal = async function(templateCode) {
     '<div class="form-group"><label class="form-label">' + t('任务提示词') + '</label><textarea class="form-textarea" id="cvTask" style="min-height:120px;resize:vertical">' + escapeHtml(prefill.task_prompt) + '</textarea></div>' +
     '<div class="form-group"><label class="form-label">' + t('数据提示词') + '</label><textarea class="form-textarea" id="cvData" style="min-height:80px;resize:vertical">' + escapeHtml(prefill.data_prompt) + '</textarea></div>' +
     '<div class="form-group"><label class="form-label">' + t('推理提示词') + '</label><textarea class="form-textarea" id="cvReasoning" style="min-height:80px;resize:vertical">' + escapeHtml(prefill.reasoning_prompt) + '</textarea></div>' +
+    '<div class="form-group"><label class="form-label" for="cvExtra">' + t('附加提示词') + '</label><textarea class="form-textarea" id="cvExtra" style="min-height:80px;resize:vertical"></textarea></div>' +
     '<div class="form-group">' +
       '<label class="form-label" style="display:flex;align-items:center;gap:8px">' + t('输出提示词') + ' <span class="tag tag-warning" style="font-size:calc(10px * var(--font-scale));font-weight:400">' + t('系统锁定') + '</span></label>' +
       '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px">' + t('输出格式由系统固定（V2 JSON Schema），修改会导致响应解析失败，不可编辑。') + '</div>' +
@@ -431,9 +488,39 @@ window.showCreateVersionModal = async function(templateCode) {
   var footer = '<button class="btn btn-outline" ' + gwAction('prompt.closeDrawer') + '>' + t('取消') + '</button>' +
     '<button class="btn btn-primary" ' + gwAction('prompt.createVersion', templateCode) + '>' + t('创建版本') + '</button>';
   showDrawer(t('新建版本 — ') + escapeHtml(templateCode), body, footer);
+  // 赋值而非插入 HTML，保留首行空行及类似 </textarea> 的正文。
+  var extra = document.getElementById('cvExtra');
+  extra.value = prefill.extra_prompt || '';
+  extra._pcDraftActive = activeDraft;
+  extra.dataset.template = templateCode;
+  extra.dataset.revision = String(revision);
 };
 
+// createVersion 成功返回实际插入的裸版本行；仅空附加段和空备注入库时转成 null。
+function _pcCreatedRow(row, data) {
+  if (!row || typeof row !== 'object' || Array.isArray(row) || 'ok' in row ||
+      !Number.isSafeInteger(row.id) || row.id <= 0 || row.template_code !== data.template_code ||
+      typeof row.version_no !== 'string' || !/^v[1-9]\d*$/.test(row.version_no) ||
+      !Number.isSafeInteger(Number(row.version_no.slice(1))) ||
+      promptCenterState.versions.some(function(v) { return v.version_no === row.version_no; })) return false;
+  return row.version_note === data.version_note && row.extra_prompt === (data.extra_prompt || null) &&
+    ['role_prompt','task_prompt','data_prompt','reasoning_prompt','output_prompt'].every(function(key) {
+      return row[key] === data[key];
+    });
+}
+
 window.createPromptVersion = async function(templateCode) {
+  var extra = document.getElementById('cvExtra');
+  var revision = _pcRevision;
+  if (!extra || extra.dataset.template !== templateCode || extra.dataset.revision !== String(revision) ||
+      !extra._pcDraftActive || !extra._pcDraftActive() || extra.disabled) return;
+  var key = currentUserInfo.id + ':' + templateCode;
+  var drawer = extra.closest('#mainDrawer');
+  if (!drawer || _pcCreating.has(key)) return;
+  function current() {
+    return extra._pcDraftActive() && extra === document.getElementById('cvExtra') &&
+      drawer === document.getElementById('mainDrawer');
+  }
   var data = {
     template_code: templateCode,
     version_note: document.getElementById('cvNote').value.trim() || null,
@@ -441,6 +528,7 @@ window.createPromptVersion = async function(templateCode) {
     task_prompt: document.getElementById('cvTask').value.trim() || '',
     data_prompt: document.getElementById('cvData').value.trim() || '',
     reasoning_prompt: document.getElementById('cvReasoning').value.trim() || '',
+    extra_prompt: extra.value,
     // output_prompt 字段只读，直接读取当前值（内容不允许用户修改）
     output_prompt: document.getElementById('cvOutput').value || '',
     created_by: currentOperatorName
@@ -449,15 +537,28 @@ window.createPromptVersion = async function(templateCode) {
     showToast(t('请至少填写角色提示词、任务提示词或推理提示词之一'), 'error');
     return;
   }
+  var controls = Array.from(drawer.querySelectorAll('input, textarea, [data-action="prompt.createVersion"]'));
+  var disabled = controls.map(function(el) { return el.disabled; });
+  _pcCreating.add(key);
+  controls.forEach(function(el) { el.disabled = true; });
   try {
-    // 服务端对未鉴权、超长段与未知占位符返回 IpcResult 错误而不是抛异常；
-    // 不显式判 ok 就会走到下面的成功分支——V6.4 B1 修过的同型缺陷，别再犯。
-    var res = await window.api.prompt.createVersion(data);
-    if (res && res.ok === false) { showToast(t('创建失败: ') + gwApiErr(res, t('未知错误')), 'error'); return; }
+    var res;
+    try { res = await window.api.prompt.createVersion(data); }
+    catch (_error) { res = null; } // 没收到回包不代表没有写入。
+    if (!current()) return;
+    if (!_pcCreatedRow(res, data)) {
+      var message = t('版本创建结果未确认，请先刷新版本列表核对，避免重复提交。');
+      if (res && res.ok === false) message = t('创建失败: ') + gwApiErr(res, t('未知错误')) + ' ' + message;
+      showToast(message, 'error');
+      return;
+    }
     closeDrawer();
     showToast(t('版本创建成功'), 'success');
-    selectPromptTemplate(templateCode);
-  } catch (e) { showToast(t('创建失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
+    return selectPromptTemplate(templateCode);
+  } finally {
+    _pcCreating.delete(key);
+    controls.forEach(function(el, index) { el.disabled = disabled[index]; });
+  }
 };
 
 // ── 工艺领域提示词块 ─────────────────────────────────────────────────────────
@@ -466,11 +567,13 @@ var _domainProcessList = [];
 var _domainSelectedCode = null;
 
 async function renderDomainBlockPanel() {
-  var wrap = document.getElementById('pcDomainWrap');
+  var wrap = _pcNode('#pcDomainWrap');
   if (!wrap) return;
   wrap.innerHTML = '<div style="padding:20px;color:var(--text-muted)">' + t('加载中…') + '</div>';
   try {
+    var revision = _pcRevision;
     var result = await window.api.prompt.getProcessDomainBlock();
+    if (!_pcCurrent(revision) || wrap !== _pcNode('#pcDomainWrap')) return;
     if (!result || !result.ok) throw new Error((result && result.error) || t('加载失败'));
     _domainProcessList = result.data || [];
   } catch (e) {
@@ -538,32 +641,41 @@ function _renderDomainBlockContent(wrap) {
 
 window.domainSelectProcess = function(code) {
   _domainSelectedCode = code;
-  var wrap = document.getElementById('pcDomainWrap');
+  var wrap = _pcNode('#pcDomainWrap');
   if (wrap) _renderDomainBlockContent(wrap);
 };
 
 window.domainBlockSave = async function() {
-  var ta = document.getElementById('domainBlockTextarea');
+  var ta = _pcNode('#domainBlockTextarea');
   if (!ta) return;
   var text = ta.value;
+  var code = _domainSelectedCode, list = _domainProcessList;
+  if (ta.disabled) return;
+  var selector = _pcNode('#domainProcessSelect');
+  if (selector) selector.disabled = true;
+  ta.disabled = true;
   try {
-    var result = await window.api.prompt.setProcessDomainBlock(_domainSelectedCode, text);
+    var result = await window.api.prompt.setProcessDomainBlock(code, text);
+    if (list !== _domainProcessList || !_pcNode('#pcDomainWrap')) return;
     if (!result || !result.ok) throw new Error((result && result.error) || t('保存失败'));
     for (var i = 0; i < _domainProcessList.length; i++) {
-      if (_domainProcessList[i].process_code === _domainSelectedCode) {
+      if (_domainProcessList[i].process_code === code) {
         _domainProcessList[i].prompt_domain_block = text;
         break;
       }
     }
-    showToast(t('领域块已保存'), 'success');
+    if (ta === _pcNode('#domainBlockTextarea')) showToast(t('领域块已保存'), 'success');
   } catch (e) {
-    showToast(t('保存失败：') + escapeHtml(gwApiErr(e, t('未知错误'))), 'error');
+    if (ta === _pcNode('#domainBlockTextarea')) showToast(t('保存失败：') + escapeHtml(gwApiErr(e, t('未知错误'))), 'error');
+  } finally {
+    ta.disabled = false;
+    if (selector) selector.disabled = false;
   }
 };
 
 window.domainBlockClear = async function() {
-  var ta = document.getElementById('domainBlockTextarea');
-  if (!ta) return;
+  var ta = _pcNode('#domainBlockTextarea');
+  if (!ta || ta.disabled) return;
   ta.value = '';
 };
 
@@ -577,8 +689,8 @@ gwRegisterActions({
   'prompt.viewVersionDetail': function (templateCode, versionNo) { viewPromptVersionDetail(templateCode, versionNo); },
   'prompt.restoreFactory': function (templateCode) { restorePromptFactory(templateCode); },
   'prompt.ackFactoryNotices': function () { ackPromptFactoryNotices(); },
-  'prompt.versionPagePrev': function () { _promptVersionPage--; renderPromptCenter(); },
-  'prompt.versionPageNext': function () { _promptVersionPage++; renderPromptCenter(); },
+  'prompt.versionPagePrev': function () { _pcPage(-1); },
+  'prompt.versionPageNext': function () { _pcPage(1); },
   'prompt.showCreateVersionModal': function (templateCode) { showCreateVersionModal(templateCode); },
   'prompt.closeModal': function () { closeModal(); },
   'prompt.closeDrawer': function () { closeDrawer(); },

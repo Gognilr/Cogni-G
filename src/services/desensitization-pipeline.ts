@@ -1,8 +1,12 @@
-﻿import { makeLogger } from '../main/logger';
+import { KINDS } from './background-evidence/contracts';
+import { isDeepStrictEqual } from 'node:util';
+import { fieldAliasForClassification } from './outbound/outbound-identity-projection';
+import { makeLogger } from '../main/logger';
 const log = makeLogger('Svc/Desens');
 import { safeStorage } from 'electron';
 import * as crypto from 'crypto';
 import { RuleCheckResult, TaskContextPackage } from '../shared/types';
+import type { TaskFieldMapping } from '../shared/types/audit';
 import { auditRepository } from '../repositories/audit-repository';
 import { processRepository } from '../repositories/process-repository';
 import { desensFpeMapRepository } from '../repositories/desens-uuid-map-repository';
@@ -11,6 +15,11 @@ import { settingsRepository } from '../repositories/settings-repository';
 import { TargetFieldCategory } from '../shared/enums';
 import { decryptLocalSecret, encryptLocalSecret } from './local-secret-protection';
 import { protectedSettingsSecretService } from './protected-settings-secret-service';
+import { assessReidentification, summarizeReidentificationRisk } from './reidentification-risk-service';
+import {
+  enforceOutboundTopLevelKeys, projectOutboundContextLayers, projectOutboundDerivedContext, projectOutboundEnrichmentBlocks,
+} from './outbound/context-projection';
+import { ENRICHMENT_BLOCK_KEYS } from './analysis-enrichment-kinds';
 
 interface AffineParams {
   a: number;
@@ -287,7 +296,9 @@ export class DesensitizationPipeline {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const db = require('../main/database').getDatabase();
       const row = db.prepare(
-        'SELECT strategy_type, strategy_params_json FROM task_field_mappings WHERE task_id = ? AND original_field_code = ? ORDER BY id DESC LIMIT 1'
+        `SELECT strategy_type, strategy_params_json FROM task_field_mappings
+         WHERE task_id = ? AND original_field_code = ? AND external_call_id IS NULL
+           AND strategy_type <> 'FIELD_ALIAS' ORDER BY id DESC LIMIT 1`
       ).get(taskId, fieldCode) as { strategy_type: string; strategy_params_json: string | null } | undefined;
       if (!row) return null;
       const p = JSON.parse(row.strategy_params_json || '{}') as Record<string, unknown>;
@@ -401,89 +412,9 @@ export class DesensitizationPipeline {
    * 基于外发字段数量和 k-匿名性基线估算重识别概率。
    * riskScore ∈ [0, 1]：0 = 最低风险，1 = 最高风险
    */
-  computeReidentificationRisk(taskId: number, externalFieldCount: number): {
-    available: boolean;
-    risk_score: number;
-    risk_level: 'low' | 'medium' | 'high';
-    quasi_id_count: number;
-    k_anonymity_estimate: number;
-    evidence_event_count: number;
-    independent_batch_count: number;
-    duplicate_event_count: number;
-    time_span_days: number;
-    explanation: string;
-  } {
+  computeReidentificationRisk(taskId: number, _externalFieldCount?: number) {
     const db = require('../main/database').getDatabase();
-    const events = db.prepare(`
-      SELECT
-        t.id AS task_id,
-        t.production_batch_id,
-        COALESCE(m.external_call_id, -t.id) AS evidence_event_id,
-        MAX(m.created_at) AS event_time
-      FROM task_field_mappings m
-      INNER JOIN analysis_tasks t ON t.id = m.task_id
-      WHERE m.strategy_type != 'P0_BLOCK'
-      GROUP BY t.id, t.production_batch_id, COALESCE(m.external_call_id, -t.id)
-      ORDER BY event_time
-    `).all() as Array<{
-      task_id: number;
-      production_batch_id: string | null;
-      evidence_event_id: number;
-      event_time: string | null;
-    }>;
-    const independentBatches = new Set(
-      events.map(event => event.production_batch_id).filter(Boolean),
-    );
-    const eventTimes = events
-      .map(event => event.event_time ? Date.parse(event.event_time) : NaN)
-      .filter(Number.isFinite)
-      .sort((a, b) => a - b);
-    const timeSpanDays = eventTimes.length < 2
-      ? 0
-      : Number(((eventTimes[eventTimes.length - 1] - eventTimes[0]) / 86_400_000).toFixed(3));
-    const datasetSize = independentBatches.size;
-    const duplicateEventCount = events.filter(event => event.production_batch_id !== null).length
-      - independentBatches.size;
-
-    // 组合重识别风险公式（信息论框架）:
-    //   每个准标识符字段将匿名集合折半（保守估计）
-    //   k = datasetSize / 2^quasi_id_count
-    const n = externalFieldCount;
-    const kEstimate = datasetSize > 0
-      ? Math.max(1, datasetSize / Math.pow(2, n))
-      : 1;
-
-    // risk_score = 1 - min(1, k / 5)：k < 5 = 高风险，k ≥ 5 = 低风险
-    const riskScore = Math.min(1.0, Math.max(0.0, 1 - kEstimate / 5));
-    const riskScoreRounded = Math.round(riskScore * 10000) / 10000;
-
-    let riskLevel: 'low' | 'medium' | 'high';
-    if (kEstimate >= 5) riskLevel = 'low';
-    else if (kEstimate >= 2) riskLevel = 'medium';
-    else riskLevel = 'high';
-
-    const target = db.prepare(
-      'SELECT production_batch_id FROM analysis_tasks WHERE id = ?',
-    ).get(taskId) as { production_batch_id: string | null } | undefined;
-    const available = datasetSize > 0 && Boolean(target?.production_batch_id);
-    const explanation = available
-      ? `外发 ${n} 个字段；${events.length} 个外发证据事件覆盖 ${datasetSize} 个独立生产批次` +
-        `（重复事件 ${Math.max(0, duplicateEventCount)}，跨度 ${timeSpanDays} 天）；` +
-        `估算 k-匿名性 ${kEstimate.toFixed(1)}（目标≥5），风险评分 ${Math.round(riskScoreRounded * 100)}%`
-      : '缺少绑定生产批次的可比外发证据事件，无法证明匿名集合规模，按高风险处理';
-
-    return {
-      available,
-      risk_score: available ? riskScoreRounded : 1,
-      risk_level: available ? riskLevel : 'high',
-      quasi_id_count: n,
-      k_anonymity_estimate: Math.round(kEstimate * 100) / 100,
-      evidence_event_count: events.length,
-      independent_batch_count: datasetSize,
-      duplicate_event_count: Math.max(0, duplicateEventCount),
-      time_span_days: timeSpanDays,
-      explanation,
-    };
+    return summarizeReidentificationRisk(assessReidentification(db, taskId));
   }
 
   desensitize(taskId: number, contextPkg: TaskContextPackage, options?: { externalCallId?: number; templateId?: number }): TaskContextPackage {
@@ -534,10 +465,15 @@ export class DesensitizationPipeline {
     // 这是"新增列没进脱敏清单"的典型形态，所以配套立了普查门（TC67-J60-OUTBOUND-RAW-VALUE）：
     // 候选列从**库表结构**现取，将来再加原始值列会被自动抓住，而不是等下一次人工反查。
     this.processResidualRawValues(result, taskId);
+    projectOutboundContextLayers(result);
+    this.projectDerivedFields(result, taskId);
 
     // V6.8 S4-2b：放大推演出境块。与伴生量同位同纪律——复用各层已写进 task_field_mappings 的线性映射，
     // 取不到干净映射整条剔除、绝不原样放行；排在 processResidualRawValues 之后，保证这里变换过的值不被二次清扫。
     this.processScaleupContext(result, taskId);
+
+    // V7.0 W3-4 / R54 ②：后台增强证据块（material_balance_evidence 等）按注册投影函数出境，未注册即删。
+    this.projectEnrichmentBlocks(result, taskId);
 
     // O1b 防御纵深：脱敏深拷贝会把 provenance 作为未知兄弟键原样直穿（评审 §3.1）。
     // 构造侧（build）已只产出白名单形态，此处兜底——凡 provenance 内残留真实位号/系统名即整块剔除。
@@ -547,7 +483,66 @@ export class DesensitizationPipeline {
       delete (ps as Record<string, unknown>).unknown_fields; // 真实 field_code 清单属内部治理信息，禁出
     }
 
+    // V7.0 W3-4：出境顶层键白名单（必须是投影末尾最后一步）。此前深拷贝会把任何不认识的顶层键
+    // 原样直穿出境；现在列表外的顶层块整键删除，新块要出境必须先登记白名单或注册增强投影函数。
+    const removedTopLevel = enforceOutboundTopLevelKeys(result);
+    if (removedTopLevel.length) log.warn(`[W3-4] 出境包含未登记顶层块，已整键删除：${removedTopLevel.join(', ')}`);
+
     return result;
+  }
+
+  /**
+   * V7.0 W3-4 / R54 ②：后台增强证据块逐块投影（注册了投影函数的块按其投影，未注册的整键删除），
+   * 数值变换与 computed_fields / cycle_context 共用同一「已授权字段的主变换」解析口径。
+   */
+  private projectEnrichmentBlocks(context: TaskContextPackage, taskId: number): void {
+    const extra = context as unknown as Record<string, unknown>;
+    const keys=KINDS.map(k=>ENRICHMENT_BLOCK_KEYS[k]).filter(k=>Object.hasOwn(extra,k));
+    if (!keys.length && !extra.material_balance_evidence && !extra.causal_evidence && !context.causal_topology?.inferred_edges) {
+      delete extra.material_balance_evidence;
+      return;
+    }
+    if (keys.length) {
+      // The block originated in a per-task READY row, not the renderer, prompt
+      // or previous request. Re-read after asynchronous work before projection.
+      const { analysisEnrichmentService } = require('./analysis-enrichment-service') as typeof import('./analysis-enrichment-service');
+      const fresh=analysisEnrichmentService.getReadyEnrichments(taskId);
+      for (const k of keys) {
+        if (!fresh.some(item=>item.blockKey===k && isDeepStrictEqual(item.payload,extra[k]))) delete extra[k];
+      }
+    }
+    const transform=this.authorizedFieldTransformResolver(taskId);
+    const blocked=require('../main/database').getDatabase().prepare(
+      'SELECT 1 FROM cp_graph_node_metrics m JOIN cp_graph_nodes n ON n.node_id=m.node_id '+
+      'JOIN analysis_tasks t ON t.process_code=n.process_code WHERE t.id=? AND m.field_code=? '+
+      'AND n.is_active=1 AND coalesce(m.is_external_send,0)<>1 '+
+      'UNION ALL SELECT 1 FROM task_process_metric_values '+
+      'WHERE task_id=? AND field_code=? AND coalesce(is_external_send,0)<>1 '+
+      'UNION ALL SELECT 1 FROM task_raw_material_metric_values '+
+      'WHERE task_id=? AND field_code=? AND coalesce(is_external_send,0)<>1 LIMIT 1');
+    projectOutboundEnrichmentBlocks(context, code=>blocked.get(taskId,code,taskId,code,taskId,code)?null:transform(code),
+      code=>fieldAliasForClassification(taskId,code));
+  }
+
+  private authorizedFieldTransformResolver(taskId: number) {
+    const db = require('../main/database').getDatabase();
+    const authorized = db.prepare(`
+      SELECT 1 FROM analysis_tasks t
+      JOIN field_dictionary f ON f.process_code = t.process_code
+      JOIN field_classification c ON c.field_code = f.field_code
+      WHERE t.id = ? AND f.field_code = ?
+        AND UPPER(c.classification) IN ('A', 'B') AND c.enabled = 1 AND c.external_send_allowed = 1
+        AND EXISTS (
+          SELECT 1 FROM task_field_mappings m WHERE m.task_id = t.id AND m.original_field_code = f.field_code
+            AND m.external_call_id IS NULL AND m.strategy_type <> 'FIELD_ALIAS'
+        )`);
+    return (code: string) => (authorized.get(taskId, code) ? this.getFieldLinearTransform(taskId, code) : null);
+  }
+
+  private projectDerivedFields(context: TaskContextPackage, taskId: number): void {
+    const extra = context as unknown as Record<string, unknown>;
+    if (!extra.computed_fields && !extra.cycle_context) return;
+    projectOutboundDerivedContext(context, this.authorizedFieldTransformResolver(taskId));
   }
 
   /**
@@ -890,8 +885,8 @@ export class DesensitizationPipeline {
 本次数据已进行四级可逆脱敏处理，规则如下：
 ① [已屏蔽] 标记的字段：属于核心机密，已完全屏蔽，请在分析中忽略其数值，仅参考其工艺角色说明。
 ② 质量指标（产品/中间体）：以相对偏差率表示。
-格式：较目标偏低3.2% 表示 实际值=目标值×(1-3.2%)；较目标偏高1.5% 表示 实际值=目标值×(1+1.5%)
-你在给出建议时，同样用偏差率表述，如：建议将该指标控制在目标值的-2%至+1%范围内。
+偏差百分数 = (实际值÷目标值−1)×100；正负号表示比值相对 1 的方向。
+例如偏差范围 -2% 至 +1%，请在 suggested_range_min/max 填数值 -2 和 1，缺失的一侧填 null。
 ③ 工艺参数（温度/压力/流量等）：已做线性变换，典型操作范围约在[-1,1]区间。
 数值大小的相对关系完全保留（A>B变换后仍然成立）。
 你在给出调整建议时，用相对调整量表述，如：建议将该参数值增加0.05 或 降低0.1。
@@ -902,7 +897,7 @@ export class DesensitizationPipeline {
 请完全基于脱敏后的数值关系和工艺逻辑进行分析，不要尝试推断真实数值。`;
   }
 
-  restore(taskId: number, modelResponseJson: Record<string, unknown>, operatorName = '系统'): RestoredResult {
+  restore(taskId: number, modelResponseJson: Record<string, unknown>, operatorName = '系统', fieldMappings?: readonly TaskFieldMapping[]): RestoredResult {
     auditRepository.writeAuditLog({
       action_code: 'desensitization_restore',
       action_target_type: 'analysis_task',
@@ -910,7 +905,7 @@ export class DesensitizationPipeline {
       operator_name: operatorName,
       detail_json: JSON.stringify({ taskId }),
     });
-    const mappings = auditRepository.listTaskFieldMappings(taskId);
+    const mappings = fieldMappings ?? auditRepository.listTaskFieldMappings(taskId);
     const mapByCode = new Map<string, { strategy_type: string; strategy_params_json: string; original_field_name: string; original_value: string }>();
     // alias → originalFieldCode 的反查表：把图谱模式 F_xxxx 映射回真实 field_code
     const aliasToCode = new Map<string, string>();
@@ -968,7 +963,7 @@ export class DesensitizationPipeline {
     const dimensionlessRestores: Array<{ field_code: string; ref_source: string }> = [];
     // P4-1: ref 查回——主源 dimensionless_refs 表（spec），strategy_params_json.ref 兜底
     const lookupRefForRestore = (fieldCode: string, p: Record<string, unknown>): { ref: number; source: string } | null => {
-      const fromTable = this.lookupDimensionlessRef(taskId, fieldCode);
+      const fromTable = fieldMappings ? null : this.lookupDimensionlessRef(taskId, fieldCode);
       if (fromTable) return fromTable;
       const r = Number(p.ref);
       if (isFinite(r) && Math.abs(r) > 1e-9) return { ref: r, source: String(p.ref_source || 'params_fallback') };
@@ -994,8 +989,9 @@ export class DesensitizationPipeline {
         return Math.round((p.mean + val * p.scale) * 10000) / 10000;
       }
       if (strategyType === 'P1_DEVIATION') {
-        if (typeof p.target_value !== 'number') return null;
-        return Math.round((p.target_value * (1 + val)) * 10000) / 10000;
+        if (typeof p.target_value !== 'number' || !Number.isFinite(p.target_value) || p.target_value === 0) return null;
+        const restored = p.target_value * (1 + val / 100);
+        return Number.isFinite(restored) ? restored : null;
       }
       if (strategyType === 'STAT_PERTURB') {
         // V6.8 F2：统计扰动是一次已记录的平移（出境值 = 原值 + noise）。模型给出的建议值落在同一
@@ -1087,18 +1083,24 @@ export class DesensitizationPipeline {
             if (r != null) { magnitude[key] = r; restoredAny = true; }
             else if (NUMERIC_TRANSFORM_STRATEGIES.has(mV2.strategy_type)) numericRestoreFailed = true; // 该端点保持原样，不写成 null 掩盖
           }
-          // V6.8 S4-2b（S4 方案 §3.2）：负斜率变换（P2_AFFINE a<0、BUCKINGHAM_PI scale<0、DIMENSIONLESS ref<0）把区间两端的先后次序
-          // 整个反过来——模型在脱敏空间给的是 lo<hi，逐端逆变换后变成 lo>hi，第二道规则会把一个本来合法的区间当成「自相矛盾」拦掉。
-          // 这种情形下两端互换后才是真实空间里的 [下限, 上限]；斜率为正（或未知）时 lo>hi 仍是模型自己给反了，原样留给第二道规则硬拦。
+          // The wire label describes the *pre*-inverse coordinates. Only a unit persisted with this actual
+          // transform can label its result. P1 records target_unit; legacy affine/PI mappings need re-evidence.
+          if (restoredAny || numericRestoreFailed) {
+            magnitude.unit = !numericRestoreFailed && mV2.strategy_type === 'P1_DEVIATION'
+              && typeof pV2.target_unit === 'string' && pV2.target_unit.trim()
+              ? pV2.target_unit.trim() : null;
+          }
+          // 逆变换斜率为负时，交换上下界及其缺失状态。输入给反的区间仍由第二道规则拦截。
           if (restoredAny && !numericRestoreFailed) {
-            const loRestored = magnitude.suggested_range_min;
-            const hiRestored = magnitude.suggested_range_max;
-            if (typeof loRestored === 'number' && typeof hiRestored === 'number' && isFinite(loRestored) && isFinite(hiRestored) && loRestored > hiRestored) {
-              let decreasing = false;
-              if (mV2.strategy_type === 'P2_AFFINE') decreasing = Number(pV2.a) < 0;
-              else if (mV2.strategy_type === 'BUCKINGHAM_PI') decreasing = Number(pV2.scale) < 0;
-              else if (mV2.strategy_type === 'DIMENSIONLESS') decreasing = (lookupRefForRestore(realV2Code, pV2)?.ref ?? 1) < 0;
-              if (decreasing) { magnitude.suggested_range_min = hiRestored; magnitude.suggested_range_max = loRestored; }
+            let slope = 1;
+            if (mV2.strategy_type === 'P1_DEVIATION') slope = Number(pV2.target_value);
+            else if (mV2.strategy_type === 'P2_AFFINE') slope = Number(pV2.a);
+            else if (mV2.strategy_type === 'BUCKINGHAM_PI') slope = Number(pV2.scale);
+            else if (mV2.strategy_type === 'DIMENSIONLESS') slope = lookupRefForRestore(realV2Code, pV2)?.ref ?? 1;
+            if (slope < 0) {
+              const lower = magnitude.suggested_range_min;
+              magnitude.suggested_range_min = magnitude.suggested_range_max ?? null;
+              magnitude.suggested_range_max = lower ?? null;
             }
           }
           // H5：数值变换类策略任一非空端点还原失败（含部分成功）→ 整条按还原失败处理，第二道规则 HARD fail-closed。
@@ -1171,7 +1173,7 @@ export class DesensitizationPipeline {
             item.adjustment_amount_restored = Math.round((Number(item.adjustment_amount) / p.a) * 10000) / 10000;
         } else if (m.strategy_type === 'P1_DEVIATION') {
           if (item.suggested_deviation_rate != null)
-            item.suggested_actual_restored = Math.round((p.target_value * (1 + Number(item.suggested_deviation_rate))) * 10000) / 10000;
+            item.suggested_actual_restored = inverseTransform('P1_DEVIATION', Number(item.suggested_deviation_rate), p);
         } else if (m.strategy_type === 'STAT_PERTURB') {
           // V6.8 F2：平移扣回；调整量对平移不变，原样即真实调整量。
           if (item.recommended_value != null) {
@@ -1389,8 +1391,8 @@ export class DesensitizationPipeline {
           const numVal = typeof rawVal === 'number' ? rawVal : (typeof rawVal === 'string' ? parseFloat(rawVal) : NaN);
           if (!isNaN(numVal)) {
             const stats = processRepository.getHistoricalParamStats(fieldCode);
-            const rangeMin = stats && stats.min != null ? Math.round(stats.min * 100) / 100 : Math.round(numVal * 0.9 * 100) / 100;
-            const rangeMax = stats && stats.max != null ? Math.round(stats.max * 100) / 100 : Math.round(numVal * 1.1 * 100) / 100;
+            const rangeMin = stats && stats.min != null ? Math.round(stats.min * 100) / 100 : Math.round((numVal - Math.abs(numVal) * 0.2) * 100) / 100;
+            const rangeMax = stats && stats.max != null ? Math.round(stats.max * 100) / 100 : Math.round((numVal + Math.abs(numVal) * 0.2) * 100) / 100;
             const rangeStr = `[${rangeMin}, ${rangeMax}]`;
             m.value = rangeStr;
             this.saveMapping(taskId, TargetFieldCategory.RAW_MATERIAL, fieldCode,
@@ -1546,6 +1548,8 @@ export class DesensitizationPipeline {
             // P1-1：默认剥离 hist；仅 P2_AFFINE / BUCKINGHAM_PI 线性分支末尾按同一映射挂回。
             const histStat = m.hist;
             delete m.hist;
+            const fluctuation = m.fluctuation_value;
+            delete m.fluctuation_value;
 
             // ── P0：C 类字段强制外发阻断（优先于一切策略，含 no_change 直传）────────
             if (this.isOutboundBlocked(fieldCode)) {
@@ -1585,8 +1589,8 @@ export class DesensitizationPipeline {
               const actualNum = typeof m.actual_value === 'number' ? m.actual_value : null;
               if (actualNum !== null) {
                 const stats = processRepository.getHistoricalParamStats(fieldCode);
-                const rangeMin = stats && stats.min != null ? Math.round(stats.min * 100) / 100 : Math.round(actualNum * 0.9 * 100) / 100;
-                const rangeMax = stats && stats.max != null ? Math.round(stats.max * 100) / 100 : Math.round(actualNum * 1.1 * 100) / 100;
+                const rangeMin = stats && stats.min != null ? Math.round(stats.min * 100) / 100 : Math.round((actualNum - Math.abs(actualNum) * 0.2) * 100) / 100;
+                const rangeMax = stats && stats.max != null ? Math.round(stats.max * 100) / 100 : Math.round((actualNum + Math.abs(actualNum) * 0.2) * 100) / 100;
                 const rangeStr = `[${rangeMin}, ${rangeMax}]`;
                 m.actual_value = rangeStr;
                 m.setpoint_value = typeof m.setpoint_value === 'number' ? rangeStr : m.setpoint_value;
@@ -1611,16 +1615,17 @@ export class DesensitizationPipeline {
               const numVal = typeof rawVal === 'number' ? rawVal : (typeof rawVal === 'string' ? parseFloat(rawVal) : NaN);
               if (!isNaN(numVal)) {
                 const dr = this.resolveDimensionlessRef(fieldCode, this.parseRefPreference(rule));
-                const metricFields = ['actual_value', 'setpoint_value', 'average_value', 'max_value', 'min_value', 'fluctuation_value'] as const;
+                const metricFields = ['actual_value', 'setpoint_value', 'average_value', 'max_value', 'min_value'] as const;
                 if (dr) {
                   const origName = m.field_name as string;
                   for (const field of metricFields) {
                     const fv = m[field];
                     if (typeof fv === 'number' && isFinite(fv)) {
-                      // ⑯：标准差按 |ref| 缩放，基准为负时不产生负的离散度。
-                      const divisor = field === 'fluctuation_value' ? Math.abs(dr.ref) : dr.ref;
-                      m[field] = Math.round((fv / divisor) * 1e6) / 1e6;
+                      m[field] = Math.round((fv / dr.ref) * 1e6) / 1e6;
                     }
+                  }
+                  if (typeof fluctuation === 'number' && Number.isFinite(fluctuation) && fluctuation >= 0) {
+                    m.fluctuation_value = Math.round((fluctuation / Math.abs(dr.ref)) * 1e6) / 1e6;
                   }
                   m.field_name = `${origName}_ratio（相对设计基准的比值）`;
                   this.saveMapping(taskId, TargetFieldCategory.METRIC, fieldCode,
@@ -1714,8 +1719,8 @@ export class DesensitizationPipeline {
               }
               // V6.8 Z1 ⑯：窗口标准差是离散度，平移不变——只乘 |a|。此前与实测值同套 a·x+b+ε，
               // 装机出境里电耗波动成了 -6267.96（负的标准差），模型拿到的是无意义的数。
-              if (typeof m.fluctuation_value === 'number') {
-                m.fluctuation_value = Math.round(Math.abs(params.a) * (m.fluctuation_value as number) * 10000) / 10000;
+              if (typeof fluctuation === 'number' && Number.isFinite(fluctuation) && fluctuation >= 0) {
+                m.fluctuation_value = Math.round(Math.abs(params.a) * fluctuation * 10000) / 10000;
               }
               this.saveMapping(taskId, TargetFieldCategory.METRIC, fieldCode,
                 m.field_name as string, String(actualVal), String(m.actual_value),
@@ -1781,8 +1786,8 @@ export class DesensitizationPipeline {
         const current = r.current_value as number | null;
         if (typeof current === 'number') {
           const stats = processRepository.getHistoricalParamStats(resultCode);
-          const rangeMin = stats && stats.min != null ? Math.round(stats.min * 100) / 100 : Math.round(current * 0.9 * 100) / 100;
-          const rangeMax = stats && stats.max != null ? Math.round(stats.max * 100) / 100 : Math.round(current * 1.1 * 100) / 100;
+          const rangeMin = stats && stats.min != null ? Math.round(stats.min * 100) / 100 : Math.round((current - Math.abs(current) * 0.2) * 100) / 100;
+          const rangeMax = stats && stats.max != null ? Math.round(stats.max * 100) / 100 : Math.round((current + Math.abs(current) * 0.2) * 100) / 100;
           const rangeStr = `[${rangeMin}, ${rangeMax}]`;
           r.current_value = rangeStr;
           this.saveMapping(taskId, TargetFieldCategory.RESULT, resultCode,
@@ -1888,7 +1893,7 @@ export class DesensitizationPipeline {
       const target = r.target_value as number | null;
       if (typeof current === 'number' && typeof target === 'number' && target !== 0) {
         const deviationRate = (current - target) / target;
-        r.current_value = `较目标${deviationRate > 0 ? '偏高' : '偏低'}${Math.abs(deviationRate * 100).toFixed(1)}%`;
+        r.current_value = `相对偏差 ${(deviationRate * 100).toFixed(1)}%`;
         this.saveMapping(taskId, TargetFieldCategory.RESULT, resultCode,
           r.result_name as string, String(current), r.current_value as string,
           'P1_DEVIATION', JSON.stringify({ target_value: target, target_unit: r.unit as string || '', deviation_rate: Math.round(deviationRate * 10000) / 10000, deviation_display: r.current_value as string }));
@@ -2006,8 +2011,8 @@ export class DesensitizationPipeline {
         const current = p.current_value as number | null;
         if (typeof current === 'number') {
           const stats = processRepository.getHistoricalParamStats(fieldCode);
-          const rangeMin = stats && stats.min != null ? Math.round(stats.min * 100) / 100 : Math.round(current * 0.9 * 100) / 100;
-          const rangeMax = stats && stats.max != null ? Math.round(stats.max * 100) / 100 : Math.round(current * 1.1 * 100) / 100;
+          const rangeMin = stats && stats.min != null ? Math.round(stats.min * 100) / 100 : Math.round((current - Math.abs(current) * 0.2) * 100) / 100;
+          const rangeMax = stats && stats.max != null ? Math.round(stats.max * 100) / 100 : Math.round((current + Math.abs(current) * 0.2) * 100) / 100;
           const rangeStr = `[${rangeMin}, ${rangeMax}]`;
           p.current_value = rangeStr;
           this.saveMapping(taskId, TargetFieldCategory.PRODUCT, fieldCode,
@@ -2113,7 +2118,7 @@ export class DesensitizationPipeline {
       const target = p.target_value as number | null;
       if (typeof current === 'number' && typeof target === 'number' && target !== 0) {
         const deviationRate = (current - target) / target;
-        p.current_value = `较目标${deviationRate > 0 ? '偏高' : '偏低'}${Math.abs(deviationRate * 100).toFixed(1)}%`;
+        p.current_value = `相对偏差 ${(deviationRate * 100).toFixed(1)}%`;
         this.saveMapping(taskId, TargetFieldCategory.PRODUCT, fieldCode,
           p.field_name as string, String(current), p.current_value as string,
           'P1_DEVIATION', JSON.stringify({ target_value: target, target_unit: p.unit as string || '', deviation_rate: Math.round(deviationRate * 10000) / 10000, deviation_display: p.current_value as string }));
@@ -2151,8 +2156,9 @@ export class DesensitizationPipeline {
       a = 1 / (3 * stats.std);
       b = -stats.mean / (3 * stats.std);
     } else {
-      const min = stats?.min ?? value * 0.8;
-      const max = stats?.max ?? value * 1.2;
+      const halfWidth = Math.abs(value) * 0.2;
+      const min = stats?.min ?? value - halfWidth;
+      const max = stats?.max ?? value + halfWidth;
       const range = max - min;
       a = range > 0 ? 1 / range : 1;
       b = range > 0 ? -min / range : 0;
@@ -2671,32 +2677,9 @@ export class DesensitizationPipeline {
     }
   }
 
-  // #13: k-匿名性度量 — 计算当前任务脱敏映射表的 k 值
-  // k = 最小分组大小（相同 desensitized_value 的记录数），k < 2 表示存在唯一可识别记录
-  computeKAnonymity(taskId: number): { k: number; vulnerable_fields: string[]; total_fields: number } {
-    const mappings = auditRepository.listTaskFieldMappings(taskId);
-    if (!mappings.length) return { k: 0, vulnerable_fields: [], total_fields: 0 };
-
-    // 按 desensitized_value 分组，统计每个脱敏值出现次数
-    const valueCounts = new Map<string, string[]>();
-    for (const m of mappings) {
-      const key = `${m.strategy_type}:${m.desensitized_value}`;
-      if (!valueCounts.has(key)) valueCounts.set(key, []);
-      valueCounts.get(key)!.push(m.original_field_code);
-    }
-
-    let minK = Infinity;
-    const vulnerable: string[] = [];
-    for (const [, fields] of valueCounts) {
-      if (fields.length < minK) minK = fields.length;
-      if (fields.length === 1) vulnerable.push(...fields);
-    }
-
-    return {
-      k: minK === Infinity ? 0 : minK,
-      vulnerable_fields: [...new Set(vulnerable)],
-      total_fields: mappings.length,
-    };
+  computeKAnonymity(taskId: number) {
+    const db = require('../main/database').getDatabase();
+    return assessReidentification(db, taskId);
   }
 
   // #8: 化工行业二次脱敏词典（内置，可被 settings 覆盖）

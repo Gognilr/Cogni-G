@@ -2,7 +2,7 @@
 
 负责人要求打包现有注册机，未修改签发逻辑或项目依赖清单。通过npm exec临时使用pkg@5.8.1，按既有build:license-tool参数构建node18-win-x64独立控制台EXE。
 
-程序：[license-tool.exe](../../../../scripts/license-tool.exe)，37669984字节，SHA-256 e621653d77add7416e8c28a8d2b463a207b814a2edaab4d914f5d96918e8a6ec，NotSigned。仅授权人员使用。
+程序：`scripts/license-tool.exe`（历史内部工具，不随源码分发；以本节校验摘要识别），37669984字节，SHA-256 e621653d77add7416e8c28a8d2b463a207b814a2edaab4d914f5d96918e8a6ec，NotSigned。仅授权人员使用。
 
 运行时读取EXE同目录的.keys/license_private.pem、license_public_b64.txt和issued_licenses.json；输出许可证和签发记录也在该.keys目录。当前scripts下已有外置密钥，用户可直接双击EXE使用。不要选择菜单1生成新密钥，已有许可证依赖原密钥；本轮没有读取/复制/嵌入私钥，没有生成密钥或签发真实许可证。
 

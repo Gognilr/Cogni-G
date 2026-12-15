@@ -4,8 +4,8 @@
 
 实现文件：CdpGateway/src/renderer/app.js。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t6-t15-t16-t18-t19](green-t6-t15-t16-t18-t19.log)，数字exit0。
-- 回退 [t16](red-t16.log)，数字exit1；必须命中：`T16_REAL_COMPLETION_FOUR_RECOMMENDATIONS`。
+- 恢复后专项 `green-t6-t15-t16-t18-t19.log`（原始日志未随此快照入库；[退出码回执](green-t6-t15-t16-t18-t19.exit)），数字exit0。
+- 回退 `red-t16.log`（原始日志未随此快照入库；[退出码回执](red-t16.exit)），数字exit1；必须命中：`T16_REAL_COMPLETION_FOUR_RECOMMENDATIONS`。
 
 负责人已确认按G12真实回包的4条recommendations验收，原方案的2条已修正；未改动原回包。
 

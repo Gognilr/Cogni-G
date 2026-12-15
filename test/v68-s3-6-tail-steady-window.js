@@ -5,7 +5,7 @@
  *
  * ① 选窗纯函数：末段稳态 → 选中能判稳的最长一档；末段漂移 / 台阶 → 退回整份文件（NO_TAIL_STEADY）；
  *    不足 4 小时 → FILE_TOO_SHORT；没有关键字段 → NO_STEADY_KEYS；某关键字段窗内点数不足 10 → 不判稳。
- * ② 交接：末段稳态时任务值 = 所选时段的均值（不是整份文件的均值），证据窗 / 快照 / 定位与所选时段一致；
+ * ② 交接：末段稳态时任务值 = 所选时段的时间加权均值（不是整份文件的均值），证据窗 / 快照 / 定位与所选时段一致；
  *    whole_file 用整份文件；evidence_window_source 仍是 file_import_range；不写 steady_state_windows。
  * ③ 预览只读（库内零写入）；幂等回放仍返回原任务、证据窗不变。
  * ④ 建任务卡（vm 沙盘加载真实面板）：显示时段、提示与趋势条；切换后重新预览、提交带 window_mode；
@@ -46,7 +46,18 @@ function series(hours, level, seed, stepMin = 5) {
   }
   return out;
 }
-const mean = list => list.reduce((a, p) => a + p.v, 0) / list.length;
+// V7 Q-077：每点占相邻半区间，端点仅占一侧；独立于产品的逐段梯形积分。
+function timeMean(list) {
+  const last = list.length - 1;
+  assert.ok(last > 0);
+  const integral = list.reduce((area, p, i) => {
+    if (i) assert.ok(p.t > list[i - 1].t);
+    const left = i ? list[i - 1].t : p.t;
+    const right = i < last ? list[i + 1].t : p.t;
+    return area + p.v * ((right - left) / 2);
+  }, 0);
+  return integral / (list[last].t - list[0].t);
+}
 
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v68-s3-6-'));
@@ -129,6 +140,46 @@ async function main() {
       assert.ok(elapsed < 5000, `选窗耗时 ${elapsed} ms（修复前实测约 32 秒）`);
       assert.strictEqual(sel.kind, 'tail_steady');
       assert.strictEqual(sel.hours, 4);
+    });
+    await test('① 密集尾窗：同桶反向平台不能被均值抹平，分页和原序列一致', () => {
+      const { DenseLevelMoments } = require(path.join(root, 'dist', 'services', 'steady-state-detector'));
+      for (const n of [599, 600, 601, 1201]) for (const stepped of [false, true]) {
+        const start = { t: T0, at: iso(T0), v: 10 };
+        const tail = Array.from({ length: n }, (_, i) => {
+          const t = i < n - 6 ? T0 + 4 * HOUR + 1000 * Math.floor(i * 14280 / (n - 6))
+            : T0 + 8 * HOUR - (n - 1 - i) * 1000;
+          return { t, at: iso(t), v: stepped && i >= n - 6 ? (i < n - 3 ? 20 : 0) : 10 };
+        });
+        const expected = stepped ? 'NO_TAIL_STEADY' : 'TAIL_STEADY';
+        const direct = win.selectEvidenceWindow({ x: [start, ...tail] }, ['x']);
+        assert.strictEqual(direct.reason, expected);
+        const end = tail[n - 1], sums = Array(600).fill(0), counts = Array(600).fill(0);
+        const moments = new DenseLevelMoments();
+        for (const p of tail) {
+          const b = Math.min(599, Math.floor((p.t - T0 - 4 * HOUR) / 24000));
+          sums[b] += p.v; counts[b]++; moments.add(p.v);
+        }
+        assert.strictEqual(sums[599], 60);
+        const candidate = { hours: 4, rawCounts: { x: n }, rawValues: { x: n > 600 ? [] : tail.map(p => p.v) },
+          bucketSums: { x: sums }, bucketCounts: { x: counts }, minPoint: tail[0], maxPoint: end,
+          denseMoments: new Map([['x', moments]]) };
+        const args = { mode: 'auto', fileStart: start, fileEnd: end, fields: [{ fieldCode: 'x', lastT: end.t, lastAt: end.at }],
+          steadyKeyFields: ['x'], candidates: [candidate] };
+        let calls = 0;
+        const paged = win.selectEvidenceWindowFromSummaries({ ...args, replayDense(visit) {
+          calls++; for (const p of tail) visit('x', p);
+        } });
+        assert.deepStrictEqual(paged, direct);
+        assert.strictEqual(calls, n > 600 ? 1 : 0);
+        if (n > 600 && !stepped) {
+          assert.strictEqual(win.selectEvidenceWindowFromSummaries(args).kind, 'whole_file');
+          const partial = win.selectEvidenceWindowFromSummaries({ ...args, replayDense(visit) {
+            for (const p of tail.slice(1)) visit('x', p);
+          } });
+          assert.strictEqual(partial.kind, 'whole_file');
+          assert.match(partial.hint, /无法复核/);
+        }
+      }
     });
     await test('① 降采样后末段台阶仍被识别（1 秒一点、最后 3 小时跳变 → 退回整份文件）', () => {
       const r1 = noise(300);
@@ -231,8 +282,8 @@ async function main() {
       assert.strictEqual(created.evidence_window.kind, 'tail_steady');
       assert.strictEqual(created.evidence_window.reason, 'TAIL_STEADY');
       for (const code of [f.k1, f.k2, f.x]) {
-        close(valueOf(created.task_id, code), mean(inTail(tail[code])), `${code} 必须按所选时段汇总`);
-        assert.ok(Math.abs(valueOf(created.task_id, code) - mean(tail[code])) > 1, `${code} 不得是整份文件的均值`);
+        close(valueOf(created.task_id, code), timeMean(inTail(tail[code])), `${code} 必须按所选时段汇总`);
+        assert.ok(Math.abs(valueOf(created.task_id, code) - timeMean(tail[code])) > 1, `${code} 不得是整份文件的均值`);
       }
       assert.deepStrictEqual(windowOf(created.task_id),
         { start: iso(AB + 8 * HOUR), end: iso(AB + 12 * HOUR), source: 'file_import_range' });
@@ -255,15 +306,33 @@ async function main() {
       const created = handoffService.handoff({ batch_id: batchId, process_code: processCode, mode: 'create',
         analysis_purpose: '整份文件汇总', actor, window_mode: 'whole_file' });
       assert.strictEqual(created.evidence_window.reason, 'USER_WHOLE_FILE');
-      close(valueOf(created.task_id, f.k1), mean(tail[f.k1]), 'whole_file 必须按整份文件汇总');
+      close(valueOf(created.task_id, f.k1), timeMean(tail[f.k1]), 'whole_file 必须按整份文件汇总');
       assert.deepStrictEqual(windowOf(created.task_id), { start: iso(base), end: iso(base + 12 * HOUR), source: 'file_import_range' });
+    });
+    await test('② Q-077 同一折线加密采样不改时间均值，窗外读数不参与', () => {
+      // 所选 8–12 时：110 在首小时线性降至 10，随后保持 10。
+      // 面积 60×1 + 10×3 = 90，四小时均值 22.5。两种采样的算术均值都不等于它。
+      for (const subdivisions of [1, 4]) {
+        const data = tailData();
+        data[f.x] = [{ t: T0, v: 900 }];
+        for (let i = 0; i <= subdivisions; i++) {
+          data[f.x].push({ t: T0 + (8 + i / subdivisions) * HOUR, v: 110 - 100 * i / subdivisions });
+        }
+        data[f.x].push({ t: T0 + 12 * HOUR, v: 10 });
+        const { batchId, base } = createReceipt('irregular-' + subdivisions, data);
+        const task = handoffService.handoff({ ...autoRequest, batch_id: batchId });
+        assert.strictEqual(task.evidence_window.kind, 'tail_steady');
+        assert.deepStrictEqual(windowOf(task.task_id),
+          { start: iso(base + 8 * HOUR), end: iso(base + 12 * HOUR), source: 'file_import_range' });
+        close(valueOf(task.task_id, f.x), 22.5, '不等间隔取窗不得按采样点数加权');
+      }
     });
     await test('② 末段找不到稳态 → 退回整份文件并带 NO_TAIL_STEADY', () => {
       const drift = { [f.k1]: series(12, h => 100 + 2 * h, 31), [f.k2]: series(12, () => 50, 32) };
       const { batchId } = createReceipt('drift', drift);
       const created = handoffService.handoff({ batch_id: batchId, process_code: processCode, mode: 'create', analysis_purpose: '漂移', actor });
       assert.deepStrictEqual({ kind: created.evidence_window.kind, reason: created.evidence_window.reason }, { kind: 'whole_file', reason: 'NO_TAIL_STEADY' });
-      close(valueOf(created.task_id, f.k1), mean(drift[f.k1]), '找不到稳态时必须按整份文件汇总');
+      close(valueOf(created.task_id, f.k1), timeMean(drift[f.k1]), '找不到稳态时必须按整份文件汇总');
     });
     await test('② 所选时段内无样本的字段：不进任务，结果 / 审计 / 预览如实列出（复核 R2）', () => {
       const data = { ...tailData(), [f.early]: series(3, () => 7, 51) };
@@ -294,7 +363,7 @@ async function main() {
       const ew = created.evidence_window;
       assert.deepStrictEqual({ kind: ew.kind, end: ew.end }, { kind: 'tail_steady', end: iso(base + 12 * HOUR) });
       const from = Date.parse(ew.start) - base + T0;
-      close(valueOf(created.task_id, f.x), mean(data[f.x].filter(p => p.t >= from && p.t <= T0 + 12 * HOUR)), '所选时段之后的样本不得计入');
+      close(valueOf(created.task_id, f.x), timeMean(data[f.x].filter(p => p.t >= from && p.t <= T0 + 12 * HOUR)), '所选时段之后的样本不得计入');
     });
     await test('② 外工艺字段即使只在所选时段之外也拒绝——两种方式结论一致（独立复核 F5）', () => {
       db.prepare(`INSERT OR IGNORE INTO process_defs (process_code,process_name,is_builtin) VALUES ('s36_foreign','S3-6 外工艺',1)`).run();
@@ -379,7 +448,7 @@ async function main() {
       }
       assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM analysis_tasks').get().n, tasksBefore);
       assert.deepStrictEqual(windowOf(autoTaskId), windowBefore);
-      close(valueOf(autoTaskId, f.k1), mean(inTail(tail[f.k1])), '回放不得改写任务值');
+      close(valueOf(autoTaskId, f.k1), timeMean(inTail(tail[f.k1])), '回放不得改写任务值');
     });
 
     // ── ④ 建任务卡（vm 沙盘加载真实面板）────────────────────────────────

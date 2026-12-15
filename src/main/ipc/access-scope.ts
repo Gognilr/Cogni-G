@@ -20,7 +20,8 @@
  */
 import { ipcMain } from 'electron';
 import { z } from 'zod';
-import { IpcContext } from '../ipc-context';
+import { randomUUID } from 'crypto';
+import { getSessionEndSignal, type IpcContext } from '../ipc-context';
 import { ipcErr, ipcOk, IPC_ERROR_CODES } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
 import { getDatabase } from '../database';
@@ -278,18 +279,64 @@ export function registerAccessScopeHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('governance:listDuties', (_event, userId: unknown) => {
+  // 原单参调用仍返回最近 200 条（含历史）。职责抽屉只翻阅未回收项，游标留在当前会话、
+  // 当前库、同一受权人和同一批授权之内；换人、改权或更换抽屉后须从首页重新核对。
+  let nextDutyPage: {
+    token: string; session: ReturnType<IpcContext['currentUser']>; ended: AbortSignal;
+    db: ReturnType<typeof getDatabase>; userId: number; revision: string;
+    time: string; id: string; shown: number;
+  } | undefined;
+  const dutyCursor = z.string().uuid().nullable().optional();
+  ipcMain.handle('governance:listDuties', (_event, userId: unknown, cursor?: unknown) => {
     try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
     const parsed = parseIpcInput(ScopeId, userId);
     if (!parsed.ok) return parsed.result;
+    const page = parseIpcInput(dutyCursor, cursor);
+    if (!page.ok) return page.result;
     try {
-      return ipcOk(getDatabase().prepare(
-        `SELECT id, business_duty, action, resource_type, resource_id, site_code, plant_code,
-                process_code, batch_id, granted_at, revoked_at
-           FROM governance_acl_grants WHERE user_id = ? ORDER BY granted_at DESC LIMIT 200`,
-      ).all(parsed.data));
-    } catch (error) {
-      return ipcErr('GOVERNANCE_LIST_FAILED', (error as Error).message);
+      const db = getDatabase();
+      const session = ctx.currentUser();
+      const target = parsed.data;
+      const stale = () => ipcErr('STATE_CONFLICT', '职责列表已变化，请重新打开');
+      const previous = page.data ? nextDutyPage : undefined;
+      if (page.data !== undefined) nextDutyPage = undefined;
+      return db.transaction(() => {
+        const actor = userRepository.findById(session.id);
+        if (!actor || actor.is_active !== 1 || actor.role !== 'admin' || actor.account_kind !== 'human' ||
+            actor.username !== session.username) {
+          nextDutyPage = undefined;
+          return ipcErr('UNAUTHORIZED', '请重新验证管理员身份');
+        }
+        const columns = 'id,business_duty,action,resource_type,resource_id,site_code,plant_code,process_code,batch_id,granted_at,revoked_at';
+        if (page.data === undefined) {
+          return ipcOk(db.prepare(`SELECT ${columns} FROM governance_acl_grants
+            WHERE user_id = ? ORDER BY granted_at DESC, id DESC LIMIT 200`).all(target));
+        }
+        if (page.data && (!previous || previous.token !== page.data || previous.ended.aborted ||
+            previous.session !== session || previous.db !== db || previous.userId !== target)) return stale();
+        // 现有合同的授权行不可变，只能新增或终态回收；同事务内核对总数及回收数。
+        const size = db.prepare(`SELECT COUNT(*) AS total, COUNT(revoked_at) AS retired
+          FROM governance_acl_grants WHERE user_id=?`).get(target) as { total: number; retired: number };
+        const revision = size.total + ':' + size.retired;
+        if (previous && previous.revision !== revision) return stale();
+        const rows = db.prepare(`SELECT ${columns},
+            (granted_by_user_id=user_id AND action IN ('REVIEW','APPROVE','VALIDATE','ACTIVATE')) AS self_review
+          FROM governance_acl_grants WHERE user_id=? AND revoked_at IS NULL
+          ${previous ? 'AND (granted_at,id) < (?,?)' : ''}
+          ORDER BY granted_at DESC, id DESC LIMIT 200`)
+          .all(target, ...(previous ? [previous.time, previous.id] : [])) as Array<{ granted_at: string; id: string }>;
+        const shown = (previous?.shown || 0) + rows.length;
+        if (shown < size.total - size.retired) {
+          const tail = rows[rows.length - 1];
+          if (!tail) return stale();
+          nextDutyPage = { token: randomUUID(), session, ended: getSessionEndSignal(), db, userId: target,
+            revision, time: tail.granted_at, id: tail.id, shown };
+        }
+        return ipcOk({ rows, nextCursor: nextDutyPage?.token ?? null });
+      })();
+    } catch {
+      nextDutyPage = undefined;
+      return ipcErr('GOVERNANCE_LIST_FAILED', '业务职责读取失败，请重新打开');
     }
   });
 

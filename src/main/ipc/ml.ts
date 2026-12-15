@@ -1,4 +1,5 @@
-﻿import { makeLogger } from '../logger';
+﻿import { readTaskPredictionDetail } from '../../services/task-prediction-detail';
+import { makeLogger } from '../logger';
 const log = makeLogger('IPC/ML');
 import { ipcMain, dialog } from 'electron';
 import { z } from 'zod';
@@ -6,14 +7,8 @@ import path from 'path';
 import fs from 'fs';
 import { spawn, spawnSync } from 'child_process';
 import { IpcContext } from '../ipc-context';
-import { WINDOW_FEATURE_SCHEMA_VERSION, WINDOW_FEATURE_SCHEMA_CURRENT_HASH } from '../../shared/ml/window-feature-schema';
-import { openGatedTrainingRun, finishTrainingRun, isTrainingAdmissionBlocked, assessableEntitiesForFeatureKeys, datasetValidationReceipt,
-  mergeTrainingDataOrigins, importReceiptIdsForTask, registrableMetrics,
-} from '../../services/formal-training-run-service';
-import { sampleTimeForTask, effectiveValidationForSamples } from '../../services/ml-validation-policy';
-import { mlBridgeService } from '../../services/ml-bridge-service';
+import { mlBridgeService, MlLoadedModelMismatchError } from '../../services/ml-bridge-service';
 import { taskRepository } from '../../repositories/task-repository';
-import { cycleRepository } from '../../repositories/cycle-repository';
 import { recommendationRepository } from '../../repositories/recommendation-repository';
 import { processRepository } from '../../repositories/process-repository';
 import { auditRepository } from '../../repositories/audit-repository';
@@ -23,7 +18,7 @@ import { licenseService } from '../../services/license-service';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { getDatabase } from '../database';
 import { parseIpcInput } from '../ipc-policy';
-import { getMlBundlePath, resolvePythonExe, startMlService, stopMlService, getMlRunMode, setMlBuildInProgress, resetMlRestartCount, setMlUserStopped, getMlStatus } from '../bootstrap';
+import { getMlBundlePath, resolvePythonExe, startMlService, stopMlService, getMlRunMode, setMlBuildInProgress, resetMlRestartCount, setMlUserStopped, getMlStatus, restoreMlOrchestrator } from '../bootstrap';
 import { taskContextBuilder } from '../../services/task-context-builder';
 import { biasCorrectionService } from '../../services/bias-correction-service';
 import { localKnowledgeRepository } from '../../repositories/local-knowledge-repository';
@@ -38,11 +33,7 @@ import { constraintCompilerService } from '../../services/constraint-compiler-se
 import { candidateAdmissionService } from '../../services/candidate-admission-service';
 import { governanceService } from '../../services/governance-service';
 import type { CandidateIndependentPrediction, DecisionCandidateEnvelope } from '../../shared/contracts/candidate-admission';
-import {
-  rebuildMlPoolFromSqlite,
-  recordTrainingSnapshot,
-} from '../../services/ml-lineage-invalidation-service';
-import { buildMonotonicMap, getConfiguredMlValidation, registerMlTrainingHandlers } from './ml-training';
+import { registerMlTrainingHandlers } from './ml-training';
 import { trainFromArchivedTasks } from '../../services/archive-training-service';
 // E1/T1-3：覆盖 helper 已随 What-if 预测层下沉；这里直接依赖核心层，不再经由经济层。
 import { applyNestedOverrides } from '../../services/whatif-predict-service';
@@ -69,21 +60,57 @@ function linspace(lo: number, hi: number, n: number): number[] {
   return out;
 }
 
-/** O2：只在主进程内把候选 MV 覆盖到现有任务上下文，供 predictEphemeral 独立复核。 */
-function applyCandidateOverrides(value: unknown, overrides: Record<string, number>): unknown {
-  if (Array.isArray(value)) return value.map(item => applyCandidateOverrides(item, overrides));
-  if (!value || typeof value !== 'object') return value;
-  const source = value as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(source)) out[key] = applyCandidateOverrides(item, overrides);
-  const fieldCode = typeof source.field_code === 'string' ? source.field_code : '';
-  const next = fieldCode ? overrides[fieldCode] : undefined;
-  if (typeof next === 'number' && Number.isFinite(next)) {
-    for (const key of ['actual_value', 'current_value', 'value_number', 'value']) {
-      if (Object.prototype.hasOwnProperty.call(out, key) && typeof out[key] === 'number') out[key] = next;
-    }
+type WhatIfPrediction = { value: number; q10: number | null; q90: number | null };
+
+// 侧车返回目标数组，历史记录也有按目标码索引的对象。无数值的目标不能充当零。
+function whatIfPredictions(json: string): Map<string, WhatIfPrediction> {
+  const out = new Map<string, WhatIfPrediction>();
+  let parsed: unknown;
+  try { parsed = JSON.parse(json); } catch { return out; }
+  if (!parsed || typeof parsed !== 'object') return out;
+  const rows = 'predictions' in parsed ? parsed.predictions : parsed;
+  if (!rows || typeof rows !== 'object') return out;
+  const finite = (n: unknown) => typeof n === 'number' && Number.isFinite(n) ? n : null;
+  const isList = Array.isArray(rows);
+  for (const [key, item] of Object.entries(rows)) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const row = item as Record<string, unknown>;
+    const code = isList ? row.field_code ?? row.field_name : key;
+    if (typeof code !== 'string' || !code.trim()) continue;
+    const value = finite(isList ? row.predicted_value ?? row.value : row.value ?? row.predicted_value);
+    if (value !== null) out.set(code, { value, q10: finite(row.q10), q90: finite(row.q90) });
   }
   return out;
+}
+
+// 旧接口每个参数只返回一个符号；各目标均有局部贡献且同向才可汇总。
+function gainShapSigns(raw: unknown, targets: string[]): Map<string, number> {
+  const signs = new Map<string, number>();
+  let parsed: unknown;
+  try { parsed = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return signs; }
+  if (!parsed || typeof parsed !== 'object' || !targets.length) return signs;
+  const legacy = !Array.isArray(parsed);
+  if (legacy && targets.length !== 1) return signs;
+  for (const [index, target] of targets.entries()) {
+    const matches = Array.isArray(parsed) ? parsed.filter(row => row?.field_code === target) : [parsed];
+    if (matches.length !== 1) return new Map();
+    const row = matches[0];
+    if (row.method === 'unavailable' || row.method === 'permutation_importance_not_local_attribution') return new Map();
+    const features = legacy ? row.shap_values : row.top_features;
+    if (!Array.isArray(features)) return new Map();
+    const current = new Map<string, number>();
+    for (const item of features) {
+      if (typeof item?.feature !== 'string') continue;
+      const value = legacy ? item.shap_value : item.contribution;
+      if (typeof value === 'number' && Number.isFinite(value)) current.set(item.feature, Math.sign(value));
+    }
+    if (index === 0) {
+      for (const [code, sign] of current) signs.set(code, sign);
+    } else {
+      for (const [code, sign] of signs) if (current.get(code) !== sign) signs.delete(code);
+    }
+  }
+  return signs;
 }
 
 function parseIndependentPrediction(raw: Record<string, unknown>, envelope: DecisionCandidateEnvelope): CandidateIndependentPrediction | null {
@@ -394,8 +421,10 @@ export function registerMlHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('ml:getPrediction', (_event, taskId: number) => {
+  ipcMain.handle('ml:getPrediction', (_event, taskId: number, mode?: unknown) => {
     ctx.assertEntityAccess('task', taskId, 'read');
+    if(mode==='task_detail_v1')return readTaskPredictionDetail(getDatabase(),taskId);
+    if(mode!==undefined)throw new Error('ML_PREDICTION_READ_MODE_INVALID');
     return processRepository.getMLPrediction(taskId);
   });
 
@@ -414,53 +443,6 @@ export function registerMlHandlers(ctx: IpcContext): void {
     }
   });
 
-  // DR-8：BBN 条件概率增量更新
-  // 调用 Python 计算新的 Laplace 平滑值，然后写入本地 causal_edges 表
-  ipcMain.handle('ml:updateBbn', async (_event, parent: string, child: string, rejectionType: string, fieldCode?: string) => {
-    if (!parent || typeof parent !== 'string') return ipcErr('INVALID_PARAM', 'parent 不能为空');
-    if (!child  || typeof child  !== 'string') return ipcErr('INVALID_PARAM', 'child 不能为空');
-
-    const db = getDatabase();
-    // 读取当前 causal_edges 记录（首次为 null，使用先验 0.5 / count=0）
-    const existing = db.prepare(
-      'SELECT p_value, sample_count FROM causal_edges WHERE parent = ? AND child = ?'
-    ).get(parent, child) as { p_value: number; sample_count: number } | undefined;
-
-    const currentP   = existing?.p_value     ?? 0.5;
-    const currentCnt = existing?.sample_count ?? 0;
-
-    try {
-      const mlResult = await mlBridgeService.updateBbn(parent, child, rejectionType, currentP, currentCnt);
-      if (!mlResult.ok) {
-        return ipcErr('ML_SERVICE_ERROR', mlResult.error ?? 'BBN 更新失败');
-      }
-
-      const newP   = mlResult.new_p_value     ?? currentP;
-      const newCnt = mlResult.new_sample_count ?? currentCnt + 1;
-
-      // 写入 / 更新 causal_edges（upsert 语义）
-      db.prepare(`
-        INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type, field_code, updated_at)
-        VALUES (?, ?, ?, ?, 'inferred', ?, datetime('now'))
-        ON CONFLICT(parent, child) DO UPDATE SET
-          p_value      = excluded.p_value,
-          sample_count = excluded.sample_count,
-          field_code   = COALESCE(excluded.field_code, causal_edges.field_code),
-          updated_at   = excluded.updated_at
-      `).run(parent, child, newP, newCnt, typeof fieldCode === 'string' && fieldCode.trim() ? fieldCode.trim() : null);
-
-      return ipcOk({
-        parent,
-        child,
-        field_code: typeof fieldCode === 'string' && fieldCode.trim() ? fieldCode.trim() : null,
-        new_p_value: newP,
-        new_sample_count: newCnt,
-        delta_p: mlResult.delta_p ?? 0,
-      });
-    } catch (e) {
-      return ipcErr('ML_SERVICE_ERROR', (e as Error).message);
-    }
-  });
 
   // P6-10: 训练数据哨兵 — 只读扫描，无需鉴权，供前端在弹窗前预检
   ipcMain.handle('ml:trainSentinelCheck', async (_event) => {
@@ -532,36 +514,65 @@ export function registerMlHandlers(ctx: IpcContext): void {
   // W4-1：查询 ML 进程状态（运行中 / 用户停止 / 重启次数 / 已达上限）
   ipcMain.handle('ml:getStatus', () => getMlStatus());
 
-  // W4-1：用户主动停止 ML 服务（设置停止锁，exit 事件不自动拉起）
-  ipcMain.handle('ml:stop', () => {
-    setMlUserStopped(true);
-    stopMlService();
-    return { ok: true };
+  // 对称的管理员护栏；检查全侧车正在训练的工艺，不只看当前面板选择。
+  function mlLifecycleError(error: unknown) {
+    return { ok: false, code: (error as { code?: string })?.code ?? 'ML_LIFECYCLE_FAILED',
+      message: error instanceof Error ? error.message : String(error) };
+  }
+
+  function lifecycleAdmin(expected?: ReturnType<IpcContext['currentUser']>) {
+    ctx.requireAdmin();
+    const actor = ctx.currentUser();
+    if ((expected && expected !== actor) ||
+        !getDatabase().prepare("SELECT 1 FROM users WHERE id=? AND username=? AND is_active=1 AND role='admin' AND account_kind='human'").get(actor.id, actor.username)) {
+      throw Object.assign(new Error('管理员会话已变更，请重新登录。'), { code: 'UNAUTHORIZED' });
+    }
+    return actor;
+  }
+
+  ipcMain.handle('ml:stop', async () => {
+    try {
+      const actor = lifecycleAdmin();
+      return await mlBridgeService.withManualLifecycle(async () => {
+        if (getMlStatus().running) await mlBridgeService.assertNoActiveTraining();
+        lifecycleAdmin(actor);
+        setMlUserStopped(true);
+        stopMlService();
+        return { ok: true };
+      });
+    } catch (error) { return mlLifecycleError(error); }
   });
 
-  // 手动重启 ML 服务
+  // 启动与重启同一通道。旧进程确认闲置才停止，直到新进程健康才恢复编排器。
   ipcMain.handle('ml:restart', async () => {
     try {
-      ctx.requireAdmin();
-      resetMlRestartCount();
-      setMlUserStopped(false); // W4-1：清除停止锁
-      stopMlService();
-      await new Promise(r => setTimeout(r, 800)); // 等待进程退出
-      startMlService();
-      // 等待服务就绪：最多 30 秒，每 500ms 检查一次。
-      // 放宽到 30s 的原因：PyInstaller onefile 打包的 ml_server.exe（121MB）首次启动需
-      // 解压到 _MEI 临时目录 + import xgboost/sklearn/shap/scipy 等重型库，冷启动常需
-      // 10~20 秒。旧的 8 秒窗口会在 exe 仍在初始化时就误报"启动失败"，用户重复点击
-      // 重启 → taskkill 掐断正在解压的进程 → 残留 _MEI 目录 + 端口竞争 → 反复重启死循环。
-      for (let i = 0; i < 60; i++) {
-        await new Promise(r => setTimeout(r, 500));
-        const ok = await mlBridgeService.isHealthy();
-        if (ok) return { ok: true, message: 'ML 服务已成功重启' };
-      }
-      return { ok: false, message: 'ML 服务重启超时（30秒）：若使用打包 exe，冷启动较慢可稍后再试；或在「系统设置 > ML」配置已安装依赖的 Python 以改用更快的脚本模式' };
-    } catch (err) {
-      return { ok: false, message: String(err) };
-    }
+      const actor = lifecycleAdmin();
+      return await mlBridgeService.withManualLifecycle(async () => {
+        const wasRunning = getMlStatus().running;
+        if (wasRunning) await mlBridgeService.assertNoActiveTraining();
+        lifecycleAdmin(actor);
+        resetMlRestartCount();
+        setMlUserStopped(true); // 延迟期间禁止旧进程自动拉起。
+        stopMlService();
+        if (wasRunning) await new Promise(resolve => setTimeout(resolve, 800));
+        lifecycleAdmin(actor);
+        startMlService();
+        const startedAt = Date.now();
+        do {
+          const health = await mlBridgeService.getHealthStatus(true).catch(() => null);
+          lifecycleAdmin(actor);
+          if (!getMlStatus().running) return { ok: false, code: 'ML_NOT_RUNNING', message: '服务进程未启动。' };
+          if (health?.status === 'ok' && ['ready', 'degraded'].includes(health.service_state)) {
+            if (!restoreMlOrchestrator()) {
+              return { ok: false, code: 'ML_ORCHESTRATOR_RESTORE_FAILED', message: 'ML 服务在线，但数据引擎恢复失败。' };
+            }
+            return { ok: true, message: wasRunning ? 'ML 服务已成功重启' : 'ML 服务已成功启动' };
+          }
+          await new Promise(resolve => setTimeout(resolve, 500));
+        } while (Date.now() - startedAt < 30_000);
+        return { ok: false, code: 'ML_START_TIMEOUT', message: 'ML 服务尚未就绪，请稍后检测服务状态。' };
+      });
+    } catch (error) { return mlLifecycleError(error); }
   });
 
   // ADV-5：读取特征谱系记录（按 added_at 升序）
@@ -575,24 +586,10 @@ export function registerMlHandlers(ctx: IpcContext): void {
     `).all();
   });
 
-  ipcMain.handle('ml:reverseInfer', async (_event, payload: Record<string, unknown>) => {
-    // DR-4：令牌桶限流（反推计算较重，防止并发滥用）
-    if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(1)) {
-      auditRepository.writeAuditLog({ action_code: 'IPC_RATE_LIMIT_HIT', action_target_type: 'system', action_target_id: 0, operator_name: '未知', detail_json: JSON.stringify({ op: 'ml:reverseInfer' }) });
-      return { ok: false, errorCode: 'IPC_RATE_LIMIT_EXCEEDED', error: '调用过于频繁，请稍后再试（每分钟最多 30 次）' };
-    }
-    // P1-01：process_code 缺失时不得下发——ML 端缺省会回退默认工艺（ml/server.py:117），
-    //   拿针状焦模型给别的工艺反算，结果看似正常实则整体错误。此前这里是一句盲 `as` 强转，
-    //   类型里也没有 process_code，等于两头都没人把关（2026-07-19 修）。
-    const revProcessCode = payload['process_code'];
-    if (typeof revProcessCode !== 'string' || !revProcessCode.trim()) {
-      return { ok: false, errorCode: 'ML_REVERSE_NO_PROCESS', error: '未指定所属工艺（process_code），拒绝反算以避免落入默认工艺模型' };
-    }
-    return mlBridgeService.reverseInfer({
-      ...payload,
-      process_code: revProcessCode.trim(),
-    } as Parameters<typeof mlBridgeService.reverseInfer>[0]);
-  });
+
+  // 三个异步入口共用同一工艺标识；缺失时不得让侧车选默认工艺。
+  const reverseProcess = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+  const missingReverseProcess = () => ipcErr('PROCESS_CODE_REQUIRED', '反推任务必须指定所属工艺');
 
   // #24 异步反算：提交（受限流，发起一次后台优化）
   ipcMain.handle('ml:reverseInferSubmit', async (_event, payload: Record<string, unknown>) => {
@@ -600,17 +597,23 @@ export function registerMlHandlers(ctx: IpcContext): void {
       auditRepository.writeAuditLog({ action_code: 'IPC_RATE_LIMIT_HIT', action_target_type: 'system', action_target_id: 0, operator_name: '未知', detail_json: JSON.stringify({ op: 'ml:reverseInferSubmit' }) });
       return { ok: false, errorCode: 'IPC_RATE_LIMIT_EXCEEDED', error: '调用过于频繁，请稍后再试（每分钟最多 30 次）' };
     }
-    return mlBridgeService.reverseInferSubmit(payload);
+    const code = reverseProcess(payload?.process_code);
+    if (!code) return missingReverseProcess();
+    return mlBridgeService.reverseInferSubmit({ ...payload, process_code: code });
   });
 
   // #24 异步反算：轮询状态（轻量、不限流——前端每秒轮询）
   ipcMain.handle('ml:reverseInferStatus', async (_event, processCode?: string) => {
-    return mlBridgeService.reverseInferStatus(processCode);
+    const code = reverseProcess(processCode);
+    if (!code) return missingReverseProcess();
+    return mlBridgeService.reverseInferStatus(code);
   });
 
   // #24 异步反算：取消当前任务
   ipcMain.handle('ml:reverseInferCancel', async (_event, processCode?: string) => {
-    return mlBridgeService.reverseInferCancel(processCode);
+    const code = reverseProcess(processCode);
+    if (!code) return missingReverseProcess();
+    return mlBridgeService.reverseInferCancel(code);
   });
 
   /** V6.2 O2：统一候选信封入口；独立预测只在主进程调用 predictEphemeral。 */
@@ -663,8 +666,12 @@ export function registerMlHandlers(ctx: IpcContext): void {
       }, async envelope => {
         if (!baseContext) return null;
         try {
-          const context = applyCandidateOverrides(JSON.parse(JSON.stringify(baseContext)), Object.fromEntries(envelope.variables.map(variable => [variable.field_code, variable.to_value])));
-          const output = await mlBridgeService.predictEphemeral({ task_id: manifest.task_id as number, context_json: context as Record<string, unknown> });
+          const context = JSON.parse(JSON.stringify(baseContext)) as Record<string, unknown>;
+          // 准入服务已检查实体、工艺及约束；覆盖还须实际命中工艺任务测点，不能将未覆盖的基线冒充反事实。
+          const unmatched = applyNestedOverrides(context,
+            Object.fromEntries(envelope.variables.map(variable => [variable.field_code, variable.to_value])), manifest.task_id as number);
+          if (unmatched.length) return null;
+          const output = await mlBridgeService.predictEphemeral({ task_id: manifest.task_id as number, context_json: context });
           return parseIndependentPrediction(output as unknown as Record<string, unknown>, envelope);
         } catch { return null; }
       }, db, () => {
@@ -686,77 +693,106 @@ export function registerMlHandlers(ctx: IpcContext): void {
     return mlBridgeService.driftStatus(context, processCode);
   });
 
-  // P5-4/G4/C2b：主动采样建议。必须明确工艺；步限基准优先使用调用方显式值，
-  // 缺省时只从该工艺最新任务的权威 actual_value 补齐，绝不以训练中位数冒充当前工况。
-  ipcMain.handle('ml:suggestSampling', async (_event, opts?: { acquisition?: 'ei' | 'explore' | 'auto'; topK?: number; target?: string; currentValues?: Record<string, unknown>; processCode?: string }) => {
+  // 步限与机理校核只能使用同一已授权任务的实测工况；显式值只作一致性检查。
+  ipcMain.handle('ml:suggestSampling', async (_event, opts?: { acquisition?: 'ei' | 'explore' | 'auto'; topK?: number; target?: string; currentValues?: Record<string, unknown>; processCode?: string; taskId?: number; trainingRunId?: string }) => {
     try { licenseService.requireFeature('active.sampling'); } catch (e) {
       return ipcErr('FEATURE_NOT_LICENSED', (e as Error).message);
     }
+    const processCode = typeof opts?.processCode === 'string' ? opts.processCode.trim() : '';
+    if (!processCode) return ipcErr('PROCESS_CODE_REQUIRED', '主动采样必须先选择所属工艺，拒绝回退默认模型');
+    const taskId = opts?.taskId;
+    if (typeof taskId !== 'number' || !Number.isSafeInteger(taskId) || taskId <= 0) {
+      return ipcErr('INVALID_TASK_ID', '主动采样必须指定基准任务');
+    }
+    try {
+      ctx.assertEntityAccess('task', taskId, 'execute');
+    } catch (error) {
+      const code = (error as { errorCode?: string }).errorCode;
+      return ipcErr(code === 'ENTITY_NOT_FOUND' ? code : 'ENTITY_ACCESS_DENIED', '无法访问指定的基准任务');
+    }
+    // 调试必须点名版本，是否允许由主进程运行模式决定。摘要、名单、工况与方向不能注入。
+    const allowedKeys = ['processCode', 'taskId', 'acquisition', 'topK', 'target', 'currentValues', 'trainingRunId'];
+    if (!opts || Object.keys(opts).some(key => !allowedKeys.includes(key)) ||
+        (opts.target !== undefined && (typeof opts.target !== 'string' || !opts.target.trim()))) {
+      return ipcErr('INVALID_PARAM', '采样请求包含无效参数');
+    }
+    const acquisition = opts.acquisition === undefined ? 'auto' : opts.acquisition;
+    // 当前任务没有可核验的目标方向来源。不得把字段名、单调性或调用者的 sense 当成优化方向。
+    if (acquisition === 'ei') return ipcErr('OBJECTIVE_SENSE_REQUIRED', '缺少已确认的优化方向，不能使用 EI 采样');
+    if (acquisition !== 'auto' && acquisition !== 'explore') return ipcErr('INVALID_PARAM', '采样策略无效');
     try {
       const db = getDatabase();
-      const processCode = typeof opts?.processCode === 'string' && opts.processCode.trim() ? opts.processCode.trim() : '';
-      if (!processCode) return ipcErr('PROCESS_CODE_REQUIRED', '主动采样必须先选择所属工艺，拒绝回退默认模型');
-      // O1：边界/步限/硬机理统一由主进程约束编译器生成，renderer/ML 不能覆盖工业事实源。
-      const constraintSet = constraintCompilerService.compileForProcess(processCode, { operation: 'GPBO' }, db);
-      if (constraintSet.status === 'BLOCKED') {
-        return ipcErr('CONSTRAINT_COMPILATION_FAILED', `候选域已阻断：${constraintSet.failure_codes.join(',')}`);
-      }
-      const bounds: Record<string, [number, number]> = { ...constraintSet.adapters.gpbo.bounds };
-      const frows = db.prepare(
-        "SELECT field_code, safe_range_min AS lo, safe_range_max AS hi, max_step_change, precision_abs FROM field_dictionary " +
-        "WHERE (process_code = ? OR process_code IS NULL) AND field_category = 'process' " +
-        "AND safe_range_min IS NOT NULL AND safe_range_max IS NOT NULL AND safe_range_max > safe_range_min"
-      ).all(processCode) as Array<{ field_code: string; lo: number; hi: number; max_step_change: number | null; precision_abs: number | null }>;
-      const maxStepChange: Record<string, number> = { ...constraintSet.adapters.gpbo.max_step_change };
-      const uncertainty: Record<string, number> = {};
-      for (const r of frows) {
-        if (r.precision_abs !== null && Number.isFinite(r.precision_abs) && r.precision_abs >= 0) uncertainty[r.field_code] = r.precision_abs;
-      }
-      const precisionRows = db.prepare(
-        "SELECT field_code, precision_abs FROM field_dictionary WHERE (process_code = ? OR process_code IS NULL) AND precision_abs IS NOT NULL"
-      ).all(processCode) as Array<{ field_code: string; precision_abs: number }>;
-      for (const row of precisionRows) if (Number.isFinite(row.precision_abs) && row.precision_abs >= 0) uncertainty[row.field_code] = row.precision_abs;
-      const limits: Record<string, [number, number]> = {};
-      for (const row of constraintSet.adapters.what_if.limits) limits[row.field_code] = [row.min, row.max];
-      if (Object.keys(bounds).length === 0) {
-        return ipcErr('NO_ADJUSTABLE_FIELDS', '无可调参数字段：请在字段字典为工艺类字段配置 safe_range（安全操作区间）');
-      }
-      const mechanismConstraints = constraintSet.adapters.gpbo.mechanism_constraints.map((item, index) => ({
-        id: index + 1,
-        name: item.constraint_id,
-        expr: item.expr,
-        criterion_type: 'boolean' as const,
-        range_lo: null,
-        range_hi: null,
-      }));
-      const currentValues: Record<string, number> = {};
-      for (const [key, value] of Object.entries(opts?.currentValues || {})) {
-        const numeric = typeof value === 'number' ? value : parseFloat(String(value));
-        if (Number.isFinite(numeric)) currentValues[key] = numeric;
-      }
       const latestRows = db.prepare(`SELECT v.field_code, v.actual_value
         FROM task_process_metric_values v
         JOIN analysis_tasks t ON t.id = v.task_id
         WHERE t.process_code = ? AND v.actual_value IS NOT NULL
-          AND t.task_type <> 'scale_up_deduction'
-        ORDER BY CASE WHEN v.sampled_at IS NULL THEN 1 ELSE 0 END, v.sampled_at DESC, t.updated_at DESC, v.id DESC`
-      ).all(processCode) as Array<{ field_code: string; actual_value: number }>;
-      for (const row of latestRows) {
-        if (currentValues[row.field_code] === undefined && Number.isFinite(row.actual_value)) currentValues[row.field_code] = row.actual_value;
+          AND t.task_type <> 'scale_up_deduction' AND v.task_id = ?`
+      ).all(processCode, taskId) as Array<{ field_code: string; actual_value: number }>;
+      if (!latestRows.length) return ipcErr('EVIDENCE_INCOMPLETE', '所选工艺下没有可用的基准任务实测值');
+
+      // 约束摘要必须包含这次调用的任务身份与实测值，不能只按工艺编译。
+      const constraintSet = constraintCompilerService.compileForProcess(processCode, { operation: 'GPBO', taskId }, db);
+      if (constraintSet.status === 'BLOCKED') {
+        return ipcErr('CONSTRAINT_COMPILATION_FAILED', `候选域已阻断：${constraintSet.failure_codes.join(',')}`);
       }
+      const uncertainty: Record<string, number> = {};
+      const processFields = new Set<string>();
+      const fields = db.prepare(
+        "SELECT field_code, field_category, precision_abs FROM field_dictionary WHERE (process_code = ? OR process_code IS NULL)"
+      ).all(processCode) as Array<{ field_code: string; field_category: string; precision_abs: number | null }>;
+      for (const row of fields) {
+        if (row.field_category === 'process') processFields.add(row.field_code);
+        if (row.precision_abs !== null && Number.isFinite(row.precision_abs) && row.precision_abs >= 0) {
+          uncertainty[row.field_code] = row.precision_abs;
+        }
+      }
+      // 编译器汇合三张任务值表；过程基准必须逐项与本任务的 actual_value 相符。
+      // 同码冲突不得按查询顺序择一，也不能以原料/产品值或别的任务补齐。
+      const currentValues: Record<string, number> = Object.create(null);
+      for (const { field_code: code, actual_value: value } of latestRows) {
+        if (!processFields.has(code) || !Number.isFinite(value) || constraintSet.current_values[code] !== value) {
+          return ipcErr('STATE_CONFLICT', '基准任务实测值与工艺或约束证据不一致');
+        }
+        currentValues[code] = value;
+      }
+      const required = new Set([
+        ...constraintSet.mv_whitelist,
+        ...Object.keys(constraintSet.adapters.gpbo.bounds).filter(code => processFields.has(code)),
+        ...Object.keys(constraintSet.adapters.gpbo.max_step_change).filter(code => processFields.has(code)),
+        ...constraintSet.adapters.gpbo.mechanism_constraints.flatMap(item => item.fields),
+      ]);
+      for (const code of required) {
+        if (!Number.isFinite(currentValues[code])) return ipcErr('EVIDENCE_INCOMPLETE', '基准任务缺少所需的实测工况');
+      }
+      const supplied = opts?.currentValues;
+      if (supplied !== undefined && (!supplied || typeof supplied !== 'object' || Array.isArray(supplied) ||
+          Object.entries(supplied).some(([code, value]) => !Number.isFinite(value) || currentValues[code] !== value))) {
+        return ipcErr('STATE_CONFLICT', '传入工况与基准任务实测值不一致');
+      }
+      const session = ctx.currentUser();
+      const confirmAccess = () => {
+        if (ctx.currentUser() !== session) throw new Error('采样期间登录会话已切换');
+        licenseService.requireFeature('active.sampling');
+        ctx.assertEntityAccess('task', taskId, 'execute');
+      };
       const res = await mlBridgeService.suggestSampling({
-        bounds, limits, max_step_change: maxStepChange, uncertainty, mechanism_constraints: mechanismConstraints, current_values: currentValues,
-        acquisition: opts?.acquisition || 'auto',
-        top_k: Math.min(Math.max(parseInt(String(opts?.topK ?? 5), 10) || 5, 1), 10),
-        ...(opts?.target ? { target: opts.target } : {}), process_code: processCode,
-        constraint_set_sha256: constraintSet.content_sha256,
-      });
-      // 主进程最终放行闸：即便 ML 服务发生契约回退，也绝不将没有通过区间校核的建议交给 UI。
-      if (res.ok && Array.isArray(res.suggestions) && res.suggestions.some((item) => item.interval_validation?.passed !== true)) {
-        return ipcOk({ ...res, suggestions: [], constraint_blocked: true, constraint_reason: 'MECHANISM_INTERVAL_VALIDATION_MISSING' });
+        ...(Object.hasOwn(opts, 'trainingRunId') ? { training_run_id: opts.trainingRunId } : {}),
+        process_code: processCode, task_id: taskId, acquisition, uncertainty,
+        measured: Object.keys(currentValues),
+        top_k: Math.min(Math.max(parseInt(String(opts.topK ?? 5), 10) || 5, 1), 10),
+        target: opts.target?.trim(),
+      }, constraintSet, confirmAccess);
+      if (res.suggestions?.length) {
+        // 侧车等待期间授权或实测工况可能变化；旧结果不能套用新任务状态。
+        confirmAccess();
+        const now = constraintCompilerService.compileForProcess(processCode, { operation: 'GPBO', taskId }, getDatabase());
+        if (now.content_sha256 !== constraintSet.content_sha256) {
+          return ipcErr('STATE_CONFLICT', '采样期间基准任务或约束发生变化，已舍弃结果');
+        }
       }
       return ipcOk(res);
     } catch (e) {
+      if (e instanceof MlLoadedModelMismatchError) return ipcErr(e.code, e.message);
       return ipcErr('SUGGEST_SAMPLING_FAILED', (e as Error).message);
     }
   });
@@ -1185,46 +1221,20 @@ export function registerMlHandlers(ctx: IpcContext): void {
     // 读取已存预测（提取目标字段 + SHAP 信息）。若无已存预测，则依赖在线 ML 服务跑一次
     // 临时基线预测（不落库）来确定目标字段——增益矩阵本就用 predictEphemeral 做扰动，
     // 不应仅因任务尚未在「预测查询」页存过结果就硬性阻断。
-    // 把 ML 预测 JSON 归一化为 {field_code: 数值预测值}。
-    // ML 服务返回 predictions 为数组（元素含 field_code + predicted_value）；兼容历史 object 键格式（{code:{value}}）。
-    const normalizePredMap = (predictionJson: string): Record<string, number> => {
-      const out: Record<string, number> = {};
-      let parsed: unknown;
-      try { parsed = JSON.parse(predictionJson); } catch { return out; }
-      const root = (parsed ?? {}) as Record<string, unknown>;
-      const preds = (root['predictions'] ?? root) as unknown;
-      if (Array.isArray(preds)) {
-        for (const el of preds) {
-          const o = el as Record<string, unknown>;
-          const fc = (o['field_code'] ?? o['field_name']) as string | undefined;
-          const v = typeof o['predicted_value'] === 'number' ? (o['predicted_value'] as number)
-                  : (typeof o['value'] === 'number' ? (o['value'] as number) : null);
-          if (typeof fc === 'string' && fc.length > 0 && v !== null && isFinite(v)) out[fc] = v;
-        }
-      } else if (preds && typeof preds === 'object') {
-        for (const [k, vObj] of Object.entries(preds as Record<string, unknown>)) {
-          const o = (vObj ?? {}) as Record<string, unknown>;
-          const v = typeof o['value'] === 'number' ? (o['value'] as number)
-                  : (typeof o['predicted_value'] === 'number' ? (o['predicted_value'] as number) : null);
-          if (v !== null && isFinite(v)) out[k] = v;
-        }
-      }
-      return out;
-    };
-
     const existingPred = processRepository.getMLPrediction(taskId);
     let targetFieldCodes: string[] = [];
     if (existingPred && existingPred.prediction_json) {
-      targetFieldCodes = Object.keys(normalizePredMap(existingPred.prediction_json));
+      targetFieldCodes = Array.from(whatIfPredictions(existingPred.prediction_json).keys());
     }
 
+    const storedTargets = targetFieldCodes;
     if (targetFieldCodes.length === 0) {
       try {
         const baselineOut = await mlBridgeService.predictEphemeral({
           task_id: taskId,
           context_json: JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>,
         });
-        targetFieldCodes = Object.keys(normalizePredMap(baselineOut.prediction_json));
+        targetFieldCodes = Array.from(whatIfPredictions(baselineOut.prediction_json).keys());
       } catch (e) {
         // error 为可翻译模板（{detail} 占位由前端 t() 插值），detail 为后端原始诊断信息
         // Z1 ㊿：原先一律报「ML 服务未就绪或模型未训练」——装机实测真因是随包模型的特征契约版本已停用（服务就绪、模型也训练过），
@@ -1317,25 +1327,9 @@ export function registerMlHandlers(ctx: IpcContext): void {
       return { ok: false, error: '当前任务没有可分析的工艺参数。增益矩阵需要工艺参数同时满足：①该任务已录入实测值；②已在「工艺组态中心」为该字段配置「安全区间（最小/最大值）」。请补齐后重试。' };
     }
 
-    // 从 shap_json 补充 SHAP 符号（per param 字段的 shap_value 方向）；无已存预测时跳过
-    if (existingPred && existingPred.shap_json) {
-      try {
-        const shapParsed = typeof existingPred.shap_json === 'string' ? JSON.parse(existingPred.shap_json) : existingPred.shap_json;
-        const shapMap: Record<string, number> = {};
-        if (Array.isArray(shapParsed.shap_values)) {
-          for (const sv of shapParsed.shap_values as Array<{ feature: string; shap_value: number }>) {
-            if (sv && sv.feature && typeof sv.shap_value === 'number') {
-              shapMap[sv.feature] = sv.shap_value;
-            }
-          }
-        }
-        for (const p of params) {
-          if (p.fieldCode in shapMap) {
-            p.shapSign = shapMap[p.fieldCode] >= 0 ? 1 : -1;
-          }
-        }
-      } catch { /* ignore SHAP parse failure */ }
-    }
+    // 临时基线和历史归因不能混用。
+    const signs = gainShapSigns(existingPred?.shap_json, storedTargets);
+    for (const p of params) p.shapSign = signs.get(p.fieldCode) ?? null;
 
     // 中心差分：每个参数字段 2 次 predictEphemeral
     const gains: Record<string, Record<string, number | null>> = {};
@@ -1348,7 +1342,7 @@ export function registerMlHandlers(ctx: IpcContext): void {
 
       const makeCtx = (overrideVal: number) => {
         const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
-        const unmatched = applyNestedOverrides(modCtx, { [p.fieldCode]: overrideVal });
+        const unmatched = applyNestedOverrides(modCtx, { [p.fieldCode]: overrideVal }, taskId);
         for (const fieldCode of unmatched) unmatchedFieldCodes.add(fieldCode);
         return { modCtx, unmatched };
       };
@@ -1361,13 +1355,13 @@ export function registerMlHandlers(ctx: IpcContext): void {
           mlBridgeService.predictEphemeral({ task_id: taskId, context_json: minusCtx.modCtx }),
         ]);
 
-        const predsPlus = normalizePredMap(outPlus.prediction_json);
-        const predsMinus = normalizePredMap(outMinus.prediction_json);
+        const predsPlus = whatIfPredictions(outPlus.prediction_json);
+        const predsMinus = whatIfPredictions(outMinus.prediction_json);
 
         gains[p.fieldCode] = {};
         for (const tc of targetFieldCodes) {
-          const vPlus = predsPlus[tc];
-          const vMinus = predsMinus[tc];
+          const vPlus = predsPlus.get(tc)?.value;
+          const vMinus = predsMinus.get(tc)?.value;
           if (typeof vPlus === 'number' && isFinite(vPlus) && typeof vMinus === 'number' && isFinite(vMinus)) {
             gains[p.fieldCode][tc] = (vPlus - vMinus) / (2 * delta);
           } else {
@@ -1435,22 +1429,14 @@ export function registerMlHandlers(ctx: IpcContext): void {
 
     for (const sv of sweepValues) {
       const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
-      for (const fc of applyNestedOverrides(modCtx, { [sweepFieldCode]: sv })) unmatchedFieldCodes.add(fc);
+      for (const fc of applyNestedOverrides(modCtx, { [sweepFieldCode]: sv }, taskId)) unmatchedFieldCodes.add(fc);
 
       try {
         const out = await mlBridgeService.predictEphemeral({ task_id: taskId, context_json: modCtx });
         const isOod = out.ood_status === 'out_of_dist';
-        let rawPreds: Record<string, unknown> = {};
-        try { const parsed = JSON.parse(out.prediction_json); rawPreds = parsed.predictions ?? parsed ?? {}; } catch { /* keep empty */ }
-        const entry: Record<string, { pred: number; q10: number | null; q90: number | null; is_ood: boolean }> = {};
-        for (const [target, p] of Object.entries(rawPreds)) {
-          const pObj = p as Record<string, unknown>;
-          entry[target] = {
-            pred: typeof pObj['value'] === 'number' ? pObj['value'] : 0,
-            q10: typeof pObj['q10'] === 'number' ? pObj['q10'] : null,
-            q90: typeof pObj['q90'] === 'number' ? pObj['q90'] : null,
-            is_ood: isOod,
-          };
+        const entry: SweepPoint['predictions'] = Object.create(null);
+        for (const [target, { value, q10, q90 }] of whatIfPredictions(out.prediction_json)) {
+          entry[target] = { pred: value, q10, q90, is_ood: isOod };
         }
         results.push({ value: sv, predictions: entry });
       } catch {
@@ -1484,25 +1470,13 @@ export function registerMlHandlers(ctx: IpcContext): void {
     const contextPkg = taskContextBuilder.build(taskDetail);
 
     const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
-    const unmatchedFieldCodes = applyNestedOverrides(modCtx, overrideValues);
+    const unmatchedFieldCodes = applyNestedOverrides(modCtx, overrideValues, taskId);
 
     try {
       const out = await mlBridgeService.predictEphemeral({ task_id: taskId, context_json: modCtx });
       const isOod = out.ood_status === 'out_of_dist';
-      let rawPreds: Record<string, unknown> = {};
-      try { const parsed = JSON.parse(out.prediction_json); rawPreds = parsed.predictions ?? parsed ?? {}; } catch { /* keep empty */ }
-      // 构造 per-target predictions 供前端数值卡
-      const predictions: Record<string, { value: number; q10: number | null; q90: number | null }> = {};
-      const oodFlags: Record<string, boolean> = {};
-      for (const [target, p] of Object.entries(rawPreds)) {
-        const pObj = p as Record<string, unknown>;
-        predictions[target] = {
-          value: typeof pObj['value'] === 'number' ? pObj['value'] : 0,
-          q10: typeof pObj['q10'] === 'number' ? pObj['q10'] : null,
-          q90: typeof pObj['q90'] === 'number' ? pObj['q90'] : null,
-        };
-        oodFlags[target] = isOod;
-      }
+      const predictions = Object.fromEntries(whatIfPredictions(out.prediction_json));
+      const oodFlags = Object.fromEntries(Object.keys(predictions).map(code => [code, isOod]));
       // #25②：模型未产出任何预测目标 → 升级为精准诊断（取代「无预测结果，请先训练模型」误导文案）。
       if (Object.keys(predictions).length === 0) {
         return { ok: false, error: await diagnoseEmptyTargets(taskId) };

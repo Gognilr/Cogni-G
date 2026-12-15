@@ -31,7 +31,137 @@ function t(name, fn) {
 
 // 服务层模块（含 logger / database）在 require 期就要 electron app，
 // 所以这道门跟仓库里其它服务层门一样跑在 electron 下，而不是裸 node。
-app.whenReady().then(() => {
+// 只用临时库与合成任务。实际导出不联网；替代 RAG 与后台增强，不接入侧车。
+async function exerciseOffline(dir) {
+  const { ipcMain } = require('electron');
+  const database = require('../dist/main/database');
+  const db = database.initDatabase(path.join(dir, 'fixture.db'));
+  const ctx = require('../dist/main/ipc-context');
+  const { taskRepository: repo } = require('../dist/repositories/task-repository');
+  const { cdpExportService: cdp } = require('../dist/services/cdp-export-service');
+  const approval = require('../dist/main/outbound-preview-approval');
+  const { installOutboundPreviewFixture } = require(path.join(R, 'test/helpers/outbound-preview-fixture'));
+  const previews = installOutboundPreviewFixture(approval);
+  const originalHandle = ipcMain.handle;
+  const builder = require('../dist/services/outbound/outbound-request-builder');
+  const config = require('../dist/services/model-config-service').modelConfigService;
+  const cleanup = [];
+  function replace(obj, key, value) {
+    const old = obj[key];
+    cleanup.push(() => { obj[key] = old; });
+    obj[key] = value;
+  }
+  try {
+    replace(config, 'getActiveProviderConfig', () => ({ model_type: 'stub' }));
+    replace(config, 'getDefaultProvider', () => ({ id: 'stub', provider_type: 'local' }));
+    replace(require('../dist/services/analysis-enrichment-service').analysisEnrichmentService, 'ensure', async () => {});
+    const trace = [];
+    const rag = { plant_docs: 'J58FakePlant', industry_refs: 'J58FakeRef' };
+    replace(require('../dist/services/outbound/context-builders'), 'fetchRagBlocks', async () => {
+      trace.push('rag');
+      return rag;
+    });
+    replace(require('../dist/services/local-context-builder'), 'buildLocalContextPack', () => {
+      trace.push('local-evidence');
+      return { evidence_block_text: 'J58FakeEvidence' };
+    });
+    const userId = Number(db.prepare("INSERT INTO users(username,display_name,password_hash,role) VALUES('j58','合成','x','admin')").run().lastInsertRowid);
+    ctx.setCurrentUser({ id: userId, username: 'j58', display_name: '合成', role: 'admin' });
+    db.prepare("INSERT INTO process_defs(process_code,process_name,is_builtin) VALUES('j58_synthetic','合成工艺',1)").run();
+    db.prepare("INSERT INTO prompt_templates(template_code,template_name,task_type,is_default,active_version_no,enabled) VALUES('J58','合成','target_achievement',1,'1',1)").run();
+    db.prepare("INSERT INTO prompt_template_versions(template_code,version_no,role_prompt,task_prompt,data_prompt,reasoning_prompt,output_prompt,created_by) VALUES('J58','1','合成分析 {{industry_ref_knowledge}}','合成目标 {{plant_doc_evidence}}','{{context}}','合成推理','返回 JSON','test')").run();
+    const { id } = repo.createTask({ task_name: '合成离线任务', task_type: 'target_achievement', task_source: 'manual',
+      confidentiality_level: 'normal', creator_name: '合成', creator_user_id: userId, target_summary: '合成目标' });
+    db.prepare("UPDATE analysis_tasks SET process_code='j58_synthetic',task_status='awaiting_offline_result' WHERE id=?").run(id);
+
+    // 标记实际调用和上下游值，不能靠改函数名、补注释或调用后丢掉结果蒙混过关。
+    const { renderOutboundPromptWithRag, buildOutboundContext, assembleOutboundMessages } = builder;
+    let prompt, context, messages, block = true;
+    replace(builder, 'renderOutboundPromptWithRag', (input, blocks) => {
+      assert.strictEqual(input.isLocalProvider, false);
+      assert.strictEqual(blocks, undefined, '离线导出及预览不能传入本地知识块');
+      trace.push('prompt');
+      prompt = renderOutboundPromptWithRag(input, blocks);
+      return prompt;
+    });
+    replace(builder, 'buildOutboundContext', input => {
+      assert.strictEqual(input.isLocalProvider, false);
+      assert.strictEqual(input.desensitizedPackage, prompt.desensitizedPackage);
+      trace.push('context');
+      if (block) return { ok: false, reasonCode: 'J58_TEST_BLOCK', message: '合成拒绝' };
+      context = buildOutboundContext(input);
+      return context;
+    });
+    replace(builder, 'assembleOutboundMessages', input => {
+      assert.strictEqual(input.isLocalProvider, false);
+      assert.strictEqual(input.renderedPrompt, prompt.renderedPrompt);
+      assert.strictEqual(input.contextJson, context.contextJson);
+      assert.strictEqual(input.c5ResponseInstruction, context.c5ResponseInstruction);
+      trace.push('messages');
+      messages = assembleOutboundMessages(input);
+      return messages;
+    });
+    const file = path.join(dir, 'fixture.cdp');
+    const send = () => cdp.exportTaskToPath(id, file, {}, '合成', true);
+    await assert.rejects(send(), /J58_TEST_BLOCK.*合成拒绝/);
+    assert.deepStrictEqual(trace.splice(0), ['prompt', 'context']);
+    assert.strictEqual(previews.length, 0);
+    assert.strictEqual(fs.existsSync(file), false);
+    assert.strictEqual(repo.getTaskById(id).outbound_permission, false);
+    block = false;
+    const preview = await cdp.previewTaskOutbound(id, '合成');
+    assert.deepStrictEqual(trace.splice(0), ['prompt', 'context', 'messages']);
+    assert.match(preview.prompt_text, /合成分析/);
+    assert.doesNotMatch(JSON.stringify(preview), /J58Fake/);
+    assert.strictEqual(previews.length, 0);
+    assert.strictEqual(fs.existsSync(file), false);
+    assert.strictEqual(repo.getTaskById(id).outbound_permission, false);
+    await send();
+    assert.deepStrictEqual(trace, ['prompt', 'context', 'messages']);
+    const bytes = fs.readFileSync(file);
+    const body = bytes.subarray(36).toString('utf8');
+    assert.strictEqual(previews.length, 1);
+    assert.strictEqual(body, previews[0].outbound_body);
+    assert.match(body, /合成目标/);
+    assert.doesNotMatch(body, /j58_synthetic|restoration_snapshot|alias_map|J58Fake/);
+    const pkg = cdp.importTask(file).payload;
+    assert.ok(pkg.request.messages.length > 0);
+    const { projectOutboundIdentityPayload } = require('../dist/services/outbound/outbound-identity-projection');
+    assert.deepStrictEqual(pkg.request.messages, projectOutboundIdentityPayload(id, messages.apiMessages));
+    assert.strictEqual(pkg.request.response_contract, context.c5ResponseInstruction);
+    console.log('  ✓ 离线导出实际三步、拒绝停步、预览与导出零读本地知识、审批与脱敏落盘一致');
+
+    let receive;
+    ipcMain.handle = (name, fn) => { if (name === 'task:receiveOfflineResult') receive = fn; };
+    try { require('../dist/main/ipc/task').registerTaskHandlers(ctx.createIpcContext()); }
+    finally { ipcMain.handle = originalHandle; }
+    for (const [text, finish] of [['不是结构化响应', 'stop'], ['', 'length']]) {
+      const result = await receive({}, id, JSON.stringify({
+        schema_version: 2, source: 'offline_gateway', model_name: 'stub', model_version: 'fixture',
+        process_code: pkg.task.process_code, generated_at: new Date().toISOString(),
+        input_manifest_sha256: bytes.subarray(4, 36).toString('hex'), raw_completion: text, finish_reason: finish,
+      }), '合成');
+      assert.strictEqual(result.ok, false);
+      assert.strictEqual(result.errorCode, 'OFFLINE_COMPLETION_UNPARSEABLE');
+      assert.ok(result.errorMsg.includes('finish_reason=' + finish));
+      assert.strictEqual(result.evidence.decision_allowed, false);
+      assert.strictEqual(repo.getTaskById(id).task_status, 'awaiting_offline_result');
+      for (const table of ['recommendations', 'decision_snapshots']) {
+        assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM ' + table + ' WHERE task_id=?').get(id).n, 0);
+      }
+    }
+    console.log('  ✓ 空响应与无效正文明确拒收、不落建议或快照、不推进状态');
+  } finally {
+    for (const undo of cleanup.reverse()) undo();
+    ctx.setCurrentUser(null);
+    approval.setOutboundPreviewWindowProvider(null);
+    database.closeDatabase();
+  }
+}
+
+const scratch = fs.mkdtempSync(path.join(require('os').tmpdir(), 'cogni-j58-'));
+app.setPath('userData', scratch);
+app.whenReady().then(async () => {
 try {
 console.log('TC67-J58-OUTBOUND-PARITY');
 
@@ -43,12 +173,6 @@ const importSrc = fs.readFileSync(path.join(R, 'src/main/ipc/task.ts'), 'utf8');
 t('直连路径走共用的外发构建器（三步齐全）', () => {
   for (const fn of ['renderOutboundPrompt', 'buildOutboundContext', 'assembleOutboundMessages']) {
     assert(directSrc.includes(fn + '('), '直连路径必须调用 ' + fn);
-  }
-});
-
-t('离线导出走同一个构建器（三步齐全，一步都不许跳）', () => {
-  for (const fn of ['renderOutboundPrompt', 'buildOutboundContext', 'assembleOutboundMessages']) {
-    assert(exportSrc.includes(fn + '('), '导出路径必须调用 ' + fn + '——跳过它就是绕过出境门');
   }
 });
 
@@ -103,20 +227,36 @@ t('C5 响应证据门：引用未登记的证据必须阻断（含正例对照�
     '已登记的 evidence 引用必须放行——否则上面那条负例是恒真的，等于没守住任何东西');
 });
 
-t('响应处理器的阻断都指名原因码，不吞不静默', () => {
-  // 这里不铺整库（脱敏还原要真库），只验"失败时说得出是哪一道门"——
-  // 它正是旧网关最缺的：旧实现把解析失败塞进一句笼统的错误里。
-  const out = processor.processOutboundCompletion({
-    taskId: -1, contentToParse: '这不是 JSON，只是一段话',
+function complete(text) {
+  return processor.processOutboundCompletion({
+    taskId: -1, contentToParse: text,
     contextPackage: {}, c5AllowedEvidenceFieldCodes: [], c5EvidenceRefs: [],
     c5ContextHash: null, requestId: 'gate-test', operatorName: '门禁',
   });
-  assert.strictEqual(out.ok, false, '库没起来时必须如实失败，不得假装拿到了建议');
-  assert(typeof out.reasonCode === 'string' && out.reasonCode.length > 0,
-    '阻断必须带原因码——"some(...) 把所有可能原因一起报"等于没报');
-  assert(typeof out.message === 'string' && out.message.length > 0, '阻断必须带人话');
-  assert(Array.isArray(out.missingEvidence) && out.missingEvidence.length > 0,
-    '阻断必须说清缺哪一项证据');
+}
+
+t('无结构化响应是空中间态，绝无候选结果；拒收由入口按停止原因归因', () => {
+  assert.deepStrictEqual(complete('这不是 JSON，只是一段话'), {
+    ok: true, empty: true, responsePayload: null, restoredJson: null, secondRuleResult: null, recommendations: [],
+  });
+});
+
+t('可解析正文若还原环境不可用，须明确报告第二道校验失败', () => {
+  const out = complete(JSON.stringify({ schema_version: 'v2', result_summary: '合成', recommendations: [] }));
+  assert.strictEqual(out.ok, false);
+  assert.strictEqual(out.reasonCode, 'SECOND_RULE_EXECUTION_FAILED');
+  assert.ok(out.message.trim());
+  assert.ok(out.missingEvidence.includes('second_rule_check'));
+});
+
+t('结构化响应未登记证据被处理器明确阻断', () => {
+  const out = complete(JSON.stringify({ schema_version: 'v2', result_summary: '合成',
+    recommendations: [{ recommendation_code: 'J58', evidence_fields: [{ field_code: 'not_registered' }],
+      suggestion_five_part: { goal: { goal_text: '合成' }, action: { action_target_code: 'j58' } } }] }));
+  assert.strictEqual(out.ok, false);
+  assert.strictEqual(out.reasonCode, 'C5_RESPONSE_EVIDENCE_REFERENCE_NOT_REGISTERED');
+  assert.ok(out.message.includes(out.reasonCode));
+  assert.deepStrictEqual(out.missingEvidence, ['c5_registered_evidence_reference']);
 });
 
 // ── 3. 别名钥匙不出境 ───────────────────────────────────────────────────────
@@ -128,11 +268,14 @@ t('图谱别名反查表只落本机，绝不写进 .cdp', () => {
   assert(mig.includes('cdp_export_contexts'), 'v99 必须建出别名上下文表');
 });
 
+  await exerciseOffline(scratch);
   console.log(failed === 0 ? 'TC67-J58-OUTBOUND-PARITY 全部通过' : `TC67-J58-OUTBOUND-PARITY 失败 ${failed} 项`);
 } catch (e) {
   console.error((e && e.stack) || e);
   failed += 1;
 }
+try { fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }); }
+catch (e) { failed++; console.error(e.message); }
 // 硬落退出码：electron 的自然退出不可靠（引导库坑 ④）。
 app.exit(failed === 0 ? 0 : 1);
 });

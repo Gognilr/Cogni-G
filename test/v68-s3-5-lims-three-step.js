@@ -648,14 +648,17 @@ async function main() {
     });
 
     // ═══ 接线 ═════════════════════════════════════════════════════════════════════
-    await test('接线：三个新通道在 preload 有出口；化验导入提交后仍 nudge 编排器（S3-3 触发保持：原入口 + 三步导入各一次）', () => {
+    await test('接线：三步导入继续触发编排器，旧预览和直写通道已退役', () => {
       const preload = fs.readFileSync(path.join(root, 'src', 'main', 'preload.ts'), 'utf8');
       for (const channel of ['previewOperator', 'confirmOperatorMappings', 'importOperator']) {
         assert.ok(preload.includes(`'limsImport:${channel}'`), `preload 缺 limsImport:${channel}`);
       }
       const ipc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'lims-import.ts'), 'utf8');
       const nudges = ipc.match(/mlEngineOrchestrator\.nudge\([^)]*'lims_import'\)/g) || [];
-      assert.strictEqual(nudges.length, 2, '原 importFile 与三步导入 importOperator 都必须 nudge');
+      assert.strictEqual(nudges.length, 1, '三步导入只触发一次');
+      for (const channel of ['preview', 'importFile']) {
+        assert.ok(!preload.includes(`'limsImport:${channel}'`) && !ipc.includes(`'limsImport:${channel}'`));
+      }
       assert.match(ipc, /'limsImport:importOperator'[\s\S]*?nudge\(parsed\.data\.process_code, 'lims_import'\)/);
       const panelSource = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'data-gateway', 'operator-import-panel.js'), 'utf8');
       assert.ok(/importOperator\([\s\S]{0,300}\},\s*token\)/.test(panelSource), '导入必须带令牌');

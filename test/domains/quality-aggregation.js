@@ -15,6 +15,7 @@ async function runQualityAggregation({
     if (!db || !corpusF1) {
       for (let _i = 0; _i < 5; _i++) skip('SMF1 依赖缺失（distillation-corpus-repository）');
     } else {
+      db.exec('SAVEPOINT q163_smf1'); // 连同合成反馈产生的工作流记录一起回滚
       const stamp = Date.now(); const taskIds = []; const corpusUuids = [];
       const mkTask = (name) => {
         const r = db.prepare("INSERT INTO analysis_tasks (task_code,task_name,task_type,task_source,confidentiality_level,target_summary,creator_name,task_status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'draft',datetime('now'),datetime('now'))")
@@ -46,13 +47,13 @@ async function runQualityAggregation({
           assertEq(corpusF1.getByUuid(low.corpus_uuid).quality_score, 0, '低分应保底 0');
         });
         await t('SMF1-4 SFT/DPO 导出 minScore 过滤已评分低分，同时保留 NULL 分', () => {
-          const sftGood = addCorpus({ usable_for_sft:true, system_prompt:'s', desensitized_prompt:'good', cloud_response_full:'good' });
-          const sftLow = addCorpus({ usable_for_sft:true, system_prompt:'s', desensitized_prompt:'low', cloud_response_full:'low' });
-          const sftNull = addCorpus({ usable_for_sft:true, system_prompt:'s', desensitized_prompt:'null', cloud_response_full:'null' });
-          const dpoGood = addCorpus({ usable_for_dpo:true, desensitized_prompt:'good', candidate_a:'a', candidate_b:'b', preferred_label:'a' });
-          const dpoLow = addCorpus({ usable_for_dpo:true, desensitized_prompt:'low', candidate_a:'a', candidate_b:'b', preferred_label:'a' });
-          const dpoNull = addCorpus({ usable_for_dpo:true, desensitized_prompt:'null', candidate_a:'a', candidate_b:'b', preferred_label:'a' });
-          for (const entry of [sftGood,sftLow,sftNull,dpoGood,dpoLow,dpoNull]) db.prepare('UPDATE distillation_corpus SET validated=1 WHERE corpus_uuid=?').run(entry.corpus_uuid);
+          const task_id = require('../fixtures/q163-corpus').qualify(db, mkTask('导出'));
+          const sftGood = addCorpus({ task_id, usable_for_sft:true, system_prompt:'s', desensitized_prompt:'good', cloud_response_full:'good' });
+          const sftLow = addCorpus({ task_id, usable_for_sft:true, system_prompt:'s', desensitized_prompt:'low', cloud_response_full:'low' });
+          const sftNull = addCorpus({ task_id, usable_for_sft:true, system_prompt:'s', desensitized_prompt:'null', cloud_response_full:'null' });
+          const dpoGood = addCorpus({ task_id, usable_for_dpo:true, desensitized_prompt:'good', candidate_a:'a', candidate_b:'b', preferred_label:'a' });
+          const dpoLow = addCorpus({ task_id, usable_for_dpo:true, desensitized_prompt:'low', candidate_a:'a', candidate_b:'b', preferred_label:'a' });
+          const dpoNull = addCorpus({ task_id, usable_for_dpo:true, desensitized_prompt:'null', candidate_a:'a', candidate_b:'b', preferred_label:'a' });
           db.prepare('UPDATE distillation_corpus SET quality_score=80 WHERE corpus_uuid IN (?,?)').run(sftGood.corpus_uuid, dpoGood.corpus_uuid);
           db.prepare('UPDATE distillation_corpus SET quality_score=20 WHERE corpus_uuid IN (?,?)').run(sftLow.corpus_uuid, dpoLow.corpus_uuid);
           const sft = corpusF1.exportSFT(50).map(x => x.corpus_uuid); const dpo = corpusF1.exportDPO(50).map(x => x.corpus_uuid);
@@ -65,6 +66,7 @@ async function runQualityAggregation({
       } finally {
         for (const uuid of corpusUuids) { try { db.prepare('DELETE FROM distillation_corpus WHERE corpus_uuid=?').run(uuid); } catch (_) {} }
         for (const id of taskIds) { try { db.prepare('DELETE FROM execution_feedbacks WHERE task_id=?').run(id); db.prepare('DELETE FROM recommendations WHERE task_id=?').run(id); db.prepare('DELETE FROM analysis_tasks WHERE id=?').run(id); } catch (_) {} }
+        db.exec('ROLLBACK TO q163_smf1; RELEASE q163_smf1');
       }
     }
   }
@@ -148,13 +150,14 @@ async function runQualityAggregation({
     if (!db || !corpusF2) {
       for (let _i = 0; _i < 4; _i++) skip('SMF2 依赖缺失（distillation-corpus-repository）');
     } else {
-      const corpusUuids = [];
       const iso = (daysAgo) => new Date(Date.now() - daysAgo * 24 * 3600 * 1000).toISOString();
+      db.exec('SAVEPOINT q163_smf2');
+      let qualifiedTask;
       const addRaw = (daysAgo, validated, score) => {
-        const row = corpusF2.create({});
-        corpusUuids.push(row.corpus_uuid);
-        db.prepare('UPDATE distillation_corpus SET created_at=?, validated=?, quality_score=? WHERE corpus_uuid=?')
-          .run(iso(daysAgo), validated ? 1 : 0, score === undefined ? null : score, row.corpus_uuid);
+        if (validated && !qualifiedTask) qualifiedTask = require('../fixtures/q163-corpus').qualify(db);
+        const row = corpusF2.create(validated ? { task_id: qualifiedTask, usable_for_sft: true, cloud_response_full: 'Q163' } : {});
+        db.prepare('UPDATE distillation_corpus SET created_at=?, quality_score=? WHERE corpus_uuid=?')
+          .run(iso(daysAgo), score === undefined ? null : score, row.corpus_uuid);
         return row;
       };
       try {
@@ -208,7 +211,7 @@ async function runQualityAggregation({
           assert(Array.isArray(stats.weekly_buckets) && stats.weekly_buckets.length === 5, '任意库状态下都应固定返回 5 个分桶且不抛错');
         });
       } finally {
-        for (const uuid of corpusUuids) { try { db.prepare('DELETE FROM distillation_corpus WHERE corpus_uuid=?').run(uuid); } catch (_) {} }
+        db.exec('ROLLBACK TO q163_smf2; RELEASE q163_smf2');
       }
     }
   }

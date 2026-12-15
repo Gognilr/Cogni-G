@@ -280,7 +280,7 @@ async function run(ctx) {
   }
 
   // ───────────────────────────────────────────────────────────────────────
-  section('S39 P1-2 因果证据注入（DAG+BBN 合并 · 相关性过滤 · 专家优先 · 空则缺省）');
+  section('S39 P1-2 因果证据注入（DAG+BBN 合并 · 相关性过滤 · 推断不升格 · 出境伪名）');
   {
     let tcb = null;
     try { ({ taskContextBuilder: tcb } = require(path.join(R, 'dist/services/task-context-builder'))); } catch (e) { /* skip */ }
@@ -288,48 +288,87 @@ async function run(ctx) {
     if (!tcb || !ydb || !graphRepo) {
       for (let _i = 0; _i < 4; _i++) skip('task-context-builder / 依赖缺失');
     } else {
-      graphRepo.upsertField({ field_code: 'CE_A', field_name: '加热炉出口温度', field_category: 'process' });
-      graphRepo.upsertField({ field_code: 'CE_B', field_name: '真密度', field_category: 'product' });
-      // 最小 taskDetail：把字段塞进 layer5（product_result_values）使其进入相关字段集
-      const mkTd = (codes) => ({
-        task: { id: 1, task_code: 'AT-S39', task_name: 'P1-2', task_type: 'review_diagnosis', target_summary: '', constraint_summary: '', confidentiality_level: 'normal', plant_code: 'P', outbound_permission: 'allow', cycle_id: null, cycle_phase_hours: null, expert_note: '' },
-        device_areas: [], process_stages: [], process_units: [], raw_materials: [], raw_material_metrics: [], process_metric_values: [], stage_result_values: [],
-        product_result_values: codes.map(c => ({ field_code: c, field_name: c, current_value_number: 1, target_value_number: 1, actual_value_number: 1, deviation_value: 0, grade_result: '', unit: '' })),
-      });
+      const { withPinnedDag } = require('./context-security');
+      const { projectOutboundEnrichmentBlocks } = require(path.join(R, 'dist/services/outbound/context-projection'));
+      const strict = require('node:assert/strict');
+      const pc = 's39_fixture', codes = ['CE_A','CE_B'];
+      const edges = [{from:'CE_A',to:'CE_B',strength:0.81,direction:'causal'},
+        {from:'CE_A',to:'CE_UNREL',strength:0.9,direction:'causal'}];
+      ydb.exec('SAVEPOINT s39_dag');
+      try {
+        const task = process_code => {
+          ydb.prepare('INSERT INTO process_defs(process_code,process_name) VALUES(?,?)').run(process_code,process_code);
+          return taskRepo.createTask({process_code, task_name:'P1-2', task_type:'review_diagnosis', task_source:'manual',
+            confidentiality_level:'normal', creator_name:'S39', target_summary:'因果证据'});
+        };
+        const local = task(pc), other = task(pc+'_other');
+        graphRepo.upsertField({ field_code:'CE_A', field_name:'加热炉出口温度', field_category:'process', process_code:pc });
+        graphRepo.upsertField({ field_code:'CE_B', field_name:'真密度', field_category:'product', process_code:pc });
+        ydb.prepare("UPDATE field_dictionary SET mapping_status='APPROVED' WHERE process_code=?").run(pc);
+        const detail = (owner = local) => ({
+          task: owner, device_areas: [], process_stages: [], process_units: [], raw_materials: [],
+          raw_material_metrics: [], process_metric_values: [], stage_result_values: [],
+          product_result_values: codes.map(c => ({field_code:c, field_name:c, current_value_number:1,
+            target_value_number:1, actual_value_number:1, deviation_value:0, grade_result:'', unit:''})),
+        });
+        const buildWithDag = td => withPinnedDag(ctx, pc, local.id, edges, ()=>tcb.build(td));
 
-      await t('S39-1 无 DAG/BBN 边 → causal_evidence 整体缺省（验收③）', () => {
-        ydb.prepare("DELETE FROM app_settings WHERE setting_key='dag_cached_topology'").run();
-        ydb.prepare("DELETE FROM causal_edges").run();
-        const pkg = tcb.build(mkTd(['CE_A', 'CE_B']));
-        assertEq(pkg.causal_evidence, undefined, '无边时不应注入 causal_evidence');
-      });
+        await t('S39-1 无 DAG/BBN 边或只有旧全局缓存 → causal_evidence 整体缺省', () => {
+          assertEq(tcb.build(detail()).causal_evidence, undefined);
+          ydb.prepare("INSERT OR REPLACE INTO app_settings (setting_key,setting_value) VALUES ('dag_cached_topology',?)")
+            .run(JSON.stringify({edges, n_samples:321}));
+          assertEq(tcb.build(detail()).causal_evidence, undefined, '旧全局缓存不能作为本工艺合格证据');
+        });
 
-      await t('S39-2 DAG 边两端命中相关字段 → data_inferred 注入；无关边被过滤', () => {
-        ydb.prepare("INSERT OR REPLACE INTO app_settings (setting_key,setting_value) VALUES ('dag_cached_topology',?)")
-          .run(JSON.stringify({ edges: [{ from: 'CE_A', to: 'CE_B', strength: 0.81, n_samples: 321 }, { from: 'CE_A', to: 'CE_UNREL', strength: 0.9 }], n_samples: 321 }));
-        const pkg = tcb.build(mkTd(['CE_A', 'CE_B']));
-        assertNotNull(pkg.causal_evidence, '应注入 causal_evidence');
-        assertEq(pkg.causal_evidence.length, 1, '仅 CE_A→CE_B 命中（CE_UNREL 不在相关集，过滤）');
-        assertEq(pkg.causal_evidence[0].source, 'data_inferred');
-        assertEq(pkg.causal_evidence[0].strength, 0.81);
-        assertEq(pkg.causal_evidence[0].n, 321);
-      });
+        await t('S39-2 同工艺同任务 DAG 只取相关边；跨工艺、错任务均缺省', () => {
+          const pkg = buildWithDag(detail());
+          assertNotNull(pkg.causal_evidence, '应注入 causal_evidence');
+          assertEq(pkg.causal_evidence.length, 1, '仅 CE_A→CE_B 命中，CE_UNREL 不在相关集');
+          strict.deepEqual(pkg.causal_evidence[0], {from_field:'CE_A', to_field:'CE_B', source:'data_inferred', strength:0.81, n:321});
+          assertEq(buildWithDag(detail(other)).causal_evidence, undefined);
+          assertEq(buildWithDag(detail({...local, id:other.id})).causal_evidence, undefined);
+        });
 
-      await t('S39-3 BBN 专家边覆盖同边 data_inferred（expert_confirmed 优先）', () => {
-        ydb.prepare("INSERT OR REPLACE INTO causal_edges (parent,child,p_value,sample_count,edge_type) VALUES ('CE_A','CE_B',0.95,500,'inferred')").run();
-        const pkg = tcb.build(mkTd(['CE_A', 'CE_B']));
-        assertEq(pkg.causal_evidence.length, 1, '同边合并为一条');
-        assertEq(pkg.causal_evidence[0].source, 'expert_confirmed', '专家边覆盖数据推断边');
-        assertEq(pkg.causal_evidence[0].strength, 0.95);
-      });
+        await t('S39-3 BBN 同边合并但只作 data_inferred；旧来源、跨工艺、撤销映射不入选', () => {
+          ydb.prepare("INSERT INTO causal_edges (parent,child,p_value,sample_count,edge_type,data_origin) VALUES ('CE_A','CE_B',0.95,500,'inferred','LEGACY_EXISTING')").run();
+          assertEq(tcb.build(detail()).causal_evidence, undefined);
+          ydb.prepare("UPDATE causal_edges SET data_origin='IMPORTED' WHERE parent='CE_A' AND child='CE_B'").run();
+          const pkg = buildWithDag(detail());
+          strict.deepEqual(pkg.causal_evidence, [{from_field:'CE_A', to_field:'CE_B', source:'data_inferred', strength:0.95, n:500}]);
+          assertEq(tcb.build(detail(other)).causal_evidence, undefined);
+          ydb.prepare("UPDATE field_dictionary SET mapping_status='REVOKED' WHERE field_code='CE_B'").run();
+          try {
+            assertEq(tcb.build(detail()).causal_evidence, undefined);
+          } finally {
+            ydb.prepare("UPDATE field_dictionary SET mapping_status='APPROVED' WHERE field_code='CE_B'").run();
+          }
+        });
 
-      await t('S39-4 伪名一致性：因果块两端用 field_code（与数据块同标识符可对上）', () => {
-        const pkg = tcb.build(mkTd(['CE_A', 'CE_B']));
-        const e = pkg.causal_evidence[0];
-        assert(e.from_field === 'CE_A' && e.to_field === 'CE_B', '用 field_code 作两端标识');
-        const l5codes = pkg.layer5_product_quality.map(p => p.field_code);
-        assert(l5codes.includes('CE_A') && l5codes.includes('CE_B'), '数据块同样以 field_code 标识，可对上');
-      });
+        await t('S39-4 本地字段一致；R54/R57 出境只留两端不同伪名与推断分类', () => {
+          const pkg = tcb.build(detail());
+          const [edge] = pkg.causal_evidence;
+          const fields = pkg.layer5_product_quality.map(p => p.field_code);
+          strict.deepEqual([edge.from_field, edge.to_field], fields);
+          strict.deepEqual(fields, codes);
+          const aliases = {CE_A:'F_'+'A'.repeat(20), CE_B:'F_'+'B'.repeat(20)};
+          const alias = code => aliases[code] || null;
+          const transform = code => alias(code) ? {strategy:'P2_AFFINE', map:x=>2*x+3, mapDelta:x=>2*x} : null;
+          const project = (rename, tf = transform) => {
+            const payload = {causal_evidence:[{...edge}], causal_topology:{source:'merged', inferred_edges:[{...edge}]}};
+            projectOutboundEnrichmentBlocks(payload, tf, rename);
+            return payload;
+          };
+          const allowed = [{from_field:aliases.CE_A, to_field:aliases.CE_B, source:'data_inferred'}];
+          strict.deepEqual(project(alias), {causal_evidence:allowed, causal_topology:{source:'merged', inferred_edges:allowed}});
+          const denied = {causal_topology:{source:'graph'}};
+          strict.deepEqual(project(code=>code), denied);
+          strict.deepEqual(project(code=>code==='CE_A'?alias(code):null), denied);
+          strict.deepEqual(project(()=>aliases.CE_A), denied);
+          strict.deepEqual(project(alias, code=>code==='CE_B'?transform(code):null), denied);
+        });
+      } finally {
+        ydb.exec('ROLLBACK TO s39_dag; RELEASE s39_dag');
+      }
     }
   }
 

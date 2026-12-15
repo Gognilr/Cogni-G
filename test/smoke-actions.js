@@ -20,6 +20,7 @@
  *     { fill: ['css选择器', '值'] }     —— 填输入框
  *     { wait: 毫秒 }                    —— 等待
  *     { closeModal: true }              —— 调全局 closeModal() 并兜底移除残留 dialog
+ *     { expectVisible: 'css选择器' }    —— 断言点击后的目标已显示（不可见 = 失败）
  *     { expectGone: 'css选择器' }       —— 断言元素已从 DOM 消失（仍在 = 失败）
  *
  * ⚠ **click 只验证"按钮存在且可点"，不验证处理器跑没跑。** 凡是"点了应该关闭/消失"的
@@ -97,19 +98,20 @@ module.exports = {
 
   'page-data-gateway': [
     {
-      // V6.0 G5p：日常视图仅保留流水线/例外队列；原工具 Tab 必须先显式展开专家工具。
-      // 同一页面的下一动作复用已展开状态，zh/en 各自从默认状态开始。
-      desc: '专家工具展开后轮巡（位号映射/数据浏览/文件导入）',
+      // R51：旧 mapping 已下线；走实际的接入配置 → 映射规则，只查看，不提议或发布。
+      desc: '高级数据工具轮巡（接入配置/映射规则/数据浏览/批量入库）',
       steps: [
+        // 切换语言时可能仍是展开态，但后续用户可见入口与页面效果都必须命中。
         { clickIf: '[data-action="dg.showAdvanced"]' },
-        { wait: 300 },
-        // 带参 action 必须连 data-action-args 一起匹配，否则三个 tab 会选中同一颗按钮
-        { click: '[data-action="dg.switchTab"][data-action-args=\'["mapping"]\']' },
-        { wait: 500 },
+        { expectVisible: '[data-action="dg.hideAdvanced"]' },
+        { expectGone: '[data-action="dg.switchTab"][data-action-args=\'["mapping"]\']' },
+        { click: '[data-action="dg.switchTab"][data-action-args=\'["onboarding"]\']' },
+        { click: '#dgTabContent [data-action="src.switchSection"][data-action-args=\'["publish"]\']' },
+        { expectVisible: '#dgTabContent #srcPubProfileSelect' },
         { click: '[data-action="dg.switchTab"][data-action-args=\'["browse"]\']' },
-        { wait: 500 },
+        { expectVisible: '.audit-tab.active[data-action="dg.switchTab"][data-action-args=\'["browse"]\']' },
         { click: '[data-action="dg.switchTab"][data-action-args=\'["import"]\']' },
-        { wait: 500 },
+        { expectVisible: '#dgTabContent [data-action="dg.pickFile"]' },
       ],
     },
     {
@@ -120,7 +122,7 @@ module.exports = {
         { wait: 800 },
         { click: '[data-action="dg.qOpenDetail"]' },
         { wait: 400 },
-        // 抽屉必须真能关掉（expectGone 是唯一能抓"按钮可点但处理器未生效"的 op）
+        // 抽屉必须真能关掉（expectGone 能抓"按钮可点但处理器未生效"的 op）
         { click: '.gw-drawer-close' },
         { expectGone: '.gw-drawer-overlay' },
         { click: '[data-action="dg.switchTab"][data-action-args=\'["import"]\']' },

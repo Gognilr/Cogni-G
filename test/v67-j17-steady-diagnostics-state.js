@@ -92,12 +92,23 @@ const exec = source
 
 // J17-6 诊断文案必须给出**可执行的下一步**，不能只陈述现象（J8 的老毛病）。
 {
-  assert(/把窗长调大或提高采样密度/.test(source),
-    'J17-6：采样过稀的诊断没有给出可执行建议');
-  assert(/把波动容差放宽，或把窗长调短/.test(source),
-    'J17-6：波动超限的诊断没有给出可执行建议');
-  assert(/取消它的「参与稳态判定」/.test(source),
-    'J17-6：没有给出"该字段本就采得稀"这条出路');
+  const el = {};
+  const ctx = { document:{getElementById: () => el}, t: s => s, escapeHtml: String, gwRegisterActions() {} };
+  ctx.window = ctx;
+  require('vm').runInNewContext(source,ctx);
+  const render = (sparse,volatile) => {
+    el.innerHTML = '';
+    ctx._dgRenderNoWindowDiagnostics({windows_total:2, min_window_points:5, fields:[
+      {is_blocker:true, field_code:'test', fail_insufficient:sparse, fail_volatile:volatile},
+    ]});
+    return el.innerHTML;
+  };
+  const sparse = render(2,0);
+  assert(sparse.includes('把窗长调大或提高采样密度') && sparse.includes('取消它的「参与稳态判定」'),
+    'J17-6：采样过稀须提示调整窗长、密度及关键字段');
+  const volatile = render(0,2);
+  assert(volatile.includes('把窗长调短') && volatile.includes('已自动适配') && !volatile.includes('把波动容差放宽'),
+    'J17-6：波动超限应告知如何调整窗长，不能指导操作已撤下的手调容差');
   ok();
 }
 

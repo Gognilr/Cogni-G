@@ -27,33 +27,133 @@ function _n2ModelStatusLabel(value) {
   return value || t('未知');
 }
 
+// N2 仅解释原列表首条；不是重新验签、查找其他链或重算准入。
+// 失败、历史与无生产批次的普通任务分开；只有真正空的普通任务保留原 G5c。
+var _n2Request = 0;
+async function _n2Read(firstPage, task, taskId) {
+  var unavailable = { notice: t('无法核实当前证据，请重新打开任务核对。') };
+  try {
+    if (!task || task.id !== taskId || !Number.isSafeInteger(taskId) || taskId <= 0 ||
+        !firstPage || firstPage.ok !== true || !Array.isArray(firstPage.data)) return unavailable;
+    if (!firstPage.data.length) return task.production_batch_id ? { notice: t('未找到本批次的证据快照') } : null;
+    var row = firstPage.data[0];
+    if (!row || row.task_id !== taskId || typeof row.id !== 'string' || !row.id || row.id.trim() !== row.id) return unavailable;
+    if (row.snapshot_contract_version === 1 || row.snapshot_status === 'LEGACY_V1')
+      return { notice: t('历史快照不代表当前证据') };
+    if (row.snapshot_contract_version !== 2 || !task.production_batch_id ||
+        task.production_batch_id !== row.batch_id || !task.process_code) return unavailable;
+    var reply = await window.api.productionEvidence.get(row.id);
+    var s = reply && reply.ok === true && reply.data;
+    if (!s || s.id !== row.id || s.task_id !== taskId || s.snapshot_contract_version !== 2 ||
+        s.process_code !== task.process_code || s.batch_id !== row.batch_id ||
+        s.recommendation_id !== row.recommendation_id || s.snapshot_sha256 !== row.snapshot_sha256 ||
+        typeof s.snapshot_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(s.snapshot_sha256)) return unavailable;
+    if (s.snapshot_status === 'REVOKED') return { notice: t('证据快照已撤销') };
+    if (s.snapshot_status === 'STALE' || s.superseded_by_snapshot_id)
+      return { notice: t('证据快照已失效或已被替代') };
+    if (s.snapshot_status !== 'VALID' || row.snapshot_status !== 'VALID' ||
+        s.invalidated_at !== null || row.invalidated_at !== null || s.superseded_by_snapshot_id !== null) return unavailable;
+    var e = s.evidence;
+    var g = e && e.consumer_refs && e.consumer_refs.evidence_gate;
+    var batch = s.recommendation_id === null;
+    if (!g || e.contract !== 'production_evidence_snapshot.v2' || e.task_id !== taskId ||
+        e.process_code !== task.process_code || e.production_batch_id !== row.batch_id ||
+        e.recommendation_id !== s.recommendation_id || g.recommendation_id !== s.recommendation_id ||
+        g.gate_version !== 'N1-v2' || g.derivation_source !== 'SERVER_DB_FACTS' ||
+        g.scope !== (batch ? 'BATCH_INPUT' : 'RECOMMENDATION') ||
+        g.data.task_id !== taskId || g.data.batch_id !== row.batch_id ||
+        g.status !== row.evidence_status || g.status !== s.evidence_status ||
+        !['BLOCKED','CONDITIONAL','EXPERIMENTAL','QUALIFIED'].includes(g.status) ||
+        !Array.isArray(g.reasons) || !Array.isArray(g.conditions) || !Array.isArray(g.experimental) ||
+        (g.status === 'BLOCKED') !== !!g.reasons.length ||
+        (g.status === 'CONDITIONAL') !== !!g.conditions.length ||
+        (g.status === 'EXPERIMENTAL') !== !!g.experimental.length ||
+        g.data.grade !== s.data_grade || g.model.status !== s.model_status ||
+        g.ood.status !== s.ood_status || g.rules.status !== s.rule_status ||
+        g.safety.status !== s.safety_status || g.economic.status !== s.economic_status ||
+        (batch && g.mv.status !== 'NOT_APPLICABLE') ||
+        (!batch && (!Number.isSafeInteger(s.recommendation_id) || s.recommendation_id <= 0 ||
+                    (g.mv.status !== 'MV_ACTIONABLE' && g.status !== 'BLOCKED')))) return unavailable;
+    // 只接受既有标量投影；明显矛盾时不把存疑的正向标签投到任一视图。
+    if (![null,'A','B','C','D'].includes(s.data_grade) ||
+        ![null,'DEVELOPMENT','VALIDATED','QUALIFIED','SUSPENDED','RETIRED','NOT_USED'].includes(s.model_status) ||
+        ![null,'IN_DOMAIN','NEAR_BOUNDARY','OUT_OF_DOMAIN'].includes(s.ood_status) ||
+        !['corroborated','magnitude_doubt','contradicted','unverifiable'].includes(s.rule_status) ||
+        !['WITHIN','EXCEEDED','NO_LIMIT_DEFINED'].includes(s.safety_status) ||
+        !['ACTUAL_COMPLETE','ESTIMATED','SCENARIO','DECLARED_MISSING'].includes(s.economic_status) ||
+        !g.conditions.concat(g.experimental).every(function(code) { return typeof code === 'string' && /^[A-Z_]{1,64}$/.test(code); }) ||
+        (g.status !== 'BLOCKED' && (s.safety_status === 'EXCEEDED' || s.ood_status === 'OUT_OF_DOMAIN' ||
+          s.rule_status === 'contradicted' || g.rules.blocked === true || g.rules.physics_check_passed === false ||
+          s.data_grade === 'D' || !s.data_grade || !['NOT_USED','QUALIFIED','VALIDATED'].includes(s.model_status))) ||
+        (g.status === 'QUALIFIED' && (s.model_status !== 'QUALIFIED' || s.ood_status !== 'IN_DOMAIN' ||
+          s.safety_status !== 'WITHIN' || s.data_grade === 'C' || s.economic_status !== 'ACTUAL_COMPLETE' ||
+          s.rule_status !== 'corroborated'))) return unavailable;
+    return { id: s.id, batch: batch, gate: g };
+  } catch (_) { return unavailable; }
+}
+
 function _buildN2Disclosure(snapshot, rec, taskId) {
-  if (!window.ThreeTierDisclosure || !snapshot) return null;
-  var evidence = snapshot.evidence || {};
-  var dims = evidence.dims || {};
-  var status = String(snapshot.evidence_status || evidence.status || '').toUpperCase();
-  var reasons = Array.isArray(evidence.reasons) ? evidence.reasons : [];
-  var conditions = Array.isArray(evidence.conditions) ? evidence.conditions : [];
-  var modelStatus = snapshot.model_status || dims.modelStatus;
-  var modelNotUsed = String(modelStatus || '').toUpperCase() === 'NOT_USED';
-  var conclusion = status ? t('证据门状态：') + status
-    + (reasons[0] && reasons[0].message ? ' — ' + reasons[0].message : '')
-    + (modelNotUsed ? ' — ' + t('本次无本厂历史数据支撑') : '') : t('证据快照尚未生成');
-  var interval = (rec && (rec.suggested_range_min != null || rec.suggested_range_max != null))
-    ? { value: t('建议区间已核验'), tone: _n2Tone(status), detail: t('具体设定值仅向工艺操作角色展示') } : null;
-  return window.ThreeTierDisclosure.buildDisclosureModel({
-    conclusion: conclusion,
-    dataGrade: { value: snapshot.data_grade || dims.dataGrade || t('未知'), tone: _n2Tone(snapshot.data_grade || dims.dataGrade) },
-    modelQualification: { value: _n2ModelStatusLabel(modelStatus), tone: _n2Tone(modelStatus) },
-    ood: { value: snapshot.ood_status || dims.ood || t('未知'), tone: _n2Tone(snapshot.ood_status || dims.ood) },
-    rules: { value: snapshot.rule_status || dims.ruleVerdict || t('未知'), tone: _n2Tone(snapshot.rule_status || dims.ruleVerdict) },
-    interval: interval,
-    risk: { value: snapshot.safety_status || dims.safety || t('未知'), tone: _n2Tone(snapshot.safety_status || dims.safety), detail: conditions.map(function(code) {
-      return code === 'MODEL_NOT_USED' ? t('本次无本厂历史数据支撑') : code;
-    }).join('、') },
-    technicalEvidence: { snapshotId: snapshot.id || snapshot.snapshot_id || null, status: status, dims: dims, reasons: reasons, conditions: conditions },
-    evidence: rec && rec.action_target_code ? { entityType: 'task_field', entityId: taskId + '::' + rec.action_target_code, fieldCode: rec.action_target_code } : null,
+  var view = window.ThreeTierDisclosure;
+  if (!view || !snapshot) return null;
+  var gate = snapshot.gate;
+  if (snapshot.notice || !gate || gate.data.task_id !== taskId ||
+      (rec && rec.task_id !== taskId) ||
+      (!snapshot.batch && (!rec || rec.id !== gate.recommendation_id ||
+        !rec.action_target_code || gate.mv.target_field_code !== rec.action_target_code))) {
+    return view.buildDisclosureModel({ conclusion: snapshot.notice || t('当前快照与本项不匹配，未作判断。') });
+  }
+  var status = { QUALIFIED: t('合格'), CONDITIONAL: t('有条件'), EXPERIMENTAL: t('试运行'), BLOCKED: t('已阻断') };
+  var reasons = {
+    DATA_GRADE_D: t('数据等级不足'), MODEL_NOT_VALIDATED: t('模型未通过验证'),
+    OOD_OUT: t('超出模型适用范围'), RULE_CONTRADICTED: t('与硬规则或机理冲突'),
+    SAFETY_EXCEEDED: t('超出安全限值'), TARGET_NOT_MV: t('目标不具备可操作性')
+  };
+  var messages = gate.reasons.map(function(reason) {
+    return reason && Object.prototype.hasOwnProperty.call(reasons, reason.code)
+      ? reasons[reason.code] : t('存在未识别的阻断原因');
   });
+  var conclusion = (snapshot.batch ? t('批次输入快照（不代表建议已获批准）') : t('本条建议的证据快照')) +
+    ' · ' + status[gate.status] + (messages.length ? '：' + messages.join('；') : '');
+  var modelStatus = gate.model.status;
+  if (modelStatus === 'NOT_USED') conclusion += ' · ' + t('本次无本厂历史数据支撑');
+  var dims = { dataGrade: gate.data.grade, modelStatus: modelStatus, ood: gate.ood.status,
+    ruleVerdict: gate.rules.status, safety: gate.safety.status, mv: gate.mv.status, economic: gate.economic.status };
+  function cell(value) { return { value: value || t('未知'), tone: _n2Tone(value) }; }
+  return view.buildDisclosureModel({
+    conclusion: conclusion, dataGrade: cell(dims.dataGrade),
+    modelQualification: { value: _n2ModelStatusLabel(modelStatus), tone: _n2Tone(modelStatus) },
+    ood: cell(dims.ood), rules: cell(dims.ruleVerdict), risk: cell(dims.safety),
+    interval: rec && (rec.suggested_range_min != null || rec.suggested_range_max != null)
+      ? { value: t('区间未单独核验'), tone: 'unknown', detail: t('具体设定值仅向工艺操作角色展示') } : null,
+    // 只投影本次的状态和代码；管理摘要无技术文本，不带原始值、工艺行或自由文本。
+    technicalEvidence: rec ? { snapshotId: snapshot.id, status: gate.status, scope: gate.scope,
+      dims: dims, reasons: messages, conditions: gate.conditions, experimental: gate.experimental } : null,
+  });
+}
+
+// Records, not independent batches. Error and interval denominators are different.
+function _n2TaskSummary(reply) {
+  var unavailable = { error: t('未知'), coverage: t('未知'), note: t('未能核实任务统计，请重新打开任务核对。') };
+  var row = reply && reply.ok === true && reply.data;
+  if (!row || !Number.isSafeInteger(row.observations) || row.observations < 0 ||
+      !Number.isSafeInteger(row.with_interval) || row.with_interval < 0 ||
+      row.with_interval > row.observations) return unavailable;
+  var count = row.observations, intervals = row.with_interval, rate = row.coverage;
+  if ((intervals === 0 && rate !== null) ||
+      (intervals > 0 && (!Number.isFinite(rate) || rate < 0 || rate > 1))) return unavailable;
+  var hits = intervals ? Math.round(rate * intervals) : 0;
+  if (intervals && hits / intervals !== rate) return unavailable;
+  var err = row.error_percent;
+  if (err !== null && (!Number.isFinite(err) || err < 0 || !count)) return unavailable;
+  if (!count) return { error: t('未知'), coverage: t('未知'), note: t('本任务暂无符合统计条件的实绩记录。') };
+  var pct = intervals ? String(Number((100 * rate).toPrecision(4))) : '';
+  if (hits < intervals && pct === '100') pct = '<100';
+  return {
+    error: err === null ? t('未知') : String(Number(err.toPrecision(4))) + '%',
+    coverage: intervals ? pct + '% (' + hits + '/' + intervals + ')' : t('无可核对区间'),
+    note: t('本任务实绩记录 {n} 条，其中 {k} 条有区间。仅统计有区间记录的命中率，不代表模型资格。', { n: count, k: intervals })
+      + ' ' + t('误差只计有记录的绝对相对误差，以预测值的绝对值为分母。')
+  };
 }
 
 // P2-T7: 驳回原因树形结构常量（顶层分类 + 3-4 个子项）
@@ -82,14 +182,14 @@ var REJECTION_REASON_TREE = [
     ]
   },
   {
-    id: 'safety', label: t('安全合规'), children: [
+    id: 'safety', label: '安全合规', children: [
       { id: 'safety.risk',        label: '操作安全风险过高' },
       { id: 'safety.regulation',  label: '违反安全规程' },
       { id: 'safety.environment', label: '环保排放超限' },
     ]
   },
   {
-    id: 'other', label: t('其他原因'), children: [
+    id: 'other', label: '其他原因', children: [
       { id: 'other.experience', label: '专家经验判断不适用' },
       { id: 'other.data',       label: '数据质量存疑' },
     ]
@@ -135,12 +235,24 @@ function _renderAuthorizedDecisionTaskSelector(tasks) {
 }
 
 async function renderDecisionCenter() {
+  var visit = window._pageVisit;
+  if (visit && (!_isPageVisit(visit) || visit.pageId !== 'page-decision-center' ||
+      !isPageAllowedForCurrentRole(visit.pageId))) return;
+  var request = ++_n2Request;
+  window._currentDecisionTaskId = null;
+  window._currentDecisionRecs = [];
+  window._decisionBestModel = null;
+  function listCurrent() {
+    return request === _n2Request && visit === window._pageVisit &&
+      (!visit || (_isPageVisit(visit) && visit.pageId === 'page-decision-center')) && el === getPageContentEl();
+  }
   // 动态计算：让内容行填满可视区域
   _decisionPageSize = window.calcPageSize ? window.calcPageSize(40, 0) : 16;
   var el = getPageContentEl();
   if (!el) return;
   await ensureFieldMeta();
 
+  if (!listCurrent()) return;
   // ── 工艺名映射（process_code → process_name），容错空映射 ──
   var _processMap = {};
   try {
@@ -149,13 +261,19 @@ async function renderDecisionCenter() {
     _procs.forEach(function(p) { if (p.process_code) _processMap[p.process_code] = p.process_name || p.process_code; });
   } catch (e) { /* 工艺列表加载失败，工艺列显示 process_code */ }
 
+  if (!listCurrent()) return;
   showSkeleton(el, 4);
   var tasks = [];
   try {
     var result = await window.api.task.list({ task_statuses: DECISION_TASK_STATUSES, limit: 500 });
-    tasks = result && result.tasks ? result.tasks : (Array.isArray(result) ? result : []);
-  } catch (e) { tasks = []; }
+    tasks = result && result.ok !== false && Array.isArray(result.tasks) ? result.tasks : (Array.isArray(result) ? result : null);
+  } catch (e) { tasks = null; }
 
+  if (!listCurrent()) return;
+  if (!tasks) {
+    el.innerHTML = '<div class="empty-state" role="alert">' + escapeHtml(t('读取失败')) + '</div>';
+    return;
+  }
   var totalDecision = tasks.length;
   var totalDecisionPages = Math.max(1, Math.ceil(totalDecision / _decisionPageSize));
   if (_decisionPage > totalDecisionPages) _decisionPage = 1;
@@ -196,11 +314,62 @@ async function renderDecisionCenter() {
 }
 
 // B-4: 规则检验结果渲染（两道检验：ML输出 + 还原结果）
-function renderDecisionRuleCheckSection(ruleResult1, ruleResult2) {
+// Show only the decision's own measured coordinates. Old/missing data stays unknown.
+function formatRuleEvidenceValue(value, other, unit) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  var digits = 6, shown = Number(value.toPrecision(digits));
+  if (typeof other === 'number' && Number.isFinite(other) && other !== value) {
+    while (digits < 17 && shown === Number(other.toPrecision(digits))) {
+      shown = Number(value.toPrecision(++digits));
+    }
+  }
+  return escapeHtml(String(shown) + (typeof unit === 'string' && unit.trim() ? ' ' + unit.trim() : ''));
+}
+// 旧分析快照合并了两道命中，未绑定建议号；不按时间、字段或规则编码猜测来源。
+// 只提示本任务历史风险，不能据此签发通过结论或给图谱中的某一测点定性。
+function _decisionRuleHistory(rows, taskId) {
+  var unknown = t('无法核实分析时的两道校核结论。');
+  function missing(value) { return { value: value, tone: 'warning', detail: unknown }; }
+  if (!Array.isArray(rows)) return missing(t('历史快照读取失败'));
+  if (!rows.length) return missing(t('未找到历史快照'));
+  var ids = new Set(), keys = new Set(), hard = false, soft = false, damaged = false;
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i];
+    if (!row || typeof row !== 'object' || Array.isArray(row) || 'ok' in row || row.task_id !== taskId ||
+        !Number.isSafeInteger(row.id) || row.id <= 0 || ids.has(row.id) ||
+        typeof row.snapshot_id !== 'string' || !row.snapshot_id || row.snapshot_id.trim() !== row.snapshot_id ||
+        keys.has(row.snapshot_id)) return missing(t('历史快照标识冲突'));
+    ids.add(row.id);
+    keys.add(row.snapshot_id);
+    if (row.triggered_rules === null) continue;
+    var hits = null;
+    try { if (typeof row.triggered_rules === 'string') hits = JSON.parse(row.triggered_rules); } catch (_) { /* 下方标记损坏 */ }
+    if (!Array.isArray(hits)) { damaged = true; continue; }
+    hits.forEach(function(hit) {
+      if (!hit || typeof hit.rule_code !== 'string' || !hit.rule_code.trim()) { damaged = true; return; }
+      if (hit.violation_level === 'HARD_VIOLATION') hard = true;
+      else if (hit.violation_level === 'SOFT_WARNING') soft = true;
+      else damaged = true;
+    });
+  }
+  if (!hard && !soft) return missing(damaged ? t('历史规则记录不完整') : t('原校核结论不明'));
+  return {
+    value: hard ? t('任务历史有硬违规') : t('任务历史有软警告'),
+    tone: hard ? 'danger' : 'warning',
+    detail: t('仅为本任务历史快照中的记录，无法确认校核阶段和对应建议。') + (damaged ? ' ' + t('历史规则记录不完整') : ''),
+  };
+}
+
+function renderDecisionRuleCheckSection(ruleResult1, ruleResult2, history) {
+  if (history && !ruleResult1 && !ruleResult2) {
+    return '<div class="data-panel mt-4"><strong>' + escapeHtml(t('规则检验结果')) + '</strong> · ' +
+      '<span class="gw-tag ' + (history.tone === 'danger' ? 'tag-danger' : 'tag-warning') + '">' +
+      escapeHtml(history.value) + '</span><p class="text-xs">' + escapeHtml(history.detail) + '</p></div>';
+  }
   function renderOneBlock(label, result) {
     if (!result) {
       return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">' +
-        '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(label) + t('：未执行') + '</span>' +
+        '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(label) + ' · ' + escapeHtml(t('原校核结论不明')) + '</span>' +
       '</div>';
     }
     var determinate = result.determinate !== false;
@@ -236,8 +405,8 @@ function renderDecisionRuleCheckSection(ruleResult1, ruleResult2) {
           '<td style="padding:3px 8px">' + (v.field_code ? fieldLabel(v.field_code) : '-') + ' ' + _evidenceBadge + '</td>' +
           '<td style="padding:3px 8px"><span style="color:' + vColor + ';font-weight:600">' + vLabel + '</span></td>' +
           '<td style="padding:3px 8px">' + escapeHtml(v.rule_description || '-') + '</td>' +
-          '<td style="padding:3px 8px">' + (v.actual_value !== undefined && v.actual_value !== null ? escapeHtml(String(v.actual_value)) : '-') + '</td>' +
-          '<td style="padding:3px 8px">' + (v.limit_value !== undefined && v.limit_value !== null ? escapeHtml(String(v.limit_value)) : '-') + '</td>' +
+          '<td style="padding:3px 8px">' + formatRuleEvidenceValue(v.actual_value, v.limit_value, v.unit) + '</td>' +
+          '<td style="padding:3px 8px">' + formatRuleEvidenceValue(v.limit_value, v.actual_value, v.unit) + '</td>' +
         '</tr>';
       });
       out += '</tbody></table>';
@@ -628,24 +797,53 @@ function renderDecisionNarrative(value) {
   return html;
 }
 
-function renderPartialCompletionWarning(logs, taskId) {
-  var calls=(logs || []).filter(function(log){return log.action_code==='MODEL_CALL_SUCCEEDED' || log.action_code==='MODEL_CALL_FAILED';})
-    .sort(function(a,b){return b.id-a.id;});
-  if (!calls.length) return '';
-  var detail;
-  try { detail=JSON.parse(calls[0].detail_json || '{}'); } catch(error) { return ''; }
-  if (detail.completion_state!=='partial_success' || !detail.truncated) return '';
+function renderPartialCompletionWarning(logs, taskId, recs, snapshots, taskType) {
+  var marked = (recs || []).filter(function(row) { return row.completion_truncated === 1; });
+  var structured = (snapshots || []).flatMap(function(snapshot) {
+    try { return snapshot.completion_json ? [JSON.parse(snapshot.completion_json)] : []; }
+    catch (error) { return []; }
+  }).filter(Boolean);
+  var partial = structured.filter(function(row) { return row.truncated === true; });
+  var count = marked.length || partial.reduce(function(n, row) { return n + (Number(row.salvaged_count) || 0); }, 0);
+  if (!marked.length && !partial.length) {
+    if (structured.length || (recs || []).some(function(row) { return row.completion_truncated === 0; })) return '';
+    // 旧任务可能只有审计留痕。新任务直接使用已落库的建议和分析快照。
+    var calls = (logs || []).filter(function(log) { return log.action_code === 'MODEL_CALL_SUCCEEDED'; });
+    var legacy = calls.flatMap(function(log) {
+      try { return [JSON.parse(log.detail_json || '{}')]; } catch (error) { return []; }
+    }).filter(function(detail) { return detail && detail.completion_state === 'partial_success' && detail.truncated === true; });
+    if (!legacy.length) return '';
+    count = legacy.reduce(function(n, row) { return n + (Number(row.salvaged_count) || 0); }, 0);
+  }
   return '<div class="gw-card" role="alert" style="border-color:var(--warning);margin-bottom:12px">' +
-    '<strong>'+escapeHtml(t('本次模型输出被截断，只收到 {n} 条完整建议，可能不全',{n:detail.salvaged_count || 0}))+'</strong> ' +
-    '<button class="gw-btn" '+gwAction('dec.cloneTask',taskId)+'>'+escapeHtml(t('重新分析'))+'</button></div>';
+    '<strong>'+escapeHtml(t('本次模型输出被截断，只收到 {n} 条完整建议，可能不全',{n:count}))+'</strong> ' +
+    (taskType === 'scale_up_deduction' ? escapeHtml(t('放大推演任务须从放大推演页重新发起。')) :
+      '<button class="gw-btn" '+gwAction('dec.cloneTask',taskId)+'>'+escapeHtml(t('重新分析：先复制任务设置'))+'</button>') + '</div>';
 }
 
-window.viewDecisionDetail = async function(taskId) {
+window.viewDecisionDetail = async function(taskId, landing) {
+  var visit = window._pageVisit;
+  if (landing && (landing !== visit || !_isPageVisit(visit) || visit.openingDecision !== taskId)) return;
+  if (visit && (!_isPageVisit(visit) || visit.pageId !== 'page-decision-center' ||
+      !isPageAllowedForCurrentRole(visit.pageId))) return;
+  var request = ++_n2Request;
+  var actor = typeof currentUserInfo === 'undefined' ? null : currentUserInfo;
+  var actorId = actor && actor.id;
+  var origin = typeof currentPage === 'undefined' ? null : currentPage;
+  function stillHere() {
+    return visit === window._pageVisit && (!visit || (_isPageVisit(visit) && visit.pageId === 'page-decision-center' &&
+      currentUserInfo && isPageAllowedForCurrentRole(visit.pageId))) &&
+      request === _n2Request && taskId === window._currentDecisionTaskId &&
+      actor === (typeof currentUserInfo === 'undefined' ? null : currentUserInfo) &&
+      (!actor || actor.id === actorId) && origin === (typeof currentPage === 'undefined' ? null : currentPage);
+  }
   window._currentDecisionTaskId = taskId;
-  // #12：点开即清未读（决策中心落点）。fire-and-forget，列表返回时按新状态重渲。
-  try { if (window.api.task.setUnread) window.api.task.setUnread(taskId, false); } catch (e) { /* 忽略 */ }
-  await ensureFieldMeta();
+  // 本次清单尚未核实时，上次任务不能继续充当当前任务的建议池。
+  window._currentDecisionRecs = [];
+  window._decisionBestModel = null;
   try {
+    await ensureFieldMeta();
+    if (!stillHere()) return;
     var _fetched = await Promise.all([
       window.api.recommendation.listByTask(taskId),
       window.api.task.getById(taskId),
@@ -654,7 +852,7 @@ window.viewDecisionDetail = async function(taskId) {
       (window.api.economics ? window.api.economics.list().catch(function() { return null; }) : Promise.resolve(null)),
       // P3-1：加载分析快照（取两段式诊断结论 diagnosis_json，静默失败）
       window.api.audit.listDecisionSnapshots(taskId).catch(function() { return null; }),
-      // N2：N1 快照是六格的权威事实源，读取失败时显式降级为“未生成”，绝不沿用置信度伪装资格。
+      // N2：只读取原有范围，空结果与读取故障分开。
       (window.api.productionEvidence ? window.api.productionEvidence.listByTask(taskId, 10).catch(function() { return null; }) : Promise.resolve(null)),
       // 管理摘要仅取任务级聚合误差/覆盖率，不请求预测值或实绩原文。
       (window.api.predictionObservation ? window.api.predictionObservation.summaryForTask(taskId).catch(function() { return null; }) : Promise.resolve(null)),
@@ -665,24 +863,39 @@ window.viewDecisionDetail = async function(taskId) {
         ? window.api.audit.listAuditLogsByTask(taskId).catch(function() { return []; })
         : Promise.resolve([]))
     ]);
+    if (!stillHere()) return;
     var recs = _fetched[0];
     var taskObj = _fetched[1];
+    // listByTask 返回裸数组；真实空清单与缺回执、重复、错号和未知决策状态不能混为零待决。
+    var seenRecommendations = new Set();
+    function verifiedDecisionRows() {
+      if (!Number.isSafeInteger(taskId) || taskId <= 0 || !taskObj || typeof taskObj !== 'object' ||
+          Array.isArray(taskObj) || 'ok' in taskObj || taskObj.id !== taskId || !Array.isArray(recs)) return false;
+      for (var position = 0; position < recs.length; position++) {
+        var row = recs[position];
+        if (!row || typeof row !== 'object' || Array.isArray(row) || 'ok' in row || row.task_id !== taskId ||
+            !Number.isSafeInteger(row.id) || row.id <= 0 || seenRecommendations.has(row.id) ||
+            ['pending','accepted','partially_accepted','rejected'].indexOf(row.expert_decision_status) < 0) return false;
+        seenRecommendations.add(row.id);
+      }
+      return true;
+    }
+    function eligibleLanding(row) {
+      return row && row.id === taskId && !('ok' in row) && (row.is_archived === 0 || row.is_archived === null) &&
+        DECISION_TASK_STATUSES.indexOf(row.task_status) !== -1;
+    }
+    if (!verifiedDecisionRows() || (landing && !eligibleLanding(taskObj))) {
+      showToast(t('获取推荐结果失败'), 'error');
+      return false;
+    }
     var mlPredRaw = _fetched[2];
     var _econRaw = _fetched[3];
     var _snapshots = _fetched[4];
     var _n2PerformanceResp = _fetched[6];
     var _decisionAuditLogs = Array.isArray(_fetched[8]) ? _fetched[8] : [];
     _setDecisionPipelineOptions(taskId, _fetched[7]);
-    var _n2Performance = gwUnwrap(_n2PerformanceResp, null);
-    var _n2Snapshot = null;
-    try {
-      var _n2RowsResp = _fetched[5];
-      var _n2Rows = gwUnwrap(_n2RowsResp, []);
-      if (Array.isArray(_n2Rows) && _n2Rows.length > 0 && window.api.productionEvidence) {
-        var _n2Get = await window.api.productionEvidence.get(_n2Rows[0].id);
-        _n2Snapshot = gwUnwrap(_n2Get, null);
-      }
-    } catch (_n2EvidenceErr) { _n2Snapshot = null; }
+    var _n2Snapshot = await _n2Read(_fetched[5], taskObj, taskId);
+    if (!stillHere()) return;
     // 构建 field_code → economics 映射（本地展示用，绝不进任何外发路径）
     var _econMap = {};
     if (_econRaw) {
@@ -701,14 +914,16 @@ window.viewDecisionDetail = async function(taskId) {
         });
       } catch (_eImpact) { _econImpactMap = {}; }
     }
+    if (!stillHere()) return;
     var taskStatus = taskObj ? taskObj.task_status : '';
-    window._currentDecisionRecs = recs || [];
+    window._currentDecisionRecs = recs;
     var pendingRecs = window._currentDecisionRecs.filter(function(r) { return r.expert_decision_status === 'pending'; });
     var pendingCount = pendingRecs.length;
 
     // ── F 真·多模型主流程：加载每模型仲裁 meta，判定是否分组视图 ──────────────────
     var _arbRows = [];
     try { _arbRows = (await window.api.model.listArbitration(taskId)) || []; } catch (_ae) { _arbRows = []; }
+    if (!stillHere()) return;
     var _modelMeta = {};          // source_model_name → { arb, breakdown, status, recCount, error, rank, best }
     var _hasMulti = false;
     var _bestModel = null;
@@ -740,29 +955,7 @@ window.viewDecisionDetail = async function(taskId) {
       window._currentDecisionRecs = recs;
     }
 
-    // 并行执行两道规则检验（不阻塞推荐渲染，失败时静默处理）
-    var ruleResult1 = null, ruleResult2 = null;
-    var _ruleChecks = await Promise.allSettled([
-      (async function() {
-        try {
-          if (mlPredRaw && mlPredRaw.prediction_json) {
-            var predData = JSON.parse(mlPredRaw.prediction_json);
-            return await window.api.rulecheck.checkMLOutput(taskId, { predictions: predData.predictions || [] });
-          }
-        } catch (_e) { /* ML 预测不存在时跳过 */ }
-        return null;
-      })(),
-      (recs && recs.length > 0 ?
-        window.api.rulecheck.checkRestored(taskId, {
-          recommendations: recs.map(function(r) {
-            return { field_code: r.action_target_code, suggested_range_min: r.suggested_range_min, suggested_range_max: r.suggested_range_max };
-          })
-        }).catch(function() { return null; }) :
-        Promise.resolve(null))
-    ]);
-    if (_ruleChecks[0].status === 'fulfilled') ruleResult1 = _ruleChecks[0].value;
-    if (_ruleChecks[1].status === 'fulfilled') ruleResult2 = _ruleChecks[1].value;
-
+    var _ruleHistory = _decisionRuleHistory(_snapshots, taskId);
     var body = '';
 
     // 分析完成时间信息行
@@ -773,8 +966,10 @@ window.viewDecisionDetail = async function(taskId) {
       '</div>';
     }
 
-    // V6.3 R2：沿用现有决策详情，不创建平行中心；六步状态均来自 decisionPipeline IPC。
-    body += _renderDecisionPipelinePanel(taskId, taskObj, recs, mlPredRaw);
+    // R48/R58：详情只展示本轮已绑定的只读结果，缺依据不提供手工填补入口。
+    if (!_isManagementEvidenceView() && typeof window.renderDecisionLocalComparison === 'function') {
+      body += window.renderDecisionLocalComparison(taskObj, recs, _snapshots, _fetched[7]);
+    }
 
     // V6.8 A5：无历史模型参考时用共享三层披露；L1/L2 只给人话，原因码留在 L3。
     if (window.ThreeTierDisclosure && typeof window.ThreeTierDisclosure.renderMlNotUsedDisclosure === 'function') {
@@ -957,7 +1152,8 @@ window.viewDecisionDetail = async function(taskId) {
     } catch (_toolErr) { /* 工具轨迹渲染失败不影响主流程 */ }
 
     // 分析结论上图：把拦截/违规/动作目标/依据字段按严重度着色叠加到工艺图谱（只读）
-    try { body += await _buildDecisionGraphOverlaySection(taskId, taskObj, recs, ruleResult1, ruleResult2, _snapshots, mlPredRaw); }
+    if (!stillHere()) return;
+    try { body += await _buildDecisionGraphOverlaySection(taskId, taskObj, recs, null, null, _snapshots, mlPredRaw); }
     catch (_ovErr) { /* 叠加图构建失败不影响主决策流程 */ }
 
     // ── F 多模型：仲裁排名总览（≥2 个模型参与时显示）────────────────────────────
@@ -1169,8 +1365,7 @@ window.viewDecisionDetail = async function(taskId) {
         // 规则=物理约束/自检两道检验结果；区间=建议范围；风险=risk_notes 或高优先级提示。
         var _disclosureBlock = '';
         if (window.ThreeTierDisclosure) {
-          // N2：优先消费 N1 已落库的正式证据快照；旧记录无快照时才保留 G5c 的兼容展示，
-          // 并明确显示“未知”，不得用置信度替代模型资格或数据等级。
+          // N2：无生产批次且列表确为空时才走 G5c，失败不借用其他来源。
           var _n2Model = _buildN2Disclosure(_n2Snapshot, r, taskId);
           if (_n2Model) {
             _disclosureBlock = window.ThreeTierDisclosure.render(_n2Model);
@@ -1181,22 +1376,11 @@ window.viewDecisionDetail = async function(taskId) {
             near_boundary: { value: t('边界区域'), tone: 'warning' },
             out_of_dist: { value: t('域外'), tone: 'danger' },
           };
-          var _ttdRules;
-          if (_p1Blocked) _ttdRules = { value: t('硬违规'), tone: 'danger', detail: r.block_reason || '' };
-          else if (r.self_check_flag === 1 || r.self_check_flag === '1') _ttdRules = { value: t('自检警告'), tone: 'warning', detail: r.self_check_violation || '' };
-          else if (_p4Passed) _ttdRules = { value: t('已通过'), tone: 'success' };
-          else if (ruleResult2 && ruleResult2.determinate !== false) {
-            // Z1 ㉟：第二道（还原结果）规则检验在本页已真跑过；逐条按本建议字段取结论，不再因
-            // physics_check_passed 未回写而恒显「未知」。
-            var _ttdViol = (ruleResult2.violations || []).filter(function(v) { return v && v.field_code === r.action_target_code && v.violation_level !== 'PASS'; });
-            var _ttdHard = _ttdViol.filter(function(v) { return v.violation_level === 'HARD_VIOLATION'; });
-            _ttdRules = _ttdHard.length
-              ? { value: t('硬违规'), tone: 'danger', detail: _ttdHard.map(function(v) { return v.rule_description || ''; }).join('；') }
-              : (_ttdViol.length
-                ? { value: t('软警告'), tone: 'warning', detail: _ttdViol.map(function(v) { return v.rule_description || ''; }).join('；') }
-                : { value: t('已通过'), tone: 'success' });
+          var _ttdRules = _ruleHistory;
+          if (_p1Blocked) _ttdRules = { value: t('图谱拦截'), tone: 'danger', detail: r.block_reason || '' };
+          else if (_ruleHistory.tone !== 'danger' && (r.self_check_flag === 1 || r.self_check_flag === '1')) {
+            _ttdRules = { value: t('自检警告'), tone: 'warning', detail: r.self_check_violation || '' };
           }
-          else _ttdRules = null;
           var _ttdInterval = (r.suggested_range_min !== null || r.suggested_range_max !== null)
             ? { value: (r.suggested_range_min !== null ? r.suggested_range_min : '?') + ' ~ ' + (r.suggested_range_max !== null ? r.suggested_range_max : '?') + (r.unit || ''), tone: 'muted' }
             : null;
@@ -1300,7 +1484,7 @@ window.viewDecisionDetail = async function(taskId) {
         '</div>';
       });
     }
-    body += renderDecisionRuleCheckSection(ruleResult1, ruleResult2);
+    body += renderDecisionRuleCheckSection(null, null, _ruleHistory);
     // 反馈按钮：已完成反馈后改为只读提示，不允许再次提交
     var _feedbackDone = ['feedback_completed', 'reviewing', 'review_completed', 'archived'].indexOf(taskStatus) >= 0;
     body += '<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">' +
@@ -1310,16 +1494,24 @@ window.viewDecisionDetail = async function(taskId) {
     '</div>';
     var _decisionDone = ['decision_finalized', 'awaiting_feedback', 'feedback_completed', 'reviewing', 'review_completed', 'archived'].indexOf(taskStatus) >= 0;
 
+    if (!stillHere()) return;
+    if (landing) {
+      // 成本、证据和图谱读取期间可能撤销访问或发生状态流转，最后一次主进程鉴权后才落屏。
+      var latestTask = await window.api.task.getById(taskId);
+      if (!stillHere()) return;
+      if (!eligibleLanding(latestTask) || latestTask.task_status !== taskObj.task_status ||
+          latestTask.updated_at !== taskObj.updated_at || latestTask.process_code !== taskObj.process_code) {
+        showToast(t('获取推荐结果失败'), 'error');
+        return false;
+      }
+    }
     // ── UI-2：全页沉浸式决策视图（替代 showModal）──
     var el = getPageContentEl();
     if (!el) return;
     var _managementView = _isManagementEvidenceView();
     if (_managementView) {
       var _managementDisclosure = _buildN2Disclosure(_n2Snapshot, null, taskId);
-      var _errorText = _n2Performance && typeof _n2Performance.error_percent === 'number'
-        ? String(Math.round(Math.abs(_n2Performance.error_percent) * 100) / 100) + '%' : t('未知');
-      var _coverageText = _n2Performance && typeof _n2Performance.coverage === 'number'
-        ? String(Math.round(_n2Performance.coverage * 1000) / 10) + '%' : t('未知');
+      var _n2Stats = _n2TaskSummary(_n2PerformanceResp);
       // 管理层页刻意覆盖普通建议正文：不渲染目标设定值、当前值、区间、规则入参或操作按钮。
       // 可见信息限定为等级/状态及模型质量摘要；缺覆盖或误差证据时如实显示未知。
       body = '<div class="data-panel" style="max-width:760px;margin:0 auto">' +
@@ -1327,9 +1519,10 @@ window.viewDecisionDetail = async function(taskId) {
         '<div class="data-panel-body">' +
           (_managementDisclosure ? window.ThreeTierDisclosure.render(_managementDisclosure) : '<div style="padding:12px;color:var(--text-muted)">' + escapeHtml(t('证据快照尚未生成')) + '</div>') +
           '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px">' +
-            '<div class="data-panel"><span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('预测误差')) + '</span><strong class="mono-num" style="display:block;margin-top:3px">' + escapeHtml(_errorText) + '</strong></div>' +
-            '<div class="data-panel"><span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('区间覆盖率')) + '</span><strong class="mono-num" style="display:block;margin-top:3px">' + escapeHtml(_coverageText) + '</strong></div>' +
+            '<div class="data-panel"><span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('平均绝对相对误差')) + '</span><strong class="mono-num" style="display:block;margin-top:3px">' + escapeHtml(_n2Stats.error) + '</strong></div>' +
+            '<div class="data-panel"><span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('区间覆盖率')) + '</span><strong class="mono-num" style="display:block;margin-top:3px">' + escapeHtml(_n2Stats.coverage) + '</strong></div>' +
           '</div>' +
+          '<p style="margin:8px 0 0;color:var(--text-secondary)">' + escapeHtml(_n2Stats.note) + '</p>' +
         '</div></div>';
     }
     var taskName = taskObj ? escapeHtml(taskObj.task_name || taskObj.task_code || '') : '';
@@ -1337,7 +1530,7 @@ window.viewDecisionDetail = async function(taskId) {
 
     el.innerHTML =
       '<div class="page-container flex-col h-full">' +
-      renderPartialCompletionWarning(_decisionAuditLogs, taskId) +
+      renderPartialCompletionWarning(_decisionAuditLogs, taskId, recs, Array.isArray(_snapshots) ? _snapshots : [], taskObj.task_type) +
       // ── 沉浸式顶栏（sticky，含返回 + 任务信息 + 决策完成按钮）──
       '<div style="position:sticky;top:0;z-index:20;background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin-bottom:10px;box-shadow:0 2px 8px color-mix(in srgb, black 12%, transparent);flex-shrink:0">' +
         '<div style="display:flex;align-items:center;gap:10px;flex-wrap:nowrap;min-width:0">' +
@@ -1346,8 +1539,8 @@ window.viewDecisionDetail = async function(taskId) {
           '<div style="font-weight:600;font-size:calc(13px * var(--font-scale));white-space:nowrap;flex-shrink:0">' + t('专家决策') + '</div>' +
           '<div style="color:var(--text-secondary);font-size:calc(11px * var(--font-scale));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">' + taskName + '</div>' +
           taskStatusTag +
-          // S1-5：任何决策阶段都能「用同样数据再分析」（复用任务中心的克隆，成功后跳到任务中心）
-          (_managementView ? '' : '<button class="btn btn-outline btn-sm" ' + gwAction('dec.cloneTask', taskId) + ' title="' + escapeHtml(t('复制本任务的数据生成一个新草稿，重新走分析')) + '" style="flex-shrink:0;white-space:nowrap">' + t('克隆任务（用同样数据再分析）') + '</button>') +
+          // S1-5：从决策阶段复制设置后再核对输入（复用任务中心的克隆，成功后跳到任务中心）
+          (_managementView || taskObj.task_type === 'scale_up_deduction' ? '' : '<button class="btn btn-outline btn-sm" ' + gwAction('dec.cloneTask', taskId) + ' title="' + escapeHtml(t('新草稿沿用任务设置与适用的批次绑定，不复制输入表或外发许可')) + '" style="flex-shrink:0;white-space:nowrap">' + t('复制任务设置') + '</button>') +
           ((typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role === 'admin')
             ? '<button class="btn btn-outline btn-sm" ' + gwAction('dec.toggleManagementSummary') + ' style="flex-shrink:0">' + (_managementView ? t('返回操作视图') : t('管理摘要')) + '</button>' : '') +
           '<div style="flex-shrink:0;margin-left:auto">' +
@@ -1358,7 +1551,7 @@ window.viewDecisionDetail = async function(taskId) {
                   : (pendingCount > 0
                   // 问题#24：必须对每条建议（采纳/部分采纳/驳回）都做出决策后才激活按钮
                   ? '<button class="btn btn-primary btn-sm" disabled style="opacity:.5;cursor:not-allowed" title="' + escapeHtml(t('还有 {n} 条建议未处理，请先逐条采纳或驳回', { n: pendingCount })) + '">' + t('完成决策（还剩 {n} 条）', { n: pendingCount }) + '</button>'
-                  : '<button class="btn btn-primary btn-sm" ' + gwAction('dec.confirmCompleteDecision', taskId, pendingCount) + '>' + t('完成决策 →') + '</button>'))) +
+                  : '<button class="btn btn-primary btn-sm" ' + gwAction('dec.confirmCompleteDecision', taskId, pendingCount, request) + '>' + t('完成决策 →') + '</button>'))) +
           '</div>' +
         '</div>' +
       '</div>' +
@@ -1369,8 +1562,15 @@ window.viewDecisionDetail = async function(taskId) {
       '</div>';
 
     // 内容落地后初始化结论叠加画布（X6 需容器已有尺寸）
+    // #12：只在已获授权且任务实际落屏后清未读，不让旧页请求改新会话状态。
+    try { if (window.api.task.setUnread) Promise.resolve(window.api.task.setUnread(taskId, false)).catch(function() {}); } catch (_) {}
     _initDecisionGraphOverlay();
-  } catch (e) { showToast(t('获取推荐结果失败'), 'error'); }
+    return true;
+  } catch (e) {
+    if (!stillHere()) return;
+    showToast(t('获取推荐结果失败'), 'error');
+    return false;
+  }
 };
 
 /** UI-2：关闭决策详情页，返回决策列表 */
@@ -1403,7 +1603,7 @@ async function _doDecideRec(recId, decision, execVal, rejectionTagsJson, note) {
 
 // ── 建议采纳/驳回决策 ──
 // B19: 完成决策前检查 pending 数量（必须全部决策，不允许跳过）
-window.confirmCompleteDecision = function(taskId, pendingCount) {
+window.confirmCompleteDecision = function(taskId, pendingCount, request) {
   if (pendingCount > 0) {
     // 改为阻止：强制要求每条建议都有明确决策（采纳/部分采纳/驳回）
     showModal(
@@ -1421,29 +1621,50 @@ window.confirmCompleteDecision = function(taskId, pendingCount) {
     );
     return;
   }
-  _finalizeDecisionWithRecovery(taskId);
+  return _finalizeDecisionWithRecovery(taskId, request);
 };
 
-// D2：result_generated 死局恢复——状态机里 result_generated 不能直达 decision_finalized
-// （只有 awaiting_expert_decision 能）。在线分析正常会 result_generated→awaiting_expert_decision
-// 连跳，但崩溃/种子等可能把任务留在 result_generated。这里先幂等推进一步：
-//   · result_generated → awaiting_expert_decision（true，前进）
-//   · 已是 awaiting_expert_decision → 该流转非法返回 false，忽略即可
-// 再交给 transitionTask 做 decision_finalized（含返回值校验 + 关弹窗 + 跳反馈中心）。
-async function _finalizeDecisionWithRecovery(taskId) {
+// 整页详情的定稿仅属于触发它的那次渲染；旧请求不能替新用户或新详情继续。
+var _decisionFinalizing = new Set();
+async function _finalizeDecisionWithRecovery(taskId, request) {
+  var actor = currentUserInfo, actorId = actor && actor.id, modalVersion = _capModalVersion;
+  if (!Number.isSafeInteger(taskId) || taskId <= 0 || !Number.isSafeInteger(actorId) || actorId <= 0) return false;
+  var key = actorId + ':' + taskId;
+  var page = getPageContentEl();
+  var detail = page && page.querySelector('#decisionDetailContent');
+  function current() {
+    return currentUserInfo === actor && actor.id === actorId && currentPage === 'page-decision-center' &&
+      request === _n2Request && window._currentDecisionTaskId === taskId && !_isManagementEvidenceView() &&
+      detail && page === getPageContentEl() && detail === page.querySelector('#decisionDetailContent') &&
+      modalVersion === _capModalVersion && !_capOpenModal();
+  }
+  if (!current() || _decisionFinalizing.has(key)) return false;
+  _decisionFinalizing.add(key);
   try {
     var task = await window.api.task.getById(taskId);
-    if (!task) throw new Error(t('任务不存在'));
+    if (!current()) return false;
+    if (!task || task.id !== taskId || 'ok' in task ||
+        (task.task_status !== 'result_generated' && task.task_status !== 'awaiting_expert_decision')) {
+      showToast(t('任务状态已变化，请刷新后重试'), 'error');
+      return false;
+    }
+    // D2：结果生成后中断的任务必须先取得恢复回执，不在前端改写原状态。
     if (task.task_status === 'result_generated') {
-      await window.api.task.transition(taskId, 'awaiting_expert_decision', currentOperatorName, {
+      var recovered = await window.api.task.transition(taskId, 'awaiting_expert_decision', currentOperatorName, {
         expected_status: 'result_generated', idempotency_key: 'decision-recovery:' + taskId
       });
-      task.task_status = 'awaiting_expert_decision';
+      if (!current()) return false;
+      if (recovered !== true) {
+        showToast(t('未能确认状态变更，请刷新任务后核对。'), 'error');
+        return false;
+      }
     }
-    if (task.task_status !== 'awaiting_expert_decision') throw new Error(t('任务状态已变化，请刷新后重试'));
-    await transitionTask(taskId, 'decision_finalized', 'awaiting_expert_decision');
+    return await transitionTask(taskId, 'decision_finalized', 'awaiting_expert_decision', current);
   } catch (e) {
-    showToast(t('完成决策失败: ') + gwApiErr(e, t('未知错误')), 'error');
+    if (current()) showToast(t('完成决策失败: ') + gwApiErr(e, t('未知错误')), 'error');
+    return false;
+  } finally {
+    _decisionFinalizing.delete(key);
   }
 }
 
@@ -1574,8 +1795,26 @@ window.cancelPartialInline = function(recId) {
   if (actionsEl) actionsEl.style.display = '';
 };
 
+// 客户端只预检建议范围；字段安全范围和步限以主进程保存前的独立校验为准。
+function _approvalInputAllowed(input, recId) {
+  var raw = input && input.value.trim();
+  if (!input || (input.validity && input.validity.badInput)) { showToast(t('请输入数字'), 'error'); return false; }
+  if (!raw) return true;
+  var num = parseFloat(raw);
+  if (!Number.isFinite(num) || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)) {
+    showToast(t('请输入数字'), 'error'); return false;
+  }
+  var row = (window._currentDecisionRecs || []).find(function(item) { return item.id === recId; });
+  if (row && ((row.suggested_range_min != null && num < row.suggested_range_min) ||
+      (row.suggested_range_max != null && num > row.suggested_range_max))) {
+    showToast(t('超出建议范围'), 'error'); return false;
+  }
+  return true;
+}
+
 window.confirmPartialInline = async function(recId) {
   var input = document.getElementById('partial-val-' + recId);
+  if (!_approvalInputAllowed(input,recId)) return;
   var val = input ? input.value.trim() : '';
   var execVal = val !== '' ? parseFloat(val) : null;
   var noteEl = document.getElementById('partial-note-' + recId);
@@ -1641,7 +1880,7 @@ window.decideRec = function(recId, decision) {
 };
 
 /**
- * P3-T4: 实时校验拟批准值是否在物理安全区间内
+ * P3-T4: 实时校验拟批准值是否在建议范围内
  */
 window._validateExecValRange = function(input) {
   var val = input.value.trim();
@@ -1654,7 +1893,7 @@ window._validateExecValRange = function(input) {
     return;
   }
   var num = parseFloat(val);
-  if (isNaN(num)) {
+  if (!Number.isFinite(num)) {
     if (feedback) { feedback.innerHTML = icon('alert', { size: 12, color: 'var(--danger)' }) + ' ' + t('请输入数字'); feedback.style.color = 'var(--danger)'; }
     if (btn) btn.disabled = true;
     return;
@@ -1663,7 +1902,7 @@ window._validateExecValRange = function(input) {
   var rangeMax = parseFloat(input.getAttribute('data-range-max'));
   if (num < rangeMin || num > rangeMax) {
     if (feedback) {
-      feedback.innerHTML = icon('alert', { size: 12, color: 'var(--danger)' }) + ' ' + t('超出安全区间');
+      feedback.innerHTML = icon('alert', { size: 12, color: 'var(--danger)' }) + ' ' + t('超出建议范围');
       feedback.style.color = 'var(--danger)';
     }
     if (btn) btn.disabled = true;
@@ -1679,7 +1918,9 @@ window._validateExecValRange = function(input) {
 };
 
 window.confirmDecideRec = async function() {
-  var val = document.getElementById('decideExecVal').value.trim();
+  var input = document.getElementById('decideExecVal');
+  if (!_approvalInputAllowed(input,window._pendingDecideRecId)) return;
+  var val = input.value.trim();
   var execVal = val !== '' ? parseFloat(val) : null;
   var noteEl = document.getElementById('decideNote');
   var note = noteEl ? noteEl.value : '';
@@ -1690,7 +1931,169 @@ window.confirmDecideRec = async function() {
 };
 
 // P6-11：记录本次反馈弹窗的目标字段列表（field_code → {unit, pred, q10, q90}），供 submitFeedback 采集
-var _fbPredTargets = {};
+var _fbDialogVersion = 0;
+var _fbPresentation = null;
+function _fbVisible(state) {
+  return state.version === _fbDialogVersion && state.actor === currentUserInfo &&
+    state.actor.id === state.actorId && currentPage === state.page &&
+    (state.dialog ? _capOpenModal() === state.dialog : _capModalVersion === state.modalVersion);
+}
+// Q163：批次只认当前任务的只读绑定；不从预测、关联批号或其他任务补值。
+function _fbBatch(task, id) {
+  if (!task || typeof task !== 'object' || Array.isArray(task) || 'ok' in task || task.id !== id ||
+      (task.is_archived !== 0 && task.is_archived !== null) ||
+      typeof task.task_type !== 'string' || !task.task_type.trim() || task.task_type === 'scale_up_deduction' ||
+      task.data_origin === 'SYNTHETIC_DEMO' ||
+      (task.task_status !== 'decision_finalized' && task.task_status !== 'awaiting_feedback') ||
+      typeof task.production_batch_id !== 'string' || !task.production_batch_id.trim() ||
+      task.production_batch_id !== task.production_batch_id.trim()) return null;
+  return task.production_batch_id;
+}
+
+function _fbEvidenceForm(state) {
+  if (!state.batch) return '<p class="text-muted">' +
+    escapeHtml(t('未核实适用的生产批次。可照常提交普通反馈，本次不计为完整证据。')) + '</p>';
+  function input(key, label, attrs) {
+    return '<label style="min-width:0;flex:1">' + escapeHtml(label) +
+      '<input class="form-input" data-fb-value="' + key + '" ' + (attrs || '') + '></label>';
+  }
+  var grid = '<div style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(156px,1fr));margin:6px 0">';
+  var time = 'type="datetime-local" step="1"';
+  var numeric = 'type="text" inputmode="decimal"';
+  function group(kind, label) {
+    var trajectory = kind === 'execution_trajectory';
+    return '<fieldset data-fb-group="' + kind + '" style="min-width:0;margin:10px 0;border:1px solid var(--border);border-radius:6px">' +
+      '<legend>' + escapeHtml(label) + '</legend><div data-fb-row>' + grid +
+      (trajectory ? input('at', t('记录时间'), time) : '') +
+      input('key', trajectory ? t('参数编码') : t('指标编码（沿用原单位）')) +
+      input('value', t('实测值'), numeric) + (trajectory ? input('unit', t('单位（可选）')) : '') +
+      '</div></div><button type="button" data-fb-add class="btn btn-outline btn-sm">' +
+      escapeHtml(t('添加一行')) + '</button></fieldset>';
+  }
+  return '<details id="fbEvidence" style="margin-top:12px"><summary style="cursor:pointer;font-weight:600">' +
+    escapeHtml(t('实际执行证据（选填）')) + '</summary><p>' +
+    escapeHtml(t('任务绑定批次：')) + '<strong>' + escapeHtml(state.batch) + '</strong></p>' +
+    '<p class="text-muted">' + escapeHtml(t('请按原始记录填写，未知留空，实测为零请填 0。时间按本地时间记录，观察起止时间组成观察窗。')) + '</p>' +
+    grid + input('executed_at', t('执行时间'), time) +
+    input('observation_started_at', t('观察开始'), time) + input('observation_ended_at', t('观察结束'), time) + '</div>' +
+    group('execution_trajectory', t('执行轨迹')) + group('operating_snapshot', t('工况快照')) +
+    group('actual_quality', t('实测质量')) + group('actual_energy', t('实测能耗')) +
+    grid + input('actual_revenue', t('实际收入（按原账套口径）'), numeric) +
+    input('abort_reason', t('中止原因（仅中止时填写）')) + '</div></details>' +
+    '<p role="status" class="text-muted" id="fbEvidenceStatus"></p>';
+}
+
+function _fbReadEvidence(form) {
+  var touched = false, missing = [], payload = {};
+  function read(parent, key) {
+    var el = parent.querySelector('[data-fb-value="' + key + '"]');
+    if (!el || el.validity.badInput || !el.validity.valid) throw new Error(t('请核对证据中的日期和数值。'));
+    var value = el.value.trim();
+    if (value) touched = true;
+    return value;
+  }
+  function number(value) {
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value) ||
+        !Number.isFinite(Number(value)) || (Number(value) === 0 && /[1-9]/.test(value.split(/e/i)[0]))) {
+      throw new Error(t('请输入有效数值'));
+    }
+    return Number(value);
+  }
+  var execution = read(form, 'executed_at'), start = read(form, 'observation_started_at'),
+    end = read(form, 'observation_ended_at'), revenue = read(form, 'actual_revenue'), abort = read(form, 'abort_reason');
+  if (execution) payload.executed_at = execution; else missing.push(t('执行时间'));
+  if (start) payload.observation_started_at = start; else missing.push(t('观察开始'));
+  if (end) payload.observation_ended_at = end; else missing.push(t('观察结束'));
+  if (start && end) payload.observation_window = { start: start, end: end };
+  if (end && ((start && Date.parse(end) < Date.parse(start)) || (execution && Date.parse(end) < Date.parse(execution)))) {
+    throw new Error(t('观察结束时间不能早于执行时间或观察开始时间。'));
+  }
+  if (revenue) payload.actual_revenue = number(revenue); else missing.push(t('实际收入（按原账套口径）'));
+  if (abort) payload.abort_reason = abort;
+  ['execution_trajectory','operating_snapshot','actual_quality','actual_energy'].forEach(function(kind) {
+    var group = form.querySelector('[data-fb-group="' + kind + '"]');
+    var label = group.querySelector('legend').textContent, trajectory = kind === 'execution_trajectory';
+    var data = trajectory ? [] : Object.create(null);
+    group.querySelectorAll('[data-fb-row]').forEach(function(row) {
+      var key = read(row, 'key'), value = read(row, 'value');
+      var at = trajectory && read(row, 'at'), unit = trajectory && read(row, 'unit');
+      if (!key && !value && !at && !unit) return;
+      if (!key || !value || (trajectory && !at) || Object.prototype.hasOwnProperty.call(Object.prototype, key) ||
+          /[\u0000-\u001f\u007f]/.test(key) || (!trajectory && Object.prototype.hasOwnProperty.call(data, key))) {
+        throw new Error(label + '：' + t('请填齐每行记录或清空该行，指标编码不能重复。'));
+      }
+      if (trajectory) data.push({ at: at, field_code: key, value: number(value), unit: unit || null });
+      else data[key] = number(value);
+    });
+    if (Object.keys(data).length) payload[kind] = data; else missing.push(label);
+  });
+  var message = abort ? t('本次已中止，反馈不会计为完整证据。') :
+    missing.length ? t('证据尚缺：') + missing.join('、') + '。' + t('提交后将结束本次反馈，缺项不计完整。') :
+    t('证据项已填写，完整性以提交回执为准。');
+  return { payload: touched ? payload : null, complete: !missing.length && !abort, message: message };
+}
+
+function _fbBindEvidence(state) {
+  var form = state.dialog.querySelector('#fbEvidence'), status = state.dialog.querySelector('#fbEvidenceStatus');
+  function refresh() {
+    try { status.textContent = _fbReadEvidence(form).message; }
+    catch (e) { status.textContent = e.message; }
+  }
+  form.addEventListener('input', refresh);
+  form.addEventListener('click', function(event) {
+    if (state.busy || !_fbVisible(state)) return;
+    var target = event.target;
+    if (target.hasAttribute('data-fb-add')) {
+      var row = target.parentNode.querySelector('[data-fb-row]').cloneNode(true);
+      row.querySelectorAll('input').forEach(function(el) { el.value = ''; });
+      var remove = document.createElement('button');
+      remove.type = 'button'; remove.className = 'btn btn-outline btn-sm';
+      remove.setAttribute('data-fb-remove', ''); remove.textContent = t('删除此行');
+      row.appendChild(remove); target.before(row); row.querySelector('input').focus();
+    } else if (target.hasAttribute('data-fb-remove')) {
+      target.closest('[data-fb-row]').remove();
+    }
+    refresh();
+  });
+  refresh();
+}
+
+// 只核对实际提交的标量、数组和对象；不能用形状合法但内容不符的回执替代。
+function _fbEvidenceMatches(row, data) {
+  function same(x, y) {
+    if (x === y) return true;
+    if (!x || !y || typeof x !== 'object' || typeof y !== 'object' || Array.isArray(x) !== Array.isArray(y)) return false;
+    return Object.keys(x).length === Object.keys(y).length &&
+      Object.keys(x).every(function(key) { return Object.prototype.hasOwnProperty.call(y, key) && same(x[key], y[key]); });
+  }
+  try {
+    return row.feedback_user === (currentUserInfo.display_name || currentUserInfo.username).trim() &&
+      ['production_batch_id','executed_at','observation_started_at','observation_ended_at','actual_revenue','abort_reason']
+        .every(function(key) { return row[key] === (data[key] == null ? null : data[key]); }) &&
+      ['execution_trajectory','observation_window','operating_snapshot','actual_quality','actual_energy']
+        .every(function(key) { return same(data[key] || (key === 'execution_trajectory' ? [] : {}), JSON.parse(row[key + '_json'])); });
+  } catch (_) { return false; }
+}
+
+function _fbAcknowledged(reply, data, complete) {
+  var row = reply && reply.feedback;
+  if (!row || !Number.isSafeInteger(row.id) || row.id <= 0 || row.task_id !== data.task_id ||
+      row.recommendation_id !== null || row.feedback_status !== 'completed' ||
+      row.actual_execution_note !== data.actual_execution_note || row.actual_result_summary !== data.actual_result_summary ||
+      row.deviation_reason !== data.deviation_reason || reply.taskStatus !== 'feedback_completed' ||
+      typeof reply.idempotent !== 'boolean' || row.feedback_evidence_status !== (complete ? 'COMPLETE' : 'PARTIAL') ||
+      typeof reply.payloadHash !== 'string' || !/^[a-f0-9]{64}$/.test(reply.payloadHash) ||
+      typeof row.feedback_evidence_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(row.feedback_evidence_sha256)) return false;
+  if (data.production_batch_id && !_fbEvidenceMatches(row, data)) return false;
+  if (!data.actual_values_json) return row.actual_values_json === null;
+  try {
+    var requested = JSON.parse(data.actual_values_json);
+    var actual = JSON.parse(row.actual_values_json);
+    return !!actual && !Array.isArray(actual) && typeof actual === 'object' &&
+      Object.keys(requested).length === Object.keys(actual).length &&
+      Object.keys(requested).every(function(key) { return Object.prototype.hasOwnProperty.call(actual,key) && actual[key] === requested[key]; });
+  } catch (_) { return false; }
+}
 
 // #9：ML 产品标签 code → 中文名兜底映射（镜像 ml/server.py:CN_LABEL_NAMES 的成品质量段）。
 // 这些是模型 label 列名，多数不在 field_dictionary 里（field_code 体系不同），resolveField 解析不出，
@@ -1709,51 +2112,79 @@ function _fbResolveTargetLabel(fc, predFieldName) {
 }
 
 window.showFeedbackModal = async function(taskId) {
+  if (!currentUserInfo || !Number.isSafeInteger(taskId) || taskId <= 0) return;
+  var state = { task:taskId, actor:currentUserInfo, actorId:currentUserInfo.id, page:currentPage,
+    version:++_fbDialogVersion, modalVersion:_capModalVersion, targets:Object.create(null) };
+  var _fbPredTargets = state.targets;
   // #12：填写/再次反馈即清未读（反馈中心落点）
   try { if (window.api.task.setUnread) window.api.task.setUnread(taskId, false); } catch (e) { /* 忽略 */ }
+  if (window.api.task && typeof window.api.task.getById === 'function') {
+    try {
+      var source = await window.api.task.getById(taskId);
+      if (!_fbVisible(state)) return;
+      state.batch = _fbBatch(source, taskId);
+      if (state.batch) state.expectedStatus = source.task_status;
+    } catch (_) { state.batch = null; }
+    if (!_fbVisible(state)) return;
+  }
   // 尝试加载任务已有的 ML 预测结果（含 q10/q90），用于实绩录入（不触发新预测）
-  _fbPredTargets = {};
-  var targetHtml = '';
+  var targetHtml = '', targetsUnverified = false;
   try {
     if (typeof ensureFieldMeta === 'function') { try { await ensureFieldMeta(); } catch (_me) { /* 离线回退代号 */ } }
+    if (!_fbVisible(state)) return;
     var storedPred = await window.api.ml.getPrediction(taskId);
-    var predictions = null;
-    if (storedPred && storedPred.prediction_json) {
-      try {
-        var parsed = JSON.parse(storedPred.prediction_json);
-        predictions = parsed.predictions || parsed || null;
-      } catch (_pe) {}
+    if (!_fbVisible(state)) return;
+    var predList = [];
+    if (storedPred !== null) {
+      // The normal ml:getPrediction result is a raw row (or null), never a task-less envelope.
+      if (!storedPred || storedPred.task_id !== taskId || typeof storedPred.prediction_json !== 'string')
+        throw new Error('PREDICTION_TASK');
+      var parsed = JSON.parse(storedPred.prediction_json);
+      var predictions = parsed && (parsed.predictions || parsed);
+      predList = Array.isArray(predictions) ? predictions : predictions && predictions.predictions;
+      if (!Array.isArray(predList)) throw new Error('PREDICTION_FORMAT');
     }
-    // P6-11：predictions 与「ML 量化预测卡」同源，是数组，元素含 field_code/field_name/predicted_value/q10/q90/unit
-    var predList = Array.isArray(predictions) ? predictions
-                 : (predictions && Array.isArray(predictions.predictions)) ? predictions.predictions
-                 : [];
-    // V6.8 S4-2c：放大推演任务没有 ML 预测；实测输入框改按它的建议条目生成，键 = 建议条目的目标级字段，
-    // 这样「报告与实测」才能把中试实测值对回建议区间（使用者不手打任何编码）。
+    // V6.8 S4-2c：放大推演按同一任务建议的目标级字段录入，不靠名称反推编码。
     var isDeductionFeedback = false;
     if (predList.length === 0 && window.api.scaleupDeduction && window.api.scaleupDeduction.report) {
-      try {
-        var dedRes = await window.api.scaleupDeduction.report({ task_id: taskId });
-        var dedRep = dedRes && dedRes.ok ? dedRes.data : null;
-        if (dedRep && Array.isArray(dedRep.rows) && dedRep.rows.length > 0) {
-          isDeductionFeedback = true;
-          dedRep.rows.forEach(function(r) {
-            if (!r.target_code) return;
-            predList.push({ field_code: r.target_code, field_name: r.target_name, predicted_value: null, q10: r.range_min, q90: r.range_max, unit: r.unit || '' });
-          });
-        }
-      } catch (_de) { /* 报告取不到就退回无实测输入框，不阻断反馈 */ }
+      var dedRes = await window.api.scaleupDeduction.report({ task_id: taskId });
+      if (!_fbVisible(state)) return;
+      var dedRep = dedRes && dedRes.ok === true ? dedRes.data : null;
+      if (!dedRep || dedRep.task_id !== taskId || !Array.isArray(dedRep.rows)) throw new Error('DEDUCTION_TASK');
+      isDeductionFeedback = true;
+      predList = dedRep.rows.map(function(r) {
+        return r && { field_code: r.target_code, field_name: r.target_name, predicted_value: null,
+          q10: r.range_min, q90: r.range_max, unit: r.unit };
+      });
     }
     if (predList.length > 0) {
+      // The feedback payload is keyed only by field_code. Never let a later row win a collision.
+      var codes = new Set(), conflicts = new Set(), labels = new Map();
       predList.forEach(function(p) {
-        var fc = p.field_code || p.field_name;
-        if (!fc) return;
-        // 点估计兼容历史字段名；区间保证 [min, max] 顺序（避免出现 [0.5262, 0.5] 高低颠倒）
-        var pv = (p.predicted_value != null) ? p.predicted_value : (p.value != null ? p.value : null);
+        var fc = p && p.field_code;
+        if (typeof fc !== 'string' || !fc.trim()) return;
+        var key = fc.trim();
+        if (codes.has(key) || key !== fc || /[\u0000-\u001f\u007f]/.test(key) ||
+            Object.prototype.hasOwnProperty.call(Object.prototype,key) ||
+            (p.unit != null && typeof p.unit !== 'string')) conflicts.add(key);
+        codes.add(key);
+        if (conflicts.has(key)) return;
+        var unit = (p.unit || '').trim();
+        var label = _fbResolveTargetLabel(fc, typeof p.field_name === 'string' ? p.field_name : '');
+        if (typeof label !== 'string' || !label.trim()) { conflicts.add(key); return; }
+        // The form shows a human-readable label and unit, not the internal code.
+        var shown = JSON.stringify([label.trim().replace(/\s+/g,' '), unit.replace(/\s+/g,' ')]);
+        if (labels.has(shown)) { conflicts.add(labels.get(shown)); conflicts.add(key); return; }
+        labels.set(shown,key);
+        var pv = p.predicted_value != null ? p.predicted_value : p.value;
         var lo = p.q10, hi = p.q90;
-        if (lo != null && hi != null && Number(lo) > Number(hi)) { var _sw = lo; lo = hi; hi = _sw; }
-        _fbPredTargets[fc] = { pred: pv, q10: lo, q90: hi, unit: p.unit || '', label: _fbResolveTargetLabel(fc, p.field_name) };
+        if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) { lo = null; hi = null; }
+        _fbPredTargets[fc] = { pred: Number.isFinite(pv) ? pv : null, q10: lo, q90: hi, unit: unit, label: label };
       });
+      conflicts.forEach(function(key) { delete _fbPredTargets[key]; });
+      if (Object.keys(_fbPredTargets).length !== predList.length) targetsUnverified = true;
+    }
+    if (Object.keys(_fbPredTargets).length > 0) {
       // 渲染实绩输入表格
       var rows = Object.keys(_fbPredTargets).map(function(fc) {
         var p = _fbPredTargets[fc];
@@ -1763,7 +2194,7 @@ window.showFeedbackModal = async function(taskId) {
         var predStr = (p.pred != null) ? p.pred : '—';
         return '<tr>' +
           '<td style="padding:4px 6px;font-size:calc(11px * var(--font-scale));color:var(--text-secondary);white-space:nowrap">' + escapeHtml(p.label) + '</td>' +
-          '<td style="padding:4px 6px;font-size:calc(11px * var(--font-scale));color:var(--text-primary);text-align:right">' + predStr + (p.unit ? ' ' + p.unit : '') + rangeHint + '</td>' +
+          '<td style="padding:4px 6px;font-size:calc(11px * var(--font-scale));color:var(--text-primary);text-align:right">' + escapeHtml(String(predStr)) + ' ' + escapeHtml(p.unit || t('单位未登记')) + rangeHint + '</td>' +
           '<td style="padding:4px 6px"><input class="form-input" id="fbActual_' + escapeHtml(fc) + '" type="number" step="any" placeholder="—" style="width:100%;padding:3px 6px;height:26px;font-size:calc(11px * var(--font-scale))"></td>' +
         '</tr>';
       }).join('');
@@ -1773,14 +2204,18 @@ window.showFeedbackModal = async function(taskId) {
           '<table style="width:100%;border-collapse:collapse">' +
             '<thead><tr style="border-bottom:1px solid var(--border-light)">' +
               '<th style="padding:4px 6px;font-size:calc(11px * var(--font-scale));text-align:left;color:var(--text-muted);white-space:nowrap">' + t('目标字段') + '</th>' +
-              '<th style="padding:4px 6px;font-size:calc(11px * var(--font-scale));text-align:right;color:var(--text-muted);white-space:nowrap">' + (isDeductionFeedback ? t('建议区间') : t('预测值 [90%区间]')) + '</th>' +
+              '<th style="padding:4px 6px;font-size:calc(11px * var(--font-scale));text-align:right;color:var(--text-muted);white-space:nowrap">' + (isDeductionFeedback ? t('建议区间') : t('预测值 [q10–q90，覆盖率未核实]')) + '</th>' +
               '<th style="padding:4px 6px;font-size:calc(11px * var(--font-scale));text-align:left;color:var(--text-muted);white-space:nowrap">' + t('实际值') + '</th>' +
             '</tr></thead>' +
             '<tbody>' + rows + '</tbody>' +
           '</table>' +
         '</div>';
     }
-  } catch (_e) { /* ML 离线或无预测结果时静默跳过，不影响主流程 */ }
+  } catch (_e) { state.targets = Object.create(null); targetsUnverified = true; }
+  if (!_fbVisible(state)) return;
+  if (targetsUnverified) {
+    targetHtml = '<p role="status">' + escapeHtml(t('仅显示可核实的实绩字段，仍可填写文字反馈。')) + '</p>' + targetHtml;
+  }
 
   var body =
     '<div style="padding:10px 12px;background:var(--bg-secondary);border-radius:6px;margin-bottom:14px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.6">' +
@@ -1798,7 +2233,7 @@ window.showFeedbackModal = async function(taskId) {
     '<div class="form-group">' +
       '<label class="form-label" style="display:flex;align-items:center;gap:6px">' + t('偏差原因') + ' <span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);font-weight:400">' + t('（若与建议不符，请说明原因）') + '</span></label>' +
       '<input class="form-input" id="fbDeviation" placeholder="' + escapeHtml(t('例如：受设备限制，无法完全达到建议值…')) + '">' +
-    '</div>';
+    '</div>' + _fbEvidenceForm(state);
   showModal(t('提交执行反馈'), body,
     '<button class="btn btn-outline" ' + gwAction('dec.closeModal') + '>' + t('取消') + '</button>' +
     '<button class="btn btn-primary" id="fbSubmitBtn" ' + gwAction('dec.submitFeedback', taskId) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 14 }) + t('提交反馈') + '</button>',
@@ -1807,10 +2242,13 @@ window.showFeedbackModal = async function(taskId) {
   // #17：回车在 input 间跳转（不影响 textarea）
   var _modal = document.getElementById('globalModal');
   if (_modal) {
+    state.dialog = _modal;
+    _fbPresentation = state;
+    if (state.batch) _fbBindEvidence(state);
     _modal.addEventListener('keydown', function _fbEnterNav(ev) {
-      if (ev.key !== 'Enter' || ev.target.tagName === 'TEXTAREA' || ev.target.tagName === 'BUTTON') return;
+      if (ev.key !== 'Enter' || ev.target.tagName !== 'INPUT') return;
       ev.preventDefault();
-      var inputs = Array.from(_modal.querySelectorAll('input:not([disabled]):not([type=hidden])'));
+      var inputs = Array.from(_modal.querySelectorAll('input:not([disabled]):not([type=hidden])')).filter(function(el) { return !el.closest('details:not([open])'); });
       var idx = inputs.indexOf(ev.target);
       if (idx >= 0 && idx < inputs.length - 1) {
         inputs[idx + 1].focus();
@@ -1823,11 +2261,13 @@ window.showFeedbackModal = async function(taskId) {
 };
 
 window.submitFeedback = async function(taskId) {
+  var state = _fbPresentation;
+  if (!state || !state.dialog || state.task !== taskId || !_fbVisible(state) || state.busy) return;
   // B5修复：防止多次点击
   // 迁移后按钮已有稳定 id="fbSubmitBtn"（唯一一个反馈弹窗同时只会存在一个实例），
   // 比拼接 onclick 内联属性选择器更不脆弱，直接用 getElementById 定位。
   var _submitBtn = document.getElementById('fbSubmitBtn');
-  if (_submitBtn && _submitBtn.disabled) return;
+  if (!_submitBtn || _submitBtn.disabled) return;
   // 必填校验：「实际执行情况」「实际结果摘要」为标 * 的必填项，空值阻断提交
   var _noteEl = document.getElementById('fbNote');
   var _resultEl = document.getElementById('fbResult');
@@ -1843,16 +2283,29 @@ window.submitFeedback = async function(taskId) {
     if (_resultEl) _resultEl.focus();
     return;
   }
-  if (_submitBtn) { _submitBtn.disabled = true; _submitBtn.textContent = t('提交中…'); }
-  // P6-11：采集实绩目标值输入框
-  var actualValues = {};
-  Object.keys(_fbPredTargets).forEach(function(fc) {
+  var actualValues = Object.create(null);
+  for (var fc of Object.keys(state.targets)) {
     var el = document.getElementById('fbActual_' + fc);
-    if (el && el.value.trim() !== '') {
-      var v = parseFloat(el.value);
-      if (isFinite(v)) actualValues[fc] = v;
+    if (!el || (el.validity && el.validity.badInput)) { showToast(t('请输入有效数值'), 'error'); return; }
+    var raw = el.value.trim();
+    if (!raw) continue;
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw) ||
+        !Number.isFinite(Number(raw)) || (Number(raw) === 0 && /[1-9]/.test(raw.split(/e/i)[0]))) {
+      showToast(t('请输入有效数值'), 'error'); el.focus(); return;
     }
-  });
+    actualValues[fc] = Number(raw);
+  }
+  var evidence;
+  if (state.batch) {
+    var form = state.dialog.querySelector('#fbEvidence');
+    try { evidence = _fbReadEvidence(form); }
+    catch (e) { if (form) form.open = true; showToast(e.message, 'error'); return; }
+  }
+  state.busy = true;
+  var fields = Array.from(state.dialog.querySelectorAll('textarea,input')).filter(function(field) { return !field.readOnly; });
+  fields.forEach(function(field) { field.readOnly = true; });
+  _submitBtn.disabled = true;
+  _submitBtn.textContent = t('提交中…');
   var data = {
     task_id: taskId,
     actual_execution_note: _note,
@@ -1861,18 +2314,58 @@ window.submitFeedback = async function(taskId) {
     feedback_user: currentOperatorName,
     actual_values_json: Object.keys(actualValues).length > 0 ? JSON.stringify(actualValues) : undefined
   };
+  if (evidence && evidence.payload) {
+    var currentTask;
+    try { currentTask = await window.api.task.getById(taskId); } catch (_) { currentTask = null; }
+    if (!_fbVisible(state)) return;
+    if (_fbBatch(currentTask, taskId) !== state.batch || currentTask.task_status !== state.expectedStatus) {
+      showToast(t('任务或批次已变化，未提交。请重新打开并核对。'), 'warning');
+      _submitBtn.textContent = t('请先核对反馈记录');
+      return;
+    }
+    Object.assign(data, evidence.payload, { production_batch_id: state.batch, expected_task_status: state.expectedStatus });
+  }
+  var unconfirmed = t('无法确认本次反馈，请先重新打开任务核对，不要重复提交。');
+  var reply;
   try {
     var workflowResult = await window.api.workflow.submitExecutionFeedback(data);
+    if (!_fbVisible(state)) return;
     if (!workflowResult || workflowResult.ok !== true) {
-      throw new Error(gwApiErr(workflowResult, t('反馈工作流提交失败')));
+      if (workflowResult && workflowResult.ok === false) {
+        state.busy = false;
+        fields.forEach(function(field) { field.readOnly = false; });
+        _submitBtn.disabled = false;
+        _submitBtn.innerHTML = icon('check', { size: 14 }) + ' ' + t('提交反馈');
+        showToast(gwApiErr(workflowResult, t('反馈工作流提交失败')), 'error');
+        return;
+      }
+      throw new Error(unconfirmed);
     }
-    showToast(t('反馈提交成功'), 'success');
-    // 经验沉淀闭环：反馈完成即「案例闭环」时刻——弹「沉淀为专家经验」卡（正/反双向候选）。
-    // 有候选→供专家勾选沉淀；无候选→直接前往反馈结果中心（旧行为）。
+    reply = workflowResult.data;
+    if (!_fbAcknowledged(reply, data, evidence && evidence.complete)) throw new Error(unconfirmed);
+  } catch (_) {
+    if (_fbVisible(state)) {
+      _submitBtn.textContent = t('请先核对反馈记录');
+      showToast(unconfirmed, 'warning');
+    }
+    return;
+  }
+  _submitBtn.textContent = t('已记录');
+  if (reply.feedback.feedback_evidence_status === 'COMPLETE') {
+    showToast(reply.idempotent ? t('已找到原反馈记录，未重复提交。') : t('反馈已记录，证据完整。完整不等同于执行有效或已获训练许可。'), 'success');
+  } else showToast(reply.idempotent ? t('已找到原反馈记录，未重复提交。证据仍不完整。')
+    : t('已记录反馈，证据仍不完整，不能据此判断效果。'), 'warning');
+  try {
+    var drafts = reply.experienceCandidates;
+    var ids = new Set();
+    if (!Array.isArray(drafts) || drafts.some(function(item) {
+      if (!item || item.source_task_id !== taskId || !Number.isSafeInteger(item.draft_id) || item.draft_id <= 0 ||
+          item.status !== 'pending' || ids.has(item.draft_id)) return true;
+      ids.add(item.draft_id); return false;
+    })) throw new Error('INVALID_DRAFT_RECEIPT');
     await showExperienceHarvestCard(taskId, workflowResult.data.experienceCandidates);
-  } catch (e) {
-    if (_submitBtn) { _submitBtn.disabled = false; _submitBtn.innerHTML = icon('check', { size: 14 }) + ' ' + t('提交反馈'); }
-    showToast(t('提交失败: ') + gwApiErr(e, t('未知错误')), 'error');
+  } catch (_) {
+    if (_fbVisible(state)) showToast(t('反馈已记录，经验候选未能显示。请从待办核对。'), 'warning');
   }
 };
 
@@ -1883,6 +2376,41 @@ window.submitFeedback = async function(taskId) {
 // （带 source_task_id），下次同类分析经 prompt-rendering-service 自动注入大模型。
 // ═══════════════════════════════════════════════════════════════
 window._expHarvestDrafts = [];
+var _harvestView = null;
+
+// Bind only the originating presentation. Replacing a dialog, switching accounts
+// or leaving the page must not send the next draft from a different window.
+function _harvestOrigin() {
+  var user = typeof currentUserInfo !== 'undefined' && currentUserInfo;
+  var id = user && user.id, page = typeof currentPage !== 'undefined' && currentPage;
+  var version = typeof _capModalVersion === 'number' ? _capModalVersion : null;
+  var detail = window._currentDecisionTaskId, request = _n2Request;
+  return function() {
+    return user && user === currentUserInfo && user.id === id && Number.isSafeInteger(id) && id > 0 &&
+      page && page === currentPage && version !== null && version === _capModalVersion &&
+      detail === window._currentDecisionTaskId && request === _n2Request;
+  };
+}
+
+function _leaveHarvest(origin, delay) {
+  _harvestView = null;
+  window._expHarvestDrafts = [];
+  // Reduced motion can keep #globalModal mounted until the 400 ms fallback.
+  // Navigating while it exists replaces the page with a skeleton, then the
+  // feedback renderer (correctly) declines to redraw under the modal.
+  var dialog = origin && _capOpenModal();
+  function resume() {
+    if (origin && (!origin() || _capOpenModal() || document.getElementById('globalModal'))) return;
+    switchPage('page-feedback-center');
+  }
+  if (dialog && typeof dialog.addEventListener === 'function') {
+    dialog.addEventListener('close', resume, { once: true });
+    closeModal();
+  } else {
+    closeModal();
+    setTimeout(resume, delay);
+  }
+}
 
 async function showExperienceHarvestCard(taskId, submittedDrafts) {
   // V6.8 S5-3（R25）：草稿只来自提交执行反馈时服务端自动生成的候选（本地规则，不调用大模型）；
@@ -1890,10 +2418,10 @@ async function showExperienceHarvestCard(taskId, submittedDrafts) {
   var drafts = Array.isArray(submittedDrafts) ? submittedDrafts : [];
   // 无候选（如全 pending / 无决策）→ 维持旧行为：直接前往反馈结果中心
   if (!drafts.length) {
-    closeModal();
-    setTimeout(function() { switchPage('page-feedback-center'); }, 200);
+    _leaveHarvest(_fbPresentation ? _harvestOrigin() : null, 200);
     return;
   }
+  _harvestView = null;
   window._expHarvestDrafts = drafts;
   var rows = drafts.map(function(d, i) {
     var isNeg = d.polarity === 'negative';
@@ -1907,20 +2435,20 @@ async function showExperienceHarvestCard(taskId, submittedDrafts) {
         '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:8px">' +
           '<input type="checkbox" id="expHarvChk_' + i + '" checked>' +
           '<span style="font-size:calc(11px * var(--font-scale));color:' + accent + ';font-weight:700;white-space:nowrap">' + tag + '</span>' +
-          '<input class="form-input" id="expHarvTitle_' + i + '" value="' + escapeHtml(d.experience_title || '') + '" style="flex:1;height:26px;font-size:calc(12px * var(--font-scale))">' +
+          '<input class="form-input" maxlength="200" id="expHarvTitle_' + i + '" value="' + escapeHtml(d.experience_title || '') + '" style="flex:1;height:26px;font-size:calc(12px * var(--font-scale))">' +
         '</label>' +
         (d.basis_text ? '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:6px">' + escapeHtml(d.basis_text) + '</div>' : '') +
         '<div style="display:flex;flex-direction:column;gap:6px">' +
           '<div><div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:2px">' + actionLabel + '</div>' +
-            '<textarea class="form-textarea" id="expHarvAction_' + i + '" rows="2" style="font-size:calc(11px * var(--font-scale));resize:vertical">' + escapeHtml(actionVal) + '</textarea></div>' +
+            '<textarea class="form-textarea" maxlength="2000" id="expHarvAction_' + i + '" rows="2" style="font-size:calc(11px * var(--font-scale));resize:vertical">' + escapeHtml(actionVal) + '</textarea></div>' +
           '<div><div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-bottom:2px">' + signalLabel + '</div>' +
-            '<input class="form-input" id="expHarvSignal_' + i + '" value="' + escapeHtml(signalVal) + '" style="height:26px;font-size:calc(11px * var(--font-scale))"></div>' +
+            '<input class="form-input" maxlength="1000" id="expHarvSignal_' + i + '" value="' + escapeHtml(signalVal) + '" style="height:26px;font-size:calc(11px * var(--font-scale))"></div>' +
         '</div>' +
       '</div>';
   }).join('');
   var body =
     '<div style="padding:10px 12px;background:var(--bg-secondary);border-radius:6px;margin-bottom:12px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.6">' +
-      t('系统已根据本任务的决策与反馈生成以下经验候选。勾选的将存入专家经验库，并在今后同类分析中自动提示给大模型。可就地编辑，不需要的取消勾选即可。') +
+      t('默认全部勾选。保存后，勾选项会成为同工艺的专家经验，可在后续分析中供模型参考；未勾选项将永久忽略。选择“跳过”则全部保留在待办中。') +
     '</div>' + rows;
   showModal(t('沉淀为专家经验'), body,
     '<button class="btn btn-outline" ' + gwAction('dec.skipExperienceHarvest') + '>' + t('跳过') + '</button>' +
@@ -1928,50 +2456,79 @@ async function showExperienceHarvestCard(taskId, submittedDrafts) {
     '<button class="btn btn-primary" id="decSaveExpHarvest-' + taskId + '" ' + gwAction('dec.saveExperienceHarvest', taskId) + ' style="display:inline-flex;align-items:center;gap:4px">' + icon('check', { size: 14 }) + t('保存并完成') + '</button>',
     true
   );
+  var dialog = typeof _capOpenModal === 'function' && _capOpenModal();
+  if (!dialog) return;
+  var origin = _harvestOrigin(), ids = drafts.map(function(d) { return d.draft_id; });
+  var view = { task:taskId, ids:ids, dialog:dialog, origin:origin, busy:false, current:function() {
+    return view === _harvestView && origin() && dialog === _capOpenModal() &&
+      window._expHarvestDrafts === drafts && drafts.length === ids.length &&
+      drafts.every(function(d,i) {
+        return d && d.draft_id === ids[i] && d.source_task_id === taskId && d.status === 'pending';
+      });
+  }};
+  _harvestView = view;
 }
 
 window.skipExperienceHarvest = function() {
-  // V6.8 H14：跳过不丢草稿——它们已落库，留在驾驶舱「待确认经验草稿」待办里，稍后再确认。
+  var view = _harvestView;
+  if (!view || view.busy || !view.current()) return;
   showToast(t('经验草稿已留在驾驶舱待办里，稍后可以确认'), 'info');
-  closeModal();
-  setTimeout(function() { switchPage('page-feedback-center'); }, 200);
+  _leaveHarvest(view.origin, 200);
 };
 
 window.saveExperienceHarvest = async function(taskId) {
-  var _btn = document.getElementById('decSaveExpHarvest-' + taskId);
-  if (_btn) { _btn.disabled = true; _btn.textContent = t('保存中…'); }
-  var drafts = window._expHarvestDrafts || [];
-  var saved = 0, failed = 0;
-  for (var i = 0; i < drafts.length; i++) {
+  var view = _harvestView;
+  if (!view || view.busy || view.task !== taskId || !view.current()) return;
+  var save = document.getElementById('decSaveExpHarvest-' + taskId);
+  if (!save || !view.dialog.contains(save) || save.disabled || !view.ids.length ||
+      new Set(view.ids).size !== view.ids.length) return;
+  var choices = [], fields = [];
+  for (var i = 0; i < view.ids.length; i++) {
+    var id = view.ids[i];
     var chk = document.getElementById('expHarvChk_' + i);
-    if (!chk) continue;
-    if (!chk.checked) {
-      // 取消勾选 = 不需要这条：忽略后不再出现在驾驶舱待办里
-      try { await window.api.experienceDraft.ignore({ draft_id: drafts[i].draft_id }); } catch (_e) { /* 忽略失败则留在待办里 */ }
-      continue;
-    }
-    var d = drafts[i];
-    var titleEl = document.getElementById('expHarvTitle_' + i);
-    var actionEl = document.getElementById('expHarvAction_' + i);
-    var signalEl = document.getElementById('expHarvSignal_' + i);
-    var edits = { draft_id: d.draft_id };
-    if (titleEl && titleEl.value.trim()) edits.experience_title = titleEl.value.trim();
-    if (actionEl) edits.action_text = actionEl.value.trim() || null;
-    if (signalEl) edits.signal_text = signalEl.value.trim() || null;
-    try {
-      var res = await window.api.experienceDraft.confirm(edits);
-      if (res && res.ok === true) { saved++; } else { failed++; }
-    } catch (_e) { failed++; }
+    var title = document.getElementById('expHarvTitle_' + i);
+    var action = document.getElementById('expHarvAction_' + i);
+    var signal = document.getElementById('expHarvSignal_' + i);
+    var controls = [chk, title, action, signal];
+    if (!Number.isSafeInteger(id) || id <= 0 ||
+        controls.some(function(el) { return !el || !view.dialog.contains(el) || el.disabled; })) return;
+    if (chk.checked && !action.value.trim()) { showToast(t('请填写勾选项的动作'), 'error'); if (typeof action.focus === 'function') action.focus(); return; }
+    fields.push.apply(fields, controls);
+    var edits = {draft_id:id,action_text:action.value.trim() || null,signal_text:signal.value.trim() || null};
+    if (title.value.trim()) edits.experience_title = title.value.trim();
+    choices.push({checked:chk.checked, edits:edits});
   }
-  closeModal();
-  if (saved > 0) {
-    showToast(t('已沉淀 {n} 条专家经验', { n: saved }) + (failed ? t('（{n} 条失败/重复）', { n: failed }) : ''), 'success');
-  } else if (failed > 0) {
-    showToast(t('经验沉淀失败（可能已处理过）'), 'error');
+  view.busy = true;
+  save.disabled = true;
+  save.textContent = t('保存中…');
+  fields.forEach(function(el) { el.disabled = true; });
+  var saved = new Set(), failed = 0, firstError = '';
+  for (var choice of choices) {
+    if (!view.current()) return;
+    try {
+      var res = choice.checked ? await window.api.experienceDraft.confirm(choice.edits)
+        : await window.api.experienceDraft.ignore({draft_id:choice.edits.draft_id});
+      if (!view.current()) return;
+      var data = res && res.ok === true && !('error' in res) && res.data;
+      if (!data || typeof data !== 'object' || Array.isArray(data) || 'error' in data) {
+        if (!firstError && res && res.ok === false && typeof gwApiErr === 'function') firstError = gwApiErr(res, '');
+        failed++;
+      }
+      else if (!choice.checked) { if (data.ignored !== true) failed++; }
+      else if (Number.isSafeInteger(data.experience_id) && data.experience_id > 0 &&
+          data.already_in_library === false && !saved.has(data.experience_id)) saved.add(data.experience_id);
+      else failed++;
+    } catch (_) { failed++; }
+  }
+  if (!view.current()) return;
+  if (failed) {
+    showToast(t('有 {n} 条经验处理结果未确认，请先在待办中核对。', { n: failed }) + (firstError ? ' ' + escapeHtml(firstError) : ''), 'warning');
+  } else if (saved.size > 0) {
+    showToast(t('已沉淀 {n} 条专家经验', { n: saved.size }), 'success');
   } else {
     showToast(t('未选择任何经验'), 'info');
   }
-  setTimeout(function() { switchPage('page-feedback-center'); }, 300);
+  _leaveHarvest(view.origin, 300);
 };
 
 // ═══════════════════════════════════════════════════════════════
@@ -1988,7 +2545,8 @@ function _renderRejectionTagBadges(tagsJson) {
     return tags.map(function(tag) {
       return '<span style="display:inline-block;font-size:calc(11px * var(--font-scale));padding:1px 8px;border-radius:10px;' +
         'background:color-mix(in srgb, var(--danger) 12%, transparent);color:var(--danger);margin:2px 2px 2px 0;border:1px solid color-mix(in srgb, var(--danger) 25%, transparent)">' +
-        escapeHtml(window.t(_rejectionReasonLabel(tag.id))) + '</span>';
+        escapeHtml(window.t(typeof tag === 'string' ? _rejectionReasonLabel(tag) :
+          tag && tag.id ? _rejectionReasonLabel(tag.id) : (tag && (tag.label || tag.child)) || '未知')) + '</span>';
     }).join('');
   } catch (_e) { return escapeHtml(tagsJson || ''); }
 }
@@ -2030,7 +2588,8 @@ window.openRejectionDrawer = function(recId, batchMode) {
       return '<label style="display:flex;align-items:center;gap:9px;padding:5px 12px 5px 32px;' +
         'cursor:pointer;border-radius:4px;transition:background 0.15s;">' +
         '<input type="checkbox" class="rejection-tag-cb" ' +
-        'value="' + escapeHtml(child.id) + '" ' +
+        'value="' + escapeHtml(child.id) + '" data-label="' + escapeHtml(child.label) + '" ' +
+        'data-category="' + escapeHtml(cat.label) + '" ' +
         'style="accent-color:var(--danger);width:14px;height:14px;flex-shrink:0">' +
         '<span style="font-size:calc(13px * var(--font-scale));color:var(--text-primary)">' + escapeHtml(t(child.label)) + '</span>' +
       '</label>';
@@ -2176,10 +2735,11 @@ window._updateRejectionSubmitBtn = function() {
 // 选中结果写入 window._rejectionTagFieldMap[tagId] = field_code，提交时并入 tag 对象。
 async function _loadRejectionFieldDict() {
   if (!window._rjFieldDictCache) {
-    try {
-      var r = await window.api.dict.listFields();
-      window._rjFieldDictCache = (r && r.ok && r.data) ? r.data : (Array.isArray(r) ? r : []);
-    } catch (e) { window._rjFieldDictCache = []; }
+    var revision = window._fieldCacheRevision;
+    var r = null;
+    try { r = await window.api.dict.listFields(); } catch (e) { /* 下次打开可重试 */ }
+    if (revision !== window._fieldCacheRevision) return _loadRejectionFieldDict();
+    window._rjFieldDictCache = (r && r.ok && Array.isArray(r.data)) ? r.data : (Array.isArray(r) ? r : null);
   }
   _renderRejectionFieldSelectors();
 }
@@ -2205,7 +2765,7 @@ function _renderRejectionFieldSelectors() {
   var fieldMap = window._rejectionTagFieldMap || {};
   var rows = Array.from(checked).map(function(cb) {
     var tagId = cb.value;
-    var label = cb.dataset.label || tagId;
+    var label = cb.dataset.label || _rejectionReasonLabel(tagId);
     var selId = 'rjFieldSel_' + encodeURIComponent(tagId).replace(/[^a-zA-Z0-9]/g, '_');
     return '<div style="display:flex;align-items:center;gap:8px;padding:4px 0">' +
       '<span style="flex:0 0 auto;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' +
@@ -2240,6 +2800,11 @@ window._submitRejectionDrawer = async function(recId, batchMode) {
   var fieldMap = window._rejectionTagFieldMap || {};
   var tags = Array.from(checked).map(function(cb) {
     var tag = { id: cb.value };
+    // 展示镜像随单条/批量共用的选择发送；主进程始终按编号重新取权威目录值。
+    if (cb.dataset && cb.dataset.category && cb.dataset.label) {
+      tag.category = cb.dataset.category;
+      tag.label = cb.dataset.label;
+    }
     var fc = fieldMap[cb.value];
     if (fc) tag.field_code = fc;
     return tag;
@@ -2254,6 +2819,10 @@ window._submitRejectionDrawer = async function(recId, batchMode) {
 
 // UI-5: leave_ 生命周期钩子 — 离开决策分析页时自动关闭驳回 Drawer
 window['leave_page-decision-center'] = function() {
+  _n2Request++;
+  window._currentDecisionTaskId = null;
+  window._currentDecisionRecs = [];
+  window._decisionBestModel = null;
   // 走统一 close，确保移除 gwDrawer 的 document 级键盘监听器。
   closeRejectionDrawer();
   _destroyDecisionGraphOverlay();
@@ -2316,8 +2885,13 @@ function _computeDecisionFieldSeverity(recs, rr1, rr2, anomalies) {
 
 /** 构建结论叠加面板 HTML（异步取图谱拓扑 + 绑定），模型挂 window._decisionOverlayModel；无可叠加内容返回 '' */
 async function _buildDecisionGraphOverlaySection(taskId, taskObj, recs, rr1, rr2, snapshots, mlPredRaw) {
+  var visit = _pageVisit, request = _n2Request;
+  function current() {
+    return _isPageVisit(visit) && visit.pageId === 'page-decision-center' &&
+      _n2Request === request && window._currentDecisionTaskId === taskId;
+  }
+  if (!current()) return '';
   window._decisionOverlayModel = null;
-  if (typeof window.X6 === 'undefined' || !window.X6.Graph) return '';
 
   // 两段式诊断 anomalies（字段级）→ 并入着色；OOD（任务级）→ 面板横幅
   var anomalies = [];
@@ -2342,10 +2916,11 @@ async function _buildDecisionGraphOverlaySection(taskId, taskObj, recs, rr1, rr2
     if (balData && Array.isArray(balData.violations)) balViol = balData.violations;
   } catch (_be) { balViol = []; }
 
-  if (involvedFields.length === 0 && balViol.length === 0) return '';
+  if (!current() || (involvedFields.length === 0 && balViol.length === 0)) return '';
 
   // field_code → node_id（全局绑定表）
   var bm = await window.api.graph.listAllBoundMetrics();
+  if (!current()) return '';
   var bmRows = (bm && bm.ok && bm.data) ? bm.data : (Array.isArray(bm) ? bm : []);
   var fieldToNodes = {};
   bmRows.forEach(function(b) { (fieldToNodes[b.field_code] = fieldToNodes[b.field_code] || []).push(b.node_id); });
@@ -2373,31 +2948,23 @@ async function _buildDecisionGraphOverlaySection(taskId, taskObj, recs, rr1, rr2
 
   if (Object.keys(involved).length === 0) return '';
 
-  // 取图谱拓扑（优先按任务工艺过滤；若过滤后缺失受影响节点则回退全图）
-  var pc = (taskObj && taskObj.process_code) ? taskObj.process_code : undefined;
-  async function fetchGraph(code) {
-    var g = await window.api.graph.listAll(code);
-    var d = (g && g.ok && g.data) ? g.data : (g && g.nodes ? g : { nodes: [], edges: [] });
-    return { nodes: d.nodes || [], edges: d.edges || [] };
-  }
-  var graph = await fetchGraph(pc);
-  var nodeById = {}; graph.nodes.forEach(function(n) { nodeById[n.node_id] = n; });
-  var missing = Object.keys(involved).some(function(id) { return !nodeById[id]; });
-  if (!graph.nodes.length || missing) {
-    graph = await fetchGraph(undefined);
-    nodeById = {}; graph.nodes.forEach(function(n) { nodeById[n.node_id] = n; });
-  }
+  // 只在当前工艺拓扑上叠加。缺少绑定不再退到别的工艺；未绑定任务只认明确共享节点。
+  var pc = (taskObj && taskObj.process_code) || undefined;
+  var g = await window.api.graph.listAll(pc);
+  if (!current()) return '';
+  var graph = (g && g.ok && g.data) ? g.data : (g && g.nodes ? g : {});
+  var nodeById = Object.create(null);
+  (graph.nodes || []).forEach(function(n) {
+    if (n && n.node_id && (n.process_code === null || (pc && n.process_code === pc))) nodeById[n.node_id] = n;
+  });
 
-  // #15：显示整张工艺图谱（全局整图）——受影响节点按严重度着色，其余节点作为上下文降透明展示，
+  // #15：显示当前任务范围内的完整工艺图谱——受影响节点按严重度着色，其余节点作为上下文降透明展示，
   //   使专家能在完整 P&ID 拓扑里定位问题位置（旧版仅画受影响节点+一跳邻居的聚焦子图，缺全局观感）。
   //   仍保留"无任何受影响节点则不出面板"的门控（上方 involved 为空已 return）。
   var seeds = Object.keys(involved).filter(function(id) { return nodeById[id]; });
   if (seeds.length === 0) return '';
-  var display = {};
-  graph.nodes.forEach(function(n) { if (n && n.node_id) display[n.node_id] = true; });
-
   var modelNodes = [];
-  Object.keys(display).forEach(function(id) {
+  Object.keys(nodeById).forEach(function(id) {
     var n = nodeById[id];
     var inv = involved[id];
     modelNodes.push({
@@ -2414,8 +2981,8 @@ async function _buildDecisionGraphOverlaySection(taskId, taskObj, recs, rr1, rr2
     });
   });
   var modelEdges = [];
-  graph.edges.forEach(function(e) {
-    if (display[e.from_node] && display[e.to_node]) {
+  (graph.edges || []).forEach(function(e) {
+    if (nodeById[e.from_node] && nodeById[e.to_node]) {
       var flow = e.linked_flow_field_code ? imbalFlowFields[e.linked_flow_field_code] : null;
       modelEdges.push({
         source: e.from_node, target: e.to_node, edge_type: e.edge_type, feedback: !!e.is_feedback_loop,
@@ -2505,12 +3072,11 @@ function _buildDecisionOverlayNodeCfg(nd) {
 }
 
 // Q10：介质流向动画开关（默认开；setting=graph_flow_animation，'0'=关；系统「减少动态」强制关）。
-var _decisionFlowAnim = true;
 async function _loadDecisionFlowAnim() {
   var rm = false;
   try { rm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
-  try { var vResult = await window.api.settingsControl.getPreference('graph_flow_animation'); var v = vResult && vResult.ok ? vResult.data : vResult; _decisionFlowAnim = (v !== '0') && !rm; }
-  catch (e) { _decisionFlowAnim = !rm; }
+  try { var vResult = await window.api.settingsControl.getPreference('graph_flow_animation'); var v = vResult && vResult.ok ? vResult.data : vResult; return (v !== '0') && !rm; }
+  catch (e) { return !rm; }
 }
 
 /** 在内容落地后初始化只读叠加画布 */
@@ -2519,13 +3085,23 @@ async function _initDecisionGraphOverlay() {
   var container = document.getElementById('decisionOverlayCanvas');
   var model = window._decisionOverlayModel;
   if (!container || !model || !model.nodes || model.nodes.length === 0) return;
-  if (typeof window.X6 === 'undefined' || !window.X6.Graph) return;
-  await _loadDecisionFlowAnim();   // Q10：渲染前刷新流向动画开关
-  if (typeof registerPidSymbols === 'function') registerPidSymbols();
-  var wrap = document.getElementById('decisionOverlayCanvasWrap');
-  var w = wrap ? wrap.clientWidth : 600;
-  var h = wrap ? wrap.clientHeight : 300;
-  try {
+  var request = _n2Request, taskId = window._currentDecisionTaskId;
+  return mountReadOnlyX6(container, {
+    withExport: true,
+    current: function() {
+      return currentPage === 'page-decision-center' && request === _n2Request &&
+        taskId === window._currentDecisionTaskId && model === window._decisionOverlayModel;
+    },
+    prepare: _loadDecisionFlowAnim,
+    draw: drawOverlay,
+    dispose: _destroyDecisionGraphOverlay
+  });
+
+  function drawOverlay(flowAnim) {
+    if (typeof registerPidSymbols === 'function') registerPidSymbols();
+    var wrap = document.getElementById('decisionOverlayCanvasWrap');
+    var w = wrap ? wrap.clientWidth : 600;
+    var h = wrap ? wrap.clientHeight : 300;
     _decisionOverlayGraph = new window.X6.Graph({
       container: container, width: w, height: h, autoResize: true,
       background: { color: _decisionCssColor('--bg-primary', 'var(--color-legacy-12151c)') },
@@ -2542,7 +3118,7 @@ async function _initDecisionGraphOverlay() {
       var line = { stroke: color, strokeWidth: 1.3, opacity: 0.7, targetMarker: { name: 'block', width: 9, height: 7, fill: color } };
       if (dash) line.strokeDasharray = dash;
       // Q10：物料流边（非能量/信号）介质流向动画——虚线沿 source→target 流动（仅在未触发失衡专样式时）。
-      if (_decisionFlowAnim && ed.edge_type !== 'energy' && ed.edge_type !== 'signal' && !ed.imbalanced) {
+      if (flowAnim && ed.edge_type !== 'energy' && ed.edge_type !== 'signal' && !ed.imbalanced) {
         line.strokeDasharray = '6 4';
         line.style = { animation: 'pgFlowDash 0.6s linear infinite' };
       }
@@ -2584,7 +3160,7 @@ async function _initDecisionGraphOverlay() {
     _decisionOverlayGraph.on('node:mouseleave', function() {
       if (typeof window.gwHideNodeTooltip === 'function') window.gwHideNodeTooltip();
     });
-  } catch (_e) { _destroyDecisionGraphOverlay(); }
+  }
 }
 
 function _destroyDecisionGraphOverlay() {
@@ -2657,7 +3233,7 @@ gwRegisterActions({
   'dec.showFeedbackModal': function (taskId) { showFeedbackModal(taskId); },
   'dec.closeDetail': function () { closeDecisionDetail(); },
   'dec.cloneTask': function (taskId) { return cloneTask(taskId, { goToTaskCenter: true }); },
-  'dec.confirmCompleteDecision': function (taskId, pendingCount) { confirmCompleteDecision(taskId, pendingCount); },
+  'dec.confirmCompleteDecision': function (taskId, pendingCount, request) { return confirmCompleteDecision(taskId, pendingCount, request); },
 
   // 通用弹窗关闭（原多处内联 click 处理器 closeModal()，行为完全相同，合并成一个 action）
   'dec.closeModal': function () { closeModal(); },

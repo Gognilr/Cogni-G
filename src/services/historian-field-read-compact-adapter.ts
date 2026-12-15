@@ -14,7 +14,25 @@ import {
 
 interface RawReadKey { field_code:string; field_id:number; sampled_second:number; value:number }
 interface ReadKey extends RawReadKey {sampled_at:string}
-interface CandidateRow extends HistorianFieldContribution { bindingKnown: number }
+interface PageRow { page_index: number }
+interface CandidateRow extends HistorianFieldContribution, PageRow { bindingKnown: number }
+
+const PAGE_KEYS = `WITH page_keys AS MATERIALIZED (
+  SELECT CAST(key AS INTEGER) AS page_index, json_extract(value, '$[0]') AS field_id,
+    json_extract(value, '$[1]') AS sampled_second, json_extract(value, '$[2]') AS field_code,
+    json_extract(value, '$[3]') AS sampled_at
+  FROM json_each(?)
+)`;
+
+function rowsByPageIndex<T extends PageRow>(rows: T[]): Map<number, Array<Omit<T, 'page_index'>>> {
+  const grouped = new Map<number, Array<Omit<T, 'page_index'>>>();
+  for (const { page_index, ...row } of rows) {
+    const group = grouped.get(page_index);
+    if (group) group.push(row);
+    else grouped.set(page_index, [row]);
+  }
+  return grouped;
+}
 interface CursorPayload { version: 2; filter: string; order: 'asc' | 'desc'; fieldCode: string; sampledAt: string }
 
 /** SQLite adapter for v119 integer keys. No row identity crosses the read boundary. */
@@ -41,34 +59,50 @@ export class HistorianFieldReadSqliteAdapter implements HistorianFieldReadAdapte
     const cursor = filter.cursor ? this.decodeCursor(filter.cursor, filterFingerprint) : null;
     if (filter.allowedBatchIds.length === 0) return { facts: [], hasMore: false, nextCursor: null };
     const order = filter.order ?? 'asc';
-    const direction=order.toUpperCase(),op=order==='desc'?'<':'>';
-    const fieldWhere:string[]=[],fieldParams:Array<string|number>=[];
-    if(filter.fieldCode!==undefined){fieldWhere.push('field_code=?');fieldParams.push(filter.fieldCode);}
-    if(cursor){fieldWhere.push('field_code'+op+'=?');fieldParams.push(cursor.fieldCode);}
-    const fields=this.prepare('SELECT field_id,field_code FROM historian_field_keys'+
-      (fieldWhere.length?' WHERE '+fieldWhere.join(' AND '):'')+' ORDER BY field_code '+direction)
-      .all(...fieldParams) as Array<{field_id:number;field_code:string}>;
-    const selected:RawReadKey[]=[];
-    // A field key fixes the leading clustered-key column. The cursor then becomes
-    // a genuine second-column range, instead of an OR across joined text keys.
-    for(const field of fields){
-      const where=['o.field_id=?'];const params:Array<string|number>=[field.field_id];
-      if(filter.start!==undefined){where.push('o.sampled_second>=?');params.push(wallTimeToEpochSeconds(filter.start));}
-      if(filter.end!==undefined){where.push('o.sampled_second<=?');params.push(wallTimeToEpochSeconds(filter.end));}
-      if(cursor&&field.field_code===cursor.fieldCode){where.push('o.sampled_second'+op+'?');params.push(wallTimeToEpochSeconds(cursor.sampledAt));}
-      where.push(`EXISTS (SELECT 1 FROM historian_observation_contributions ec
-        JOIN historian_import_batches eb ON eb.batch_id=ec.batch_id
-        WHERE ec.field_id=o.field_id AND ec.sampled_second=o.sampled_second AND eb.process_code=? AND eb.batch_id IN (${filter.allowedBatchIds.map(()=>'?').join(',')}))`);
-      params.push(filter.processCode,...filter.allowedBatchIds);
-      if(filter.receiptId!==undefined){where.push('EXISTS (SELECT 1 FROM historian_observation_contributions rc WHERE rc.field_id=o.field_id AND rc.sampled_second=o.sampled_second AND rc.batch_id=?)');params.push(filter.receiptId);}
-      const rows=this.prepare(`SELECT o.field_id,o.sampled_second,o.value FROM historian_observations o WHERE ${where.join(' AND ')} ORDER BY o.sampled_second ${direction} LIMIT ?`)
-        .all(...params,filter.pageSize+1-selected.length) as Array<{field_id:number;sampled_second:number;value:number}>;
-      for(const row of rows)selected.push({...row,field_code:field.field_code});
-      if(selected.length>filter.pageSize)break;
+    const direction = order.toUpperCase();
+    const op = order === 'desc' ? '<' : '>';
+    const where: string[] = [];
+    const params: Array<string | number> = [];
+    if (filter.fieldCode !== undefined) {
+      where.push('f.field_code=?');
+      params.push(filter.fieldCode);
     }
+    if (filter.start !== undefined) {
+      where.push('o.sampled_second>=?');
+      params.push(wallTimeToEpochSeconds(filter.start));
+    }
+    if (filter.end !== undefined) {
+      where.push('o.sampled_second<=?');
+      params.push(wallTimeToEpochSeconds(filter.end));
+    }
+    if (cursor) {
+      const second = wallTimeToEpochSeconds(cursor.sampledAt);
+      if (filter.fieldCode !== undefined) {
+        if (filter.fieldCode !== cursor.fieldCode) throw new Error('FIELD_READ_SQLITE_CURSOR_INVALID');
+        where.push(`o.sampled_second${op}?`);
+        params.push(second);
+      } else {
+        where.push(`f.field_code${op}=? AND (f.field_code<>? OR o.sampled_second${op}?)`);
+        params.push(cursor.fieldCode, cursor.fieldCode, second);
+      }
+    }
+    where.push(`EXISTS (SELECT 1 FROM historian_observation_contributions c
+      JOIN historian_import_batches b ON b.batch_id=c.batch_id
+      WHERE c.field_id=o.field_id AND c.sampled_second=o.sampled_second
+        AND b.process_code=? AND b.batch_id IN (SELECT value FROM json_each(?)))`);
+    params.push(filter.processCode, JSON.stringify(filter.allowedBatchIds));
+    if (filter.receiptId !== undefined) {
+      where.push(`EXISTS (SELECT 1 FROM historian_observation_contributions c
+        WHERE c.field_id=o.field_id AND c.sampled_second=o.sampled_second AND c.batch_id=?)`);
+      params.push(filter.receiptId);
+    }
+    const selected = this.prepare(`SELECT f.field_code,o.field_id,o.sampled_second,o.value FROM historian_field_keys f
+      CROSS JOIN historian_observations o ON o.field_id=f.field_id
+      WHERE ${where.join(' AND ')} ORDER BY f.field_code ${direction}, o.sampled_second ${direction} LIMIT ?`)
+      .all(...params, filter.pageSize + 1) as RawReadKey[];
     const hasMore = selected.length > filter.pageSize;
-    const pageKeys = hasMore ? selected.slice(0, filter.pageSize) : selected;
-    const facts = pageKeys.map(key => this.readFact({...key,sampled_at:epochSecondsToWallTime(key.sampled_second)}, filter));
+    const pageKeys = selected.slice(0, filter.pageSize);
+    const facts = this.readFacts(pageKeys.map(key => ({ ...key, sampled_at: epochSecondsToWallTime(key.sampled_second) })), filter);
     const last = pageKeys[pageKeys.length - 1];
     return {
       facts,
@@ -78,73 +112,107 @@ export class HistorianFieldReadSqliteAdapter implements HistorianFieldReadAdapte
     };
   }
 
-  private readFact(key: ReadKey, filter: HistorianFieldReadFilter): HistorianFieldReadFact {
-    const rows = this.prepare(`SELECT c.batch_id AS receiptId,c.candidate_value AS value,b.process_code AS processCode,
-          b.data_origin AS dataOrigin,
-          (SELECT rb.mapping_revision FROM historian_receipt_bindings rb WHERE rb.batch_id=c.batch_id ORDER BY rb.id DESC LIMIT 1) AS currentBindingRevision,
-          EXISTS(SELECT 1 FROM historian_receipt_bindings rb WHERE rb.batch_id=c.batch_id) AS bindingKnown
-        FROM historian_observation_contributions c
-        LEFT JOIN historian_import_batches b ON b.batch_id=c.batch_id
-        WHERE c.field_id=? AND c.sampled_second=? ORDER BY c.batch_id,c.candidate_value`).all(key.field_id,key.sampled_second) as CandidateRow[];
-    const contributions: HistorianFieldContribution[] = rows.map(({ receiptId, value, processCode, dataOrigin, currentBindingRevision }) => ({
-      receiptId, value, processCode, dataOrigin, currentBindingRevision,
-    }));
-    const completeContributions = rows.length > 0 && rows.every(row => row.bindingKnown === 1);
-
-    const canonicalSourceReceiptIds = (this.prepare(`SELECT DISTINCT s.batch_id AS receiptId
-      FROM historian_observation_sources s WHERE s.field_id=? AND s.sampled_second=? ORDER BY s.batch_id`).all(key.field_id,key.sampled_second) as Array<{ receiptId: number }>)
-      .map(row => row.receiptId);
-    // A stored representative is chosen only from the actual canonical source set. The adapter never judges values.
-    const winnerReceiptId = canonicalSourceReceiptIds.length ? canonicalSourceReceiptIds[0] : 0;
-    const fieldScope = this.readFieldScope(key.field_code);
-    const conflicts = this.prepare(`SELECT status,existing_batch AS existingReceiptId,incoming_batch AS incomingReceiptId,
-        existing_value AS existingValue,incoming_value AS incomingValue
-      FROM historian_observation_conflicts WHERE field_code=? AND sampled_at=? AND status='OPEN'
-      ORDER BY conflict_id`).all(key.field_code, key.sampled_at) as HistorianFieldConflict[];
-    const correctedWindows = this.readCorrectedWindows(key.sampled_at, filter.processCode, filter.purpose, key.field_id, key.sampled_second);
-
-    return {
-      fieldCode: key.field_code,
-      sampledAt: key.sampled_at,
-      canonicalValue: key.value,
-      winnerReceiptId,
-      canonicalSourceReceiptIds,
-      completeContributions,
-      fieldScope,
-      contributions,
-      conflicts,
-      correctedWindows,
-    };
-  }
-
-  private readFieldScope(fieldCode: string): HistorianFieldScope {
-    const definition = this.prepare('SELECT process_code AS processCode FROM field_dictionary WHERE field_code=?').get(fieldCode) as
-      { processCode: string | null } | undefined;
-    if (!definition) return { kind: 'unknown' };
-    if (definition.processCode) return { kind: 'process', processCode: definition.processCode };
-    const processes = (this.prepare(`SELECT DISTINCT n.process_code AS processCode
-      FROM cp_graph_node_metrics m JOIN cp_graph_nodes n ON n.node_id=m.node_id
-      WHERE m.field_code=? AND n.process_code IS NOT NULL ORDER BY n.process_code`).all(fieldCode) as Array<{ processCode: string }>)
-      .map(row => row.processCode);
-    return processes.length ? { kind: 'shared', applicableProcessCodes: processes } : { kind: 'unknown' };
-  }
-
-  private readCorrectedWindows(sampledAt: string, processCode: string, purpose: HistorianFieldReadFilter['purpose'], fieldId: number, sampledSecond: number): HistorianCorrectedWindow[] {
-    return this.prepare(`SELECT c.window_id AS windowId,c.batch_id AS batchId,w.process_code AS processCode,
-        b.data_origin AS dataOrigin,w.win_start AS start,w.win_end AS end
-      FROM historian_corrected_windows c
-      JOIN steady_state_windows w ON w.window_id=c.window_id
+  private readFacts(keys: ReadKey[], filter: HistorianFieldReadFilter): HistorianFieldReadFact[] {
+    if (!keys.length) return [];
+    const page = JSON.stringify(keys.map(key => [key.field_id, key.sampled_second, key.field_code, key.sampled_at]));
+    const sourceRows = this.prepare(`${PAGE_KEYS}
+      SELECT DISTINCT k.page_index, s.batch_id AS receiptId
+      FROM page_keys k CROSS JOIN historian_observation_sources s
+        ON s.field_id=k.field_id AND s.sampled_second=k.sampled_second
+      ORDER BY k.page_index, s.batch_id`).all(page) as Array<PageRow & { receiptId: number }>;
+    const contributionRows = this.prepare(`${PAGE_KEYS},
+      page_contributions AS MATERIALIZED (
+        SELECT k.page_index, c.batch_id, c.candidate_value
+        FROM page_keys k CROSS JOIN historian_observation_contributions c
+          ON c.field_id=k.field_id AND c.sampled_second=k.sampled_second
+      ),
+      binding_ids AS MATERIALIZED (
+        SELECT batch_id, (SELECT rb.id FROM historian_receipt_bindings rb
+          WHERE rb.batch_id=receipts.batch_id ORDER BY rb.id DESC LIMIT 1) AS binding_id
+        FROM (SELECT DISTINCT batch_id FROM page_contributions) receipts
+      )
+      SELECT c.page_index, c.batch_id AS receiptId, c.candidate_value AS value,
+        b.process_code AS processCode, b.data_origin AS dataOrigin,
+        rb.mapping_revision AS currentBindingRevision, rb.id IS NOT NULL AS bindingKnown
+      FROM page_contributions c JOIN binding_ids i ON i.batch_id=c.batch_id
       LEFT JOIN historian_import_batches b ON b.batch_id=c.batch_id
-      WHERE w.process_code=? AND b.process_code=w.process_code AND w.win_start<=? AND w.win_end>=?
-      ${purpose==='training'||purpose==='grouping'||purpose==='demo_training' ? `AND NOT EXISTS (
+      LEFT JOIN historian_receipt_bindings rb ON rb.id=i.binding_id
+      ORDER BY c.page_index, c.batch_id, c.candidate_value`).all(page) as CandidateRow[];
+    const conflictRows = this.prepare(`${PAGE_KEYS}
+      SELECT k.page_index, c.status, c.existing_batch AS existingReceiptId,c.incoming_batch AS incomingReceiptId,
+        c.existing_value AS existingValue,c.incoming_value AS incomingValue
+      FROM page_keys k CROSS JOIN historian_observation_conflicts c
+        ON c.field_code=k.field_code AND c.sampled_at=k.sampled_at AND c.status='OPEN'
+      ORDER BY k.page_index, c.conflict_id`).all(page) as Array<PageRow & HistorianFieldConflict>;
+    const windowRows = this.readCorrectedWindows(page, filter);
+    const scopes = this.readFieldScopes(page);
+    const contributionsByKey = rowsByPageIndex(contributionRows);
+    const sourcesByKey = rowsByPageIndex(sourceRows);
+    const conflictsByKey = rowsByPageIndex(conflictRows);
+    const windowsByKey = rowsByPageIndex(windowRows);
+
+    return keys.map((key, index) => {
+      const rows = contributionsByKey.get(index) ?? [];
+      const canonicalSourceReceiptIds = (sourcesByKey.get(index) ?? []).map(row => row.receiptId);
+      return {
+        fieldCode: key.field_code,
+        sampledAt: key.sampled_at,
+        canonicalValue: key.value,
+        winnerReceiptId: canonicalSourceReceiptIds[0] ?? 0,
+        canonicalSourceReceiptIds,
+        completeContributions: rows.length > 0 && rows.every(row => row.bindingKnown === 1),
+        fieldScope: scopes.get(key.field_code) ?? { kind: 'unknown' },
+        contributions: rows.map(({ bindingKnown, ...contribution }) => contribution),
+        conflicts: conflictsByKey.get(index) ?? [],
+        correctedWindows: windowsByKey.get(index) ?? [],
+      };
+    });
+  }
+
+  private readFieldScopes(page: string): Map<string, HistorianFieldScope> {
+    const rows = this.prepare(`${PAGE_KEYS}, fields AS (SELECT DISTINCT field_code FROM page_keys)
+      SELECT DISTINCT f.field_code, d.process_code AS definitionProcess, n.process_code AS graphProcess
+      FROM fields f JOIN field_dictionary d ON d.field_code=f.field_code
+      LEFT JOIN cp_graph_node_metrics m ON m.field_code=f.field_code AND NULLIF(d.process_code,'') IS NULL
+      LEFT JOIN cp_graph_nodes n ON n.node_id=m.node_id
+      ORDER BY f.field_code, n.process_code`).all(page) as
+      Array<{ field_code: string; definitionProcess: string | null; graphProcess: string | null }>;
+    const scopes = new Map<string, HistorianFieldScope>();
+    const shared = new Map<string, string[]>();
+    for (const { field_code, definitionProcess, graphProcess } of rows) {
+      if (definitionProcess) scopes.set(field_code, { kind: 'process', processCode: definitionProcess });
+      else if (graphProcess) {
+        const processes = shared.get(field_code);
+        if (processes) processes.push(graphProcess);
+        else shared.set(field_code, [graphProcess]);
+      }
+    }
+    for (const [code, processes] of shared) scopes.set(code, { kind: 'shared', applicableProcessCodes: processes });
+    return scopes;
+  }
+
+  private readCorrectedWindows(page: string, filter: HistorianFieldReadFilter): Array<PageRow & HistorianCorrectedWindow> {
+    const training = filter.purpose === 'training' || filter.purpose === 'grouping' || filter.purpose === 'demo_training';
+    return this.prepare(`${PAGE_KEYS}, correction_windows AS MATERIALIZED (
+      SELECT c.window_id, c.batch_id, w.process_code, b.data_origin, w.win_start, w.win_end
+      FROM historian_corrected_windows c JOIN steady_state_windows w ON w.window_id=c.window_id
+      JOIN historian_import_batches b ON b.batch_id=c.batch_id AND b.process_code=w.process_code
+      WHERE w.process_code=? AND w.win_start<=(SELECT MAX(sampled_at) FROM page_keys)
+        AND w.win_end>=(SELECT MIN(sampled_at) FROM page_keys)
+    )
+      SELECT k.page_index, w.window_id AS windowId, w.batch_id AS batchId, w.process_code AS processCode,
+        w.data_origin AS dataOrigin, w.win_start AS start, w.win_end AS end
+      FROM correction_windows w CROSS JOIN page_keys k
+        ON w.win_start<=k.sampled_at AND w.win_end>=k.sampled_at
+      ${training ? `WHERE NOT EXISTS (
         SELECT 1 FROM steady_state_windows fresh
         WHERE fresh.batch_id=w.batch_id AND fresh.process_code=w.process_code AND fresh.status='confirmed'
-          AND fresh.window_id>w.window_id AND fresh.win_start<=? AND fresh.win_end>=?
+          AND fresh.window_id>w.window_id AND fresh.win_start<=k.sampled_at AND fresh.win_end>=k.sampled_at
           AND NOT EXISTS(SELECT 1 FROM historian_corrected_windows stale WHERE stale.window_id=fresh.window_id)
           AND EXISTS(SELECT 1 FROM historian_observation_sources backing
-            WHERE backing.field_id=? AND backing.sampled_second=? AND backing.batch_id=fresh.batch_id)
+            WHERE backing.field_id=k.field_id AND backing.sampled_second=k.sampled_second AND backing.batch_id=fresh.batch_id)
       )` : ''}
-      ORDER BY c.window_id,c.batch_id`).all(processCode, sampledAt, sampledAt, ...(purpose==='training'||purpose==='grouping'||purpose==='demo_training' ? [sampledAt,sampledAt,fieldId,sampledSecond] : [])) as HistorianCorrectedWindow[];
+      ORDER BY k.page_index, w.window_id,w.batch_id`).all(page, filter.processCode) as Array<PageRow & HistorianCorrectedWindow>;
   }
 
   private validateFilter(filter: HistorianFieldReadFilter): void {

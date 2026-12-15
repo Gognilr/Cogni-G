@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
 if(!process.versions.electron){
-  const scratch='E:/CogniG-scratch/v69-g8-compact-core';fs.mkdirSync(scratch,{recursive:true});
+  const scratch=require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g8-compact-core');fs.mkdirSync(scratch,{recursive:true});
   const dir=fs.mkdtempSync(path.join(scratch,'run-')),env={...process.env,G8_COMPACT_RUN_DIR:dir,TEMP:dir,TMP:dir};
   delete env.NODE_ENV;delete env.ELECTRON_RUN_AS_NODE;
   let code=1;

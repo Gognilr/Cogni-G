@@ -39,8 +39,8 @@ export const SourceProfileDefinitionSchema = z.object({
   unit_row: z.number().int().min(1).max(10_000).nullable().optional(),
   header_fingerprint_sha256: z.string().trim().regex(SHA256).toLowerCase().nullable().optional(),
   default_timezone: z.string().trim().min(1).max(64),
-  quality_code_convention: z.record(z.string().max(128)).default({}),
-  unit_convention: z.record(z.string().max(128)).default({}),
+  quality_code_convention: z.record(z.string(), z.string().max(128)).default({}),
+  unit_convention: z.record(z.string(), z.string().max(128)).default({}),
   applicable_scope: z.string().trim().max(1_000).nullable().optional(),
 }).strict().superRefine((value, ctx) => {
   if (value.unit_row !== null && value.unit_row !== undefined && value.unit_row === value.header_row) {
@@ -70,7 +70,7 @@ export const SourceProfileDefinitionSchema = z.object({
 
 export const SaveSourceProfileDraftSchema = z.object({
   idempotency_key: z.string().trim().regex(IDEMPOTENCY_KEY),
-  profile_id: z.string().uuid().optional(),
+  profile_id: z.guid().optional(),
   version: z.number().int().positive().optional(),
   base_version: z.number().int().positive().optional(),
   expected_revision: z.number().int().positive().optional(),
@@ -98,7 +98,7 @@ export const SaveSourceProfileDraftSchema = z.object({
 
 export const SourceProfileRefSchema = z.object({
   idempotency_key: z.string().trim().regex(IDEMPOTENCY_KEY),
-  profile_id: z.string().uuid(),
+  profile_id: z.guid(),
   version: z.number().int().positive(),
   expected_revision: z.number().int().positive(),
 }).strict();
@@ -122,7 +122,7 @@ export const SourceProfileRefSchema = z.object({
  *   · 指纹不接受渲染进程传入，由主进程用本次真实解析的表头算出（见 ipc/historian.ts）。
  */
 export const BindSourceProfileHeaderFingerprintSchema = z.object({
-  profile_id: z.string().uuid(),
+  profile_id: z.guid(),
   version: z.number().int().positive(),
   header_fingerprint_sha256: z.string().trim().regex(SHA256).toLowerCase(),
 }).strict();
@@ -168,7 +168,7 @@ export const MappingRevisionGovernanceSchema = z.object({
 
 export const PublishSourceMappingRevisionSchema = z.object({
   idempotency_key: z.string().trim().regex(IDEMPOTENCY_KEY),
-  profile_id: z.string().uuid(),
+  profile_id: z.guid(),
   profile_version: z.number().int().positive(),
   process_code: z.string().trim().min(1).max(128).regex(IDENTIFIER),
   expected_mapping_revision: z.number().int().nonnegative(),
@@ -186,7 +186,7 @@ export const GovernedPublishSourceMappingRevisionSchema =
   }).strict();
 
 export const ResolveExactMappingsSchema = z.object({
-  profile_id: z.string().uuid(),
+  profile_id: z.guid(),
   profile_version: z.number().int().positive(),
   process_code: z.string().trim().min(1).max(128).regex(IDENTIFIER),
   raw_tags: z.array(z.string().trim().min(1).max(256)).min(1).max(MAX_MAPPINGS_PER_REVISION),
@@ -514,7 +514,7 @@ export class SourceProfileService {
    * 三种模式：
    * 1) 无 profile_id：新建 v1 draft；
    * 2) profile_id + version：以 expected_revision 更新既有 draft；
-   * 3) profile_id + base_version：从已审批版本派生下一个 draft 版本。
+   * 3) profile_id + base_version：从发布过的版本派生下一个 draft 版本。
    */
   saveDraft(raw: unknown, rawActor: SourceProfileActor): SourceProfileView {
     this.assertSchema();
@@ -552,8 +552,8 @@ export class SourceProfileService {
       } else {
         profileId = input.profile_id;
         const base = this.requireRow(profileId, input.base_version as number);
-        if (base.status !== 'approved') {
-          throw new SourceProfileError('SOURCE_PROFILE_STATE_INVALID', '只能从 approved 来源档案派生新版本');
+        if (base.status !== 'approved' && base.status !== 'disabled') {
+          throw new SourceProfileError('SOURCE_PROFILE_STATE_INVALID', '只能从发布过的来源档案派生新版本');
         }
         if (base.revision !== input.expected_revision) {
           throw new SourceProfileError('SOURCE_PROFILE_REVISION_CONFLICT', `基线 revision 已变更（current=${base.revision}）`);
@@ -848,7 +848,11 @@ export class SourceProfileService {
     return { outcome: 'MATCHED', profile: only, candidates, reason: 'APPROVED_DETERMINISTIC_MATCH' };
   }
 
-  publishMappingRevision(raw: unknown, rawActor: SourceProfileActor, options: { forceNewRevision?: boolean; rebindReason?: RebindReason } = {}): PublishedMappingRevision {
+  publishMappingRevision(raw: unknown, rawActor: SourceProfileActor, options: {
+    forceNewRevision?: boolean;
+    rebindReason?: RebindReason;
+    beforeEnqueue?: (revision: number) => void;
+  } = {}): PublishedMappingRevision {
     this.assertSchema();
     const input = parseInput(PublishSourceMappingRevisionSchema, raw);
     const actor = this.actor(rawActor);
@@ -1107,6 +1111,7 @@ export class SourceProfileService {
         throw new SourceProfileError('SOURCE_MAPPING_REVISION_CONFLICT', '映射 revision 被并发发布');
       }
       copyColumnMappingChoices(this.database, input.profile_id, input.profile_version, input.expected_mapping_revision, nextRevision);
+      options.beforeEnqueue?.(nextRevision);
       this.auditSink.write({
         actionCode: 'SOURCE_MAPPING_REVISION_PUBLISHED',
         targetType: 'source_mapping_revision',

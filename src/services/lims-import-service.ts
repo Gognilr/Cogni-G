@@ -8,6 +8,7 @@ import { historianReadingKey, HISTORIAN_READING_ENTITY_TYPE, readCanonicalReceip
  * field_code × sampled_at × value 的既有时序契约。
  */
 import * as path from 'path';
+import { resolveLabEvidenceInstant } from './lab-evidence-instant';
 import { getDatabase } from '../main/database';
 import {
   limsFileAdapter,
@@ -56,6 +57,7 @@ export interface LimsImportPreview {
 
 export interface LimsImportInput {
   filePath: string;
+  expectedFileSha256?: string;
   /** 化验项目原文到 field_code 的受控映射；不映射的项目只能留在预览中，不能静默入库。 */
   mappings: Record<string, LabItemMapping>;
   operatorName: string;
@@ -70,6 +72,12 @@ export interface LimsImportInput {
   onCommitted?: (batchId: number) => void;
   /** V6.8 S3-5：操作者数据库主键（IPC 从会话注入）。 */
   operatorUserId?: number;
+  /** 仅由已核对当次预览的主进程提供，不从档案或旧回执推断。 */
+  operatorEvidence?: {
+    sourceTimezone?: 'Asia/Shanghai' | 'Asia/Tokyo' | 'UTC';
+    expectedFileSha256: string;
+    assertCurrent: () => void;
+  };
 }
 
 export interface LimsImportResult {
@@ -198,6 +206,7 @@ export class LimsImportService {
       unmappedItemCounts: mappedAll.unmappedItemCounts.filter(item => !isIgnored(item.itemName)),
     };
     const { sha256 } = readFileWithSha(filePath);
+    if (parsed.sha256 !== sha256) throw new LimsImportError('LIMS_FILE_CHANGED', '预览后化验文件已变化，请重新预览确认');
     return {
       fileName: path.basename(filePath), fileSha256: sha256, validation, mapped,
       ignoredRecords: mappedAll.unmapped.filter(row => isIgnored(row.itemName)),
@@ -219,25 +228,22 @@ export class LimsImportService {
     const filePath = String(input?.filePath ?? '').trim();
     if (!filePath) throw new LimsImportError('LIMS_IMPORT_INVALID', 'filePath 不能为空');
     const preview = await this.preview(filePath, input.mappings, input.processCode, input.ignoredItems);
-    if (!preview.validation.ok) throw new LimsImportError('LIMS_SCHEMA_INVALID', preview.validation.errors.join('；'));
-    if (!preview.quality.assessable || preview.quality.qualityScore === null) {
-      throw new LimsImportError('LIMS_QUALITY_UNASSESSABLE', '文件没有任何可评分的有效化验读数，已阻断正式导入');
+    const evidence = input.operatorEvidence;
+    evidence?.assertCurrent();
+    if ((input.expectedFileSha256 && input.expectedFileSha256 !== preview.fileSha256) ||
+        (evidence && evidence.expectedFileSha256 !== preview.fileSha256)) {
+      throw new LimsImportError('LIMS_FILE_CHANGED', '预览后化验文件已变化，请重新预览确认');
     }
-    // V6.9 R40：部分接收。无法解析的行（适配器已排除）与五项信息不全的记录不导入、逐条列出原因，
-    // 其余有效记录照常导入（仍同一事务）。此前任何一条不全即整份拒收，使用者只能回去改源文件。
-    const missingOf = (record: LabRecord): string[] => [
-      record.testedAt ? '' : '化验完成时间',
-      record.reviewStatus ? '' : '审核状态',
-      record.methodNo ? '' : '检测方法标准号',
-    ].filter(Boolean);
-    const acceptedRecords = preview.mapped.records.filter(record => missingOf(record).length === 0);
-    const incompleteList = preview.mapped.records.filter(record => missingOf(record).length > 0);
+    if (!preview.validation.ok) throw new LimsImportError('LIMS_SCHEMA_INVALID', preview.validation.errors.join('；'));
+    const mixed = preview.mapped.mixedUnitItems[0];
+    if (mixed) throw new LimsImportError('LIMS_ITEM_MIXED_UNITS', `化验项目「${mixed.itemName}」含多个来源单位（${mixed.units.join('、')}），请按来源单位拆成不同文件后导入`);
+    const acceptedRecords = preview.mapped.records;
     const excluded = {
       badRows: preview.mapped.badRows,
-      incompleteRecords: incompleteList.length,
+      incompleteRecords: preview.mapped.incompleteRecords,
       examples: [
         ...preview.mapped.badRowExamples,
-        ...incompleteList.map(record => `第 ${record.sourceRow} 行（${record.itemName}）：缺${missingOf(record).join('、')}`),
+        ...preview.mapped.incompleteExamples,
       ].slice(0, 50),
     };
     if (preview.mapped.unmapped.length > 0) {
@@ -265,6 +271,8 @@ export class LimsImportService {
 
     const db = getDatabase();
     const seen = new Set<string>();
+    const evidenceField = evidence
+      ? db.prepare('SELECT 1 FROM field_dictionary WHERE field_code = ? AND process_code = ?') : null;
     const fieldExists = db.prepare('SELECT 1 FROM field_dictionary WHERE field_code = ?');
     const sampleExists = db.prepare(`SELECT 1 FROM historian_observations o
       JOIN historian_field_keys f USING(field_id) WHERE f.field_code = ? AND o.sampled_second = ?`);
@@ -279,6 +287,7 @@ export class LimsImportService {
     }
 
     // S3-5：回执、样本、逐值血缘与（可选的）映射冻结同一事务提交——要么整份文件落库、要么一行都不落。
+    evidence?.assertCurrent();
     return db.transaction((): LimsImportResult => {
     const batchId = writeImportReceipt({
       fileName: preview.fileName, fileSha256: preview.fileSha256, rowCount: acceptedRecords.length,
@@ -296,6 +305,23 @@ export class LimsImportService {
 
     let lineageRecorded = 0;
     for (const row of inserted) {
+      const original = metadataOf(row.record);
+      const sourceUserId = input.operatorUserId;
+      const processCode = input.processCode;
+      if (evidence && typeof sourceUserId === 'number' && Number.isSafeInteger(sourceUserId) && sourceUserId > 0 &&
+          processCode && evidenceField?.get(row.record.fieldCode, processCode)) {
+        const instant = resolveLabEvidenceInstant(row.record.rawSampledAt, evidence.sourceTimezone);
+        // 解析失败仍保留原来的普通导入能力，但不生成可供独立核验使用的证据。
+        if (instant.ok) {
+          original.labEvidenceV1 = {
+            sourceUserId, processCode, importBatchId: batchId, fileSha256: preview.fileSha256,
+            sourceRow: row.record.sourceRow, fieldCode: row.record.fieldCode, readingKey: row.readingKey,
+            rawSampledAt: instant.rawSampledAt, sourceTimezone: instant.sourceTimezone,
+            observedAt: instant.observedAt, offsetMinutes: instant.offsetMinutes, basis: instant.basis,
+            wallSampledAt: row.record.sampledAt,
+          };
+        }
+      }
       // G2 全局裁定 4：化验值必须逐值建血缘；五项语义随原始值证据保存，供 G4 对齐读取。
       recordOrigin({
         dataClass: 'LAB_RESULT', entityType: HISTORIAN_READING_ENTITY_TYPE, entityId: row.readingKey, fieldCode: row.record.fieldCode,
@@ -303,7 +329,7 @@ export class LimsImportService {
         qualityGrade: 'B', sourceSystem: 'LIMS_FILE_EXPORT', sourceRecordId: row.record.sampleNo,
         sourceFileSha256: preview.fileSha256, sourceLocator: `${preview.fileName}#${row.record.sourceRow}`,
         importBatchId: batchId, sourceDeclaredBy: declaration.declaredBy, sourceDeclaredAt: declaration.declaredAt,
-        timestamp: row.record.sampledAt, value: row.record.value, originalValue: metadataOf(row.record), unit: row.record.unit,
+        timestamp: row.record.sampledAt, value: row.record.value, originalValue: original, unit: row.record.unit,
       }, db);
       lineageRecorded++;
     }

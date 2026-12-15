@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { app, ipcMain } = require('electron');
 app.whenReady().then(async () => {
-  const dir = fs.mkdtempSync('E:/CogniG-scratch/def5-operator-20261010-');
+  const dir = fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/def5-operator-20261010-'));
   app.setPath('userData', dir);
   const database = require('../dist/main/database');
   const oldHandle = ipcMain.handle;

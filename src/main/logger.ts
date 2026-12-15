@@ -8,10 +8,14 @@ import { app } from 'electron';
 type Level = 'debug' | 'info' | 'warn' | 'error';
 
 const MAX_SIZE = 5 * 1024 * 1024;
-let _stream: fs.WriteStream | null = null;
+const streams = new Map<string, fs.WriteStream>();
+let suspended = false;
+let logDataDir: string | undefined;
+const pendingLines: Array<{ file: string; line: string }> = [];
+const MAX_PENDING_LINES = 200;
 
-function getLogFile(): string {
-  return path.join(app.getPath('userData'), 'logs', 'app.log');
+function getLogFile(file = 'app.log'): string {
+  return path.join(logDataDir ?? app.getPath('userData'), 'logs', file);
 }
 
 /**
@@ -31,29 +35,63 @@ function ensureLogFile(logFile: string): void {
 }
 
 function getStream(logFile: string): fs.WriteStream | null {
-  if (_stream) return _stream;
+  const existing = streams.get(logFile);
+  if (existing) return existing;
   try {
     ensureLogFile(logFile);
     try { if (fs.statSync(logFile).size > MAX_SIZE) fs.renameSync(logFile, logFile + '.bak'); } catch { }
     ensureLogFile(logFile);
     const stream = fs.createWriteStream(logFile, { flags: 'a' });
     // createWriteStream 的 open/error 是异步事件；必须消费错误，下一次日志会重建流。
-    stream.on('error', () => { if (_stream === stream) _stream = null; });
-    _stream = stream;
+    stream.on('error', () => { if (streams.get(logFile) === stream) streams.delete(logFile); });
+    streams.set(logFile, stream);
+    return stream;
   } catch { }
-  return _stream;
+  return null;
 }
 
 const isDev = !app.isPackaged;
 
-function write(level: Level, tag: string, msg: string): void {
-  const line = `[${new Date().toISOString()}] [${level.toUpperCase().padEnd(5)}] [${tag}] ${msg}`;
+/** 迁盘时先阻止新日志重开文件，再等待旧文件句柄真正关闭。 */
+export async function closeLogStream(): Promise<void> {
+  suspended = true;
+  const closing = [...streams.values()].map((stream) => {
+    if (stream.closed) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      stream.once('close', resolve);
+      stream.end();
+    });
+  });
+  streams.clear();
+  await Promise.all(closing);
+}
+
+export function resumeLogStream(dataDir?: string): void {
+  logDataDir = dataDir;
+  suspended = false;
+  for (const { file, line } of pendingLines.splice(0)) appendLine(file, line);
+}
+
+function appendLine(file: string, line: string): void {
+  if (suspended) {
+    if (pendingLines.length === MAX_PENDING_LINES) pendingLines.shift();
+    pendingLines.push({ file, line });
+    return;
+  }
   try {
-    const logFile = getLogFile();
-    // 不可只依赖首次初始化：Temp/userData 被外部清理后仍须可恢复写入。
+    const logFile = getLogFile(file);
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
     getStream(logFile)?.write(line + '\n');
-  } catch { }
+  } catch { /* 日志写入失败不阻断业务 */ }
+}
+
+export function appendMlLog(line: string): void {
+  appendLine('ml.log', `[${new Date().toISOString()}] ${line}`);
+}
+
+function write(level: Level, tag: string, msg: string): void {
+  const line = `[${new Date().toISOString()}] [${level.toUpperCase().padEnd(5)}] [${tag}] ${msg}`;
+  appendLine('app.log', line);
   if (isDev || level === 'warn' || level === 'error') {
     (level === 'error' ? console.error : level === 'warn' ? console.warn : console.log)(line);
   }

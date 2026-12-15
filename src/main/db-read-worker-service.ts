@@ -1,14 +1,15 @@
 import path from 'path';
 import { Worker } from 'worker_threads';
 import type Database from 'better-sqlite3';
+import type { assessReidentification } from '../services/reidentification-risk-service';
 
 type ReadOperation = 'historicalParamStats' | 'kAnonymity' | 'historianWindowBuckets';
 type WorkerFactory = () => Worker;
 
 interface PendingJob {
+  request: { id: number; operation: ReadOperation; dbPath: string; payload: Record<string, unknown> };
   resolve(value: unknown): void;
   reject(error: Error): void;
-  timer: NodeJS.Timeout;
 }
 
 interface WorkerResponse {
@@ -35,13 +36,16 @@ export function resolveWorkerDatabasePath(database: Database.Database): string {
 /**
  * 重型只读 SQLite 查询边界。
  *
- * 查询在独立 worker + 独立 readonly 连接中执行；超时或 worker 异常时终止并丢弃
- * 整个 worker，下一次请求自动创建新实例，避免失控的同步 native 调用继续占用资源。
+ * 查询在独立 worker + 独立 readonly 连接中执行。每次只派发一项，超时从派发时计。
+ * 失效 worker 只影响正在执行的请求，排队任务由新 worker 继续处理。
  */
 export class DbReadWorkerService {
   private worker: Worker | null = null;
   private nextId = 1;
-  private readonly pending = new Map<number, PendingJob>();
+  private readonly queue: PendingJob[] = [];
+  private active: { job: PendingJob; timer: NodeJS.Timeout } | null = null;
+  private readonly terminating = new Set<Promise<number>>();
+  private closing = false;
   private readonly timeoutMs: number;
   private readonly workerFactory: WorkerFactory;
 
@@ -62,10 +66,8 @@ export class DbReadWorkerService {
   computeKAnonymity(
     dbPath: string,
     taskId: number,
-  ): Promise<{ k: number; vulnerable_fields: string[]; total_fields: number }> {
-    return this.run('kAnonymity', dbPath, { taskId }) as Promise<{
-      k: number; vulnerable_fields: string[]; total_fields: number;
-    }>;
+  ): Promise<ReturnType<typeof assessReidentification>> {
+    return this.run('kAnonymity', dbPath, { taskId }) as Promise<ReturnType<typeof assessReidentification>>;
   }
 
   getHistorianWindowBuckets(
@@ -82,26 +84,51 @@ export class DbReadWorkerService {
   }
 
   async close(): Promise<void> {
+    this.closing = true;
     const worker = this.worker;
     this.worker = null;
-    this.rejectAll(new Error('SQLite 只读 worker 已关闭'));
-    if (worker) await worker.terminate();
+    const error = new Error('SQLite 只读 worker 已关闭');
+    this.rejectActive(error);
+    this.rejectQueued(error);
+    if (worker) this.terminate(worker);
+    try {
+      await Promise.all(this.terminating);
+    } finally {
+      this.closing = false;
+    }
   }
 
   private run(operation: ReadOperation, dbPath: string, payload: Record<string, unknown>): Promise<unknown> {
-    const worker = this.ensureWorker();
-    const id = this.nextId++;
+    if (this.closing) return Promise.reject(new Error('SQLite 只读 worker 正在关闭'));
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (!this.pending.has(id)) return;
-        const error = new Error(`SQLite 只读 worker 超时（${this.timeoutMs}ms）`);
-        (error as NodeJS.ErrnoException).code = 'DB_READ_WORKER_TIMEOUT';
-        this.recycle(worker, error);
-      }, this.timeoutMs);
-      timer.unref();
-      this.pending.set(id, { resolve, reject, timer });
-      worker.postMessage({ id, operation, dbPath, payload });
+      this.queue.push({ request: { id: this.nextId++, operation, dbPath, payload }, resolve, reject });
+      this.dispatch();
     });
+  }
+
+  private dispatch(): void {
+    if (this.closing || this.active || this.queue.length === 0) return;
+    let worker: Worker;
+    try {
+      worker = this.ensureWorker();
+    } catch (error) {
+      this.rejectQueued(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+    const job = this.queue.shift()!;
+    const timer = setTimeout(() => {
+      if (this.active?.job !== job) return;
+      const error: NodeJS.ErrnoException = new Error(`SQLite 只读 worker 超时（${this.timeoutMs}ms）`);
+      error.code = 'DB_READ_WORKER_TIMEOUT';
+      this.recycle(worker, error);
+    }, this.timeoutMs);
+    timer.unref();
+    this.active = { job, timer };
+    try {
+      worker.postMessage(job.request);
+    } catch (error) {
+      this.recycle(worker, error instanceof Error ? error : new Error(String(error)));
+    }
   }
 
   private ensureWorker(): Worker {
@@ -110,42 +137,51 @@ export class DbReadWorkerService {
     this.worker = worker;
     worker.unref();
     worker.on('message', (response: WorkerResponse) => {
-      const job = this.pending.get(response.id);
-      if (!job) return;
-      clearTimeout(job.timer);
-      this.pending.delete(response.id);
+      const active = this.active;
+      if (this.worker !== worker || active?.job.request.id !== response.id) return;
+      clearTimeout(active.timer);
+      this.active = null;
       if (response.error) {
-        const error = new Error(response.error.message);
-        (error as NodeJS.ErrnoException).code = response.error.code;
-        job.reject(error);
+        const error: NodeJS.ErrnoException = new Error(response.error.message);
+        error.code = response.error.code;
+        active.job.reject(error);
       } else {
-        job.resolve(response.result);
+        active.job.resolve(response.result);
       }
+      this.dispatch();
     });
     worker.on('error', error => this.recycle(worker, error));
     worker.on('exit', code => {
-      if (this.worker !== worker) return;
-      this.worker = null;
-      if (this.pending.size > 0) {
-        this.rejectAll(new Error(`SQLite 只读 worker 在请求完成前退出（code=${code}）`));
-      }
+      this.recycle(worker, new Error(`SQLite 只读 worker 在请求完成前退出（code=${code}）`), false);
     });
     return worker;
   }
 
-  private recycle(worker: Worker, error: Error): void {
+  private recycle(worker: Worker, error: Error, terminate = true): void {
     if (this.worker !== worker) return;
     this.worker = null;
-    this.rejectAll(error);
-    void worker.terminate();
+    this.rejectActive(error);
+    if (terminate) this.terminate(worker);
+    this.dispatch();
   }
 
-  private rejectAll(error: Error): void {
-    for (const job of this.pending.values()) {
-      clearTimeout(job.timer);
-      job.reject(error);
-    }
-    this.pending.clear();
+  private terminate(worker: Worker): void {
+    const exiting = worker.terminate();
+    this.terminating.add(exiting);
+    const forget = () => { this.terminating.delete(exiting); };
+    void exiting.then(forget, forget);
+  }
+
+  private rejectActive(error: Error): void {
+    const active = this.active;
+    if (!active) return;
+    this.active = null;
+    clearTimeout(active.timer);
+    active.job.reject(error);
+  }
+
+  private rejectQueued(error: Error): void {
+    for (const job of this.queue.splice(0)) job.reject(error);
   }
 }
 

@@ -24,7 +24,9 @@
  *   scaleup_verdict_caution_fp   风险筛查阈值·caution（默认 0.1，历史键名保持兼容）
  *   scaleup_verdict_hold_fp      风险筛查阈值·hold（默认 0.3，历史键名保持兼容）
  */
+import { builtinMechanismSlotUnit } from '../main/db-seeds-mechanism';
 import { getDatabase } from '../main/database';
+import { recordLocalFeatureOverrides } from './ml-task-feature-context';
 import { mlBridgeService } from './ml-bridge-service';
 import { processRepository } from '../repositories/process-repository';
 import { settingsRepository } from '../repositories/settings-repository';
@@ -331,13 +333,30 @@ export interface GlobalSensitivityEntry {
   s1?: number;       // V5.3 W2：Sobol 一阶指数（截断到 [0,1]），仅 method='sobol' 填充
   rank: number;
 }
+function rankSensitivity(rows: GlobalSensitivityEntry[], key: 'mu_star' | 's1') {
+  rows.sort((a, b) => b[key]! - a[key]!);
+  rows.forEach((row, i) => { row.rank = i + 1; });
+  return rows;
+}
+
+function strongestSensitivity(fields: string[], byTarget: Record<string, GlobalSensitivityEntry[]>, key: 'mu_star' | 's1') {
+  const best = new Map<string, GlobalSensitivityEntry>();
+  for (const rows of Object.values(byTarget)) for (const row of rows) {
+    const prev = best.get(row.field_code);
+    if (!prev || row[key]! > prev[key]!) best.set(row.field_code, row);
+  }
+  return rankSensitivity(fields.map(fc => ({ ...best.get(fc)! })), key);
+}
+
 export interface GlobalSensitivityReport {
   run_id: number;
   method: 'morris' | 'sobol'; // 全局筛查默认 Morris 基本效应；V5.3 W2 增 Sobol 一阶指数受限模式（≤4 字段、≤300 调用）
   fields: string[];
   trajectories: number;      // Morris：轨迹数 r；Sobol：Saltelli 基样本量 N
   step_fraction: number;     // 每步相对扰动比例 Δ
-  model_calls: number;       // 实际 predictEphemeral 调用次数（Morris = r×(k+1)；Sobol = N×(k+2)）
+  model_calls: number;       // 实际 predictEphemeral 调用次数（Morris = 1+r×(k+1)；Sobol = N×(k+2)）
+  /** 每一目标独立计算和排序；entries 按每个字段最显著的目标汇总，不对有符号响应求和。 */
+  by_target?: Record<string, GlobalSensitivityEntry[]>;
   entries: GlobalSensitivityEntry[];
   available: boolean;        // ML 离线/无任务数据时 false（不崩）
   warnings: string[];
@@ -591,6 +610,12 @@ function normalizeLevel(level: string): ScaleupLevelName {
   return lv;
 }
 
+function strictBasisNumber(value: unknown): number {
+  if (typeof value === 'number') return value;
+  return typeof value === 'string' && /^[+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value.trim())
+    ? parseFloat(value) : NaN;
+}
+
 function normalizeScaleBasis(input: unknown): string | null {
   if (input === undefined || input === null || input === '') return null;
   let obj: Record<string, unknown>;
@@ -603,9 +628,10 @@ function normalizeScaleBasis(input: unknown): string | null {
   }
   if (!obj || Array.isArray(obj)) throw new Error('scale_basis 必须是 JSON 对象');
   // V5.9-U10：历史演示档案使用 L / batch_kg 旧键；保存时统一迁移到当前契约。
-  if (obj.volume_m3 == null && obj.reactor_volume_l != null) {
-    const liters = parseFloat(String(obj.reactor_volume_l));
-    if (!isFinite(liters) || liters < 0) throw new Error('reactor_volume_l 必须是非负数字');
+  if (obj.reactor_volume_l != null && obj.reactor_volume_l !== '') {
+    const liters = strictBasisNumber(obj.reactor_volume_l);
+    if (!Number.isFinite(liters) || liters <= 0 || !(liters / 1000 > 0)) throw new Error('reactor_volume_l 必须是正数');
+    if (obj.volume_m3 != null && strictBasisNumber(obj.volume_m3) !== liters / 1000) throw new Error('容积的升值与立方米值不一致');
     obj = { ...obj, volume_m3: liters / 1000 };
   }
   if (obj.batch_size_kg == null && obj.batch_kg != null) obj = { ...obj, batch_size_kg: obj.batch_kg };
@@ -614,8 +640,8 @@ function normalizeScaleBasis(input: unknown): string | null {
     if (value === undefined || value === null || value === '') continue;
     if (key === 'reactor_volume_l' || key === 'batch_kg' || key === 'heat_flux_kw_m2' || key === 'residence_h') continue;
     if (key === 'volume_m3' || key === 'throughput_tph' || key === 'geom_ratio' || key === 'batch_size_kg') {
-      const n = parseFloat(String(value));
-      if (!isFinite(n) || n < 0) throw new Error(`${key} 必须是非负数字`);
+      const n = strictBasisNumber(value);
+      if (!Number.isFinite(n) || n <= 0) throw new Error(`${key} 必须是正数`);
       out[key] = n;
     } else if (typeof value === 'string' || typeof value === 'number') {
       out[key] = value;
@@ -630,27 +656,48 @@ export const SCALE_BASIS_REQUIRED_KEYS: Array<{ key: string; unit: string; label
   { key: 'throughput_tph', unit: 't/h', label: '处理量' },
 ];
 
-/**
- * 从 scale_basis_json 取规模基准量：优先 volume_m3，回退 throughput_tph，再回退旧键 reactor_volume_l。
- *
- * 返回 `null` 表示**两套键都没有可用值**。此时放大倍数无从计算——
- * V6.4 Q1 之前这里只 warn 并让 `scaleRatio` 按 1 计，等于"没放大也照算"：
- * CI 不放大、外推域判定恒不触发，而结果看上去与真做了放大的推演一模一样。
- * 现在由 `runScaleup` 据此**响亮拒绝**，不再给出这种无声降级的结果。
- */
+/** 同一物理量才能相除。旧升值显式转为 m³，冲突体积不猜值；处理量独立。 */
+function scaleBases(raw: string | null): { volume: number | null; throughput: number | null } {
+  const absent = { volume: null, throughput: null };
+  if (!raw) return absent;
+  let obj: Record<string, unknown>;
+  try { obj = JSON.parse(raw); } catch { return absent; }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return absent;
+  const positive = (value: unknown) => {
+    const n = strictBasisNumber(value);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
+  const m3 = positive(obj.volume_m3);
+  const litres = positive(obj.reactor_volume_l);
+  const legacyM3 = litres === null ? null : positive(litres / 1000);
+  const volume = obj.volume_m3 == null ? legacyM3
+    : obj.reactor_volume_l == null || m3 === legacyM3 ? m3 : null;
+  return { volume, throughput: positive(obj.throughput_tph) };
+}
+
+/** 单级兼容读口，不可用两次单级读取求比。 */
 export function scaleBasis(json: string | null): number | null {
-  if (!json) return null;
-  try {
-    const o = JSON.parse(json) as Record<string, unknown>;
-    for (const { key } of SCALE_BASIS_REQUIRED_KEYS) {
-      const v = parseFloat(String(o[key]));
-      if (isFinite(v) && v > 0) return v;
-    }
-    // 历史只读兼容：旧库不要求用户先手工重存，L 明确换算为 m³。
-    const legacyLiters = parseFloat(String(o.reactor_volume_l));
-    if (isFinite(legacyLiters) && legacyLiters > 0) return legacyLiters / 1000;
-  } catch { /* 降级 null */ }
-  return null;
+  const b = scaleBases(json);
+  return b.volume ?? b.throughput;
+}
+
+export function compareScaleBases(from: string | null, to: string | null, fromLabel: string, toLabel: string) {
+  const a = scaleBases(from), b = scaleBases(to);
+  const missing: string[] = [];
+  if (a.volume === null && a.throughput === null) missing.push(scaleBasisMissingError(fromLabel));
+  if (b.volume === null && b.throughput === null) missing.push(scaleBasisMissingError(toLabel));
+  if (missing.length) return { ratio: null, missing, incompatible: null };
+  const ratio = a.volume !== null && b.volume !== null ? b.volume / a.volume
+    : a.throughput !== null && b.throughput !== null ? b.throughput / a.throughput : null;
+  if (ratio === null) {
+    const incompatible = toLabel + '级缺少可与起始级比较的' + (a.volume !== null ? '容积' : '处理量') + '，请为两级都填写容积或都填写处理量';
+    return { ratio, missing, incompatible };
+  }
+  if (!Number.isFinite(ratio) || ratio <= 0) {
+    missing.push(fromLabel + '级到' + toLabel + '级的放大倍数算不出有限的正数，请检查两级的放大依据');
+    return { ratio: null, missing, incompatible: null };
+  }
+  return { ratio, missing, incompatible: null };
 }
 
 /** 规模基准缺失时的统一错误文案（服务层与 UI 共用同一句，避免两处各写一套指引）。 */
@@ -738,8 +785,9 @@ export class ScaleupService {
     const db = getDatabase();
     const projectId = parseInt(String(params.project_id), 10);
     if (!isFinite(projectId)) throw new Error('project_id 不合法');
-    const project = db.prepare('SELECT id FROM scaleup_projects WHERE id = ?').get(projectId);
+    const project = db.prepare('SELECT id, status FROM scaleup_projects WHERE id = ?').get(projectId) as { status: ScaleupProjectStatus } | undefined;
     if (!project) throw new Error(`放大项目 ${projectId} 不存在`);
+    if (project.status === 'archived') throw new Error('放大项目已归档，无法修改三级档案');
     const level = normalizeLevel(String(params.level || ''));
     const processCode = params.process_code && String(params.process_code).trim() ? String(params.process_code).trim() : null;
     if (processCode) {
@@ -940,11 +988,9 @@ export class ScaleupService {
     // 2. scale_ratio（to/from 规模基准比）
     //    V6.4 Q1：基准缺失**不再降级按 1 计**。按 1 计会让 CI 不放大、外推域判定恒不触发，
     //    而结果与真做了放大的推演在界面上无从分辨——那是"没放大也照算"的假结果。
-    const fromBasis = scaleBasis(from.scale_basis_json);
-    if (fromBasis === null) return { ok: false, error: scaleBasisMissingError(fromLevel) };
-    const toBasis = scaleBasis(to.scale_basis_json);
-    if (toBasis === null) return { ok: false, error: scaleBasisMissingError(toLevel) };
-    const scaleRatio: number = toBasis / fromBasis;
+    const bases = compareScaleBases(from.scale_basis_json, to.scale_basis_json, fromLevel, toLevel);
+    if (bases.ratio === null) return { ok: false, error: bases.incompatible ?? bases.missing.join('；') };
+    const scaleRatio = bases.ratio;
 
     // 3. 取特征载体任务：只允许同工艺、已达到可分析状态、且含有效关键层数值的任务。
     //    未传时也只从合格候选中按最近完成时间选取，绝不以最大 id 静默兜底。
@@ -977,24 +1023,34 @@ export class ScaleupService {
     if (!prediction.ok) return { ok: false, error: prediction.error };
     const { out, predictions, ood, maxRatio, k } = prediction;
 
-    // 8. M4 机理校核：基准任务实测值 vs 预测值 + 用户工况覆盖。只提示，不阻断推演。
+    // 8. 起始级预测不是目标装置实测。目标只认同工艺明确给定的工况点和内置体积槽所绑定的档案值。
     const basisValues = this.taskValuesWithUnits(taskRow.id);
-    const targetValues: Record<string, MechanismValue> = { ...basisValues };
-    const targetWithKnownUnit = (fieldCode: string, value: number): MechanismValue => {
-      const basis = basisValues[fieldCode];
-      return typeof basis === 'object' ? { value, unit: basis.unit } : value;
-    };
-    for (const [fieldCode, value] of Object.entries(predictions)) targetValues[fieldCode] = targetWithKnownUnit(fieldCode, value.mean);
-    for (const [fieldCode, value] of Object.entries(operatingPoint)) targetValues[fieldCode] = targetWithKnownUnit(fieldCode, value);
+    const sameProcess = (to.process_code || '').trim() === fromPc;
+    const targetVolume = scaleBases(to.scale_basis_json).volume;
     const mechanismResults = mechanismCorrelationService.list(fromPc)
-      .filter((row) => row.enabled === 1)
-      .map((row) => ({
-        name: row.name,
-        ...mechanismCorrelationService.evaluateCorrelation(row, basisValues, targetValues),
-        limit_pct: row.deviation_pct,
-        range_lo: row.range_lo,
-        range_hi: row.range_hi,
-      }));
+      .filter(row => row.enabled === 1)
+      .map(row => {
+        const target: Record<string, MechanismValue> = Object.create(null);
+        if (sameProcess) {
+          for (const [code, value] of Object.entries(operatingPoint)) {
+            if (Number.isFinite(value)) target[code] = value; // 工况点依字段字典；不能套用原任务录入单位。
+          }
+          if (row.builtin && row.pack_id === 'builtin' && builtinMechanismSlotUnit(row.name, '$volume') === 'm³') {
+            let field: unknown;
+            try { field = JSON.parse(row.binding_json || '{}')?.$volume; } catch { /* 按原求值器判缺绑定 */ }
+            if (typeof field === 'string' && field.trim()) {
+              if (targetVolume !== null) target[field.trim()] = { value: targetVolume, unit: 'm³' };
+              else delete target[field.trim()];
+            }
+          }
+        }
+        const result = mechanismCorrelationService.evaluateCorrelation(row, basisValues, target);
+        return {
+          name: row.name, ...result,
+          ...(result.skipped ? { warning: '关联式未能比对起始级与目标级：' + result.warning } : {}),
+          limit_pct: row.deviation_pct, range_lo: row.range_lo, range_hi: row.range_hi,
+        };
+      });
     assertScaleupResultJson('mechanism_json', mechanismResults);
 
     // 8b. V6.4 Q1：跨装置口径披露 + to 级可行性边界判定。
@@ -1083,7 +1139,7 @@ export class ScaleupService {
       return { ok: false, error: `构造六层数据包失败：${(e as Error).message}` };
     }
     const modCtx = JSON.parse(JSON.stringify(contextPkg)) as Record<string, unknown>;
-    const unmatched = this.applyOverrides(modCtx, operatingPoint);
+    const unmatched = this.applyOverrides(modCtx, operatingPoint, basisTaskId);
     for (const fc of unmatched) warn('工况点字段 {field} 未命中任务上下文，未生效', { field: fc });
 
     // 5. 临时预测（不落库）
@@ -2386,17 +2442,17 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
       if (isFinite(p.mean) && Math.abs(p.mean) > 1e-9) { relWidthSum += width / Math.abs(p.mean); relWidthN++; }
       const lim = db.prepare(
         'SELECT min_value, max_value FROM industrial_limits WHERE param_code = ? AND (enabled IS NULL OR enabled = 1)'
-      ).get(fc) as { min_value: number; max_value: number } | undefined;
-      const limMin = lim ? lim.min_value : null;
-      const limMax = lim ? lim.max_value : null;
+      ).get(fc) as { min_value: number | null; max_value: number | null } | undefined;
+      const limMin = lim?.min_value ?? null;
+      const limMax = lim?.max_value ?? null;
       let tail = 0, exceeded = false;
-      if (lim) {
+      if (limMin !== null || limMax !== null) {
         anyLimit = true;
-        // σ 由 80% 区间（q10–q90）反推：width = 2·1.2816·σ
         const sigma = width > 0 ? width / (2 * 1.2816) : 0;
-        exceeded = p.mean < limMin! || p.mean > limMax!;
+        exceeded = (limMin !== null && p.mean < limMin) || (limMax !== null && p.mean > limMax);
         tail = sigma > 0
-          ? this.normCdf((limMin! - p.mean) / sigma) + (1 - this.normCdf((limMax! - p.mean) / sigma))
+          ? (limMin === null ? 0 : this.normCdf((limMin - p.mean) / sigma))
+            + (limMax === null ? 0 : this.normCdf((p.mean - limMax) / sigma))
           : (exceeded ? 1 : 0);
         tail = Math.min(1, Math.max(0, tail));
         maxTail = Math.max(maxTail, tail);
@@ -2530,7 +2586,7 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
    * 工况点覆盖：打进嵌套 layer3 路径（特征抽取唯一依据）+ 同步扁平数组（兼容读取路径）。
    * 返回未命中的 field_code 列表。
    */
-  private applyOverrides(modCtx: Record<string, unknown>, overrides: Record<string, number>): string[] {
+  private applyOverrides(modCtx: Record<string, unknown>, overrides: Record<string, number>, taskId: number, nestedOnly = false): string[] {
     const hit = new Set<string>();
     const layer3 = modCtx['layer3_process_dynamic'];
     if (Array.isArray(layer3)) {
@@ -2555,12 +2611,14 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
         }
       }
     }
+    recordLocalFeatureOverrides(modCtx, taskId,
+      Object.fromEntries([...hit].map(field => [field, parseFloat(String(overrides[field]))])));
     if (Array.isArray(modCtx['process_metric_values'])) {
       for (const m of modCtx['process_metric_values'] as Array<Record<string, unknown>>) {
         const fc = m['field_code'] as string | undefined;
         if (fc && Object.prototype.hasOwnProperty.call(overrides, fc)) {
           const v = parseFloat(String(overrides[fc]));
-          if (isFinite(v)) { m['actual_value'] = v; m['current_value'] = v; hit.add(fc); }
+          if (isFinite(v)) { m['actual_value'] = v; m['current_value'] = v; if (!nestedOnly) hit.add(fc); }
         }
       }
     }
@@ -2974,7 +3032,7 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
 
     const predictMeans = async (overrides: Record<string, number>): Promise<Record<string, number>> => {
       const ctx = JSON.parse(JSON.stringify(baseCtx)) as Record<string, unknown>;
-      this.applyOverrides(ctx, overrides);
+      this.applyOverrides(ctx, overrides, taskRow.id);
       const out = await mlBridgeService.predictEphemeral({ task_id: taskRow.id, context_json: ctx });
       let root: Record<string, unknown> = {};
       try { root = JSON.parse(out.prediction_json) as Record<string, unknown>; } catch { /* 空 */ }
@@ -3013,9 +3071,9 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
   /**
    * O3#2②：Morris 全局敏感度筛查（比 ±5% 单点扰动更能反映交互/非线性）。
    * 沿 r 条随机轨迹做 OAT（one-at-a-time）步进，对每个字段收集基本效应
-   *   EE_i = [g(x + Δ·e_i) − g(x)] / Δ，g = 归一化目标响应（各目标 mean / 基线 mean 的均值）。
+   *   EE_i = [g(x + Δ·e_i) − g(x)] / Δ，g = 归一化目标响应（各目标独立对基线归一化）。
    * mu* = mean(|EE|) 为全局重要度，sigma = std(EE) 指示非线性/交互。
-   * 限流红线：字段 ≤8、model_calls = r×(k+1) ≤ 200；ML 离线/无任务数据 → available=false 不崩。
+   * 限流红线：字段 ≤8、model_calls = 1+r×(k+1) ≤ 200；ML 离线/无任务数据 → available=false 不崩。
    * Sobol 需每样本 2N+2 次评估，本地 ML 预算下不划算，故选等价用途、更省评估的 Morris。
    */
   async assessGlobalSensitivity(params: {
@@ -3067,24 +3125,52 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
       };
     }
 
-    const rnd = this.mulberry32((this.firstFiniteNum(params.seed, 0) >>> 0) || 0x1234abcd);
+    return { run_id: run.id, ...await this.sampleMorris(
+      operatingPoint, fields, Object.keys(this.parsePredictions(run.predict_json)), predictMeans, r, stepFrac,
+      (this.firstFiniteNum(params.seed, 0) >>> 0) || 0x1234abcd, warnings, warningItems, warn,
+    ) };
+  }
+
+  /** 新推演仅凭主进程冻结的基准、实际命中测点及逐次复核的本地模型结果计算；不查最近任务。 */
+  async sampleDeductionMorris(
+    basisId: number, operatingPoint: Record<string, number>, targets: string[],
+    expected: { processCode: string; trainingRunId: string; confirm(): void },
+    means: (output: Awaited<ReturnType<typeof mlBridgeService.predictEphemeral>>) => Record<string, number>,
+  ): Promise<Omit<GlobalSensitivityReport, 'run_id'> | null> {
+    expected.confirm();
+    const fields = Object.keys(operatingPoint);
+    if (!fields.length || fields.length > 8 || !targets.length ||
+        fields.some(fc => !Number.isFinite(operatingPoint[fc]) || operatingPoint[fc] === 0)) return null;
+    const task = processRepository.getTaskDetail(basisId);
+    if (!task) return null;
+    const original = JSON.stringify(taskContextBuilder.build(task));
+    const predict = async (overrides: Record<string, number>) => {
+      const ctx = JSON.parse(original) as Record<string, unknown>;
+      if (this.applyOverrides(ctx, overrides, basisId, true).length) throw new Error('放大推演基准不可用');
+      const out = await mlBridgeService.predictEphemeral({ task_id: basisId, context_json: ctx }, expected);
+      return means(out);
+    };
+    const warnings: string[] = [], items: ServiceMessageItem[] = [];
+    // 沿用本机筛查预算，最多 1+5×(8+1) 次，不扩大旧通道调用额度。
+    return this.sampleMorris(operatingPoint, fields, targets, predict, 5, 0.1, 0x1234abcd,
+      warnings, items, createWarnCollector(warnings, items));
+  }
+
+  private async sampleMorris(
+    operatingPoint: Record<string, number>, fields: string[], targetKeys: string[],
+    predictMeans: (point: Record<string, number>) => Promise<Record<string, number>>,
+    r: number, stepFrac: number, seed: number, warnings: string[], warningItems: ServiceMessageItem[], warn: ScaleupWarn,
+  ): Promise<Omit<GlobalSensitivityReport, 'run_id'>> {
+    const rnd = this.mulberry32(seed);
     let calls = 0;
     try {
       // 目标基线（归一化分母）：工况点处各目标预测均值
       const baseMeans = await predictMeans(operatingPoint); calls++;
-      const targetKeys = Object.keys(baseMeans).filter(tk => isFinite(baseMeans[tk]) && Math.abs(baseMeans[tk]) > 1e-9);
-      if (targetKeys.length === 0) {
+      if (!targetKeys.length || targetKeys.some(tk => !Number.isFinite(baseMeans[tk]) || Math.abs(baseMeans[tk]) <= 1e-9)) {
         warn('无有效目标预测均值，无法归一化，全局敏感度不可用');
-        return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, warning_items: warningItems, evidence: insufficientEvidence('缺少有效预测目标，Morris 筛查不可用于参数结论。', calls) };
+        return { method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, warning_items: warningItems, evidence: insufficientEvidence('缺少有效预测目标，Morris 筛查不可用于参数结论。', calls) };
       }
-      const g = (means: Record<string, number>): number => {
-        let acc = 0, n = 0;
-        for (const tk of targetKeys) { const m = means[tk]; if (isFinite(m)) { acc += m / baseMeans[tk]; n++; } }
-        return n > 0 ? acc / n : 0;
-      };
-
-      const eeByField: Record<string, number[]> = {};
-      for (const fc of fields) eeByField[fc] = [];
+      const effects = new Map(targetKeys.map(tk => [tk, new Map(fields.map(fc => [fc, [] as number[]]))]));
 
       for (let traj = 0; traj < r; traj++) {
         // 轨迹随机起点：在工况点邻域小幅抖动（保证 +步长仍在合理带内）
@@ -3094,7 +3180,7 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
           start[fc] = bv + (rnd() * 2 - 1) * stepFrac * Math.abs(bv) * 0.5;
         }
         let cur = { ...start };
-        let gPrev = g(await predictMeans(cur)); calls++;
+        let previous = await predictMeans(cur); calls++;
         // 随机字段顺序做 OAT 步进
         const order = this.shuffle(fields.slice(), rnd);
         for (const fc of order) {
@@ -3102,34 +3188,39 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
           const delta = stepFrac * Math.abs(bv);
           const dir = rnd() < 0.5 ? -1 : 1;
           const next = { ...cur, [fc]: cur[fc] + dir * delta };
-          const gNext = g(await predictMeans(next)); calls++;
-          // 归一化基本效应：Δg 对"相对扰动比例"求导（dir·stepFrac 为带符号相对步长）
-          const ee = (gNext - gPrev) / (dir * stepFrac);
-          eeByField[fc].push(ee);
-          cur = next; gPrev = gNext;
+          const nextMeans = await predictMeans(next); calls++;
+          for (const tk of targetKeys) {
+            if (!Number.isFinite(nextMeans[tk]) || !Number.isFinite(previous[tk])) throw new Error('目标预测不完整');
+            const effect = ((nextMeans[tk] - previous[tk]) / baseMeans[tk]) / (dir * stepFrac);
+            if (!Number.isFinite(effect)) throw new Error('目标预测不完整');
+            effects.get(tk)!.get(fc)!.push(effect);
+          }
+          cur = next; previous = nextMeans;
         }
       }
 
-      const entries: GlobalSensitivityEntry[] = fields.map(fc => {
-        const arr = eeByField[fc];
-        const muStar = arr.length ? arr.reduce((s, v) => s + Math.abs(v), 0) / arr.length : 0;
-        const mean = arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length : 0;
-        const sigma = arr.length ? Math.sqrt(arr.reduce((s, v) => s + (v - mean) * (v - mean), 0) / arr.length) : 0;
-        return { field_code: fc, base_value: operatingPoint[fc], mu_star: Math.round(muStar * 10000) / 10000, sigma: Math.round(sigma * 10000) / 10000, rank: 0 };
-      });
-      entries.sort((a, b) => b.mu_star - a.mu_star);
-      entries.forEach((e, i) => { e.rank = i + 1; });
-
-      return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries, available: true, warnings, warning_items: warningItems, evidence: heuristicEvidence('仅适用于本次 run、选定字段及相对扰动邻域内的 Morris 全局筛查；结果用于排序，不可替代工艺试验或人工结论。', calls) };
+      const by_target: Record<string, GlobalSensitivityEntry[]> = Object.create(null);
+      for (const tk of targetKeys) {
+        const rows = fields.map(fc => {
+          const arr = effects.get(tk)!.get(fc)!;
+          const muStar = arr.reduce((s, v) => s + Math.abs(v), 0) / arr.length;
+          const mean = arr.reduce((s, v) => s + v, 0) / arr.length;
+          const sigma = Math.sqrt(arr.reduce((s, v) => s + (v - mean) ** 2, 0) / arr.length);
+          return { field_code: fc, base_value: operatingPoint[fc], mu_star: Math.round(muStar * 10000) / 10000, sigma: Math.round(sigma * 10000) / 10000, rank: 0 };
+        });
+        by_target[tk] = rankSensitivity(rows, 'mu_star');
+      }
+      const entries = strongestSensitivity(fields, by_target, 'mu_star');
+      return { method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries, by_target, available: true, warnings, warning_items: warningItems, evidence: heuristicEvidence('仅适用于本次 run、选定字段及相对扰动邻域内的 Morris 全局筛查；结果用于排序，不可替代工艺试验或人工结论。', calls) };
     } catch (e) {
       warn('全局敏感度未完成：{message}', { message: (e as Error).message });
-      return { run_id: run.id, method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, warning_items: warningItems, evidence: insufficientEvidence('Morris 筛查未完成，不能作参数影响结论。', calls) };
+      return { method: 'morris', fields, trajectories: r, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, warning_items: warningItems, evidence: insufficientEvidence('Morris 筛查未完成，不能作参数影响结论。', calls) };
     }
   }
 
   /**
    * V5.3 W2：Sobol 一阶指数受限模式（Saltelli A/B/AB_i 采样，零新 Python 端点）。
-   * 与 Morris 共用 predictEphemeral 预测通道与目标归一化（各目标 mean / 全样本均值 → 标量响应 g）。
+   * 与 Morris 共用 predictEphemeral 预测通道，每个目标独立估计；S1 对线性缩放不变。
    * 硬预算 cap：字段 k≤4、总调用 = N×(k+2)≤300（deriveSobolSampleSize 反推 N，超限抛错引导 Morris）。
    * 一阶指数 S1_i =（V − mean[(g(B)−g(AB_i))²]/2）/ V，截断 [0,1]（负小值归零 + 噪声标记）。
    * ML 离线/无任务/无有效目标 → available=false 不崩（与 Morris 一致）。
@@ -3189,54 +3280,29 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
         rawABi.push(col);
       }
 
-      // 归一化分母：各目标在 A∪B 全样本上的均值（无额外 ML 调用）。
-      const denom: Record<string, number> = {};
-      const sums: Record<string, { s: number; n: number }> = {};
-      const accumulate = (m: Record<string, number>): void => {
-        for (const tk of Object.keys(m)) {
-          const v = m[tk];
-          if (!isFinite(v)) continue;
-          if (!sums[tk]) sums[tk] = { s: 0, n: 0 };
-          sums[tk].s += v; sums[tk].n++;
-        }
-      };
-      rawA.forEach(accumulate); rawB.forEach(accumulate);
-      const targetKeys: string[] = [];
-      for (const tk of Object.keys(sums)) {
-        const mean = sums[tk].n > 0 ? sums[tk].s / sums[tk].n : 0;
-        if (isFinite(mean) && Math.abs(mean) > 1e-9) { denom[tk] = mean; targetKeys.push(tk); }
+      const targetKeys = Object.keys(this.parsePredictions(run.predict_json));
+      if (!targetKeys.length) throw new Error('缺少有效预测目标');
+      const by_target: Record<string, GlobalSensitivityEntry[]> = Object.create(null);
+      let noise = false;
+      for (const tk of targetKeys) {
+        const response = (m: Record<string, number>) => {
+          if (!Number.isFinite(m[tk])) throw new Error('目标预测不完整');
+          return m[tk];
+        };
+        const scale = Math.max(...rawA.map(m => Math.abs(response(m))), ...rawB.map(m => Math.abs(response(m)))) || 1;
+        const normalized = (m: Record<string, number>) => response(m) / scale;
+        const est = estimateSobolS1(rawA.map(normalized), rawB.map(normalized), rawABi.map(col => col.map(normalized)));
+        noise ||= est.noise;
+        by_target[tk] = rankSensitivity(fields.map((fc, i) => ({
+          field_code: fc, base_value: operatingPoint[fc], mu_star: 0, sigma: 0,
+          s1: Math.round(est.s1[i] * 10000) / 10000, rank: 0,
+        })), 's1');
       }
-      if (targetKeys.length === 0) {
-        warn('无有效目标预测均值，无法归一化，Sobol 全局敏感度不可用');
-        return { run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac, model_calls: calls, entries: [], available: false, warnings, warning_items: warningItems, sample_size: N, evidence: insufficientEvidence('缺少有效预测目标，Sobol 估计不可用于参数结论。', calls) };
-      }
-      const g = (means: Record<string, number>): number => {
-        let acc = 0, n = 0;
-        for (const tk of targetKeys) { const m = means[tk]; if (isFinite(m)) { acc += m / denom[tk]; n++; } }
-        return n > 0 ? acc / n : 0;
-      };
-
-      const yA = rawA.map(g);
-      const yB = rawB.map(g);
-      const yABi = rawABi.map(col => col.map(g));
-
-      const est = estimateSobolS1(yA, yB, yABi);
-      if (est.noise) warn('部分一阶指数 S1 估计为负（估计噪声），已归零展示；如需更稳可改用 Morris 或增大采样预算');
-
-      const entries: GlobalSensitivityEntry[] = fields.map((fc, i) => ({
-        field_code: fc,
-        base_value: operatingPoint[fc],
-        mu_star: 0,
-        sigma: 0,
-        s1: Math.round(est.s1[i] * 10000) / 10000,
-        rank: 0,
-      }));
-      entries.sort((a, b) => (b.s1 || 0) - (a.s1 || 0));
-      entries.forEach((e, i) => { e.rank = i + 1; });
-
+      if (noise) warn('部分一阶指数 S1 估计为负（估计噪声），已归零展示；如需更稳可改用 Morris 或增大采样预算');
+      const entries = strongestSensitivity(fields, by_target, 's1');
       return {
         run_id: run.id, method: 'sobol', fields, trajectories: N, step_fraction: stepFrac,
-        model_calls: calls, entries, available: true, warnings, warning_items: warningItems, sample_size: N, estimate_noise: est.noise, evidence: heuristicEvidence('仅适用于本次 run、最多四个字段及 Saltelli 相对扰动邻域的 Sobol 一阶估计；不含交互效应，不可替代试验与人工结论。', calls),
+        model_calls: calls, entries, by_target, available: true, warnings, warning_items: warningItems, sample_size: N, estimate_noise: noise, evidence: heuristicEvidence('仅适用于本次 run、最多四个字段及 Saltelli 相对扰动邻域的 Sobol 一阶估计；不含交互效应，不可替代试验与人工结论。', calls),
       };
     } catch (e) {
       warn('Sobol 全局敏感度未完成：{message}', { message: (e as Error).message });
@@ -3260,7 +3326,7 @@ ${section(L('⑨ 跨装置口径与可实现性', '9. Cross-device Scope and Ach
     const baseCtx = taskContextBuilder.build(taskDetail) as unknown as Record<string, unknown>;
     return async (overrides: Record<string, number>): Promise<Record<string, number>> => {
       const ctx = JSON.parse(JSON.stringify(baseCtx)) as Record<string, unknown>;
-      this.applyOverrides(ctx, overrides);
+      this.applyOverrides(ctx, overrides, taskRow.id);
       const out = await mlBridgeService.predictEphemeral({ task_id: taskRow.id, context_json: ctx });
       let root: Record<string, unknown> = {};
       try { root = JSON.parse(out.prediction_json) as Record<string, unknown>; } catch { /* 空 */ }

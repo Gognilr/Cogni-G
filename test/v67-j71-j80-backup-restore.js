@@ -64,9 +64,249 @@ app.whenReady().then(async () => {
 
     // ── A 段 · J71：验证链里不得再依赖任何本机状态 ────────────────────────────
     const password = 'CogniGBackup2026!';
+    await checkAsync('W1-3 清库前落盘可解密三件套，未配置统一备份口令时明确失败', async () => {
+      const settings = require(path.join(root, 'dist', 'repositories', 'settings-repository')).settingsRepository;
+      const preClearDir = path.join(dir, '清库快照');
+      settings.set('backup_path', preClearDir);
+      assert.strictEqual((await backupService.createPreClearBackup('W1-3 fixture')).success, false);
+      assert.strictEqual(fs.existsSync(preClearDir), false, '失败时不应创建备份目录或假产物');
+      assert.strictEqual(backupService.setStoredPassword(password, 'W1-3 fixture').success, true);
+      const receipt = await backupService.createPreClearBackup('W1-3 fixture');
+      assert.strictEqual(receipt.success, true, receipt.error);
+      assert.strictEqual(path.dirname(receipt.filePath), preClearDir);
+      for (const file of Object.values(backupService.backupSetPaths(receipt.filePath))) {
+        assert.ok(backupService.decryptBackupFile(file, password).buffer.length > 0, `备份内容不可解密：${file}`);
+      }
+    });
+    await checkAsync('W1-3 清库前加密快照不完整时拒绝成功，已有快照不变', async () => {
+      const mlWriter = backupService.createMlAssetsBackup;
+      const preClearDir = path.join(dir, '清库快照');
+      const kept = fs.readdirSync(preClearDir).sort().map(file => sha256(fs.readFileSync(path.join(preClearDir, file))));
+      assert.strictEqual(kept.length, 3);
+      try {
+        backupService.createMlAssetsBackup = () => {};
+        assert.strictEqual((await backupService.createPreClearBackup('W1-3 fixture')).success, false);
+        assert.deepStrictEqual(fs.readdirSync(preClearDir).sort().map(file => sha256(fs.readFileSync(path.join(preClearDir, file)))), kept);
+      } finally {
+        backupService.createMlAssetsBackup = mlWriter;
+      }
+    });
+    await checkAsync('W1-3 清库前拒绝密文损坏，保留既有备份', async () => {
+      const preClearDir = path.join(dir, '清库快照');
+      const hashes = () => fs.readdirSync(preClearDir).sort().map(name => [name, sha256(fs.readFileSync(path.join(preClearDir, name)))]);
+      const previous = hashes();
+      let corrupted = false;
+      const write = backupService.createMlAssetsBackup;
+      backupService.createMlAssetsBackup = function (file, ...args) {
+        write.call(this, file, ...args);
+        const target = this.backupSetPaths(file).ml;
+        const encrypted = fs.readFileSync(target);
+        encrypted[encrypted.length - 1] ^= 1;
+        fs.writeFileSync(target, encrypted);
+        corrupted = true;
+      };
+      try {
+        const receipt = await backupService.createPreClearBackup('W1-3 damaged fixture');
+        assert.strictEqual(corrupted, true);
+        assert.strictEqual(receipt.success, false);
+        assert.deepStrictEqual(hashes(), previous);
+      } finally {
+        backupService.createMlAssetsBackup = write;
+      }
+    });
     const mainPath = path.join(dir, 'probe-backup.cdbenc');
     await backupService.writeEncryptedBackup(mainPath, password, 'J71 门');
     const set = backupService.backupSetPaths(mainPath);
+
+    await checkAsync('W1-4 / Q-229 空库换保护器：错密与混包拒绝、同组审计、重开、再备份、协作验签与历史伪名', async () => {
+      const secretModule = require(path.join(root, 'dist', 'services', 'local-secret-protection'));
+      const { protectedSettingsSecretService: secrets } = require(path.join(root, 'dist', 'services', 'protected-settings-secret-service'));
+      const { decryptLocalSecret, encryptLocalSecret } = secretModule;
+      let machine = 'fixture-A';
+      secretModule.encryptLocalSecret = (value, purpose) => {
+        const encrypted = encryptLocalSecret(value, purpose + machine);
+        return { ...encrypted, value: machine + ':' + encrypted.value };
+      };
+      secretModule.decryptLocalSecret = (value, purpose) => {
+        if (!value.startsWith(machine + ':')) throw new Error('fixture machine changed');
+        return decryptLocalSecret(value.slice(machine.length + 1), purpose + machine);
+      };
+      try {
+        assert.strictEqual(backupService.setStoredPassword(password, 'Q-229 fixture').success, true);
+        const signing = secrets.getCollabMachineSigningKey();
+        secrets.rotate(['desens_hmac_key'], { name: 'Q-229 fixture', userId: null, role: 'admin' });
+        const before = secrets.getHmacKeyring();
+        assert.ok(before.length >= 2);
+        const history = "SELECT task_code FROM archived_context_snapshots WHERE task_code='Q229-A'";
+        database.getArchiveDatabase().prepare(`INSERT INTO archived_context_snapshots
+          (task_id,task_code,task_name,snapshot_json) VALUES (229,'Q229-A','Q229','{}')`).run();
+        const portablePath = path.join(dir, 'portable.cdbenc');
+        await backupService.writeEncryptedBackup(portablePath, password, 'Q-229 fixture');
+        const main = backupService.decryptBackupFile(portablePath, password);
+        // 两套同文件名、同口令、归档内容不同的真三件套。先逐件解密，排除坏密码或缺件导致的假绿。
+        const otherPath = path.join(fs.mkdtempSync(path.join(dir, 'other-')), path.basename(portablePath));
+        database.getArchiveDatabase().prepare(`INSERT INTO archived_context_snapshots
+          (task_id,task_code,task_name,snapshot_json) VALUES (230,'Q229-OTHER','Q229','{}')`).run();
+        await backupService.writeEncryptedBackup(otherPath, password, 'Q-229 fixture');
+        const checkBundle = filePath => {
+          const paths = backupService.backupSetPaths(filePath);
+          const trust = backupService.decryptBackupFile(filePath, password).header.trust;
+          assert.strictEqual(trust.assetRole, 'main');
+          assert.strictEqual(sha256(trust.manifestJson), trust.manifestHash);
+          for (const [role, file] of [['archive', paths.archive], ['ml_assets', paths.ml]]) {
+            const part = backupService.decryptBackupFile(file, password);
+            assert.strictEqual(part.header.trust.assetRole, role);
+            assert.strictEqual(part.manifest.backupId, trust.backupId);
+            assert.strictEqual(part.header.trust.manifestHash, trust.manifestHash);
+          }
+          return { paths, trust };
+        };
+        const original = checkBundle(portablePath), other = checkBundle(otherPath);
+        assert.notStrictEqual(original.trust.backupId, other.trust.backupId);
+        assert.notStrictEqual(original.trust.manifestHash, other.trust.manifestHash);
+        const staging = path.join(dir, 'portable-stage.db');
+        fs.writeFileSync(staging, main.buffer);
+        machine = 'fixture-B';
+        const mlStage = path.join(dir, 'portable-ml-stage');
+        const { localSettings } = backupService.prepareMlAssets(mlStage, portablePath, password, main.manifest, main.header);
+        assert.ok(localSettings && localSettings.keyrings.length >= 2, '加密载荷必须携带历史密钥环');
+        assert.throws(() => secrets.exportBackupKeyrings(database.getDatabase()), /fixture machine changed/);
+        backupService.rewrapStagedLocalSettings(staging, localSettings);
+        const restored = new (require('better-sqlite3'))(staging, { readonly: true });
+        try {
+          const { keyrings } = localSettings;
+          assert.deepStrictEqual(secrets.exportBackupKeyrings(restored), keyrings);
+          const stored = restored.prepare("SELECT setting_value FROM app_settings WHERE setting_key='backup_password_enc'").get().setting_value;
+          assert.strictEqual(secretModule.decryptLocalSecret(stored, 'backup-password'), password);
+          assert.ok(keyrings.some(ring => ring.versions.some(version => version.material.includes(signing.fingerprint))));
+        } finally {
+          restored.close();
+        }
+        // P44 / Q-229：不能只验证暂存文件。B 的 userData/双库/模型目录全部从零开始。
+        check('Q-229 不能把其他主机上不可解的统一口令显示为可用', () => {
+          assert.strictEqual(backupService.getStoredPassword(), null);
+          assert.strictEqual(backupService.hasStoredPassword(), false);
+        });
+        const { BrowserWindow, dialog } = require('electron');
+        const { collabPackService } = require(path.join(root, 'dist/services/collab-pack-service'));
+        const { desensitizationPipeline } = require(path.join(root, 'dist/services/desensitization-pipeline'));
+        const target = fs.mkdtempSync(path.join(dir, 'target-B-'));
+        const models = path.join(target, 'models');
+        const copy = path.join(target, 'second.cdbenc');
+        const previousDir = mlPaths.getMlModelsDir;
+        const focused = BrowserWindow.getFocusedWindow;
+        const open = dialog.showOpenDialog, save = dialog.showSaveDialog;
+        database.closeDatabase();
+        try {
+          app.setPath('userData', target);
+          mlPaths.getMlModelsDir = () => models;
+          BrowserWindow.getFocusedWindow = () => ({});
+          dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [portablePath] });
+          dialog.showSaveDialog = async () => ({ canceled: false, filePath: copy });
+          database.initDatabase();
+          const clean = database.getDatabase();
+          const archive = database.getArchiveDatabase();
+          assert.deepStrictEqual(secrets.exportBackupKeyrings(clean), []);
+          assert.strictEqual(backupService.hasStoredPassword(), false);
+          const denied = await backupService.restoreBackup(password + '-wrong', 'Q229-B');
+          assert.strictEqual(denied.success, false);
+          assert.strictEqual(denied.state, 'FAILED');
+          assert.strictEqual(database.getDatabase(), clean);
+          assert.strictEqual(database.getArchiveDatabase(), archive);
+          assert.strictEqual(archive.prepare(history).get(), undefined);
+          assert.deepStrictEqual(secrets.exportBackupKeyrings(clean), []);
+          assert.strictEqual(fs.existsSync(models), false);
+          assert.ok(!fs.readdirSync(target).some(name => name.includes('restore-')));
+          const successes = db => db.prepare(`SELECT operator_name,detail_json FROM audit_logs
+            WHERE action_code='DATABASE_BACKUP_RESTORED'`).all();
+          assert.strictEqual(successes(clean).length, 0);
+          const savedArchive = fs.readFileSync(original.paths.archive);
+          try {
+            fs.copyFileSync(other.paths.archive, original.paths.archive);
+            const mixed = await backupService.restoreBackup(password, 'Q229-B');
+            assert.strictEqual(mixed.success, false, '异组归档不能提交');
+            assert.strictEqual(mixed.state, 'FAILED');
+            assert.match(mixed.error, /归档库与主库不属于同一/);
+            assert.strictEqual(mixed.assets.main.phase, 'QUARANTINED');
+            for (const role of ['main', 'archive', 'ml_assets']) assert.strictEqual(mixed.assets[role].swapped, false);
+            assert.strictEqual(database.getDatabase(), clean);
+            assert.strictEqual(database.getArchiveDatabase(), archive);
+            assert.strictEqual(archive.prepare(history).get(), undefined);
+            assert.deepStrictEqual(secrets.exportBackupKeyrings(clean), []);
+            assert.strictEqual(backupService.hasStoredPassword(), false);
+            assert.strictEqual(fs.existsSync(models), false);
+            assert.deepStrictEqual(fs.readdirSync(target, { recursive: true }).filter(name => name.includes('restore-')), []);
+            assert.strictEqual(successes(clean).length, 0, '混包拒绝不得留下恢复成功审计');
+          } finally {
+            fs.writeFileSync(original.paths.archive, savedArchive);
+          }
+          const receipt = await backupService.restoreBackup(password, 'Q229-B');
+          assert.strictEqual(receipt.success, true, receipt.error);
+          assert.strictEqual(receipt.state, 'COMMITTED');
+          assert.strictEqual(database.getArchiveDatabase().prepare(history).get().task_code, 'Q229-A');
+          for (const role of ['main', 'archive', 'ml_assets']) assert.strictEqual(receipt.assets[role].phase, 'COMMITTED');
+          assert.strictEqual(fs.readFileSync(path.join(models, 'demo.json'), 'utf8'), '{"probe":1}');
+          // 重开，避免仅凭内存中的旧版本就宣称换机成功。
+          database.closeDatabase();
+          const fresh = database.initDatabase();
+          const audits = successes(fresh);
+          assert.strictEqual(audits.length, 1, '只允许同组恢复写入一次成功审计');
+          assert.strictEqual(audits[0].operator_name, 'Q229-B');
+          const detail = JSON.parse(audits[0].detail_json);
+          assert.strictEqual(detail.event, 'database_backup_restored');
+          assert.strictEqual(detail.backup_id, original.trust.backupId);
+          assert.strictEqual(detail.manifest_hash, original.trust.manifestHash);
+          assert.strictEqual(detail.checksum, sha256(main.buffer));
+          assert.strictEqual(database.getArchiveDatabase().prepare(
+            "SELECT COUNT(*) AS n FROM archived_context_snapshots WHERE task_code='Q229-OTHER'").get().n, 0);
+          assert.ok(backupService.hasStoredPassword() && backupService.getStoredPassword() === password);
+          assert.ok(require('util').isDeepStrictEqual(secrets.exportBackupKeyrings(fresh), localSettings.keyrings));
+          const again = await backupService.createBackup(backupService.getStoredPassword(), 'Q229-B');
+          assert.strictEqual(again.success, true, again.error);
+          assert.deepStrictEqual(again.files, Object.values(backupService.backupSetPaths(copy)));
+          for (const file of again.files) assert.ok(backupService.decryptBackupFile(file, password).buffer.length > 0);
+
+          const pack = collabPackService.exportPack({ kinds: ['rules'], outPath: path.join(target, 'probe.cgxpack') });
+          const file = JSON.parse(fs.readFileSync(pack.filePath, 'utf8'));
+          assert.strictEqual(file.manifest.machine_public_key_fingerprint, signing.fingerprint);
+          assert.strictEqual(sha256(JSON.stringify(file.payload)), file.sha256);
+          assert.ok(crypto.verify(null, Buffer.from(file.sha256), signing.publicKeyPem, Buffer.from(file.signature, 'base64')));
+
+          const task = fresh.prepare(`INSERT INTO analysis_tasks
+            (task_code,task_name,task_type,task_status,process_code,creator_name,target_summary)
+            VALUES ('Q229','Q229','current_optimization','draft','needle_coke','Q229-B','Q229')`).run().lastInsertRowid;
+          fresh.prepare(`INSERT INTO desensitization_rules
+            (rule_code,target_field_code,target_field_category,strategy_type,allow_external_send,enabled,created_at,updated_at)
+            VALUES ('Q229','Q229_probe','process','hmac_pseudonym',1,1,datetime('now'),datetime('now'))`).run();
+          const metric = { field_code: 'Q229_probe', field_name: '合成字段', actual_value: 123, is_external_send: 1 };
+          const masked = desensitizationPipeline.desensitize(task, {
+            layer3_process_dynamic: [{ stages: [{ units: [{ metrics: [metric] }] }] }],
+          });
+          const alias = masked.layer3_process_dynamic[0].stages[0].units[0].metrics[0].actual_value;
+          const expected = item => 'P_' + crypto.createHmac('sha256', item.key)
+            .update('Q229_probe:123').digest('hex').slice(0, 12).toUpperCase();
+          assert.strictEqual(alias, expected(before.find(item => item.active)));
+          for (const item of before) {
+            assert.deepStrictEqual(secrets.verifyHmacPseudonym('Q229_probe', '123', expected(item)),
+              { valid: true, version: item.version });
+          }
+        } finally {
+          BrowserWindow.getFocusedWindow = focused;
+          dialog.showOpenDialog = open;
+          dialog.showSaveDialog = save;
+          database.closeDatabase();
+          mlPaths.getMlModelsDir = previousDir;
+          app.setPath('userData', dir);
+          database.initDatabase();
+        }
+      } finally {
+        secretModule.decryptLocalSecret = decryptLocalSecret;
+        secretModule.encryptLocalSecret = encryptLocalSecret;
+        const db = database.getDatabase();
+        db.prepare("DELETE FROM app_settings WHERE setting_key IN ('protected_secret.v1.desens_hmac_key', 'protected_secret.v1.collab_machine_signing_key_v1')").run();
+        backupService.setStoredPassword(password, 'J71 门');
+      }
+    });
 
     check('A0 前置：一次备份确实产出三个文件（缺了这条，后面全是空转）', () => {
       for (const [role, p] of Object.entries(set)) {

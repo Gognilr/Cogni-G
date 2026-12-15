@@ -16,6 +16,7 @@ import { QUALITY_GRADES, type QualityGrade } from './industrial-data-point';
 import { publishTaskFileEvidenceSnapshot, type TaskFileEvidenceFact } from './task-file-evidence-snapshot-service';
 import { persistTaskEvidenceWindow } from './task-evidence-window';
 import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
+import { assertTaskInputsWritable } from '../shared/task-input-lifecycle';
 
 const TEMPORAL_TOLERANCE_MINS = 15;
 type HitKey = 't0' | 't_minus_1' | 't_minus_2';
@@ -123,6 +124,7 @@ export function backfillTaskFromHistorian(
   const pendingFacts = new Map<number, Array<TaskFileEvidenceFact & { offset_minutes: number }>>();
 
   db.transaction(() => {
+    assertTaskInputsWritable(db, taskId);
     const now = new Date().toISOString();
     for (const { spec, rows } of tables) {
       const entityType = taskValueEntityType(spec.table);

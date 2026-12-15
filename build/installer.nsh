@@ -85,16 +85,21 @@ FunctionEnd
 ; 这也让"删 / 不删"两条分支都能被自动化实测，不必靠人去点那个复选框。
 !macro customUnInit
   StrCpy $GzcWipeChoice "0"
-  ReadEnvStr $R9 "COGNIG_UNINSTALL_DELETE_DATA"
-  ${if} $R9 == "1"
-    StrCpy $GzcWipeChoice "1"
-    DetailPrint "COGNIG_UNINSTALL_DELETE_DATA=1：将删除用户数据"
+  ; 覆盖升级会静默调用旧卸载器。继承的环境变量不能代替这一次卸载确认。
+  ${if} ${Silent}
+  ${andifnot} ${isUpdated}
+    ReadEnvStr $R9 "COGNIG_UNINSTALL_DELETE_DATA"
+    ${if} $R9 == "1"
+      StrCpy $GzcWipeChoice "1"
+      DetailPrint "COGNIG_UNINSTALL_DELETE_DATA=1：将删除用户数据"
+    ${endif}
   ${endif}
 !macroend
 
 ; ── 真正执行删除 ────────────────────────────────────────────────────────────
 !macro customUnInstall
   ${if} $GzcWipeChoice == "1"
+  ${andifnot} ${isUpdated}
     DetailPrint "正在删除用户数据……"
 
     ; ① 先按提示文件找到**真正生效**的数据目录（A2 可能把它搬到了别的盘）。
@@ -104,7 +109,7 @@ FunctionEnd
       ClearErrors
       FileOpen $R1 "$APPDATA\${PRODUCT_NAME}\uninstall-data-dir.txt" r
       ${ifnot} ${errors}
-        FileRead $R1 $R0
+        FileReadUTF16LE $R1 $R0
         FileClose $R1
         ; 去掉尾部 CR/LF。**不能用 ${un.TrimNewLines}**：那是 TextFunc.nsh 的宏，
         ; 而 electron-builder 的模板没有 !include TextFunc.nsh，用了直接编译不过。
@@ -118,12 +123,25 @@ FunctionEnd
       ${endif}
     ${endif}
 
-    ; ② 删掉重定向到别处的数据目录。空字符串或等于默认目录时跳过，避免误删。
+    ; ② 只删除已规范化且含工智策主库的目录，拒绝根目录和用户主目录。
     ${if} $R0 != ""
     ${andif} $R0 != "$APPDATA\${PRODUCT_NAME}"
-      ${if} ${FileExists} "$R0\*.*"
-        DetailPrint "删除已重定向的数据目录：$R0"
-        RMDir /r "$R0"
+      ClearErrors
+      GetFullPathName $R2 "$R0"
+      ${ifnot} ${errors}
+      ${andif} $R2 == $R0
+        ${GetRoot} "$R0" $R3
+        ReadEnvStr $R4 "USERPROFILE"
+        ${if} $R3 != ""
+        ${andif} $R4 != ""
+        ${andif} $R0 != "$R3"
+        ${andif} $R0 != "$R3\"
+        ${andif} $R0 != "$R4"
+        ${andif} $R0 != "$R4\"
+        ${andif} ${FileExists} "$R0\chemical-decision.db"
+          DetailPrint "删除已重定向的数据目录：$R0"
+          RMDir /r "$R0"
+        ${endif}
       ${endif}
     ${endif}
 
@@ -140,7 +158,7 @@ FunctionEnd
       RMDir /r "$APPDATA\${APP_PACKAGE_NAME}"
     ${endif}
 
-    DetailPrint "用户数据删除完成。"
+    DetailPrint "已执行用户数据清理。未通过校验或被占用的数据可能保留，请核对原数据目录。"
   ${else}
     DetailPrint "保留用户数据（未勾选删除）。"
   ${endif}

@@ -39,10 +39,9 @@ function recordingDatabase(db, captured) {
   };
 }
 
-function capturedObservationQuery(captured, receipt) {
-  const query = [...captured].reverse().find(item => item.sql.includes('SELECT o.field_id,o.sampled_second,o.value')
-    && item.sql.includes('historian_observation_contributions')
-    && (!receipt || item.sql.includes('rc.field_id=o.field_id')));
+function capturedObservationQuery(captured) {
+  const query = captured.find(item => /\b(?:FROM|JOIN) historian_observations o\b/.test(item.sql)
+    && item.sql.includes('historian_observation_contributions'));
   assert(query, '统一读口必须实际执行带来源证明的规范观测查询');
   return query;
 }
@@ -128,7 +127,7 @@ async function main() {
 
   const processResult = reader.readProcessWindow({ processCode: 'B5-PC', purpose: 'task', allowedBatchIds, start, end, pageSize: 500 });
   assert(processResult.points.length > 0, 'TC61-SCALE-007: canonical process window must return points');
-  const processQuery = capturedObservationQuery(captured, false);
+  const processQuery = capturedObservationQuery(captured);
   const processPlan = explain(db, processQuery);
   assert(/SEARCH o USING PRIMARY KEY/.test(processPlan), `TC61-SCALE-007: unified process-window read must range-search the clustered key: ${processPlan}`);
   assert(!/SCAN o\b/.test(processPlan), `TC61-SCALE-007: canonical process-window read regressed to observation scan: ${processPlan}`);
@@ -140,7 +139,7 @@ async function main() {
   const fieldResult = reader.readFieldSeries({ processCode: 'B5-PC', purpose: 'task', allowedBatchIds,
     fieldCode: fieldCodes[0], start, end, pageSize: 500 });
   assert(fieldResult.points.length > 0, 'TC61-SCALE-008: field/time read must return canonical points');
-  const fieldQuery = capturedObservationQuery(captured, false);
+  const fieldQuery = capturedObservationQuery(captured);
   const fieldPlan = explain(db, fieldQuery);
   assert(/SEARCH o USING PRIMARY KEY/.test(fieldPlan), `TC61-SCALE-008: field/time read must search the clustered key: ${fieldPlan}`);
   assert(!/SCAN o\b/.test(fieldPlan), `TC61-SCALE-008: field/time read regressed to observation scan: ${fieldPlan}`);
@@ -150,17 +149,17 @@ async function main() {
   console.log(`✓ TC61-SCALE-008 unified field/time page uses clustered-key range search, median ${fieldMs.toFixed(1)}ms`);
 
   captured.length = 0;
-  const receiptResult = reader.readReceiptContribution({ processCode: 'B5-PC', purpose: 'receipt', allowedBatchIds,
-    batchId: receiptIds[0], start, end, pageSize: 500 });
-  assert(receiptResult.points.length > 0, 'TC61-SCALE-009: receipt-contribution read must return canonical points');
-  const receiptQuery = capturedObservationQuery(captured, true);
+  const batchId = receiptIds[1];
+  const receiptInput = { processCode: 'B5-PC', purpose: 'receipt', allowedBatchIds, batchId, start, end, pageSize: 500 };
+  const receiptResult = reader.readReceiptContribution(receiptInput);
+  assert.equal(receiptResult.points.length, receiptInput.pageSize, 'TC61-SCALE-009: filter by receipt before applying the page limit');
+  assert(receiptResult.points.every(point => point.receiptContributions.some(source => source.receiptId === batchId && source.supportsCanonical)),
+    'TC61-SCALE-009: every returned point must carry the requested receipt’s contribution');
+  const receiptQuery = capturedObservationQuery(captured);
   const receiptPlan = explain(db, receiptQuery);
   assert(/SEARCH o USING PRIMARY KEY/.test(receiptPlan), `TC61-SCALE-009: receipt read must range-search the clustered key: ${receiptPlan}`);
-  assert(/historian_observation_contributions/.test(receiptQuery.sql) && /rc\.batch_id=\?/.test(receiptQuery.sql),
-    'TC61-SCALE-009: receipt constraint must be part of the product reader SQL');
   assert(!/SCAN o\b/.test(receiptPlan), `TC61-SCALE-009: receipt read regressed to observation scan: ${receiptPlan}`);
-  const receiptMs = medianMs(5, () => reader.readReceiptContribution({ processCode: 'B5-PC', purpose: 'receipt', allowedBatchIds,
-    batchId: receiptIds[0], start, end, pageSize: 500 }));
+  const receiptMs = medianMs(5, () => reader.readReceiptContribution(receiptInput));
   assert(receiptMs <= MAX_QUERY_MS, `TC61-SCALE-009: receipt-contribution page median ${receiptMs.toFixed(1)}ms > ${MAX_QUERY_MS}ms`);
   console.log(`✓ TC61-SCALE-009 unified receipt-contribution page is scoped and indexed, median ${receiptMs.toFixed(1)}ms`);
 
@@ -174,6 +173,8 @@ async function main() {
   database.closeDatabase();
   database.initDatabase(drillPath);
   let drill = database.getDatabase();
+  require('./domains/migration-reliability').reverseEvidenceFixturePacks(
+    drill, require(path.join(root, 'dist', 'main', 'db-migrations')));
   migration119.reverseV119ForTest(drill);
   assert(!drill.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='historian_field_keys'").get(),
     'TC61-SCALE-010: empty reverse must remove the compact field-key table');
@@ -189,7 +190,8 @@ async function main() {
   database.closeDatabase();
   database.initDatabase(drillPath);
   drill = database.getDatabase();
-  assert.strictEqual(drill.pragma('user_version', { simple: true }), 119, 'TC61-SCALE-010: v119 must reapply after the empty reverse');
+  const latestMigration = require(path.join(root, 'dist', 'main', 'db-migrations')).LATEST_MIGRATION_VERSION;
+  assert.strictEqual(drill.pragma('user_version', { simple: true }), latestMigration, 'TC61-SCALE-010: remigration must reach the current head');
   assert(drill.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_obs_second'").get(),
     'TC61-SCALE-010: remigration must restore the compact time index');
   assert(!drill.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='historian_samples'").get(),

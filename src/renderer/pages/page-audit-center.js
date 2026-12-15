@@ -116,18 +116,32 @@ function _auditStdTypeLabel(code) {
   return code; // 未登记的类型回退原值
 }
 
+function _auditLogReadData(result, rowsKey) {
+  if (!result || result.ok === false) return null;
+  var data = result.ok === true ? result.data : result;
+  return data && Array.isArray(data[rowsKey]) && Number.isInteger(data.total) && data.total >= 0 ? data : null;
+}
+
+function _auditLogReadFailure() {
+  return gwEmpty({ icon: 'alert', title: t('读取失败'),
+    action: '<button class="gw-btn" ' + gwAction('audit.renderCenter') + '>' + escapeHtml(t('重试')) + '</button>' });
+}
+
+var _auditRenderGeneration = 0;
 async function renderAuditCenter() {
   var el = getPageContentEl();
   if (!el) return;
+  var generation = ++_auditRenderGeneration;
   // V6.8 S5-2：页签集合以 AUDIT_TAB_GROUPS 为准；不在其中的旧值（如已撤下的「反哺语料」）回落到脱敏规则
   var _knownAuditTab = AUDIT_TAB_GROUPS.some(function(g) { return g.tabs.some(function(tb) { return tb[0] === auditCenterTab; }); });
   if (!_knownAuditTab) auditCenterTab = 'rules';
   await ensureFieldMeta();
+  if (generation !== _auditRenderGeneration || getPageContentEl() !== el) return;
   showSkeleton(el, 5);
 
   var rules = [], templates = [], activeTemplateId = null;
-  var extAuditData = { audits: [], total: 0 };
-  var opLogData    = { logs: [], total: 0 };
+  var extAuditData = null;
+  var opLogData = null;
   var privacyTaskList = [];
 
   try { rules = await window.api.audit.listDesensitizationRules(); } catch (e) { /* ignore */ }
@@ -157,19 +171,19 @@ async function renderAuditCenter() {
     } catch (e) { window._canaryMode = 'block'; }
   }
 
-  // 提示词模板 Tab：预加载模板数据（提示词中心已并入本中心作为 Tab）
-  if (auditCenterTab === 'prompt') {
-    try { await loadPromptTemplates(); } catch (e) { /* ignore */ }
-  }
-
   var PAGE_SIZE = (window.calcPageSize ? window.calcPageSize(38, 48) : 18); // 审计日志动态行高
   if (auditCenterTab === 'audits') {
     if (auditLogSubTab === 'external') {
-      try { extAuditData = await window.api.audit.listExternalCallAudits({ limit: PAGE_SIZE, offset: (auditLogPage - 1) * PAGE_SIZE }); } catch (e) { /* ignore */ }
+      try {
+        extAuditData = _auditLogReadData(await window.api.audit.listExternalCallAudits({ limit: PAGE_SIZE, offset: (auditLogPage - 1) * PAGE_SIZE }), 'audits');
+      } catch (e) { /* 读取失败保留 null，不能当作无记录 */ }
     } else if (auditLogSubTab === 'operation') {
-      try { opLogData = await window.api.audit.listAuditLogs({ limit: PAGE_SIZE, offset: (auditOpLogPage - 1) * PAGE_SIZE }); } catch (e) { /* ignore */ }
+      try {
+        opLogData = _auditLogReadData(await window.api.audit.listAuditLogs(Object.assign(_opLogQuery(), { limit: PAGE_SIZE, offset: (auditOpLogPage - 1) * PAGE_SIZE })), 'logs');
+      } catch (e) { /* 读取失败保留 null，不能当作无记录 */ }
     }
   }
+  if (generation !== _auditRenderGeneration || getPageContentEl() !== el) return;
   window._desenRulesCache = rules;
 
   function tabBtn(key, label) {
@@ -314,8 +328,7 @@ async function renderAuditCenter() {
       '<div class="card-header">' +
         '<div>' +
           '<div class="card-subtitle">' +
-            t('上传 SOP 操作规程、HAZOP 分析报告、事故复盘等文档，供') + '<strong>' + t('本地大模型') + '</strong>' + t('在分析时自动检索注入上下文。') +
-            t('这些文档') + '<strong>' + t('永远不会外发') + '</strong>' + t('（is_local_only=1）。') +
+            t('这里管理本机共享文档。保存文档不代表已建立索引或允许模型读取。') +
           '</div>' +
         '</div>' +
         '<button class="btn btn-primary btn-sm" ' + gwAction('audit.showAddKnowledgeDocModal') + '>' + t('+ 新增文档') + '</button>' +
@@ -336,8 +349,8 @@ async function renderAuditCenter() {
       '</button>';
     }
     var subTabBar = '<div class="pm-tab-bar" style="margin-bottom:14px">' +
-      subTabBtn('external', t('外发调用记录'), extAuditData.total) +
-      subTabBtn('operation', t('操作日志'), opLogData.total) +
+      subTabBtn('external', t('外发调用记录'), extAuditData && extAuditData.total) +
+      subTabBtn('operation', t('操作日志'), opLogData && opLogData.total) +
       // V6.8 S5-3（R25）：配置修改记录不再单独成页，作为审计日志的一个筛选项
       subTabBtn('config', t('配置修改记录'), 0) +
     '</div>';
@@ -379,6 +392,8 @@ async function renderAuditCenter() {
     '<div class="toolbar p-4 border-b">' + tabBar + '</div>' +
     '<div style="' + contentWrapStyle + '">' + contentHtml + '</div>' +
     '</div></div>';
+
+  if (auditCenterTab === 'prompt') return mountPromptCenter(el);
 
   // P3-T5: 异步加载字段分级矩阵（在 DOM 渲染后执行）
   if (auditCenterTab === 'classification') {
@@ -475,7 +490,10 @@ async function _loadFieldClassificationMatrix() {
   var el = document.getElementById('fieldClassificationMatrix');
   if (!el) return;
   try {
+    var visit = window._pageVisit;
     var fields = await window.api.field.listAll();
+    if (el !== document.getElementById('fieldClassificationMatrix') || visit !== window._pageVisit ||
+        (visit && !_isPageVisit(visit))) return;
     if (!fields || !fields.length) {
       el.innerHTML = gwEmpty({ icon: 'info', title: t('暂无字段分级数据'), desc: t('请先在工艺图谱中为节点绑定测点，字段信息将自动写入字典') });
       return;
@@ -549,10 +567,6 @@ function _renderClsMatrix() {
           var economicBadge = isEconomicSecret
             ? '<span class="tag tag-danger" style="display:inline-flex;align-items:center;gap:4px;font-size:calc(10px * var(--font-scale))">' + icon('lock', { size: 11 }) + t('经济机密·永不出境') + '</span>'
             : '';
-          var viewBtn = cls === 'C'
-            ? '<button class="btn btn-outline btn-sm" ' + gwAction('audit.viewCFieldOriginalValue', f.field_code) + ' ' +
-              'style="font-size:calc(10px * var(--font-scale));padding:2px 8px;border-color:var(--danger);color:var(--danger)">' + t('查看原值') + '</button>'
-            : '';
           var editBtn = '<button class="btn btn-outline btn-sm" ' + gwAction('audit.showFieldClassificationEditor', f.field_code) + ' ' +
             'style="font-size:calc(10px * var(--font-scale));padding:2px 8px">' + t('编辑') + '</button>';
           // 启用/禁用切换（与脱敏规则一致）：禁用后该分级在脱敏管道中视为未配置、回退默认策略
@@ -561,10 +575,10 @@ function _renderClsMatrix() {
             'style="font-size:calc(10px * var(--font-scale));padding:2px 8px">' + (isEnabled ? t('禁用') : t('启用')) + '</button>';
           var delBtn = '<button class="btn btn-danger btn-sm" ' + gwAction('audit.deleteFieldClassificationRow', f.field_code) + ' ' +
             'style="font-size:calc(10px * var(--font-scale));padding:2px 8px">' + t('删除') + '</button>';
-          var actionBtn = '<div style="display:flex;gap:6px;flex-wrap:wrap">' + viewBtn + editBtn + toggleBtn + delBtn + '</div>';
+          var actionBtn = '<div style="display:flex;gap:6px;flex-wrap:wrap">' + editBtn + toggleBtn + delBtn + '</div>';
           var rowStyle = isEnabled ? '' : ' style="opacity:0.5"';
           var disabledTag = isEnabled ? '' : '<span style="margin-left:6px;font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + t('（已禁用）') + '</span>';
-          html += '<tr' + rowStyle + '>' +
+          html += '<tr data-cmd-field="' + escapeHtml(f.field_code) + '"' + rowStyle + '>' +
             '<td style="font-family:var(--font-mono);font-size:calc(12px * var(--font-scale))">' + escapeHtml(f.field_code) + disabledTag + '</td>' +
             '<td><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' + escapeHtml(f.field_name || f.field_code) + economicBadge + '</div></td>' +
             '<td>' + escapeHtml(t(fieldCategoryLabels[f.field_category]) || f.field_category || '—') + '</td>' +
@@ -585,22 +599,23 @@ function _renderClsMatrix() {
       '</div>';
     }
     el.innerHTML = html;
+    var visit = window._pageVisit;
+    if (visit && visit.fieldCode && _isPageVisit(visit)) {
+      var code = visit.fieldCode;
+      delete visit.fieldCode;
+      var target = Array.prototype.find.call(el.querySelectorAll('tr[data-cmd-field]'), function(row) {
+        return row.dataset.cmdField === code;
+      });
+      if (target) {
+        target.tabIndex = -1;
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: 'center' });
+      } else { showToast(t('无匹配字段'), 'info'); }
+    }
   } catch (e) {
     el.innerHTML = gwEmpty({ icon: 'alert', title: t('渲染失败'), desc: String(e) });
   }
 }
-
-/**
- * P3-T5: C 类字段"查看原值"触发 Capability Token 二次确认弹窗
- */
-window.viewCFieldOriginalValue = async function(fieldCode) {
-  var capToken = await requestCapabilityToken(
-    'cdp:export',
-    t('C 类字段「') + fieldCode + t('」查看原值需要管理员身份验证，验证通过后可在对应任务的审计日志中查询恢复记录。')
-  );
-  if (!capToken) return;
-  showToast(t('已通过身份验证。C 类字段原值查询请前往对应任务的"保密与审计中心 > 审计日志"查看恢复记录。'), 'info', 5000);
-};
 
 // ── #29 字段分级矩阵可编辑：新增 / 编辑 ──────────────────────────────────────
 // fieldCode 传入则为「编辑」（field_code 锁定不可改），不传为「新增」。
@@ -1118,8 +1133,9 @@ var _desenFilterMode = '';
 
 // ── 外发调用审计日志 ──────────────────────────────────────────
 function renderExternalAuditList(data, PAGE_SIZE) {
-  var list  = (data && data.audits) ? data.audits : [];
-  var total = (data && data.total)  ? data.total  : 0;
+  if (!data) return _auditLogReadFailure();
+  var list = data.audits;
+  var total = data.total;
   if (list.length === 0) {
     return gwEmpty({ icon: 'list', title: t('暂无外发调用记录') });
   }
@@ -1149,6 +1165,96 @@ function renderExternalAuditList(data, PAGE_SIZE) {
 
 // ── 操作日志（虚拟滚动版，支持大数据量不卡顿）──────────────────────────────
 var _opLogVirtualData = [];
+var _opLogFilters = { action: '', operator: '', start: '', end: '' };
+
+function _opLogQuery() {
+  var filters = _opLogFilters;
+  var from = filters.start ? new Date(filters.start + 'T00:00:00') : null;
+  var to = filters.end ? new Date(filters.end + 'T00:00:00') : null;
+  if (to) to.setDate(to.getDate() + 1);
+  return {
+    action_code: filters.action || undefined, operator_name: filters.operator || undefined,
+    from: from ? from.toISOString() : undefined, to: to ? to.toISOString() : undefined,
+  };
+}
+
+function _opLogFilterBar() {
+  var fields = _opLogFilters;
+  return '<div class="audit-pagination" style="flex-wrap:wrap;gap:8px">' +
+    '<label>' + t('操作') + ' <select id="opLogAction" class="form-select"><option value="">' + t('全部') + '</option>' +
+    Object.keys(auditActionLabels).sort().map(function(code) {
+      return '<option value="' + escapeHtml(code) + '"' + (fields.action === code ? ' selected' : '') + '>' +
+        escapeHtml(t(auditActionLabels[code])) + '</option>';
+    }).join('') + '</select></label>' +
+    '<label>' + t('操作人') + ' <input id="opLogOperator" class="form-input" maxlength="200" value="' + escapeHtml(fields.operator) + '"></label>' +
+    '<label>' + t('开始日期') + ' <input id="opLogStart" class="form-input" type="date" value="' + escapeHtml(fields.start) + '"></label>' +
+    '<label>' + t('结束日期') + ' <input id="opLogEnd" class="form-input" type="date" value="' + escapeHtml(fields.end) + '"></label>' +
+    '<button class="btn btn-outline btn-sm" ' + gwAction('audit.applyOpLogFilters') + '>' + t('筛选') + '</button>' +
+    '<button class="btn btn-outline btn-sm" ' + gwAction('audit.exportOpLogCsv') + '>' + t('导出 CSV') + '</button></div>';
+}
+
+function _readOpLogFilters() {
+  var filters = {
+    action: document.getElementById('opLogAction').value,
+    operator: document.getElementById('opLogOperator').value.trim(),
+    start: document.getElementById('opLogStart').value,
+    end: document.getElementById('opLogEnd').value,
+  };
+  if (filters.start && filters.end && filters.start > filters.end) {
+    showToast(t('开始日期不能晚于结束日期'), 'error');
+    return false;
+  }
+  _opLogFilters = filters;
+  return true;
+}
+
+function applyOpLogFilters() {
+  if (!_readOpLogFilters()) return;
+  auditOpLogPage = 1;
+  renderAuditCenter();
+}
+
+async function exportOpLogCsv() {
+  if (!_readOpLogFilters()) return;
+  var query = _opLogQuery();
+  var now = new Date().toISOString();
+  if (!query.to || query.to > now) query.to = now;
+  if (query.from && query.from >= query.to) { showToast(t('暂无操作日志'), 'info'); return; }
+  try {
+    var headers = ['时间','操作','目标类型','目标ID','操作人','详情'].map(function(label) { return t(label); });
+    var lines = [headers];
+    var pageSize = 500, offset = 0, total = 0;
+    do {
+      var result = await window.api.audit.listAuditLogs(Object.assign({}, query, { limit: pageSize, offset: offset }));
+      if (!result || !Array.isArray(result.logs)) throw result;
+      total = result.total;
+      if (!result.logs.length) break;
+      offset += result.logs.length;
+      for (var row of result.logs) {
+        lines.push([row.created_at, t(auditActionLabels[row.action_code] || row.action_code),
+          t(_auditTargetTypeLabels[row.action_target_type] || row.action_target_type),
+          row.action_target_uuid || row.action_target_id, row.operator_name, _humanizeAuditDetail(row.detail_json)]);
+      }
+    } while (offset < total);
+    if (lines.length === 1) { showToast(t('暂无操作日志'), 'info'); return; }
+    var content = lines.map(function(line) {
+      return line.map(function(value) {
+        var cell = String(value == null ? '' : value);
+        if (/^\s*[=+\-@]/.test(cell) || /^[\t\r\n]/.test(cell)) cell = "'" + cell;
+        return '"' + cell.replace(/"/g, '""') + '"';
+      }).join(',');
+    }).join('\r\n');
+    var url = URL.createObjectURL(new Blob(['\uFEFF', content], { type: 'text/csv;charset=utf-8' }));
+    try {
+      var link = document.createElement('a');
+      link.href = url;
+      link.download = 'operation-audit.csv';
+      link.click();
+    } finally {
+      setTimeout(function() { URL.revokeObjectURL(url); }, 0);
+    }
+  } catch (e) { showToast(gwApiErr(e, t('导出失败')), 'error'); }
+}
 
 // #15③ 详情人话化：把审计 detail_json 摊平成「键：值」串（常见键译中文、布尔→是/否），
 // 替代原先直显裸 JSON（如 {"param_code":"alk_acid_strength","enabled":true}）。完整原文仍在 title 悬浮。
@@ -1184,15 +1290,18 @@ function _humanizeAuditDetail(detailJson) {
 }
 
 function renderOpLogList(data, PAGE_SIZE) {
-  var list  = (data && data.logs)  ? data.logs  : [];
-  var total = (data && data.total) ? data.total : 0;
+  _opLogVirtualData = [];
+  var filters = _opLogFilterBar();
+  if (!data) return filters + _auditLogReadFailure();
+  var list = data.logs;
+  var total = data.total;
   if (list.length === 0) {
-    return gwEmpty({ icon: 'list', title: t('暂无操作日志') });
+    return filters + gwEmpty({ icon: 'list', title: t('暂无操作日志') });
   }
   // 保存数据供虚拟列表使用（DOM 插入后由 _initOpLogVirtualList() 读取）
   _opLogVirtualData = list;
   // 返回：固定表头 + 虚拟滚动容器 + 分页
-  return '<table class="data-table" style="font-size:calc(12px * var(--font-scale));width:100%;table-layout:fixed;flex:none"><thead><tr>' +
+  return filters + '<table class="data-table" style="font-size:calc(12px * var(--font-scale));width:100%;table-layout:fixed;flex:none"><thead><tr>' +
     '<th style="width:130px">' + t('时间') + '</th><th style="width:140px">' + t('操作') + '</th>' +
     '<th style="width:100px">' + t('目标类型') + '</th><th style="width:60px">' + t('目标ID') + '</th>' +
     '<th style="width:80px">' + t('操作人') + '</th><th>' + t('详情') + '</th>' +
@@ -1274,8 +1383,7 @@ window.auditVerifyChain = async function() {
     var r = await window.api.audit.verifyChain();
     if (btn) { btn.disabled = false; btn.innerHTML = icon('link', { size: 14 }) + ' ' + t('完整性校验'); }
     if (!r || !r.ok) { showToast(t('IPC 错误'), 'error'); return; }
-    var result = r.ok ? r : r; // unwrap ipcOk wrapper if needed
-    if (result.data !== undefined) result = result.data;
+    var result = r.data !== undefined ? r.data : r;
     var ok = result.ok;
     var body = '<div class="detail-grid" style="margin-bottom:12px">' +
       '<div class="detail-item"><div class="label">' + t('状态') + '</div><div class="value" style="display:inline-flex;align-items:center;gap:4px;color:' + (ok ? 'var(--success)' : 'var(--danger)') + '">' + (ok ? icon('check', { size: 13, color: 'var(--success)' }) + t('完整，未检测到篡改') : icon('alert', { size: 13, color: 'var(--danger)' }) + t('发现链断裂')) + '</div></div>' +
@@ -1284,7 +1392,8 @@ window.auditVerifyChain = async function() {
     '</div>' +
     (ok
       ? '<div style="padding:8px 12px;background:rgba(34,197,94,0.08);border-left:3px solid var(--success);border-radius:4px;font-size:calc(12px * var(--font-scale))">' + t('全部 ') + result.total + t(' 条审计记录哈希链完整，无篡改迹象。') + '</div>'
-      : '<div style="padding:8px 12px;background:rgba(220,38,38,0.08);border-left:3px solid var(--danger);border-radius:4px;font-size:calc(12px * var(--font-scale))">' + t('从记录 #') + escapeHtml(result.first_broken_id) + t(' 起哈希链断裂，该记录及其后续记录可能遭到篡改或数据库被直接修改。建议立即备份当前数据库并联系管理员。') + '</div>');
+      : '<div style="padding:8px 12px;background:rgba(220,38,38,0.08);border-left:3px solid var(--danger);border-radius:4px;font-size:calc(12px * var(--font-scale))">' +
+        escapeHtml(result.broken_detail || t('审计链完整性校验失败')) + '</div>');
     showModal(t('审计日志完整性校验'), body, '<button class="btn btn-outline" ' + gwAction('audit.closeModal') + '>' + t('关闭') + '</button>');
   } catch(e) {
     var btn2 = document.querySelector('[data-action="audit.verifyChain"]');
@@ -1305,6 +1414,10 @@ window.checkKAnonymity = async function() {
     var res = await window.api.audit.computeKAnonymity(taskId);
     if (res.total_fields === 0) {
       resultEl.innerHTML = gwEmpty({ icon: 'shield', title: t('该任务暂无脱敏映射记录'), desc: t('请先执行脱敏分析流程') });
+      return;
+    }
+    if (res.available === false) {
+      resultEl.innerHTML = gwEmpty({ icon: 'shield', title: t('当前样本不足以评估重识别风险') });
       return;
     }
     var k = res.k;
@@ -1339,6 +1452,10 @@ window.checkReidentRisk = async function() {
   el.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
   try {
     var res = await window.api.audit.computeReidentificationRisk(taskId);
+    if (res && res.available === false) {
+      el.innerHTML = gwEmpty({ icon: 'info', title: t('当前样本不足以评估重识别风险'), desc: res.explanation || '' });
+      return;
+    }
     var riskColor = res.risk_level === 'low' ? 'var(--success)' : (res.risk_level === 'medium' ? 'var(--warning)' : 'var(--danger)');
     var riskLabel = res.risk_level === 'low' ? t('低风险') : (res.risk_level === 'medium' ? t('中风险') : t('高风险'));
     el.innerHTML =
@@ -1456,14 +1573,16 @@ function buildTemplateRuleSummary(template, allRules) {
     P0:'background:var(--color-legacy-4e1a1a);color:var(--color-legacy-ef5350)', P1:'background:var(--color-legacy-3a2a5e);color:var(--color-legacy-b39ddb)',
     P2:'background:var(--color-legacy-1a3a5e);color:var(--color-legacy-4fc3f7)', P3:'background:var(--color-legacy-1a3e2a);color:var(--color-legacy-66bb6a)'
   };
-  var groups = { raw_material: [], metric: [], result: [], product: [] };
-  matched.forEach(function(r) { if (groups[r.target_field_category]) groups[r.target_field_category].push(r); });
-  var catLabels = { raw_material: '原料', metric: '工艺指标', result: '阶段结果', product: '产品' };
+  var groups = Object.create(null);
+  matched.forEach(function(r) {
+    var key = r.target_field_category || 'other';
+    (groups[key] || (groups[key] = [])).push(r);
+  });
   var html = '<div style="margin-top:8px;border-top:1px solid var(--border);padding-top:8px">';
   Object.keys(groups).forEach(function(cat) {
     var list = groups[cat];
     if (list.length === 0) return;
-    html += '<div style="margin-bottom:6px"><span style="font-size:calc(10px * var(--font-scale));font-weight:600;color:var(--text-muted);text-transform:uppercase">' + t(catLabels[cat]) + '（' + list.length + '）</span>' +
+    html += '<div style="margin-bottom:6px"><span style="font-size:calc(10px * var(--font-scale));font-weight:600;color:var(--text-muted);text-transform:uppercase">' + escapeHtml(t(fieldCategoryLabels[cat] || '其他')) + '（' + list.length + '）</span>' +
       '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">';
     list.forEach(function(r) {
       var p = getPLevel(r);
@@ -1471,7 +1590,8 @@ function buildTemplateRuleSummary(template, allRules) {
       // 旧版只显示 alias_field_name（外发伪名），管理者无法据此识别该规则保护的是哪个字段。
       var tip = t('规则编号') + ' ' + (r.rule_code || '-') + (r.alias_field_name ? ' · ' + t('外发伪名') + ' ' + r.alias_field_name : '');
       html += '<span title="' + escapeHtml(tip) + '" style="display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border-radius:4px;font-size:calc(10px * var(--font-scale));background:var(--bg-tertiary)">' +
-        escapeHtml(r.target_field_code || r.rule_code || '-') +
+        escapeHtml(r.target_field_code ? fieldText(r.target_field_code, { unit: false }) :
+          r.match_standard_type || r.match_sensitivity_level || r.rule_name || r.rule_code || '-') +
         '<span style="padding:0 4px;border-radius:3px;font-size:calc(9px * var(--font-scale));font-weight:700;' + pLevelStyle[p] + '">' + p + '</span>' +
       '</span>';
     });
@@ -1533,6 +1653,8 @@ function renderStrategyTemplatesList(templates, activeTemplateId, allRules) {
         (activatedFor.length > 0 ? '<span class="tag tag-success" style="font-size:calc(9px * var(--font-scale))">' + window.t('激活中 ×') + activatedFor.length + '</span>' : '') +
         '<div style="margin-left:auto;display:flex;gap:6px">' +
           '<button class="btn btn-outline btn-sm" style="font-size:calc(11px * var(--font-scale))" ' + gwAction('audit.toggleStrategyTemplateDetail', detailId) + '>' + window.t('详情 ▾') + '</button>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('audit.showCreateStrategyTemplateModal', t.id) + '>' + window.t('编辑') + '</button>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('audit.confirmDeleteStrategyTemplate', t.id) + '>' + window.t('删除') + '</button>' +
           '<button class="btn btn-primary btn-sm" style="font-size:calc(11px * var(--font-scale))" ' + gwAction('audit.openActivateTemplateModal', t.id, t.template_name) + '>' + window.t('激活给…') + '</button>' +
         '</div>' +
       '</div>' +
@@ -1888,46 +2010,80 @@ window.createDesenRule = async function() {
   try { await window.api.audit.createDesensitizationRule(data); closeModal(); showToast(t('脱敏规则创建成功'), 'success'); renderAuditCenter(); }
   catch (e) { showToast(t('创建失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
-window.showCreateStrategyTemplateModal = async function() {
+window.showCreateStrategyTemplateModal = async function(templateId) {
   // 问题#14③：加载已有模板（编码自动生成）+ 已有脱敏规则（关联规则改多选）
   var templates = [], rules = window._desenRulesCache || [];
   try { templates = await window.api.audit.listStrategyTemplates(); } catch (e) {}
+  var existing = templateId ? (templates || []).find(function(row) { return row.id === templateId; }) : null;
+  if (templateId && !existing) { showToast(t('策略模板已不存在'), 'error'); return; }
   if (!rules.length) { try { rules = await window.api.audit.listDesensitizationRules(); } catch (e) {} }
-  var _stAutoCode = window.genSequentialCode('TPL_', (templates || []).map(function(t){ return t.template_code; }));
+  var _stAutoCode = existing ? existing.template_code : window.genSequentialCode('TPL_', (templates || []).map(function(t){ return t.template_code; }));
+  var selectedRules = new Set(existing ? existing.rule_ids : []);
   var ruleChecklist = (rules && rules.length)
     ? rules.map(function(r){
         var label = (r.rule_code || ('#'+r.id)) + (r.target_field_code ? '（' + r.target_field_code + '）' : '');
         return '<label style="display:flex;align-items:center;gap:6px;padding:3px 0;font-size:calc(12px * var(--font-scale));cursor:pointer">' +
-          '<input type="checkbox" class="st-rule-cb" value="' + r.id + '">' + escapeHtml(label) + '</label>';
+          '<input type="checkbox" class="st-rule-cb" value="' + escapeHtml(r.id) + '"' + (selectedRules.has(r.id) ? ' checked' : '') + '>' + escapeHtml(label) + '</label>';
       }).join('')
     : '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('暂无脱敏规则，请先在「脱敏规则」Tab 创建') + '</div>';
   var body = '<div class="form-group"><label class="form-label">' + t('模板编码') + '</label>' +
       '<div style="display:flex;gap:8px;align-items:center">' +
         '<input class="form-input" id="stCode" value="' + escapeHtml(_stAutoCode) + '" readonly style="flex:1;background:var(--bg-secondary)">' +
-        '<label style="display:flex;align-items:center;gap:4px;white-space:nowrap;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);cursor:pointer"><input type="checkbox" ' + gwAction.on('change', 'audit.toggleReadOnlyCustomCode', 'stCode') + '>' + t('自定义') + '</label>' +
+        (existing ? '' : '<label style="display:flex;align-items:center;gap:4px;white-space:nowrap;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);cursor:pointer"><input type="checkbox" ' + gwAction.on('change', 'audit.toggleReadOnlyCustomCode', 'stCode') + '>' + t('自定义') + '</label>') +
       '</div>' +
-      '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:3px">' + t('默认按序自动生成，如需手填请勾选「自定义」') + '</div>' +
+      (existing ? '' : '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:3px">' + t('默认按序自动生成，如需手填请勾选「自定义」') + '</div>') +
     '</div>' +
-    '<div class="form-group"><label class="form-label">' + t('模板名称') + '</label><input class="form-input" id="stName" placeholder="' + t('如 默认脱敏策略') + '"></div>' +
+    '<div class="form-group"><label class="form-label">' + t('模板名称') + '</label><input class="form-input" id="stName" value="' + escapeHtml(existing ? existing.template_name : '') + '" placeholder="' + t('如 默认脱敏策略') + '"></div>' +
     '<div class="form-group"><label class="form-label">' + t('场景类型') + '</label><select class="form-select" id="stScenario">' +
-      Object.keys(scenarioTypeLabels).map(function(k){ return '<option value="'+k+'">'+t(scenarioTypeLabels[k])+'</option>'; }).join('') +
+      Object.keys(scenarioTypeLabels).map(function(k){ return '<option value="'+k+'"' + (existing && existing.scenario_type === k ? ' selected' : '') + '>'+t(scenarioTypeLabels[k])+'</option>'; }).join('') +
     '</select></div>' +
-    '<div class="form-group"><label class="form-label">' + t('描述') + '</label><textarea class="form-textarea" id="stDesc" placeholder="' + t('简要描述此策略模板的用途') + '"></textarea></div>' +
+    '<div class="form-group"><label class="form-label">' + t('描述') + '</label><textarea class="form-textarea" id="stDesc" placeholder="' + t('简要描述此策略模板的用途') + '">' + escapeHtml(existing ? existing.description : '') + '</textarea></div>' +
     '<div class="form-group"><label class="form-label">' + t('关联规则（勾选纳入本模板的脱敏规则）') + '</label>' +
       '<div style="max-height:200px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:8px 10px">' + ruleChecklist + '</div>' +
     '</div>';
-  showModal(window.t('创建策略模板'), body, '<button class="btn btn-outline" ' + gwAction('audit.closeModal') + '>' + t('取消') + '</button><button class="btn btn-primary" ' + gwAction('audit.createStrategyTemplate') + '>' + t('创建') + '</button>');
+  showModal(existing ? t('修改策略模板') : t('创建策略模板'), body, '<button class="btn btn-outline" ' + gwAction('audit.closeModal') + '>' + t('取消') + '</button><button class="btn btn-primary" ' + gwAction('audit.createStrategyTemplate', templateId || 0) + '>' + (existing ? t('保存') : t('创建')) + '</button>');
 };
-window.createStrategyTemplate = async function() {
+window.createStrategyTemplate = async function(templateId) {
   var code = document.getElementById('stCode').value.trim();
   var name = document.getElementById('stName').value.trim();
   if (!code || !name) { showToast(t('请填写模板编码和名称'), 'error'); return; }
   var ruleIds = Array.prototype.slice.call(document.querySelectorAll('.st-rule-cb:checked')).map(function(cb){ return parseInt(cb.value, 10); }).filter(function(n){ return !isNaN(n); });
-  var data = { template_code:code, template_name:name, scenario_type:document.getElementById('stScenario').value,
-    description:document.getElementById('stDesc').value.trim()||'', rule_ids:ruleIds, enabled:true };
-  try { await window.api.audit.createStrategyTemplate(data); closeModal(); showToast(t('策略模板创建成功'), 'success'); renderAuditCenter(); }
-  catch (e) { showToast(t('创建失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
+  var data = { template_name:name, scenario_type:document.getElementById('stScenario').value,
+    description:document.getElementById('stDesc').value.trim()||'', rule_ids:ruleIds };
+  try {
+    if (templateId) closeModal(); // 二次验证使用同一弹窗容器。
+    var result = templateId
+      ? await window.withCapability('audit:manageStrategyTemplate', t('修改策略模板需要二次验证'), function(token) {
+          return window.api.audit.updateStrategyTemplate(templateId, data, token);
+        })
+      : await window.api.audit.createStrategyTemplate(Object.assign({ template_code: code, enabled: true }, data));
+    if (result === null) return;
+    if (!result || result.ok === false) throw result;
+    closeModal();
+    showToast(templateId ? t('策略模板已保存') : t('策略模板创建成功'), 'success');
+    renderAuditCenter();
+  } catch (e) { showToast(gwApiErr(e, t('未知错误')), 'error'); }
 };
+
+function confirmDeleteStrategyTemplate(id) {
+  showModal(t('删除策略模板'),
+    '<p>' + escapeHtml(t('删除后无法恢复，模板引用的脱敏规则会保留。')) + '</p>',
+    '<button class="btn btn-outline" ' + gwAction('audit.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-danger" ' + gwAction('audit.deleteStrategyTemplate', id) + '>' + t('删除') + '</button>');
+}
+
+async function deleteStrategyTemplate(id) {
+  closeModal();
+  try {
+    var result = await window.withCapability('audit:manageStrategyTemplate', t('删除策略模板需要二次验证'), function(token) {
+      return window.api.audit.deleteStrategyTemplate(id, token);
+    });
+    if (result === null) return;
+    if (!result || !result.ok) throw result;
+    showToast(t('策略模板已删除'), 'success');
+    renderAuditCenter();
+  } catch (e) { showToast(gwApiErr(e, t('未知错误')), 'error'); }
+}
 
 // ── Phase 8 Stage 3 · 反哺语料库 Tab ──────────────────────────────────────────
 
@@ -2046,7 +2202,7 @@ async function _loadCorpusStats() {
     '</div>' +
     (stats.sft_validated === 0 && stats.dpo_validated === 0
       ? '<div style="padding:10px;background:rgba(245,158,11,0.08);border-left:3px solid var(--warning);border-radius:4px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
-          icon('alert', { size: 13, color: 'var(--warning)' }) + ' ' + t('暂无已验证语料（validated=1）。点击条目「验证」按钮标记高质量语料，然后再导出训练集。') +
+          icon('alert', { size: 13, color: 'var(--warning)' }) + ' ' + t('暂无可导出的训练语料。仅采纳定稿且实际反馈达标的脱敏案例可入选，人工标记不能替代。') +
         '</div>'
       : '<div style="padding:10px;background:rgba(16,185,129,0.08);border-left:3px solid var(--success);border-radius:4px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' +
           icon('check', { size: 13, color: 'var(--success)' }) + ' ' + t('已验证：SFT ') + stats.sft_validated + t(' 条 / DPO ') + stats.dpo_validated + t(' 对，可导出训练集。') +
@@ -2176,8 +2332,8 @@ window._exportCorpusDPOWithMinScore = async function() { var minScore = _readCor
 async function _validateCorpusEntry(corpusUuid) {
   try {
     var r = await window.api.corpus.validate(corpusUuid, currentOperatorName || t('操作员'));
-    if (r && (r.ok || r.data !== false)) {
-      showToast(t('已标记为已验证'), 'success');
+    if (r && r.ok === true && r.data !== false) {
+      showToast(t('已复核'), 'success');
       _loadCorpusStats(); // 刷新
     } else {
       showToast(t('标记失败'), 'error');
@@ -2228,6 +2384,7 @@ window.showCorpusDetail = function(corpusUuid) {
     '</div>';
 
   var body = metaRow +
+    (e.validated_by ? _block(t('人工复核'), e.validated_by + (e.validated_at ? ' · ' + e.validated_at : ''), false) : '') +
     _block(t('系统提示词（System Prompt）'), e.system_prompt, false) +
     _block(t('脱敏提示词（发送给模型的 Prompt）'), e.desensitized_prompt, false) +
     _block(t('模型完整响应'), e.cloud_response_full, false) +
@@ -2283,7 +2440,8 @@ window.showCorpusDetail = function(corpusUuid) {
     ) : '');
 
   var footer = '<button class="btn btn-outline" ' + gwAction('audit.closeModal') + '>' + t('关闭') + '</button>' +
-    (!e.validated ? '<button class="btn btn-primary" style="margin-left:8px;display:inline-flex;align-items:center;gap:4px" ' + gwAction('audit.validateCorpusAndClose', corpusUuid) + '>' + icon('check', { size: 14 }) + t('标记为已验证') + '</button>' : '');
+    (!e.validated ? '<span class="text-muted">' + t('未入选训练候选。须采纳定稿且实际反馈达标，人工标记不能替代。') + '</span>' : '') +
+    (e.validated && !e.validated_by ? '<button class="btn btn-primary" style="margin-left:8px;display:inline-flex;align-items:center;gap:4px" ' + gwAction('audit.validateCorpusAndClose', corpusUuid) + '>' + icon('check', { size: 14 }) + t('记录人工复核') + '</button>' : '');
 
   showModal(t('语料详情 · ') + escapeHtml(e.task_type || '—'), body, footer, true);
 };
@@ -2345,25 +2503,56 @@ async function _exportCorpusDPO(minScore) {
 // ── Q1：本地知识库文档管理 ─────────────────────────────────────────────────────
 var DOC_TYPE_LABELS = { sop:'SOP操作规程', hazop:'HAZOP分析', incident_review:'事故复盘', maintenance_log:'维修日志', coa:'原料质检报告', other:'其他' };
 
-// F1：知识库文档缓存（doc_uuid → 完整记录），用于预览 Modal
-var _kdDocCache = {};
-
+// List metadata belongs to the current view only. It never grants access to document bodies.
+var _kdDocCache = Object.create(null);
+var _kdVisit = null, _kdSeq = 0, _kdOpeners = new WeakMap();
+function _kdContext() {
+  return { owner: typeof currentUserInfo === 'undefined' ? null : currentUserInfo, visit: window._pageVisit,
+    element: document.getElementById('knowledgeDocsTableWrapper') };
+}
+function _kdHere(ctx) {
+  var now = _kdContext();
+  return !!(ctx && ctx.element && ctx.owner && ctx.owner === now.owner && ctx.element === now.element &&
+    ctx.visit === now.visit && auditCenterTab === 'knowledge');
+}
+function _kdKey(id) {
+  return typeof id === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
+}
 async function _loadKnowledgeDocs() {
-  var el = document.getElementById('knowledgeDocsTableWrapper');
-  if (!el) return;
-  var docs = [];
+  var ctx = _kdContext(), el = ctx.element;
+  if (!_kdHere(ctx)) return;
+  var seq = ++_kdSeq;
+  _kdDocCache = Object.create(null);
+  _kdVisit = null;
+  el.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
+  var docs, cache = Object.create(null);
   try {
     var r = await window.api.knowledge.listDocs();
-    docs = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
-  } catch (e) { /* ignore */ }
-  // 更新缓存
-  _kdDocCache = {};
-  docs.forEach(function(d) { _kdDocCache[d.doc_uuid] = d; });
+    if (!_kdHere(ctx) || seq !== _kdSeq) return;
+    docs = r && r.ok === true && r.data;
+    if (!Array.isArray(docs)) throw new Error('KNOWLEDGE_LIST_INVALID');
+    docs.forEach(function(d) {
+      if (!d || !_kdKey(d.doc_uuid) || cache[d.doc_uuid] || typeof d.title !== 'string' ||
+          typeof d.doc_type !== 'string' || !Object.prototype.hasOwnProperty.call(DOC_TYPE_LABELS, d.doc_type)) {
+        throw new Error('KNOWLEDGE_ROW_INVALID');
+      }
+      cache[d.doc_uuid] = { doc_uuid: d.doc_uuid, doc_type: d.doc_type, title: d.title, vector_id: d.vector_id,
+        related_device_codes: d.related_device_codes, citation_label: d.citation_label };
+    });
+  } catch (_e) {
+    if (_kdHere(ctx) && seq === _kdSeq) {
+      el.innerHTML = '<div role="alert" class="p-3">' + escapeHtml(t('文档列表读取失败。')) +
+        ' <button class="btn btn-outline btn-sm" ' + gwAction('audit.kdRetry') + '>' + escapeHtml(t('重试')) + '</button></div>';
+    }
+    return;
+  }
+  _kdDocCache = cache;
+  _kdVisit = ctx;
   var kdTotal=docs.length,kdTotalPages=Math.max(1,Math.ceil(kdTotal/_kdPageSize));
   if(_kdPage>kdTotalPages)_kdPage=1;
   var kdPaged=docs.slice((_kdPage-1)*_kdPageSize,_kdPage*_kdPageSize);
   if (!docs.length) {
-    el.innerHTML = gwEmpty({ icon: 'folder', title: t('暂无文档'), desc: t('上传 SOP/HAZOP 后，本地大模型分析时自动检索相关段落注入上下文') });
+    el.innerHTML = gwEmpty({ icon: 'folder', title: t('暂无文档'), desc: t('可新增本机共享文档。') });
     return;
   }
   el.innerHTML = '<table class="data-table" style="font-size:calc(12px * var(--font-scale))"><thead><tr>' +
@@ -2396,9 +2585,9 @@ async function _loadKnowledgeDocs() {
 var _kdPage=1,_kdPageSize=15;
 window._kdNavKnowledgeDocs = function(delta) { _kdPage += delta; _loadKnowledgeDocs(); };
 
-// F1：预览知识库文档内容
+// Shared list permission supplies metadata, not a document body.
 window.previewKnowledgeDoc = function(docUuid) {
-  var d = _kdDocCache[docUuid];
+  var d = _kdHere(_kdVisit) && _kdDocCache[docUuid];
   if (!d) { showToast(t('文档未找到，请刷新后重试'), 'error'); return; }
   var typeLabel = t(DOC_TYPE_LABELS[d.doc_type] || d.doc_type);
   var metaHtml =
@@ -2408,12 +2597,8 @@ window.previewKnowledgeDoc = function(docUuid) {
       '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)" title="' + escapeHtml(t('把文档转成向量索引，供 RAG 语义检索；待处理=尚未建索引')) + '">' + t('向量化：') + '<strong>' + (d.vector_id ? '<span style="color:var(--success)">' + t('已完成') + '</span>' : '<span style="color:var(--text-muted)">' + t('待处理') + '</span>') + '</strong></span>' +
       (d.citation_label ? '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('引用标注：') + '<strong style="font-family:var(--font-mono)">' + escapeHtml(d.citation_label) + '</strong></span>' : '') +
     '</div>';
-  var body = metaHtml +
-    '<pre style="white-space:pre-wrap;word-break:break-all;font-size:calc(12px * var(--font-scale));line-height:1.7;' +
-      'background:var(--bg-secondary);border:1px solid var(--border);border-radius:6px;' +
-      'padding:12px;max-height:420px;overflow-y:auto;color:var(--text-primary)">' +
-      escapeHtml(d.content_full || t('（无内容）')) +
-    '</pre>';
+  var body = metaHtml + '<p class="text-muted" role="status">' +
+    escapeHtml(t('此入口仅显示文档信息，未授权预览正文。')) + '</p>';
   showModal(escapeHtml(d.title), body, '<button class="btn btn-outline" ' + gwAction('audit.closeModal') + '>' + t('关闭') + '</button>', true);
 };
 
@@ -2434,9 +2619,12 @@ window.showAddKnowledgeDocModal = async function() {
     '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:3px">' + t('按住 Ctrl（Windows）或 Cmd（Mac）多选') + '</div></div>' +
     '<div class="form-group"><label class="form-label">' + t('文档内容 *') + '</label>' +
     '<textarea class="form-textarea" id="kdContent" rows="8" placeholder="' + t('粘贴操作规程、HAZOP报告、事故分析等正文内容') + '" style="font-size:calc(12px * var(--font-scale));line-height:1.6"></textarea>' +
-    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + t('内容存储在本地，本地大模型分析时检索注入，') + '<strong>' + t('绝不外发给云端') + '</strong>。</div></div>';
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:4px">' + t('这里管理本机共享文档。保存文档不代表已建立索引或允许模型读取。') + '</div></div>';
   // 三.4：加宽弹窗（modal-lg）+ 关联设备多选框加高，便于一次看到更多设备
   showModal(window.t('新增本地知识文档'), body, '<button class="btn btn-outline" ' + gwAction('audit.closeModal') + '>' + t('取消') + '</button><button class="btn btn-primary" ' + gwAction('audit.saveKnowledgeDoc') + '>' + t('保存到知识库') + '</button>', true);
+  var modalCtx = _kdContext(), deviceControl = document.getElementById('kdDevices');
+  var opened = document.getElementById('kdContent');
+  if (opened) _kdOpeners.set(opened, modalCtx);
   // 异步填充设备列表
   try {
     // graph:listNodes 返回 ipcOk 信封 {ok,data}，须解包后再当数组用（旧代码直接 .length 恒空 → 误报「暂无图谱节点」）
@@ -2444,6 +2632,7 @@ window.showAddKnowledgeDocModal = async function() {
     var nodes = (_nres && _nres.ok && Array.isArray(_nres.data)) ? _nres.data
               : (Array.isArray(_nres) ? _nres : []);
     var sel = document.getElementById('kdDevices');
+    if (!_kdHere(modalCtx) || sel !== deviceControl) return;
     if (sel && nodes && nodes.length) {
       sel.innerHTML = nodes.map(function(n){
         return '<option value="'+escapeHtml(n.display_name||n.node_id)+'">'+escapeHtml(n.display_name||n.node_id)+'</option>';
@@ -2461,18 +2650,42 @@ window.saveKnowledgeDoc = async function() {
   var deviceSel = document.getElementById('kdDevices');
   var devices = deviceSel ? Array.from(deviceSel.selectedOptions).map(function(o){return o.value;}).filter(Boolean) : [];
   if (!title||!content){showToast(t('请填写标题和内容'),'error');return;}
+  var input = document.getElementById('kdContent'), ctx = input && _kdOpeners.get(input);
+  if (!_kdHere(ctx) || !input || input.dataset.saving === 'true') return;
+  var controls = ['kdDocType','kdTitle','kdContent','kdDocClass','kdCitationLabel','kdDevices'].map(function(key) {
+    return document.getElementById(key);
+  }).filter(function(control) { return control && !control.disabled; });
+  input.dataset.saving = 'true';
+  controls.forEach(function(control) { control.disabled = true; });
+  function current() { return _kdHere(ctx) && input === document.getElementById('kdContent'); }
   try {
-    await window.api.knowledge.addDoc({ doc_type:docType, title:title, content_full:content, related_device_codes: devices, doc_class:docClass, citation_label:citationLabel });
+    var saved = await window.api.knowledge.addDoc({ doc_type:docType, title:title, content_full:content, related_device_codes:devices, doc_class:docClass, citation_label:citationLabel });
+    if (!current()) return;
+    if (!saved || saved.ok !== true || !saved.data || !_kdKey(saved.data.doc_uuid)) {
+      showToast(t('未确认保存成功，请先刷新列表核对。'),'error');
+      return;
+    }
     closeModal(); showToast(t('文档已加入本地知识库'),'success'); _loadKnowledgeDocs();
-  } catch(e){showToast(t('保存失败: ')+gwApiErr(e, t('未知错误')),'error');}
+  } catch(_e) {
+    if (current()) showToast(t('未确认保存成功，请先刷新列表核对。'),'error');
+  } finally {
+    delete input.dataset.saving;
+    controls.forEach(function(control) { control.disabled = false; });
+  }
 };
 
-window.deleteKnowledgeDoc = async function(docUuid) {
-  showConfirmModal(window.t('确定删除此文档？删除后本地大模型将无法再检索到它。'), async function() {
-    try {
-      await window.api.knowledge.deleteDoc(docUuid, currentOperatorName||window.t('操作员'));
-      showToast(t('文档已删除'),'success'); _loadKnowledgeDocs();
-    } catch(e){showToast(t('删除失败: ')+gwApiErr(e, t('未知错误')),'error');}
+window.deleteKnowledgeDoc = function(docUuid) {
+  var ctx = _kdVisit;
+  if (!_kdHere(ctx) || !_kdDocCache[docUuid]) return;
+  showConfirmModal(t('确定删除此文档？'), async function() {
+    if (ctx !== _kdVisit || !_kdHere(ctx) || !_kdDocCache[docUuid]) return;
+    var result;
+    try { result = await window.api.knowledge.deleteDoc(docUuid, currentOperatorName||window.t('操作员')); }
+    catch (_e) { result = null; }
+    if (ctx !== _kdVisit || !_kdHere(ctx)) return;
+    if (result && result.ok === true) showToast(t('文档已删除'),'success');
+    else showToast(t('未确认删除成功，请核对列表。'),'error');
+    _loadKnowledgeDocs();
   });
 };
 
@@ -2511,7 +2724,7 @@ gwRegisterActions({
     if (key === 'config' && typeof _ccsSelectedId !== 'undefined') _ccsSelectedId = null;   // 每次进入先回列表
     renderAuditCenter();
   },
-  'audit.renderCenter': function () { renderAuditCenter(); },
+  'audit.renderCenter': function () { return renderAuditCenter(); },
   'audit.closeModal': function () { closeModal(); },
 
   // 脱敏规则：过滤区（原 oninput/onchange 用 this.value）
@@ -2551,7 +2764,6 @@ gwRegisterActions({
   'audit.importFieldSafetyCsv': function () { importFieldSafetyCsv(); },
   'audit.showFieldClassificationEditor': function (fieldCode) { showFieldClassificationEditor(fieldCode); },
   'audit.saveFieldClassification': function () { _saveFieldClassification(); },
-  'audit.viewCFieldOriginalValue': function (fieldCode) { viewCFieldOriginalValue(fieldCode); },
   'audit.toggleFieldClassificationEnabled': function (fieldCode, currentEnabled, externalSendAllowed, isEconomicSecret) {
     toggleFieldClassificationEnabled(fieldCode, currentEnabled, externalSendAllowed, isEconomicSecret);
   },
@@ -2566,10 +2778,14 @@ gwRegisterActions({
   'audit.verifyChain': function () { auditVerifyChain(); },
   // 原 auditSetPage(this) 从按钮 dataset 读取 pageVar/page；改为渲染时直接传值，函数签名同步简化
   'audit.setPage': function (pageVar, page) { auditSetPage(pageVar, page); },
+  'audit.applyOpLogFilters': function () { applyOpLogFilters(); },
+  'audit.exportOpLogCsv': function () { exportOpLogCsv(); },
 
   // 策略模板
-  'audit.showCreateStrategyTemplateModal': function () { showCreateStrategyTemplateModal(); },
-  'audit.createStrategyTemplate': function () { createStrategyTemplate(); },
+  'audit.showCreateStrategyTemplateModal': function (id) { showCreateStrategyTemplateModal(id ? parseInt(id, 10) : 0); },
+  'audit.createStrategyTemplate': function (id) { createStrategyTemplate(parseInt(id, 10) || 0); },
+  'audit.confirmDeleteStrategyTemplate': function (id) { confirmDeleteStrategyTemplate(parseInt(id, 10)); },
+  'audit.deleteStrategyTemplate': function (id) { deleteStrategyTemplate(parseInt(id, 10)); },
   'audit.toggleStrategyTemplateDetail': function (detailId) { toggleStrategyTemplateDetail(detailId); },
   'audit.openActivateTemplateModal': function (templateId, templateName) { openActivateTemplateModal(templateId, templateName); },
   'audit.openActivateTemplateModal2': function (taskType, taskTypeLabel) { openActivateTemplateModal2(taskType, taskTypeLabel); },
@@ -2597,5 +2813,6 @@ gwRegisterActions({
   'audit.previewKnowledgeDoc': function (docUuid) { previewKnowledgeDoc(docUuid); },
   'audit.deleteKnowledgeDoc': function (docUuid) { deleteKnowledgeDoc(docUuid); },
   'audit.saveKnowledgeDoc': function () { saveKnowledgeDoc(); },
+  'audit.kdRetry': function () { _loadKnowledgeDocs(); },
   'audit.kdNav': function (delta) { _kdNavKnowledgeDocs(delta); },
 });

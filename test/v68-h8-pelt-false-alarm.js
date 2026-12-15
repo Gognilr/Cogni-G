@@ -71,5 +71,130 @@ t('H8-4 恒值序列零变点（卡死仪表不得被切碎）', () => {
   }
 });
 
-console.log(`H8 PELT 白噪声误报门：${n}/4 通过`);
+function smallWindowNoise(seed) {
+  let state = seed >>> 0;
+  const uniform = () => { state = (Math.imul(1664525, state) + 1013904223) >>> 0; return (state + 1) / 4294967297; };
+  return () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
+}
+
+t('Q001 单点台阶不能推高自相关并逃过变点检测', () => {
+  const next = smallWindowNoise(10);
+  const base = Array.from({ length: 24 }, next);
+  const stepped = base.map((value, i) => value + (i < 12 ? 0 : 40));
+  assert(SSD.estimateLag1Rho(stepped) < 0.75);
+  assert(SSD.peltChangePoints(stepped).some(index => Math.abs(index - 12) <= 1));
+});
+
+t('Q004 仅 6 点的爬坡仍是数据不足，不可判为稳态', () => {
+  const next = smallWindowNoise(1);
+  const ramp = Array.from({ length: 6 }, (_, i) => i + next());
+  assert.strictEqual(SSD.isSteadySeries(ramp).steady, false);
+  assert.strictEqual(SSD.isSteadySeries(ramp).n_used, 0);
+});
+
+t('S-05① 高频小噪声加上大基数不会产生假变点', () => {
+  const next = smallWindowNoise(1);
+  const values = Array.from({ length: 100 }, () => 0.2 * next());
+  assert.deepStrictEqual(SSD.peltChangePoints(values), []);
+  assert.deepStrictEqual(SSD.peltChangePoints(values.map(value => value + 1e9)), []);
+});
+
+t('Q002 4 万点平稳序列不退化为全量平方级比较，明显切换仍能定位', () => {
+  const noise = rng(8191);
+  const values = Array.from({ length: 40_000 }, () => 200 + noise.normal());
+  const start = performance.now();
+  assert.deepStrictEqual(SSD.peltChangePoints(values), []);
+  assert.ok(performance.now() - start < 3000, '单次 4 万点无变点检测应在 3 秒内完成');
+  const stepped = values.map((value, i) => value + (i < 20_000 ? 0 : 12));
+  assert.ok(SSD.peltChangePoints(stepped).some(index => Math.abs(index - 20_000) <= 20));
+});
+
+// 与历史窗扫描相同：只拦严格内部变点，再检查窗级 R 判据。不要把拒稳冒充定位到变点。
+function combinedSteady(values) {
+  const points = values.map((v, tMs) => ({ tMs, v }));
+  const changes = SSD.steadyChangeTimesByField(new Map([['x', points]])).get('x') || [];
+  return !changes.some(c => c > 0 && c < values.length - 1) && SSD.isSteadySeries(values).steady;
+}
+
+t('P01 三点短平台：PELT 无切点仍须拒绝稳态，保留原始 R 证据', () => {
+  const x = [-0.646, 0.3522, 0.2286, 50.3629, 51.3243, 49.9044, 48.8492, 48.7584, 49.7947, 51.3235, 49.9472, 47.0822];
+  assert.deepStrictEqual(SSD.peltChangePoints(x), []);
+  assert.strictEqual(SSD.isSteadySeries(x).steady_ratio, 1);
+  for (const a of [x, x.slice().reverse(), x.map(v => -v), x.map(v => 1e9 + v * 1e-5)]) {
+    assert.strictEqual(SSD.isSteadySeries(a).steady, false);
+    assert.strictEqual(combinedSteady(a), false);
+  }
+});
+
+t('P01 采样边界、常值与长窗不按样本数绕过双平台否决', () => {
+  assert.strictEqual(combinedSteady(Array(7).fill(12)), false);
+  for (const size of [8, 12, 24, 48, 49, 300]) {
+    assert.strictEqual(combinedSteady(Array(size).fill(12)), true);
+    const steady = Array.from({length:size}, (_,i) => 1e9 + [1,-1,0,1,-1][i%5] * 0.001);
+    assert.strictEqual(combinedSteady(steady), true, 'stable ' + size);
+    for (const cut of [3, Math.floor(size/2), size-3]) {
+      const stepped = steady.map((v,i) => i < cut ? v : v + 0.05);
+      assert.strictEqual(SSD.isSteadySeries(stepped).steady, false, 'step ' + size + '/' + cut);
+      assert.strictEqual(combinedSteady(stepped), false);
+    }
+  }
+});
+
+t('P01 同噪声配对：12/24/48 点、四分之一/中点、5/10/20/50σ 台阶', () => {
+  const r = rng(42);
+  for (const size of [12, 24, 48]) for (const pos of [0.25, 0.5]) {
+    const misses = [0,0,0,0];
+    for (let trial = 0; trial < 32; trial++) {
+      const noise = Array.from({length:size}, () => r.normal());
+      [5,10,20,50].forEach((jump,j) => {
+        if (combinedSteady(noise.map((v,i) => i < size * pos ? v : v + jump))) misses[j]++;
+      });
+    }
+    // 固定合成样本的退化上限，不是现场错误率或跨装置保证。
+    console.log('P01 grid',size,pos,misses.join(','));
+    assert(misses.every((m,i) => m <= [4,0,0,0][i] && (!i || m <= misses[i-1])));
+  }
+});
+
+
+t('P01 独立复测：每批每格 1000 个同背景台阶，并列白噪声、相关噪声及漂移', () => {
+  // 18ae3a12 冻结样本观测值，只守住当前合成基线，不代表业务已接受这些误差。
+  // 逐窗配对：同一背景叠加两位置×四幅值，且同源生成平稳 AR(1) 与总漂移 8σ。
+  // 误拒是联合判据拒稳，不等同于 H8-1/H8-2 的 PELT 假变点。
+  const controls = new Map([
+    [12, [29 + 32, 4 + 6, 34 + 39, 269 + 259, 67 + 69]],
+    [24, [0 + 1, 0, 36 + 37, 232 + 235, 19 + 13]],
+    [48, [0, 0, 20 + 28, 160 + 162, 1 + 3]],
+  ]);
+  for (const [size, limits] of controls) {
+    const totals = [0,0,0,0,0];
+    for (const seed of [0x7a01cafe, 0x13579bdf]) {
+      const grid = [[0,0,0,0],[0,0,0,0]];
+      let whiteReject = 0, arReject = 0, trendMiss = 0;
+      for (let trial = 0; trial < 1000; trial++) {
+        const r = rng(seed + size * 1000 + trial);
+        const noise = Array.from({length:size}, () => r.normal());
+        // 从平稳边缘分布出发，创新标准差 sqrt(1 - 0.8²)，边缘方差仍为 1。
+        let prev = noise[0];
+        const ar = noise.map((v,i) => i ? (prev = 0.8 * prev + 0.6 * v) : prev);
+        if (!combinedSteady(noise)) whiteReject++;
+        if (!combinedSteady(ar)) arReject++;
+        if (combinedSteady(noise.map((v,i) => v + 8*i/(size-1)))) trendMiss++;
+        [0.25,0.5].forEach((pos,p) => {
+          [5,10,20,50].forEach((jump,j) => {
+            if (combinedSteady(noise.map((v,i) => i < size * pos ? v : v + jump))) grid[p][j]++;
+          });
+        });
+      }
+      console.log('P01 paired',seed.toString(16),size,JSON.stringify({grid,whiteReject,arReject,trendMiss}));
+      for (const row of grid) {
+        assert(row.every((v,j) => !j || (v === 0 && v <= row[j-1])), '10/20/50σ 退化或误稳非单调');
+      }
+      [grid[0][0],grid[1][0],whiteReject,arReject,trendMiss].forEach((v,i) => { totals[i] += v; });
+    }
+    totals.forEach((v,i) => assert(v <= limits[i], 'P01 n=' + size + ' metric=' + i + ': ' + v + ' > ' + limits[i]));
+  }
+});
+
+console.log(`H8 PELT 白噪声误报门：${n}/${n + failed} 通过`);
 if (failed) process.exit(1);

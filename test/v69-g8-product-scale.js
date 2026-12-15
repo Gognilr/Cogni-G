@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
-const ROOT=path.resolve(__dirname,'..'),SCRATCH='E:/CogniG-scratch/v69-g8-product-scale';
+const ROOT=path.resolve(__dirname,'..'),SCRATCH=require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g8-product-scale');
 if(!process.versions.electron){
   fs.mkdirSync(SCRATCH,{recursive:true});const dir=fs.mkdtempSync(path.join(SCRATCH,'run-'));
   const env={...process.env,G8_SCALE_DIR:dir,TEMP:dir,TMP:dir};delete env.NODE_ENV;delete env.ELECTRON_RUN_AS_NODE;

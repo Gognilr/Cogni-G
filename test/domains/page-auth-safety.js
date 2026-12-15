@@ -118,6 +118,12 @@ async function runPageAuthSafety({
       db.prepare('INSERT INTO decision_snapshots (snapshot_id, task_id) VALUES (?,?)').run('F2_SNAP_'+stamp, a.id);
       db.prepare("INSERT INTO case_reviews (linked_task_id, case_code, case_name, case_type, result_summary) VALUES (?,?,?,?,?)").run(a.id, 'F2_CASE_'+stamp, 'F2案例', 'test', 'ok');
       db.prepare('INSERT INTO task_similarity_cache (source_task_id, similar_task_id, similarity_score) VALUES (?,?,?)').run(a.id, b.id, 0.9);
+      const sha = '0'.repeat(64);
+      db.prepare("INSERT INTO task_analysis_enrichments (task_id, kind, input_sha256, status, reason_code, computed_at) VALUES (?,?,?,?,?,datetime('now'))").run(a.id, 'reverse_optimization', sha, 'SKIPPED', 'TEST');
+      db.prepare("INSERT INTO task_analysis_enrichments (task_id, kind, input_sha256, status, reason_code, computed_at) VALUES (?,?,?,?,?,datetime('now'))").run(b.id, 'reverse_optimization', sha, 'SKIPPED', 'TEST');
+      const preview = taskRepo.previewDeleteImpact(a.id);
+      assertEq(preview.unlabeled.length, 0, '删除前预览不得存在未登记人语名称的表');
+      assert(preview.deletes.some(r => r.table === 'task_analysis_enrichments' && r.count === 1), '删除前预览应统计后台增强证据');
       const deleted = taskRepo.deleteTaskWithCascade(a.id);
       assert(deleted.success, '强制删除应成功');
       assertEq(taskRepo.getTaskById(a.id), null, '主任务应删除');
@@ -126,6 +132,8 @@ async function runPageAuthSafety({
       assertEq(db.prepare('SELECT COUNT(*) AS c FROM decision_snapshots WHERE task_id=?').get(a.id).c, 0, '快照应删除');
       assertEq(db.prepare('SELECT COUNT(*) AS c FROM case_reviews WHERE linked_task_id=?').get(a.id).c, 0, '案例应删除');
       assertEq(db.prepare('SELECT COUNT(*) AS c FROM task_similarity_cache WHERE source_task_id=? OR similar_task_id=?').get(a.id, a.id).c, 0, '相似度双向引用应删除');
+      assertEq(db.prepare('SELECT COUNT(*) AS c FROM task_analysis_enrichments WHERE task_id=?').get(a.id).c, 0, '被删任务的后台增强证据应删除');
+      assertEq(db.prepare('SELECT COUNT(*) AS c FROM task_analysis_enrichments WHERE task_id=?').get(b.id).c, 1, '其他任务的后台增强证据不得受影响');
     });
     await t('F2-3 设置读取统一 app_settings.setting_key/setting_value 契约', () => {
       assert(settingsRepoSrc.includes('return this.get(key);'), 'getSetting 应复用正确 get');

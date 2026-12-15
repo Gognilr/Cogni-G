@@ -63,8 +63,16 @@ export function registerPipelineHandlers(ctx: IpcContext): void {
         LEFT JOIN ml_prediction_results p ON p.task_id=t.id
         WHERE t.id=?`).get(parsed.data.task_id) as { id: number; process_code: string | null; model_version: string | null } | undefined;
       if (!task) throw new Error('任务不可用或无权访问');
+      const { readLocalComparisons } = require('../../services/decision-result-binding') as typeof import('../../services/decision-result-binding');
+      const comparisons = readLocalComparisons(task.id, (manifestId) => {
+        ctx.assertEntityAccess('run_manifest', manifestId, 'read');
+        governanceService.assertResourceAccess(ctx.actor(), {
+          action: 'READ', resource_type: 'DECISION_CANDIDATE', resource_id: String(manifestId),
+        });
+      });
+      const reference = comparisons.length ? { comparisons } : {};
       if (!task.process_code || !task.model_version) {
-        return ipcOk({ task_id: parsed.data.task_id, manifests: [], models: [] });
+        return ipcOk({ task_id: parsed.data.task_id, manifests: [], models: [], ...reference });
       }
 
       const actor = ctx.actor();
@@ -73,6 +81,7 @@ export function registerPipelineHandlers(ctx: IpcContext): void {
         INNER JOIN production_evidence_snapshots s ON s.id=m.evidence_snapshot_id
         WHERE m.task_id=? AND s.task_id=? AND s.snapshot_status='VALID'
           AND s.process_code=? AND m.model_version=?
+          AND COALESCE(m.algorithm_version,'') <> 'decision-local-four.v1'
         ORDER BY m.created_at DESC,m.id DESC`).all(
         task.id, task.id, task.process_code, task.model_version,
       ) as Array<{ id: number; model_version: string; evidence_snapshot_id: string; created_at: string }>;
@@ -106,7 +115,7 @@ export function registerPipelineHandlers(ctx: IpcContext): void {
       const activeRun = latestRuns.find((state) => ['RUNNING', 'FAILED', 'CANCELLED'].includes(state.status))
         || latestRuns[0]
         || null;
-      return ipcOk({ task_id: task.id, process_code: task.process_code, model_version: task.model_version, manifests, models, latest_runs: latestRuns, active_run: activeRun });
+      return ipcOk({ task_id: task.id, process_code: task.process_code, model_version: task.model_version, manifests, models, latest_runs: latestRuns, active_run: activeRun, ...reference });
     } catch (_) {
       return ipcErr('DECISION_PIPELINE_OPTIONS_UNAVAILABLE', '任务不可用或无权访问');
     }

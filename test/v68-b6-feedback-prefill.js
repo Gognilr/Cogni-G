@@ -30,13 +30,13 @@ app.whenReady().then(async () => {
     const recommendationId = Number(db.prepare(`INSERT INTO recommendations(
       task_id,recommendation_code,recommendation_type,goal_type,goal_text,
       action_target_type,action_target_code,action_target_name,action_direction,
-      suggested_range_min,suggested_range_max,priority_level,risk_level,confidence_level,
+      suggested_range_min,suggested_range_max,unit,priority_level,risk_level,confidence_level,
       expert_decision_status,created_at,updated_at
-    ) VALUES(?,'V68-B6-R','x','x','x','metric',?,'B6 质量','increase',10,12,1,'low','high','pending',?,?)`)
+    ) VALUES(?,'V68-B6-R','x','x','x','metric',?,'B6 质量','increase',10,12,'%',1,'low','high','pending',?,?)`)
       .run(taskId, fieldCode, '2026-07-31T00:00:00.000Z', '2026-07-31T00:00:00.000Z').lastInsertRowid);
     const decisions = require(path.join(root, 'dist/services/recommendation-decision-workflow-service'))
       .recommendationDecisionWorkflowService;
-    decisions.decide({
+    const approve = () => decisions.decide({
       recommendation_id: recommendationId,
       expert_decision_status: 'accepted',
       final_execution_value: 11,
@@ -44,6 +44,23 @@ app.whenReady().then(async () => {
       decision_at: '2026-08-01T08:00:00.000Z',
       idempotency_key: 'v68-b6-decision',
     }, { name: 'B6 测试员', role: 'admin' });
+
+    // 同一批准值不能跨单位、跨工艺或用于未登记的字段；被拒不得留下已决状态。
+    db.prepare("INSERT INTO process_defs(process_code,process_name,is_builtin) VALUES('V68-B6-OTHER','B6异工艺',0)").run();
+    db.prepare("INSERT INTO field_dictionary(field_code,field_name,unit,data_type,field_category,process_code) VALUES('b6_other_quality','B6异工艺质量','%','number','product','V68-B6-OTHER')").run();
+    for (const [code, unit] of [[fieldCode,null],[fieldCode,'ppm'],['b6_other_quality','%'],['b6_unregistered','%']]) {
+      db.exec('SAVEPOINT b6_mismatch');
+      try {
+        db.prepare('UPDATE recommendations SET action_target_code=?,unit=? WHERE id=?').run(code, unit, recommendationId);
+        assert.throws(approve, error => error.errorCode === 'APPROVAL_FIELD_MISMATCH');
+        assert.strictEqual(db.prepare('SELECT expert_decision_status FROM recommendations WHERE id=?').get(recommendationId).expert_decision_status, 'pending');
+      } finally {
+        db.exec('ROLLBACK TO b6_mismatch; RELEASE b6_mismatch');
+      }
+    }
+    const accepted = approve();
+    assert.strictEqual(accepted.recommendation.expert_decision_status, 'accepted');
+    assert.strictEqual(accepted.recommendation.unit, '%');
 
     const { writeImportReceipt } = require(path.join(root, 'dist/services/import-receipt-service'));
     const { recordOrigin } = require(path.join(root, 'dist/services/data-provenance-service'));

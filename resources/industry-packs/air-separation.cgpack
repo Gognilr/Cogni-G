@@ -233,7 +233,14 @@
         "safe_range_min": 0.5,
         "safe_range_max": 0.7,
         "description": "主空压机出口压力",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "PRESSURE",
+        "canonical_unit": "MPa",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_mac_outlet_temp",
@@ -245,7 +252,14 @@
         "safe_range_min": 30,
         "safe_range_max": 50,
         "description": "主空压机出口温度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_ms_inlet_temp",
@@ -257,7 +271,14 @@
         "safe_range_min": 5,
         "safe_range_max": 25,
         "description": "分子筛纯化器进气温度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_ms_co2_outlet",
@@ -269,7 +290,14 @@
         "safe_range_min": 0,
         "safe_range_max": 1,
         "description": "分子筛出口 CO₂ 残余（须＜1ppm 防冻堵）",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "μg/g",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_main_he_cold_end_dt",
@@ -281,7 +309,14 @@
         "safe_range_min": 1,
         "safe_range_max": 5,
         "description": "主换热器冷端温差（ΔT），决定冷量利用效率",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_upper_col_pressure",
@@ -293,7 +328,14 @@
         "safe_range_min": 0.12,
         "safe_range_max": 0.16,
         "description": "上塔（低压塔）操作压力",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "PRESSURE",
+        "canonical_unit": "MPa",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_lower_col_pressure",
@@ -305,7 +347,14 @@
         "safe_range_min": 0.5,
         "safe_range_max": 0.6,
         "description": "下塔（高压塔）操作压力",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "PRESSURE",
+        "canonical_unit": "MPa",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_liquid_level_main_cond",
@@ -317,7 +366,14 @@
         "safe_range_min": 40,
         "safe_range_max": 70,
         "description": "主冷液位，过低致空侧碳氢浓缩有爆炸风险",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_expander_efficiency",
@@ -329,7 +385,14 @@
         "safe_range_min": 78,
         "safe_range_max": 90,
         "description": "透平膨胀机等熵效率",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_rm_air_temp",
@@ -341,7 +404,14 @@
         "safe_range_min": -30,
         "safe_range_max": 45,
         "description": "进气大气温度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_rm_air_humidity",
@@ -353,7 +423,14 @@
         "safe_range_min": 10,
         "safe_range_max": 100,
         "description": "大气相对湿度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_prod_o2_purity",
@@ -365,7 +442,14 @@
         "safe_range_min": 99.5,
         "safe_range_max": 99.8,
         "description": "产品氧气纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_prod_n2_purity",
@@ -377,7 +461,14 @@
         "safe_range_min": 99.99,
         "safe_range_max": 99.999,
         "description": "产品氮气纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_prod_ar_purity",
@@ -389,7 +480,14 @@
         "safe_range_min": 99.99,
         "safe_range_max": 99.999,
         "description": "产品氩气纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_prod_o2_flow",
@@ -401,7 +499,14 @@
         "safe_range_min": 5000,
         "safe_range_max": 80000,
         "description": "氧气产量（装置规模）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME_FLOW",
+        "canonical_unit": "Nm³/h",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_specific_power",
@@ -413,7 +518,14 @@
         "safe_range_min": 0.35,
         "safe_range_max": 0.5,
         "description": "吨氧比电耗，核心能效指标",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "kWh/Nm³O₂",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_raw_rm_asu_air_amount",
@@ -426,7 +538,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm³",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_product_prod_asu_o2_amount",
@@ -439,7 +558,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm³",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_product_prod_asu_n2_amount",
@@ -452,7 +578,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm³",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_product_prod_asu_ar_amount",
@@ -465,7 +598,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm³",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_energy_electricity_amount",
@@ -478,7 +618,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "ENERGY",
+        "canonical_unit": "kWh",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_energy_steam_amount",
@@ -486,12 +633,19 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "process",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "asu_energy_fuel_gas_amount",
@@ -504,7 +658,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm3",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       }
     ],
     "field_classification": [
@@ -926,7 +1087,8 @@
         "upper_bound": null,
         "priority_level": "medium",
         "hit_action": "notify",
-        "rule_description": "压缩区（ASU-COMP）主空压机是空分装置主导电耗单元，电耗超定额提示能源管理人员关注"
+        "rule_description": "压缩区（ASU-COMP）主空压机是空分装置主导电耗单元，电耗超定额提示能源管理人员关注",
+        "enabled": 0
       },
       {
         "rule_code": "ASU-RULE-FORBIDDEN-LOWER-COL-STEP",
@@ -1285,7 +1447,7 @@
         "node_id": "asu-cb01",
         "field_code": "asu_liquid_level_main_cond",
         "sort_order": 3,
-        "is_external_send": 1
+        "is_external_send": 0
       },
       {
         "node_id": "asu-s01",
@@ -1490,7 +1652,7 @@
     },
     "expression_rules": [
       {
-        "name": "演示·膨胀机效率应高于分子筛出口 CO₂",
+        "name": "演示·主空压机出口压力应高于上塔操作压力",
         "process_code": "air_separation",
         "severity": "soft",
         "enabled": 0,
@@ -1499,15 +1661,27 @@
           "op": ">",
           "l": {
             "t": "field",
-            "code": "asu_expander_efficiency"
+            "code": "asu_mac_discharge_press"
           },
           "r": {
             "t": "field",
-            "code": "asu_ms_co2_outlet"
+            "code": "asu_upper_col_pressure"
           }
         }
       }
+    ],
+    "instrument_precision_defaults": [
+      {
+        "instrument_class": "FLOW",
+        "relative_precision": 0.01,
+        "note": "流量计类默认相对精度 ±1%"
+      },
+      {
+        "instrument_class": "WEIGHING",
+        "relative_precision": 0.005,
+        "note": "称重/计量类默认相对精度 ±0.5%"
+      }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:fd95b5fbda3c48f390397f33c5612e3b080f59bbfe0fd9fa9ee915587e24e82a"
+  "sha256": "semantic-sha256:v1:pack.content:8f1e4dd003f0d71aaa818dcef3a10ac5f968a7671bbcee69c964f39fa506378f"
 }

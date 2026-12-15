@@ -51,10 +51,19 @@ app.whenReady().then(async () => {
     const originalVerify = registry.verifyRegisteredModel;
     const originalLatest = qualification.latest;
     const originalProduction = runtimeModule.isProductionMode;
-    const activeModel = { id: 91, process_code: 'needle_coke', status: 'active' };
+    const { DATA_ENGINE_USER_ID } = require(path.join(root, 'dist/main/data-engine-identity'));
+    const activeModel = { id: 91, process_code: 'needle_coke', status: 'active', training_run_evidence_id: 71,
+      training_run_id: 'training-run-91', model_version: 'test-schema', dataset_sha256: 'a'.repeat(64), evidence_sha256: 'b'.repeat(64) };
     registry.list = () => [activeModel];
     registry.verifyRegisteredModel = () => ({ registry: activeModel, evidence: { job: currentEvidence, metrics: currentEvidence.metrics } });
-    qualification.latest = () => ({ qualification_status: 'QUALIFIED', evidence_complete: true });
+    const complete = {
+      id: 'q91', model_registry_id: 91, qualification_status: 'QUALIFIED', evidence_complete: true,
+      engineering_complete: true, missing_evidence: [], gate_results: {
+        DATA: true, TIME_HOLDOUT: true, BATCH_HOLDOUT: true, OOD: true, ENGINEERING_TOLERANCE: true,
+        SHADOW: true, D1_BACKTEST: true, D1_FORMAL: true,
+      },
+    };
+    qualification.latest = () => complete;
     runtimeModule.isProductionMode = () => true;
 
     const productionBacktestMetrics = {
@@ -84,6 +93,8 @@ app.whenReady().then(async () => {
     });
 
     currentEvidence = {
+      id: 71, process_code: activeModel.process_code, training_run_id: activeModel.training_run_id,
+      dataset_sha256: activeModel.dataset_sha256, created_by_user_id: 12, lineage_status: 'active',
       status: 'validated', source_type: 'LOCAL_TRAINING', source_reference: 'training-run-91',
       dataset_snapshot_json: '{"data_origin":"REAL_PRODUCTION","batch_count":8}',
       training_config_json: '{"feature_field_codes":["F_1"],"target_field_codes":["YIELD"]}',
@@ -92,10 +103,127 @@ app.whenReady().then(async () => {
     db.prepare(`INSERT INTO ml_readiness_configuration
       (process_code,model_registry_id,model_schema_version,capability,config_version,thresholds_json,source_action,created_by_name)
       VALUES ('needle_coke',91,'test-schema','model_qualification','d2-test','{"min_interval_coverage":0.8}','D2_TEST','D2 Test')`).run();
-    await check('生产模式允许通过同一资格门的真实训练收据', () => {
+    await check('D2 原样本仅登记覆盖率，缺冻结目标集合时不可当成功', () => {
+      assert.deepStrictEqual(eligibilityModule.resolveProductionEligibleModel('needle_coke'),
+        { eligible: false, reasonCode: 'ML_PRODUCTION_BACKTEST_INCOMPLETE' });
+    });
+    // Use a fresh model id instead of updating a frozen declaration.
+    activeModel.id = complete.model_registry_id = 92;
+    complete.id = 'q92';
+    db.prepare(`INSERT INTO ml_readiness_configuration
+      (process_code,model_registry_id,model_schema_version,capability,config_version,thresholds_json,source_action,created_by_name)
+      VALUES ('needle_coke',92,'test-schema','model_qualification','d2-scoped','{"min_interval_coverage":0.8,"target_fields":["YIELD"]}','D2_TEST','D2 Test')`).run();
+    await check('生产模式允许通过同一资格门的真实来源合成训练收据', () => {
       const result = eligibilityModule.resolveActiveQualifiedModel('needle_coke');
       assert.strictEqual(result.eligible, true);
       assert.strictEqual(result.model.id, activeModel.id);
+    });
+
+    const project = () => eligibilityModule.resolveProductionEligibleModel('needle_coke');
+    const incomplete = { eligible: false, reasonCode: 'ML_QUALIFICATION_INCOMPLETE' };
+    await check('生产投影不能借旧资格覆盖研发用途、准入拒绝或训练行的非生产来源', () => {
+      const saved = currentEvidence;
+      const config = JSON.parse(saved.training_config_json);
+      const formal = { ...config, purpose: 'FORMAL', admission_grade: 'A', admission_decision: 'ALLOWED' };
+      const verdict = (patch, origin = 'REAL_PRODUCTION') => {
+        currentEvidence = { ...saved, data_origin: origin, training_config_json: JSON.stringify({ ...formal, ...patch }) };
+        return project();
+      };
+      const rejected = { eligible: false, reasonCode: 'ML_NON_PRODUCTION_MODEL' };
+      try {
+        assert.strictEqual(verdict({}).eligible, true);
+        assert.strictEqual(verdict({ admission_grade: 'B' }, 'IMPORTED').eligible, true);
+        for (const patch of [
+          { purpose: 'RESEARCH' }, { purpose: null },
+          { admission_grade: 'UNASSESSED' }, { admission_grade: 'C' }, { admission_grade: 'D' },
+          { admission_decision: 'PENDING_APPROVAL' }, { admission_decision: 'BLOCKED' },
+          { admission_decision: 'RESEARCH_ONLY' }, { admission_decision: true },
+          { admission_grade: 'B', admission_decision: undefined },
+          { admission_grade: undefined }, { purpose: undefined },
+        ]) assert.deepStrictEqual(verdict(patch), rejected, JSON.stringify(patch));
+        for (const origin of ['SYNTHETIC_DEMO', 'MIXED', 'LEGACY_EXISTING', 'SANDBOX', null, '']) {
+          assert.deepStrictEqual(verdict({}, origin), rejected, String(origin));
+        }
+        assert.strictEqual(eligibilityModule.qualifiedLocalModel('needle_coke'), null);
+      } finally { currentEvidence = saved; }
+    });
+    await check('特征与标签按完整字段码互斥，不把同前缀当成同一列', () => {
+      const saved = currentEvidence;
+      const config = JSON.parse(saved.training_config_json);
+      const verdict = (features) => {
+        currentEvidence = { ...saved, training_config_json: JSON.stringify({ ...config, feature_field_codes: features }) };
+        return project();
+      };
+      try {
+        assert.strictEqual(verdict(['YIELD_OLD', 'F_1']).eligible, true);
+        for (const malformed of [
+          ['YIELD'], ['F_1', 'YIELD'], ['F_1', 'F_1'], ['F_1', ''], ['F_1', null],
+          [' YIELD'], ['F_1', 42], ['F_1', {}], [], null, 'F_1', undefined,
+        ]) assert.deepStrictEqual(verdict(malformed), incomplete, JSON.stringify(malformed));
+        assert.strictEqual(eligibilityModule.qualifiedLocalModel('needle_coke'), null);
+      } finally { currentEvidence = saved; }
+    });
+    await check('登记与资格齐备时仍须使用同版本冻结声明；读取异常拒绝', () => {
+      const previousVersion = activeModel.model_version;
+      const latest = qualification.latest;
+      try {
+        activeModel.model_version = 'other-schema';
+        assert.deepStrictEqual(project(), { eligible: false, reasonCode: 'ML_PRODUCTION_BACKTEST_INCOMPLETE' });
+        activeModel.model_version = previousVersion;
+        qualification.latest = () => { throw new Error('unavailable'); };
+        assert.deepStrictEqual(project(), { eligible: false, reasonCode: 'ML_MODEL_ELIGIBILITY_UNAVAILABLE' });
+      } finally { activeModel.model_version = previousVersion; qualification.latest = latest; }
+    });
+    await check('生产读取只接受唯一活动模型，空工艺不做全库查找', () => {
+      const list = registry.list;
+      try {
+        registry.list = () => { throw new Error('blank code must not reach registry'); };
+        assert.deepStrictEqual(eligibilityModule.resolveProductionEligibleModel(' '), { eligible: false, reasonCode: 'ML_NO_QUALIFIED_MODEL' });
+        registry.list = () => [activeModel, { ...activeModel, id: 93 }];
+        assert.deepStrictEqual(project(), incomplete);
+      } finally { registry.list = list; }
+    });
+    await check('资格和训练收据须与当前登记同工艺、同模型、同一条训练', () => {
+      const verify = registry.verifyRegisteredModel;
+      try {
+        for (const patch of [{ process_code: 'second' }, { id: 72 }, { created_by_user_id: null },
+          { training_run_id: 'other' }, { dataset_sha256: 'd'.repeat(64) }, { lineage_status: 'revoked' }]) {
+          registry.verifyRegisteredModel = () => ({ registry: activeModel, evidence: {
+            job: { ...currentEvidence, ...patch }, metrics: currentEvidence.metrics } });
+          assert.deepStrictEqual(project(), incomplete);
+        }
+        for (const patch of [{ id: 93 }, { process_code: 'second' }, { status: 'retired' },
+          { evidence_sha256: 'f'.repeat(64) }, { model_version: 'drifted' }]) {
+          registry.verifyRegisteredModel = () => ({ ...verify(), registry: { ...activeModel, ...patch } });
+          assert.deepStrictEqual(project(), incomplete);
+        }
+      } finally { registry.verifyRegisteredModel = verify; }
+    });
+    await check('资格必须逐门通过，旧绿灯、错号和真值字符串均不能代替', () => {
+      const latest = qualification.latest;
+      try {
+        for (const patch of [{ model_registry_id: 91 }, { engineering_complete: false }, { evidence_complete: 'true' },
+          { missing_evidence: ['缺证据'] }, { gate_results: {} },
+          { gate_results: { ...complete.gate_results, D1_FORMAL: undefined } }, { gate_results: { ...complete.gate_results, CURRENT_SHADOW: false } }]) {
+          qualification.latest = () => ({ ...complete, ...patch });
+          assert.deepStrictEqual(project(), incomplete);
+        }
+        for (const gate of Object.keys(complete.gate_results)) {
+          qualification.latest = () => ({ ...complete, gate_results: { ...complete.gate_results, [gate]: false } });
+          assert.deepStrictEqual(project(), incomplete);
+        }
+      } finally { qualification.latest = latest; }
+    });
+    await check('引擎收据不可沿用无 CURRENT_SHADOW 的旧资格，合成完整投影也不启用 R54', () => {
+      const latest = qualification.latest;
+      const trainer = currentEvidence.created_by_user_id;
+      try {
+        currentEvidence.created_by_user_id = DATA_ENGINE_USER_ID;
+        assert.deepStrictEqual(project(), incomplete);
+        qualification.latest = () => ({ ...complete, gate_results: { ...complete.gate_results, CURRENT_SHADOW: true } });
+        assert.strictEqual(project().eligible, true);
+        assert.strictEqual(eligibilityModule.qualifiedLocalModel('needle_coke'), null);
+      } finally { currentEvidence.created_by_user_id = trainer; qualification.latest = latest; }
     });
 
     currentEvidence.dataset_snapshot_json = '{"data_origin":"SYNTHETIC_DEMO"}';

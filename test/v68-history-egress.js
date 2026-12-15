@@ -3,7 +3,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
-const dir = fs.mkdtempSync('E:/CogniG-scratch/history-egress-20261010-');
+const dir = fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/history-egress-20261010-'));
 app.setPath('userData', dir);
 app.whenReady().then(async () => {
   let database;
@@ -80,6 +80,10 @@ app.whenReady().then(async () => {
       VALUES('HIST_TPL','合成模板','target_achievement',1,'1',1)`).run();
     db.prepare(`INSERT INTO prompt_template_versions(template_code,version_no,role_prompt,task_prompt,data_prompt,reasoning_prompt,output_prompt,created_by)
       VALUES('HIST_TPL','1','合成角色','合成任务','{{knowledge_context}}','机理','JSON','test')`).run();
+    db.prepare('UPDATE analysis_tasks SET outbound_permission=1 WHERE id=?').run(task.id);
+    const classify = db.prepare("INSERT INTO field_classification(field_code,classification,external_send_allowed) VALUES(?,'B',1)");
+    for (const code of ['hist_fcc_process', 'hist_fcc_product']) classify.run(code);
+    require('./helpers/outbound-preview-fixture').installOutboundPreviewFixture(require('../dist/main/outbound-preview-approval'));
     const exported = await cdp.exportTaskToPath(task.id,path.join(dir,'history.cdp'),{},'合成回归');
     const pkg = require('../CdpGateway/dist/main/cdp-core').parseCdpFile(exported.filePath);
     const serialized = JSON.stringify(pkg);

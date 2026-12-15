@@ -56,7 +56,7 @@ if (failed) process.exit(1);
 if (failed === 0 && process.env.G8_READERS_STATIC_ONLY !== '1') {
   const { app } = require('electron');
   app.whenReady().then(() => {
-    const scratch = 'E:/CogniG-scratch/v69-g8-task-training-readers-20261017';
+    const scratch = require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g8-task-training-readers-20261017');
     fs.mkdirSync(scratch, { recursive: true });
     const realLog = path.join(scratch, 'real-gate.log');
     const realExit = path.join(scratch, 'real-gate.exit');
@@ -153,7 +153,7 @@ if (failed === 0 && process.env.G8_READERS_STATIC_ONLY !== '1') {
     db.close();
     app.exit(0);
   }).catch(error => {
-    const scratch = 'E:/CogniG-scratch/v69-g8-task-training-readers-20261017';
+    const scratch = require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g8-task-training-readers-20261017');
     fs.mkdirSync(scratch, { recursive: true });
     fs.appendFileSync(path.join(scratch, 'real-gate.log'), `FAIL G8_TASK_TRAINING_READERS_REAL: ${error.stack || error}\n`);
     fs.writeFileSync(path.join(scratch, 'real-gate.exit'), '1');

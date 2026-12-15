@@ -17,10 +17,14 @@
  *   这三者各有真实空间数值/时间戳泄漏面（需物性/增益/时间戳脱敏），留待 v1.1 接入。
  */
 
+import { getDatabase } from '../main/database';
+import { projectOutboundIdentityPayload, restoreOutboundIdentityPayload } from './outbound/outbound-identity-projection';
+
 export interface ToolContext {
   taskId: number;
   /** true=本地 provider（数据不出机器，返回真实值）；false=云端（结果须脱敏） */
   isLocalProvider: boolean;
+  allowedEvidenceFieldCodes?: readonly string[];
 }
 
 export interface ToolResult {
@@ -73,7 +77,6 @@ function convertUnit(value: number, from: string, to: string): { value: number; 
   if (f === t) return { value, unit: to };
 
   // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const { getDatabase } = require('../main/database') as typeof import('../main/database');
   const db = getDatabase();
   // 方案B：不再限 pack_id='builtin'——行业包自带的换算单位（pack_id=包）也参与换算；
   // 同 from_unit 跨来源时优先 builtin（ORDER BY），避免包覆盖内置歧义。
@@ -119,7 +122,8 @@ export function executeTool(name: string, rawArgs: unknown, ctx: ToolContext): T
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         const { graphRagService } = require('./graph-rag-service') as typeof import('./graph-rag-service');
         const bal = graphRagService.validateTaskBalance(ctx.taskId, { writeFlags: false });
-        const nodeFilter = typeof args.node_code === 'string' ? args.node_code : null;
+        const requestedNode = typeof args.node_code === 'string' ? args.node_code : null;
+        const nodeFilter = requestedNode && !ctx.isLocalProvider ? restoreOutboundIdentityPayload(ctx.taskId, requestedNode) : requestedNode;
         // 只暴露无量纲残差 + 字段编码/方向，绝不返回 f_in/f_out 绝对流量
         const violations = bal.violations
           .filter(v => !nodeFilter || v.node_id === nodeFilter || v.display_name === nodeFilter)
@@ -130,9 +134,7 @@ export function executeTool(name: string, rawArgs: unknown, ctx: ToolContext): T
               field: bf.field_code, direction: bf.direction,
             })),
           }));
-        return {
-          ok: true,
-          result: {
+        const result = {
             tolerance: round6(bal.tol),
             checked_nodes: bal.checked_nodes,
             imbalanced: violations,
@@ -140,17 +142,28 @@ export function executeTool(name: string, rawArgs: unknown, ctx: ToolContext): T
             note: violations.length === 0
               ? '所有可衡算节点均在容差内（或无可衡算节点）'
               : '残差比为无量纲（|Σ入−Σ出|/Σ入），未返回绝对流量',
-          },
         };
+        return { ok: true, result: ctx.isLocalProvider ? result : projectOutboundIdentityPayload(ctx.taskId, result) };
       }
 
       case 'hist_stats': {
-        const field = typeof args.field === 'string' ? args.field.trim() : '';
-        if (!field) return { ok: false, error: 'hist_stats 入参非法：需 {field:string}' };
+        const requestedField = typeof args.field === 'string' ? args.field.trim() : '';
+        if (!requestedField) return { ok: false, error: 'hist_stats 入参非法：需 {field:string}' };
+        let field = requestedField;
+        if (!ctx.isLocalProvider) {
+          if (!/^F_[A-F0-9]{20}$/.test(requestedField) || !ctx.allowedEvidenceFieldCodes?.includes(requestedField)) {
+            return { ok: false, error: '该字段不在本次出境证据白名单内' };
+          }
+          const mapping = getDatabase().prepare(`SELECT original_field_code FROM task_field_mappings
+            WHERE task_id=? AND strategy_type='FIELD_ALIAS' AND desensitized_value=? ORDER BY id DESC LIMIT 1`)
+            .get(ctx.taskId, requestedField) as { original_field_code: string } | undefined;
+          if (!mapping) return { ok: false, error: '未找到本次出境字段代号的反查记录' };
+          field = mapping.original_field_code;
+        }
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         const { processRepository } = require('../repositories/process-repository') as typeof import('../repositories/process-repository');
         const p = processRepository.getFieldHistoricalPercentiles(field);
-        if (!p) return { ok: false, error: `字段 ${field} 历史样本不足（无法给出统计）` };
+        if (!p) return { ok: false, error: `字段 ${requestedField} 历史样本不足（无法给出统计）` };
 
         if (ctx.isLocalProvider) {
           // 本地：数据不出机器，返回真实分位数
@@ -171,13 +184,13 @@ export function executeTool(name: string, rawArgs: unknown, ctx: ToolContext): T
         const m10 = ds(p.p10), m50 = ds(p.p50), m90 = ds(p.p90), mMean = ds(p.recent_mean);
         if (!m10 || !m50 || !m90) {
           // 该字段无干净脱敏映射（P0屏蔽/扰动等）→ 拒绝外发其历史统计
-          return { ok: false, error: `字段 ${field} 的历史统计不可外发（该字段无干净脱敏映射，已按保密策略拒绝）` };
+          return { ok: false, error: `字段 ${requestedField} 的历史统计不可外发（该字段无干净脱敏映射，已按保密策略拒绝）` };
         }
         const m25 = ds(p.p25), m75 = ds(p.p75);
         return {
           ok: true,
           result: {
-            field, n: p.n,
+            field: requestedField, n: p.n,
             p10: round6(m10.value), p50: round6(m50.value), p90: round6(m90.value),
             ...(m25 ? { p25: round6(m25.value) } : {}),
             ...(m75 ? { p75: round6(m75.value) } : {}),

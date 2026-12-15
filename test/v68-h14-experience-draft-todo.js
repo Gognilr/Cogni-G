@@ -248,6 +248,140 @@ app.whenReady().then(async () => {
       assert.ok(/113: \{ drop: mig\.V113_REVERSE_SQL/.test(read('test/domains/migration-reliability.js')), 'LATEST_PACK_ARTIFACTS 登记');
     });
 
+
+    await test('Q111 exact source, denial, collision and final audit rollback', async () => {
+      const row = db.prepare('SELECT * FROM experience_drafts WHERE source_task_id=?').get(taskB);
+      const pending = () => db.prepare('SELECT status,expert_experience_id FROM experience_drafts WHERE id=?').get(row.id);
+      const unchanged = () => assert.deepStrictEqual(pending(), { status: 'pending', expert_experience_id: null });
+      const confirm = () => invoke('experienceDraft:confirm', { draft_id: row.id });
+      for (const id of [String(taskB), -1, 0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+        assert.strictEqual((await invoke('experienceDraft:list', { task_id: id })).ok, false);
+      }
+      context.setCurrentUser(null);
+      try {
+        assert.strictEqual((await invoke('experienceDraft:list', { task_id: taskB })).ok, false);
+        assert.strictEqual((await confirm()).ok, false);
+        unchanged();
+      } finally {
+        context.setCurrentUser({ id: ownerId, username: 'h14-owner', display_name: 'H14 专家', role: 'operator' });
+      }
+      const codeA = draftRows().find(r => r.status === 'confirmed').experience_code;
+      const changeCode = db.prepare('UPDATE experience_drafts SET experience_code=? WHERE id=?');
+      changeCode.run(codeA, row.id);
+      try {
+        const failed = await confirm();
+        assert.strictEqual(failed.errorCode, 'DRAFT_CODE_CONFLICT', JSON.stringify(failed));
+        unchanged();
+      } finally { changeCode.run(row.experience_code, row.id); }
+      const { auditRepository } = require(dist('repositories', 'audit-repository'));
+      const original = auditRepository.writeAuditLog;
+      let attempted = 0;
+      auditRepository.writeAuditLog = function(entry) {
+        if (entry.action_code === 'EXPERIENCE_CREATED') { attempted++; throw new Error('forced draft audit failure'); }
+        return original.call(this, entry);
+      };
+      try {
+        assert.strictEqual((await confirm()).ok, false);
+        assert.strictEqual(attempted, 1);
+        unchanged();
+        assert.strictEqual(db.prepare('SELECT count(*) n FROM expert_experiences WHERE experience_code=?').get(row.experience_code).n, 0);
+      } finally { auditRepository.writeAuditLog = original; }
+      console.log('PASS Q111 exact source, denial, conflict, failed final audit rolled back');
+    });
+
+    await test('Q111 复盘只消费当前任务真实待办；取消确认保留正文和编辑，确认失败不绿灯', async () => {
+      const handled = await invoke('experienceDraft:list', { task_id: taskA });
+      assert.strictEqual(handled.ok, true);
+      assert.deepStrictEqual(handled.data.items, [], '已确认和已忽略从复盘待办消失，不重新生成');
+      const available = await invoke('experienceDraft:list', { task_id: taskB });
+      assert.strictEqual(available.ok, true);
+      assert.strictEqual(available.data.items.length, 1);
+      const draft = available.data.items[0];
+      assert.strictEqual(draft.source_task_id, taskB);
+      assert.strictEqual(handlers.has('loop:convertDraftToExperience'), false, '旧的直接入库出口未注册');
+
+      const body = { innerHTML: '' };
+      const footer = { innerHTML: '', querySelector: () => null };
+      const list = { innerHTML: '' };
+      const controls = [{ disabled: false }, { disabled: false }];
+      const edits = { title: { value: '复盘中确认的经验' }, action: { value: '合成建议' }, signal: { value: '' } };
+      let removed = 0;
+      const row = {
+        querySelectorAll: () => controls,
+        querySelector: (selector) => edits[selector.split('"')[1]],
+        remove: () => { removed++; },
+      };
+      const listeners = new Map();
+      let closing = false;
+      const dialog = {
+        classList: { contains: () => closing },
+        querySelector: (selector) => selector === '.modal-body' ? body :
+          selector === '.modal-footer' ? footer : selector === '.review-drafts' ? list :
+          selector === '[data-review-draft="' + draft.draft_id + '"]' ? row : null,
+        addEventListener: (type, fn) => listeners.set(type, fn),
+      };
+      let completionRequests = 0;
+      let completionResponse;
+      const reads = [];
+      const env = loadRenderer(['src/renderer/pages/page-task-center.js'], {
+        currentOperatorName: 'H14 合成用户', currentUserInfo:{id:ownerId}, currentPage:'page-task-center', _capModalVersion:1,
+        document: { getElementById: (id) => id === 'globalModal' ? dialog : null },
+        closeModal: () => { closing = true; },
+        setTimeout() {},
+        window: { api: {
+          task: { getById: async () => ({ id:taskB, task_status: 'reviewing' }) },
+          loop: {
+            generateDeviationSummary: (id) => invoke('loop:generateDeviationSummary', id),
+            completeReview: async () => { completionRequests++; return completionResponse; },
+          },
+          experienceDraft: {
+            list: (input) => { reads.push(input.task_id); return invoke('experienceDraft:list', input); },
+            confirm: (input) => invoke('experienceDraft:confirm', input),
+            ignore: (input) => invoke('experienceDraft:ignore', input),
+          },
+        } },
+      });
+
+      await env.call('openReviewModal', taskB);
+      assert.deepStrictEqual(reads, [taskB]);
+      assert.match(body.innerHTML, /待确认经验草稿.*task.decideReviewDraft/);
+      assert.doesNotMatch(footer.innerHTML, /review_completed/);
+      const originalBody = body.innerHTML;
+      env.actions['task.doCompleteReview'](taskB);
+      assert.match(footer.innerHTML, /返回复盘/);
+      assert.strictEqual(completionRequests, 0, '只打开确认不得提交');
+      let canceled = false;
+      listeners.get('keydown')({ type: 'keydown', key: 'Escape', preventDefault() { canceled = true; }, stopImmediatePropagation() {} });
+      assert.strictEqual(canceled, true);
+      assert.strictEqual(body.innerHTML, originalBody);
+      assert.match(footer.innerHTML, /完成复盘/);
+
+      env.actions['task.doCompleteReview'](taskB);
+      completionResponse = { ok: false, errorCode: 'STATE_CONFLICT', error: '示例状态已变' };
+      assert.strictEqual(await env.actions['task.confirmCompleteReview'](taskB), false);
+      assert.strictEqual(closing, false);
+      assert.ok(!env.toasts.some(toast => toast.type === 'success'));
+      assert.strictEqual(body.innerHTML, originalBody);
+
+      env.actions['task.doCompleteReview'](taskB);
+      completionResponse = { ok: true, data: {} };
+      assert.strictEqual(await env.actions['task.confirmCompleteReview'](taskB), false);
+      assert.strictEqual(closing, false);
+      assert.ok(!env.toasts.some(toast => toast.type === 'success'));
+      assert.strictEqual(await env.actions['task.decideReviewDraft'](draft.draft_id, 'confirm'), true);
+      assert.strictEqual(await env.actions['task.decideReviewDraft'](draft.draft_id, 'confirm'), false);
+      assert.strictEqual(removed, 1);
+      assert.match(list.innerHTML, /本任务没有待确认的经验草稿/);
+      assert.strictEqual((await invoke('experienceDraft:list', { task_id: taskB })).data.count, 0);
+      assert.strictEqual(db.prepare('SELECT status FROM experience_drafts WHERE id=?').get(draft.draft_id).status, 'confirmed');
+      assert.strictEqual(db.prepare('SELECT experience_title FROM expert_experiences WHERE experience_code=?').get(draft.experience_code).experience_title, edits.title.value);
+      env.actions['task.doCompleteReview'](taskB);
+      completionResponse = { case_review_id: null, experience_drafts: [], deviation_summary:await invoke('loop:generateDeviationSummary',taskB) };
+      assert.strictEqual(await env.actions['task.confirmCompleteReview'](taskB), true);
+      assert.strictEqual(closing, true);
+      console.log('PASS Q111 ledger-only review, no resurrection, cancel, malformed receipt, confirm once');
+    });
+
     await test('⑩ 接线：preload 三个出口各有页面消费者、链尾、npm 脚本长度上限', async () => {
       const preload = read('src/main/preload.ts');
       const pages = ['page-dashboard.js', 'page-decision-center.js'].map(f => read('src/renderer/pages/' + f)).join('\n');

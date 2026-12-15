@@ -18,6 +18,21 @@ const PRESETS: Preset[] = [
   { name: '弗劳德数保持', description: '弗劳德数保持；适用于自由液面与涡流相似性判断。', expr: bin('/', bin('*', fn('pow', [f('$rpm'), c(2)]), f('$impeller_d')), c(9.81)), labels: { '$rpm': '转速(1/s)', '$impeller_d': '桨径(m)' }, deviation: 20 },
 ];
 
+// Physical input contract for the shipped ASTs; names and legacy field-code
+// bindings are unchanged. A missing entry is not a guessed default unit.
+const BUILTIN_SLOT_UNITS: Record<string, Readonly<Record<string, string>>> = {
+  '单位体积功率 P/V 恒定': { '$power': 'kW', '$volume': 'm³' },
+  '搅拌雷诺数保持': { '$rpm': '1/s', '$impeller_d': 'm', '$viscosity': 'Pa·s' },
+  '叶端速度恒定': { '$rpm': '1/s', '$impeller_d': 'm' },
+  '传热比表面积 A/V': { '$heat_area': 'm²', '$volume': 'm³' },
+  '停留时间恒定': { '$volume': 'm³', '$flow_rate': 'm³/h' },
+  'Arrhenius 温度敏感性': { '$temp_k': 'K' },
+  '弗劳德数保持': { '$rpm': '1/s', '$impeller_d': 'm' },
+};
+export function builtinMechanismSlotUnit(name: string, slot: string): string | undefined {
+  return BUILTIN_SLOT_UNITS[name]?.[slot];
+}
+
 /** V5.4 M3：只补缺，不覆盖用户对内置行作出的阈值或启停修改。 */
 export function seedBuiltinMechanismCorrelations(db: Database.Database): void {
   const exists = db.prepare("SELECT 1 FROM mechanism_correlations WHERE name=? AND builtin=1 AND pack_id='builtin' LIMIT 1");

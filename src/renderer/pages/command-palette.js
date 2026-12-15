@@ -13,10 +13,44 @@
   var _items = [];      // 当前结果项 [{icon,label,sub,run}]
   var _sel = 0;
   var _debounce = null;
+  var _generation = 0;
+  var _composing = false;
+  var _owner = null;
+  var _visit = null;
+
+  function _current(ticket) {
+    return _open && ticket === _generation && !_composing && _isLoggedIn() &&
+      _owner === currentUserInfo && _visit === window._pageVisit &&
+      (!_visit || _isPageVisit(_visit));
+  }
+
+  function _visible(pid) {
+    if (!_isLoggedIn() || !isPageAllowedForCurrentRole(pid)) return false;
+    // 已撤入口、依赖具体编辑上下文的页面不能从命令面板复活。
+    if (pid === 'page-task-data-editor' || pid === 'page-attention-center') return false;
+    if (pid === 'page-training-center' && (!window._sandboxActive || window._runtimeMode === 'PRODUCTION')) return false;
+    if (pid === 'page-design-gallery' && !(window.isDesignGalleryAvailable && window.isDesignGalleryAvailable())) return false;
+    if (pid === 'page-ml-monitor' && window.__securityProfile !== 'controlled') return false;
+    if (pid === 'page-economics-center' && !(window.moduleEnabled && window.moduleEnabled('economics'))) return false;
+    var feature = window.PAGE_FEATURE_KEYS && window.PAGE_FEATURE_KEYS[pid];
+    if (feature && !(window.featureVisible && window.featureVisible(feature))) return false;
+    var nav = document.querySelector('.nav-item[data-page="' + pid + '"]');
+    return !nav || (!nav.hidden && nav.style.display !== 'none' &&
+      nav.getAttribute('aria-hidden') !== 'true' && isNavItemProfileVisible(nav));
+  }
+
+  function _invalidate() {
+    ++_generation;
+    clearTimeout(_debounce);
+    _items = [];
+    _sel = 0;
+    var list = document.getElementById('cmdkList');
+    if (list) list.innerHTML = '';
+  }
 
   function _isLoggedIn() {
     var ov = document.getElementById('authOverlay');
-    return !ov || ov.style.display === 'none';
+    return !!currentUserInfo && (!ov || ov.style.display === 'none');
   }
 
   function _ensureDom() {
@@ -37,14 +71,20 @@
     document.body.appendChild(ov);
     ov.addEventListener('mousedown', function (e) { if (e.target === ov) closeCommandPalette(); });
     var input = document.getElementById('cmdkInput');
-    input.addEventListener('input', function () {
-      clearTimeout(_debounce);
-      _debounce = setTimeout(function () { _build(input.value.trim()); }, 140);
-    });
+    function queue(e) {
+      _invalidate();
+      if (!_open || _composing || (e && e.isComposing)) return;
+      var ticket = _generation;
+      _debounce = setTimeout(function () { if (_current(ticket)) _build(input.value.trim(), ticket); }, 140);
+    }
+    input.addEventListener('compositionstart', function () { _composing = true; _invalidate(); });
+    input.addEventListener('compositionend', function () { _composing = false; queue(); });
+    input.addEventListener('input', queue);
     input.addEventListener('keydown', _onKey);
   }
 
   function _onKey(e) {
+    if (_composing || e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') { e.preventDefault(); closeCommandPalette(); return; }
     if (e.key === 'ArrowDown') { e.preventDefault(); _move(1); return; }
     if (e.key === 'ArrowUp') { e.preventDefault(); _move(-1); return; }
@@ -62,6 +102,7 @@
   function _run(i) {
     var it = _items[i];
     if (!it || typeof it.run !== 'function') return;
+    if (!_current(it.ticket) || !_visible(it.pageId)) { closeCommandPalette(); return; }
     closeCommandPalette();
     try { it.run(); } catch (e) { /* ignore */ }
   }
@@ -80,10 +121,14 @@
     if (st === 'result_generated' || st === 'awaiting_expert_decision') return { pageId: 'page-decision-center', archived: false };
     return { pageId: 'page-feedback-center', archived: st === 'archived' };
   }
-  // 跳转并把目标页的关键字筛选设成任务编号，让这条任务一进页面就在列表里（决策页没有关键字筛选，只跳页）。
+  // 决策任务直达详情，其余沿用任务/反馈页的编号筛选。
   function _jumpToTask(task) {
     var target = _taskTarget(task);
-    window._cmdFocusTaskId = task && task.id;
+    if (!_visible(target.pageId) || !task || !Number.isSafeInteger(task.id) || task.id < 1) return;
+    if (target.pageId === 'page-decision-center') {
+      window.openDecisionForTask(task.id);
+      return target.pageId;
+    }
     var kw = (task && (task.task_code || task.task_name)) || '';
     try {
       if (target.pageId === 'page-task-center' && typeof taskListFilter !== 'undefined') {
@@ -101,46 +146,48 @@
   window.cmdkTaskTarget = _taskTarget;
   window.cmdkJumpToTask = _jumpToTask;
 
-  // 页面跳转源（复用全局 pageTitles；中英双语匹配，操作员不可见的管理页由 switchPage 自身把关）
+  // 页面跳转与搜索结果同样遵守菜单、许可和主动操作守卫。
   function _pageMatches(q) {
     var titles = (typeof pageTitles !== 'undefined') ? pageTitles : {};
     var out = [];
     Object.keys(titles).forEach(function (pid) {
-      // V6.8 S5-3：组件画廊是开发用页面，打包版不在命令面板里出现
-      if (pid === 'page-design-gallery' && !(typeof window.isDesignGalleryAvailable === 'function' && window.isDesignGalleryAvailable())) return;
+      if (!_visible(pid)) return;
       var zh = titles[pid] || pid;
       var label = _t(zh);
       var hay = (zh + ' ' + label + ' ' + pid).toLowerCase();
       if (!q || hay.indexOf(q.toLowerCase()) !== -1) {
-        out.push({ icon: 'arrow-right', label: label, sub: _t('页面'), run: function () { switchPage(pid); } });
+        out.push({ pageId: pid, icon: 'arrow-right', label: label, sub: _t('页面'), run: function () { switchPage(pid); } });
       }
     });
     return out;
   }
 
-  async function _build(q) {
+  async function _build(q, ticket) {
+    if (!_current(ticket)) return;
     var results = [];
     // ① 页面（同步，最常用）
     results = results.concat(_pageMatches(q).slice(0, q ? 8 : 12));
 
     if (q && q.length >= 1) {
-      // ② 任务（前端过滤，单机本地不会海量）
-      try {
+      // ② 任务（主进程先做任务访问过滤）
+      if (_visible('page-task-center')) try {
         var tr = await window.api.task.list({ limit: 200, offset: 0 });
+        if (!_current(ticket)) return;
         var tasks = (tr && tr.tasks) ? tr.tasks : (Array.isArray(tr) ? tr : []);
         var ql = q.toLowerCase();
         tasks.filter(function (t2) {
           return ((t2.task_code || '') + ' ' + (t2.task_name || '')).toLowerCase().indexOf(ql) !== -1;
         }).slice(0, 6).forEach(function (t2) {
           results.push({
-            icon: 'list', label: (t2.task_code ? t2.task_code + ' · ' : '') + (t2.task_name || ''),
+            pageId: _taskTarget(t2).pageId, icon: 'list', label: (t2.task_code ? t2.task_code + ' · ' : '') + (t2.task_name || ''),
             sub: _t('任务'),
             run: function () { _jumpToTask(t2); },
           });
         });
       } catch (e) { /* ignore */ }
       // ③ 规则
-      try {
+      if (!_current(ticket)) return;
+      if (_visible('page-rules-center')) try {
         var rr = await window.api.rule.listConstraintRules({});
         var rules = (rr && rr.rules) ? rr.rules : (Array.isArray(rr) ? rr : []);
         var ql2 = q.toLowerCase();
@@ -148,13 +195,14 @@
           return ((r.rule_code || '') + ' ' + (r.rule_name || '')).toLowerCase().indexOf(ql2) !== -1;
         }).slice(0, 5).forEach(function (r) {
           results.push({
-            icon: 'shield', label: (r.rule_code ? r.rule_code + ' · ' : '') + (r.rule_name || ''),
-            sub: _t('规则'), run: function () { switchPage('page-rules-center'); },
+            pageId: 'page-rules-center', icon: 'shield', label: (r.rule_code ? r.rule_code + ' · ' : '') + (r.rule_name || ''),
+            sub: _t('规则'), run: function () { switchPage('page-rules-center', { searchCode: r.rule_code || r.rule_name }); },
           });
         });
       } catch (e) { /* ignore */ }
       // ④ 字段分级
-      try {
+      if (!_current(ticket)) return;
+      if (_visible('page-audit-center')) try {
         var fr = await window.api.field.listAll();
         var fields = Array.isArray(fr) ? fr : ((fr && fr.fields) ? fr.fields : []);
         var ql3 = q.toLowerCase();
@@ -162,14 +210,18 @@
           return ((f.field_code || '') + ' ' + (f.field_name || '')).toLowerCase().indexOf(ql3) !== -1;
         }).slice(0, 5).forEach(function (f) {
           results.push({
-            icon: 'field', label: (f.field_name || f.field_code || ''),
-            sub: _t('字段'), run: function () { switchPage('page-audit-center'); },
+            pageId: 'page-audit-center', icon: 'field', label: (f.field_name || f.field_code || ''),
+            sub: _t('字段'), run: function () { switchPage('page-audit-center', { searchCode: f.field_code }); },
           });
         });
       } catch (e) { /* ignore */ }
     }
 
-    _items = results;
+    if (!_current(ticket)) return;
+    _items = results.filter(function (it) {
+      it.ticket = ticket;
+      return _visible(it.pageId);
+    });
     _sel = 0;
     _renderList();
   }
@@ -181,6 +233,7 @@
       list.innerHTML = '<div class="cmdk-empty">' + _esc(_t('无匹配结果')) + '</div>';
       return;
     }
+    var shown = _items;
     list.innerHTML = _items.map(function (it, i) {
       return '<div class="cmdk-item' + (i === _sel ? ' is-active' : '') + '" data-i="' + i + '">' +
         '<span class="cmdk-item-icon">' + _icon(it.icon || 'arrow-right', { size: 15 }) + '</span>' +
@@ -190,26 +243,38 @@
     }).join('');
     Array.prototype.forEach.call(list.querySelectorAll('.cmdk-item'), function (el) {
       el.addEventListener('mousemove', function () {
+        if (shown !== _items) return;
         var i = parseInt(el.getAttribute('data-i'), 10);
         if (i !== _sel) { _sel = i; _renderList(); }
       });
-      el.addEventListener('click', function () { _run(parseInt(el.getAttribute('data-i'), 10)); });
+      el.addEventListener('click', function () { if (shown === _items) _run(parseInt(el.getAttribute('data-i'), 10)); });
     });
   }
 
   window.openCommandPalette = function () {
     if (!_isLoggedIn()) return;
     _ensureDom();
+    _invalidate();
     _open = true;
+    _owner = currentUserInfo;
+    _visit = window._pageVisit;
+    _composing = false;
     var ov = document.getElementById('cmdkOverlay');
     ov.style.display = 'flex';
     var input = document.getElementById('cmdkInput');
     input.value = '';
-    _build('');
-    setTimeout(function () { input.focus(); }, 20);
+    var ticket = _generation;
+    _build('', ticket);
+    setTimeout(function () { if (_current(ticket)) input.focus(); }, 20);
   };
   window.closeCommandPalette = function () {
+    if (!_open) return;
     _open = false;
+    _owner = _visit = null;
+    _composing = false;
+    _invalidate();
+    var input = document.getElementById('cmdkInput');
+    if (input) input.value = '';
     var ov = document.getElementById('cmdkOverlay');
     if (ov) ov.style.display = 'none';
   };
@@ -217,6 +282,7 @@
 
   // 全局快捷键：Cmd/Ctrl+K 唤起（捕获阶段，先于页面输入框）
   document.addEventListener('keydown', function (e) {
+    if (_composing || e.isComposing || e.keyCode === 229) return;
     if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
       e.preventDefault();
       window.toggleCommandPalette();

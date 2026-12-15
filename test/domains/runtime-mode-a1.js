@@ -1,5 +1,7 @@
 'use strict';
 
+const { reverseEvidenceFixturePacks } = require('./migration-reliability');
+
 /**
  * V6.3 Q1：V6.0 A1 运行模式测试域（SA1）。
  */
@@ -220,7 +222,7 @@ async function runRuntimeModeA1({
     let upgErr = null;
     try {
       const u = new SqliteA1(upgPath);
-      require('../helpers/reverse-v117-fixture')(u,migA1); u.exec(migA1.V60_REVERSE_SQL + migA1.V59_REVERSE_SQL);
+      reverseEvidenceFixturePacks(u, migA1); require('../helpers/reverse-v117-fixture')(u,migA1); u.exec(migA1.V60_REVERSE_SQL + migA1.V59_REVERSE_SQL);
       u.exec('DROP TABLE IF EXISTS system_runtime_profiles');
       u.pragma(`user_version = ${A1_PACK_VERSION - 1}`);
       u.close();
@@ -239,7 +241,7 @@ async function runRuntimeModeA1({
     let failErr = null, failVer = null, viewKept = false;
     try {
       const f = new SqliteA1(failPath);
-      require('../helpers/reverse-v117-fixture')(f,migA1); f.exec(migA1.V60_REVERSE_SQL + migA1.V59_REVERSE_SQL);
+      reverseEvidenceFixturePacks(f, migA1); require('../helpers/reverse-v117-fixture')(f,migA1); f.exec(migA1.V60_REVERSE_SQL + migA1.V59_REVERSE_SQL);
       f.exec('DROP TABLE IF EXISTS system_runtime_profiles');
       f.exec('CREATE VIEW system_runtime_profiles AS SELECT 1 AS id'); // 埋雷：撞名 → 建表失败
       f.pragma(`user_version = ${A1_PACK_VERSION - 1}`);

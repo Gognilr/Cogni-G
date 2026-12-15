@@ -1,3 +1,4 @@
+import { registerMappingChangeHandlers } from './mapping-change';
 import { dialog, ipcMain } from 'electron';
 import path from 'path';
 import { z } from 'zod';
@@ -30,8 +31,8 @@ import { historianImportService } from '../../services/historian-import-service'
 import { TagListError, TagListService } from '../../services/tag-list-service';
 import { supportedExtensions } from '../../services/file-adapters';
 import {
-  ConfirmOperatorMappingsSchema,
   ChangeColumnMappingSchema,
+  ConfirmOperatorMappingsSchema,
   OperatorMappingConfirmationService,
   OperatorMappingConfirmationError,
 } from '../../services/operator-mapping-confirmation-service';
@@ -62,7 +63,7 @@ function revocationService(): SourceMappingRevocationService {
 
 /** B2：渲染层请求体——**刻意不含 header_fingerprint_sha256**，指纹只能由主进程算。 */
 const BindHeaderFingerprintRequestSchema = z.object({
-  profile_id: z.string().uuid(),
+  profile_id: z.guid(),
   version: z.number().int().positive(),
   process_code: z.string().trim().min(1).max(128),
   file_path: z.string().trim().min(1).max(4_096),
@@ -111,6 +112,7 @@ function requireAdminWrite(ctx: IpcContext, capabilityToken?: string) {
 }
 
 export function registerSourceProfileHandlers(ctx: IpcContext): void {
+  registerMappingChangeHandlers(ctx);
   ipcMain.handle('sourceProfile:listMappingRevocations', (_event, raw: unknown) => {
     const parsed = parseIpcInput(ListMappingRevocationsSchema, raw);
     if (!parsed.ok) return parsed.result;
@@ -330,17 +332,10 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('fieldMapping:publishRevision', (_event, raw: unknown, capabilityToken?: string) => {
-    const parsed = parseIpcInput(GovernedPublishSourceMappingRevisionSchema, raw);
-    if (!parsed.ok) return parsed.result;
-    const auth = requireAdminWrite(ctx, capabilityToken);
-    if (auth) return auth;
-    try {
-      const published = service().publishMappingRevision(parsed.data, actor(ctx));
-      kickRebindJobs();
-      return ipcOk(published);
-    } catch (error) {
-      return sourceError(error, 'SOURCE_MAPPING_PUBLISH_FAILED');
-    }
+    // ABI-only: a legacy confirmation token never authorizes a retired write route.
+    void capabilityToken;
+    const legacy = parseIpcInput(GovernedPublishSourceMappingRevisionSchema, raw);
+    return legacy.ok ? ipcErr('R59_APPROVAL_REQUIRED', '请先预览并提交映射变更提议；原入口不能直接生效。') : legacy.result;
   });
 
   ipcMain.handle('fieldMapping:resolveExact', (_event, raw: unknown) => {
@@ -357,7 +352,7 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
   // V6.9 I3c：读取、候选和提交都以服务端回执范围为准；渲染层不提供工艺或换算公式。
   const ReceiptRefSchema = z.object({ batch_id: z.number().int().positive() }).strict();
   const ColumnRefSchema = ReceiptRefSchema.extend({ raw_tag: z.string().trim().min(1).max(256) }).strict();
-  const JobRefSchema = z.object({ job_id: z.string().uuid() }).strict();
+  const JobRefSchema = z.object({ job_id: z.guid() }).strict();
   const authorizeReceipt = (batchId: number) => {
     ctx.requireAuth();
     const scope = receiptMappingScope(getDatabase(), batchId);
@@ -388,23 +383,12 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
     catch (error) { return sourceError(error, 'RECEIPT_MAPPING_CANDIDATES_FAILED'); }
   });
   ipcMain.handle('sourceProfile:changeColumnMapping', (_event, raw: unknown, capabilityToken?: string) => {
-    const parsed = parseIpcInput(ChangeColumnMappingSchema, raw);
-    if (!parsed.ok) return parsed.result;
-    try {
-      authorizeReceipt(parsed.data.batch_id);
-      capabilityManager.verify(capabilityToken || '', 'historian.import', { reusable: true });
-      const db = getDatabase(), repo = new MappingRevisionRepository(db);
-      const revisions = new MappingRevisionService(repo, { write(event) {
-        auditRepository.writeAuditLog({ action_code: event.actionCode, action_target_type: event.targetType, action_target_uuid: event.targetId,
-          operator_name: event.actor.operatorName, detail_json: JSON.stringify(event.detail) });
-      } });
-      const confirmation = new OperatorMappingConfirmationService(db, service(), revisions);
-      const decisions = new AutomaticMappingDecisionService(db);
-      const result = confirmation.changeColumnMapping(parsed.data, (column, pc) => decisions.changeCandidates(column, pc), actor(ctx));
-      kickRebindJobs();
-      return ipcOk(result);
-    } catch (error) { return sourceError(error, 'RECEIPT_MAPPING_CHANGE_FAILED'); }
+    // ABI-only: a legacy confirmation token never authorizes a retired write route.
+    void capabilityToken;
+    const legacy = parseIpcInput(ChangeColumnMappingSchema, raw);
+    return legacy.ok ? ipcErr('R59_APPROVAL_REQUIRED', '请先预览并提交映射变更提议；原入口不能直接生效。') : legacy.result;
   });
+
   ipcMain.handle('sourceProfile:rebindJob', (_event, raw: unknown) => {
     const parsed = parseIpcInput(JobRefSchema, raw);
     if (!parsed.ok) return parsed.result;

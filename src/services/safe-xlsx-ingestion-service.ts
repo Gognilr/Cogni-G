@@ -1,13 +1,15 @@
 /**
  * P0-B · 不可信 XLSX 的唯一摄入端口。
  *
- * 主进程只做有界文件读取和 ZIP 元数据预检；实际工作簿解析在带内存上限和超时的
- * worker_threads Worker 内完成。旧 XLS/二进制 BIFF 永久拒绝。
+ * 普通导入：主进程有界读取和 ZIP 元数据预检，受限 Worker 解析；
+ * 具名核对：须先有独立宿主回执，ZIP 预检与解析均在该宿主内。旧 XLS/BIFF 永久拒绝。
  */
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { Worker } from 'worker_threads';
+import type { ReviewHost } from './workbook-review-host';
+import { REVIEW_BUDGET } from './workbook-review-limits';
 import { FileAdapterError, type CellValue } from './file-adapters/types';
 import { IMPORT_BUDGET } from './file-adapters/shared';
 
@@ -37,6 +39,12 @@ export const SAFE_XLSX_DEFAULTS = Object.freeze({
 });
 
 export interface SafeXlsxParseOptions {
+  /** 临时核对专用：拒绝不透明单元格，不允许预览截断或静默选错工作表。 */
+  review?: 'sheets' | 'detail';
+  signal?: AbortSignal;
+  /** 仅具名核对调用方可提供主进程宿主及活权限检查，不是对外 IPC 字段。 */
+  reviewHost?: ReviewHost;
+  check?: () => void;
   maxFileBytes?: number;
   maxRows?: number;
   maxColumns?: number;
@@ -53,6 +61,7 @@ export interface SafeXlsxParseOptions {
 }
 
 export interface SafeXlsxSheet {
+  review?: { firstColumn: number; percentCells: string[] };
   name: string;
   rows: CellValue[][];
   /** 每条 rows 项在原始工作表中的 1-based 行号；空白行不会压缩来源位置。 */
@@ -69,12 +78,14 @@ export interface SafeXlsxResult {
   sheets: SafeXlsxSheet[];
   /** V6.9 F6：工作簿里全部工作表名。 */
   allSheetNames: string[];
+  reviewSheetIndexes?: number[];
 }
 
-interface WorkerReply {
+export interface WorkerReply {
   ok: boolean;
   sheets?: SafeXlsxSheet[];
   sheetNames?: string[];
+  reviewSheetIndexes?: number[];
   errorCode?: string;
   message?: string;
 }
@@ -196,7 +207,7 @@ function readBoundedRegularFile(filePath: string, maxBytes: number): {
   }
 }
 
-function assertZipBudget(buffer: Buffer): void {
+export function assertZipBudget(buffer: Buffer): void {
   const signature = buffer.subarray(0, 4);
   const validSignature =
     signature.equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])) ||
@@ -341,6 +352,33 @@ export class SafeXlsxIngestionService {
       ? [...new Set(options.sheetNames.map(String).map(name => name.trim()).filter(Boolean))].slice(0, 32)
       : undefined;
 
+    if (options.signal?.aborted) throw new SafeXlsxError('REVIEW_CANCELLED', '核对已取消');
+    if (options.review) {
+      if (!options.reviewHost || !options.signal || !options.check || options.sheetNames ||
+          (options.review !== 'sheets' && options.review !== 'detail') ||
+          (options.review === 'sheets' ? options.sheet !== undefined :
+            typeof options.sheet !== 'number' || !Number.isSafeInteger(options.sheet) || options.sheet < 0 || options.sheet >= 256)) {
+        throw new SafeXlsxError('REVIEW_UNAVAILABLE', '受限工作簿核对条件不足');
+      }
+      const source: { file?: ReturnType<typeof readBoundedRegularFile> } = {};
+      const reply = await options.reviewHost.parse({
+        review: options.review, sheet: typeof options.sheet === 'number' ? options.sheet : undefined,
+        signal: options.signal, check: options.check,
+        load() {
+          if (source.file) throw new SafeXlsxError('REVIEW_UNAVAILABLE', '核对读取无效');
+          source.file = readBoundedRegularFile(filePath, Math.min(maxFileBytes, REVIEW_BUDGET.maxFileBytes));
+          return { buffer: source.file.buffer, sha256: source.file.sha256 };
+        },
+      });
+      const file = source.file;
+      if (!file || options.signal.aborted) throw new SafeXlsxError('REVIEW_CANCELLED', '核对已取消');
+      const sheets = assertWorkerResult(reply, REVIEW_BUDGET);
+      if (sheets.some(sheet => sheet.truncated)) throw new SafeXlsxError('REVIEW_SIZE', '工作表超过核对上限');
+      return {
+        filePath: file.realPath, fileName: path.basename(file.realPath), sha256: file.sha256, sheets,
+        reviewSheetIndexes: reply.reviewSheetIndexes, allSheetNames: reply.sheetNames ?? [],
+      };
+    }
     const file = readBoundedRegularFile(filePath, maxFileBytes);
     assertZipBudget(file.buffer);
     const workerPath = path.join(__dirname, 'xlsx-parse-worker.js');
@@ -371,6 +409,7 @@ export class SafeXlsxIngestionService {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        options.signal?.removeEventListener('abort', cancel);
         fn();
       };
       const timer = setTimeout(() => {
@@ -379,6 +418,11 @@ export class SafeXlsxIngestionService {
           reject(new SafeXlsxError('XLSX_PARSE_TIMEOUT', `Excel 解析超过 ${timeoutMs}ms 安全时限`));
         });
       }, timeoutMs);
+      const cancel = (): void => finish(() => {
+        void worker.terminate();
+        reject(new SafeXlsxError('REVIEW_CANCELLED', '核对已取消'));
+      });
+      options.signal?.addEventListener('abort', cancel, { once: true });
       worker.once('message', (message: WorkerReply) => finish(() => resolve(message)));
       worker.once('error', () => finish(() => reject(new SafeXlsxError('XLSX_WORKER_FAILED', 'Excel 解析进程异常退出'))));
       worker.once('exit', code => {

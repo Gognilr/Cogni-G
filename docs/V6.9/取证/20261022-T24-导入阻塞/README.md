@@ -19,7 +19,7 @@
 
 实现文件：pairing-read-budget.ts、import-data-group-service.ts、historian-import-service.ts。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t24-consistency](green-t24-consistency.log)，数字exit0。
+- 恢复后专项 `green-t24-consistency.log`（原始日志未随此快照入库；[退出码回执](green-t24-consistency.exit)），数字exit0。
 
 负责人已扩展授权修复同步配对；原始量测、固定版本与恢复旧行为的真实量测和完整内容哈希比较见本目录。只读分片不能跨并发写入拼证据，不能在事务里让出。
 

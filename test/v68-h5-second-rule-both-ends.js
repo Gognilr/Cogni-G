@@ -141,13 +141,27 @@ async function main() {
       assert.strictEqual(run([nested(F.ghost, 30, 60)]).passed, false, '嵌套形态的任务外字段同样被拦');
     });
 
-    check('⑥ 任务内但无安全范围的字段 → 不硬拦（过程值无范围/不外发、产品、原料、中间产物表）', () => {
+    check('⑥ 任务内无范围字段只提示未判定；不外发、产品、原料、中间产物在界内不误拦', () => {
       const res = run([
-        flat(F.noRange, 1, 9999), flat(F.noSend, 500, 900), flat(F.prod, 500, 900),
-        flat(F.raw, 500, 900), flat(F.stage, 500, 900), nested(F.stage, 500, 900),
+        flat(F.noRange, 1, 9999), flat(F.noSend, 10, 100), flat(F.prod, 0, 10),
+        flat(F.raw, 0, 10), flat(F.stage, 0, 10), nested(F.stage, 0, 10),
       ]);
       assert.strictEqual(res.passed, true, `任务内字段不得被当作任务外硬拦：${JSON.stringify(res.violations)}`);
       assert.strictEqual(res.violations.length, 0);
+      assert.match(res.summary, /1 个任务内目标无可用字段边界，未作区间判定/);
+    });
+
+    check('⑥b 不外发不等于无约束：原越界区间在四类任务字段均应硬拦，不算已预披露', () => {
+      for (const [code, shape, limit] of [
+        [F.noSend, flat, 100], [F.prod, flat, 10], [F.raw, flat, 10],
+        [F.stage, flat, 10], [F.stage, nested, 10],
+      ]) {
+        const res = run([shape(code, 500, 900)]);
+        assert.strictEqual(res.passed, false, code);
+        assert.deepStrictEqual(hardOf(res, code).map(v => [
+          v.range_end, v.actual_value, v.limit_value, v.was_predisclosed === true,
+        ]), [['lower', 500, limit, false], ['upper', 900, limit, false]], code);
+      }
     });
 
     check('⑦ soft 约束两端同样生效，只告警不翻 passed', () => {
@@ -335,6 +349,40 @@ async function main() {
       const passOk = restore([nested(e.pass, 30, 60)]);
       assert.strictEqual(passOk.rule_check.passed, true, 'P3_PASS 合规放行');
       assert.strictEqual(passOk.rule_check.violations.length, 0, '合规直通字段无任何 SOFT/HARD');
+    });
+    check('Q-211 正负目标百分数还原、单边空值与负数仿射', () => {
+      const { desensitizationPipeline } = require('../dist/services/desensitization-pipeline');
+      const { desensitizationService } = require('../dist/services/desensitization-service');
+      const { v2ProtocolAdapter } = require('../dist/services/v2-protocol-adapter');
+      const fields = { positive: `h5_pos_${stamp}`, negative: `h5_neg_${stamp}` };
+      for (const [key, code] of Object.entries(fields)) {
+        const target = key === 'positive' ? 50 : -50;
+        addDict.run(code, code, -100, 100, 'hard');
+        addProc.run(task, stage, unit, code, code, target, 1);
+        db.prepare(`INSERT INTO task_field_mappings (task_id, target_field_category, original_field_code,
+          original_field_name, desensitized_value, strategy_type, strategy_params_json)
+          VALUES (?, 'process_metric', ?, ?, '0', 'P1_DEVIATION', ?)`).run(task, code, code, JSON.stringify({ target_value: target }));
+      }
+      const restore = (code, lo, hi) => {
+        const raw = nested(code, lo, hi);
+        raw.suggestion_five_part.goal = { goal_text: '核对偏差' };
+        const parsed = v2ProtocolAdapter.filterValidRecommendations([raw]);
+        const { restored_json } = desensitizationPipeline.restore(task, { recommendations: parsed });
+        const magnitude = restored_json.recommendations[0].suggestion_five_part.magnitude;
+        return [magnitude.suggested_range_min, magnitude.suggested_range_max];
+      };
+      for (const [code, expected] of [[fields.positive, [49, 50.5]], [fields.negative, [-50.5, -49]]]) {
+        restore(code, -2, 1).forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 1e-9));
+      }
+      assert.deepStrictEqual(restore(fields.positive, null, 0.8), [null, 50.4]);
+      assert.deepStrictEqual(restore(fields.negative, null, 0.8), [-50.4, null]);
+      assert.deepStrictEqual(restore(fields.negative, 1, -2), [-49, -50.5], '模型倒置区间仍交第二道规则拦截');
+      const clipped = {};
+      assert.strictEqual(desensitizationService.applyRangeClipping('-50', undefined, clipped), '-50');
+      assert.deepStrictEqual(clipped, { range_min: -60, range_max: -40 });
+      const { a, b, epsilon } = desensitizationPipeline.getAffineParams(fields.negative, -50, task);
+      assert.ok(a < 0.1 && a > 0, '负单点应使用有序区间，而非恒等仿射');
+      assert.ok(Math.abs(((a * -50 + b + epsilon) - epsilon - b) / a + 50) < 1e-9);
     });
   } finally {
     try { if (databaseModule && databaseModule.closeDatabase) databaseModule.closeDatabase(); } catch { /* ignore */ }

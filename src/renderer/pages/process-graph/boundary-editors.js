@@ -214,9 +214,12 @@ async function pgbNodeSave() {
     if (seen[r.field]) { showToast(t('「{name}」重复了，同一个参数只能设置一项', { name: label }), 'error'); return; }
     seen[r.field] = true;
     var lo = _pgbParseNum(r.min); var hi = _pgbParseNum(r.max);
-    if (lo.empty || hi.empty || lo.bad || hi.bad) { showToast(t('「{name}」的上下限必须都是数值', { name: label }), 'error'); return; }
-    if (lo.value >= hi.value) { showToast(t('「{name}」的下限必须小于上限', { name: label }), 'error'); return; }
-    var entry = { min: lo.value, max: hi.value };
+    if (lo.bad || hi.bad) { showToast(t('「{name}」的上下限必须都是数值', { name: label }), 'error'); return; }
+    if (lo.empty && hi.empty) { showToast(t('「{name}」的上下限至少要填一端', { name: label }), 'error'); return; }
+    if (!lo.empty && !hi.empty && lo.value >= hi.value) { showToast(t('「{name}」的下限必须小于上限', { name: label }), 'error'); return; }
+    var entry = {};
+    if (!lo.empty) entry.min = lo.value;
+    if (!hi.empty) entry.max = hi.value;
     if (r.unit) entry.unit = r.unit;
     obj[r.field] = entry;
   }

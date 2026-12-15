@@ -11,6 +11,7 @@ import { archiveMaintenanceService } from '../../services/archive-maintenance-se
 import { PRODUCT_VERSION_LABEL } from '../../shared/product-version';
 import { auditRepository } from '../../repositories/audit-repository';
 import { taskRepository } from '../../repositories/task-repository';
+import { executeTaskCascade } from '../../repositories/task-cascade-policy';
 import { processRepository } from '../../repositories/process-repository';
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { ipcErr, IPC_ERROR_CODES } from '../ipc-result';
@@ -22,6 +23,7 @@ import { getDatabase } from '../database';
 import { argon2id, argon2Verify } from 'hash-wasm';
 import crypto from 'crypto';
 import { reportRegistryService, ReportRegistration } from '../../services/report-registry-service';
+import { readClosedReport } from '../../services/closed-task-report';
 import { reportEvidenceService } from '../../services/report-evidence-service';
 import { safeXlsxIngestionService } from '../../services/safe-xlsx-ingestion-service';
 import { importTaskTemplateFile } from '../../services/task-file-import-service';
@@ -132,6 +134,7 @@ export async function renderReportPdf(html: unknown, options: RenderReportPdfOpt
 }
 
 export function registerSystemHandlers(ctx: IpcContext): void {
+  let clearingDatabase = false;
   type ReportEntityId = number | string;
   type ReportAccessRoot = { rootKey: string; bindingKey: string };
   type CodedError = Error & { errorCode?: string };
@@ -418,6 +421,17 @@ export function registerSystemHandlers(ctx: IpcContext): void {
   ipcMain.handle('template:importTaskData', async (_event, taskId: number) => {
     ctx.assertEntityAccess('task', taskId, 'write');
     ctx.requireAuth();
+    const owner = ctx.currentUser();
+    const ownerId = owner.id;
+    // Both the native picker and parser yield. Never attribute an earlier request
+    // to a replacement login (including a re-login with the same numeric id).
+    const recheck = () => {
+      ctx.requireAuth();
+      if (ctx.currentUser() !== owner || owner.id !== ownerId) {
+        throw Object.assign(new Error('登录状态已变更，请重新选择模板'), { errorCode: 'UNAUTHORIZED' });
+      }
+      ctx.assertEntityAccess('task', taskId, 'write');
+    };
     try {
       if (!taskRepository.getTaskById(taskId)) return { ok: false, error: '任务不存在' };
 
@@ -427,6 +441,7 @@ export function registerSystemHandlers(ctx: IpcContext): void {
         properties: ['openFile'],
       });
       if (canceled || !filePaths.length) return { canceled: true };
+      recheck();
       ctx.assertSafeFilePath(filePaths[0]);
 
       const workbook = await safeXlsxIngestionService.parseFile(filePaths[0], {
@@ -438,8 +453,9 @@ export function registerSystemHandlers(ctx: IpcContext): void {
         maxTotalStringChars: 8 * 1024 * 1024,
         timeoutMs: 10_000,
       });
+      recheck();
       const db = getDatabase();
-      const user = ctx.currentUser();
+      const user = owner;
       const imported = importTaskTemplateFile(db, taskId, workbook, {
         userId: user.id,
         name: user.display_name || user.username,
@@ -465,10 +481,42 @@ export function registerSystemHandlers(ctx: IpcContext): void {
     ? { brand: 'Cogni-G', report: 'Intelligent Analysis Report', confidential: 'Local Confidential', generated: 'Generated', page: 'Page', pdfFail: 'PDF export failed. Check disk space or file permissions.', docFail: 'Word export failed. Check disk space or file permissions.' }
     : { brand: '工智策', report: '智能分析报告', confidential: '本地保密', generated: '生成于', page: '第', pdfFail: 'PDF 导出失败，请检查磁盘空间或文件权限', docFail: 'Word 导出失败，请检查磁盘空间或文件权限' };
 
-  const appendFormalEvidence = (html: string, registration: ReportRegistration | undefined, locale: 'zh' | 'en'): { html: string; metadata: Record<string, unknown> } => {
-    if (!registration || registration.entity_type !== 'task' || registration.entity_id == null) return { html, metadata: {} };
-    const appendix = reportEvidenceService.buildTaskAppendix(Number(registration.entity_id), locale);
-    return { html: html + appendix.html, metadata: { report_evidence_sha256: appendix.evidence_sha256, evidence_schema: 'gongzhice-report-evidence-v1' } };
+  type ReportRequest = ReportRegistration & { preview?: unknown };
+  const previewChanged = { ok: false, errorCode: 'REPORT_PREVIEW_CHANGED' } as const;
+  // 结案只读同一封存件；未结案核对决策、C1 和预览附录摘要。保存对话框期间不持有事务，
+  // 返回时按同一授权重读；任何可见的版本或附录摘要变化均在写文件、登记之前终止。
+  const prepareReport = (html: string, request: ReportRequest | undefined, taskCode: string, locale: 'zh' | 'en') => {
+    const { preview, ...fields } = request ?? {};
+    const registration = validateReportRegistration(request == null ? undefined : fields, taskCode);
+    const formalTask = registration?.report_type != null && String(registration.report_type).trim() === 'formal_task_analysis';
+    const guarded = registration?.entity_type === 'task';
+    if (formalTask && !guarded) throw reportError('EVIDENCE_INCOMPLETE', '正式任务报告必须绑定任务');
+    const owner = guarded ? ctx.currentUser().id : null;
+    const checkOwner = () => {
+      if (guarded) {
+        if (ctx.currentUser().id !== owner) throw reportError('UNAUTHORIZED', '登录状态已变更');
+        ctx.assertEntityAccess('task', Number(registration.entity_id), 'export');
+      }
+    };
+    const read = (): {html: string; metadata: Record<string, unknown>} | null => {
+      if (!registration || registration.entity_type !== 'task' || registration.entity_id == null) return { html, metadata: {} };
+      const id = Number(registration.entity_id);
+      return getDatabase().transaction(() => {
+        const closed = readClosedReport(id, locale);
+        if (closed) {
+          if (!formalTask || closed.task_code !== taskCode || !closed.marker || preview !== closed.marker) return null;
+          ctx.assertEntityAccess('task', id, 'read');
+          ctx.assertEntityAccess('task', id, 'execute');
+          // Never accept the renderer's body, even with an authentic preview token.
+          return { html:closed.html, metadata:{ report_evidence_sha256:closed.evidence_sha256,
+            closed_report_sha256:closed.sha256, evidence_schema:'gongzhice-report-evidence-v1' } };
+        }
+        const appendix = reportEvidenceService.buildTaskAppendix(id, locale);
+        if (formalTask && !reportEvidenceService.matchesPreview(id, preview, appendix.evidence_sha256)) return null;
+        return { html: html + appendix.html, metadata: { report_evidence_sha256: appendix.evidence_sha256, evidence_schema: 'gongzhice-report-evidence-v1' } };
+      })();
+    };
+    return { registration, checkOwner, read, guarded };
   };
 
   ipcMain.handle('report:pickAndVerify', async (_event, raw: unknown) => {
@@ -488,11 +536,13 @@ export function registerSystemHandlers(ctx: IpcContext): void {
     } catch (e) { return ipcErr('REPORT_VERIFY_FAILED', (e as Error).message); }
   });
 
-  ipcMain.handle('report:exportPdf', async (_event, html: string, taskCode: string, registration?: ReportRegistration, lang?: unknown) => {
+  ipcMain.handle('report:exportPdf', async (_event, html: string, taskCode: string, registration?: ReportRequest, lang?: unknown) => {
     ctx.requireAuth();
     const locale = reportLang(html, lang); const words = reportText(locale);
-    const validatedRegistration = validateReportRegistration(registration, taskCode);
+    const { registration: validatedRegistration, guarded, read, checkOwner } = prepareReport(html, registration, taskCode, locale);
     try {
+      const before = guarded ? read()?.metadata.report_evidence_sha256 : undefined;
+      if (guarded && !before) return previewChanged;
       const safeName = (taskCode || 'report').replace(/[^A-Za-z0-9_\u4e00-\u9fff\-]/g, '_');
       const { canceled, filePath } = await dialog.showSaveDialog({
         title: 'Export Analysis Report (PDF)',
@@ -500,8 +550,12 @@ export function registerSystemHandlers(ctx: IpcContext): void {
         filters: [{ name: 'PDF', extensions: ['pdf'] }],
       });
       if (canceled || !filePath) return { canceled: true };
-      const formal = appendFormalEvidence(html, validatedRegistration, locale);
+      checkOwner();
+      const formal = read();
+      if (!formal || (guarded && before !== formal.metadata.report_evidence_sha256)) return previewChanged;
       const rendered = await renderReportPdf(formal.html, { safeName, locale, words });
+      checkOwner();
+      if (guarded && before !== read()?.metadata.report_evidence_sha256) return previewChanged;
       fs.writeFileSync(filePath, rendered.pdfData);
       const user = ctx.currentUser();
       const reportId = reportRegistryService.register(rendered.safeHtml, 'pdf', { userId: user.id, name: user.display_name || user.username }, validatedRegistration ? { ...validatedRegistration, metadata: { ...(validatedRegistration.metadata || {}), ...formal.metadata } } : undefined);
@@ -513,11 +567,13 @@ export function registerSystemHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('report:exportDoc', async (_event, html: string, taskCode: string, registration?: ReportRegistration, lang?: unknown) => {
+  ipcMain.handle('report:exportDoc', async (_event, html: string, taskCode: string, registration?: ReportRequest, lang?: unknown) => {
     ctx.requireAuth();
     const locale = reportLang(html, lang); const words = reportText(locale);
-    const validatedRegistration = validateReportRegistration(registration, taskCode);
+    const { registration: validatedRegistration, guarded, read, checkOwner } = prepareReport(html, registration, taskCode, locale);
     try {
+      const before = guarded ? read()?.metadata.report_evidence_sha256 : undefined;
+      if (guarded && !before) return previewChanged;
       const safeName = (taskCode || 'report').replace(/[^A-Za-z0-9_\u4e00-\u9fff\-]/g, '_');
       const { canceled, filePath } = await dialog.showSaveDialog({
         title: 'Export Analysis Report (Word)',
@@ -528,7 +584,9 @@ export function registerSystemHandlers(ctx: IpcContext): void {
       // S3 报告精装：HTML-in-Word（Word/WPS 直接打开）。@page 设页边距 + 页眉页脚（mso 域），
       // 表格发丝线（0.5pt 淡灰）、字体统一（正文宋体 / 标题黑体 / 数字等宽）、表头浅底，对外门面专业一致。
       const genDate = new Date().toLocaleDateString(locale === 'en' ? 'en-CA' : 'zh-CN');
-      const formal = appendFormalEvidence(html, validatedRegistration, locale);
+      checkOwner();
+      const formal = read();
+      if (!formal || (guarded && before !== formal.metadata.report_evidence_sha256)) return previewChanged;
       const safeHtml = sanitizeReportHtml(formal.html);
       const docHtml = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8">
 <style>
@@ -619,54 +677,62 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
   });
 
   // 一键清库（需要超级密码 + Capability Token；自动先备份再清）
-  ipcMain.handle('setting:clearDatabase', async (_event, params: {
-    superPassword: string;
-    sections: string[];
-    capabilityToken: string;
-  }) => {
-    ctx.requireAuth();
-    const capErr2 = consumeCapabilityOrErr(params.capabilityToken, 'setting.clearDatabase', { targetType: 'system' });
+  const clearDatabaseSchema = z.object({
+    superPassword: z.string().min(1),
+    sections: z.array(z.enum(['analysis_tasks', 'ml_training', 'corpus', 'prompt_templates',
+      'knowledge_docs', 'desens_rules', 'expert_rules', 'case_reviews', 'feedback', 'audit_logs', 'backup_history'])).min(1).max(11),
+    capabilityToken: z.string().min(1),
+  }).strict();
+  ipcMain.handle('setting:clearDatabase', (_event, input: unknown) => guardIpc(async () => {
+    const parsed = parseIpcInput(clearDatabaseSchema, input);
+    if (!parsed.ok) return parsed;
+    try { ctx.requireAdmin(); } catch { return ipcErr('UNAUTHORIZED', '一键清库仅限管理员操作'); }
+    const params = parsed.data;
+    const opName = ctx.actor().name;
+    if (clearingDatabase) return ipcErr('CLEAR_DATABASE_IN_PROGRESS', '正在清除数据，请等待操作结束');
+    const capErr2 = consumeCapabilityOrErr(params.capabilityToken, 'setting.clearDatabase', {
+      targetType: 'system', targetId: 0, operatorName: opName,
+    });
     if (capErr2) return capErr2;
+    clearingDatabase = true;
+    try {
+      return await clearDatabase(params.superPassword, [...new Set(params.sections)], opName);
+    } finally {
+      clearingDatabase = false;
+    }
+  }, '清除数据库失败'));
 
+  async function clearDatabase(superPassword: string, sections: string[], opName: string) {
+    const owner = ctx.currentUser();
+    const ownerId = owner.id;
+    const db = getDatabase();
+    const stillCurrent = () => {
+      try {
+        ctx.requireAdmin();
+        return ctx.currentUser() === owner && owner.id === ownerId && getDatabase() === db && db.open;
+      } catch {
+        return false;
+      }
+    };
     const hash = settingsRepository.get('super_dev_password_hash');
     if (!hash) return ipcErr('SUPER_PASSWORD_NOT_SET', '超级密码尚未设置，请先在「危险操作」页面配置');
-    const pwOk = await argon2Verify({ password: params.superPassword, hash });
+    const pwOk = await argon2Verify({ password: superPassword, hash });
     if (!pwOk) return ipcErr('INVALID_PASSWORD', '超级密码错误');
 
-    const allowedSections = ['analysis_tasks', 'ml_training', 'corpus', 'prompt_templates',
-      'knowledge_docs', 'desens_rules', 'expert_rules', 'case_reviews',
-      'feedback', 'audit_logs', 'backup_history'];
-    const sections = (params.sections || []).filter((s: string) => allowedSections.includes(s));
-    if (sections.length === 0) return ipcErr('INVALID_PARAMS', '未选择任何清除项');
+    if (!stillCurrent()) return ipcErr('STATE_CONFLICT', '校验期间用户或数据库已变化，未清除数据。请重新确认。');
+    const backup = await backupService.createPreClearBackup(opName);
+    if (backup.success !== true || !backup.filePath) {
+      return ipcErr('CLEAR_DATABASE_BACKUP_FAILED', `未能创建清库前的加密备份，数据未清除。${backup.error ?? ''}`);
+    }
 
-    const { getCurrentUser } = await import('../ipc-context');
-    const user = getCurrentUser();
-    const opName = user?.username || 'unknown';
-
-    // 自动备份（跳过备份密码：使用内置操作者备份）
-    try { await backupService.createBackup('', opName + '_cleardb_autobackup'); } catch { /* 不阻断 */ }
-
-    const db = getDatabase();
+    if (!stillCurrent()) return ipcErr('STATE_CONFLICT', '备份期间用户或数据库已变化，未清除数据。请重新确认。');
     const sectionTableMap: Record<string, string[]> = {
-      // 任务主表必须最后删除；列表按外键叶子→父表排列，覆盖当前 schema 的任务派生数据。
-      analysis_tasks: [
-        'task_raw_material_metric_values', 'task_process_metric_values', 'task_stage_result_values',
-        'execution_feedbacks', 'recommendations', 'task_raw_materials', 'task_process_units',
-        'task_process_stages', 'task_device_areas', 'task_product_result_values', 'task_process_events',
-        'process_events', 'task_data_quality_flags', 'task_field_mappings', 'ml_prediction_results',
-        'rule_check_logs', 'task_model_results', 'task_model_arbitration', 'task_export_logs',
-        'external_call_audits', 'outbound_security_audits', 'decision_snapshots', 'restore_audit_logs',
-        'prompt_template_usages', 'dimensionless_refs',
-        'ai_inference_lineage', 'distillation_corpus', 'econ_calc_snapshots', 'golden_batches',
-        'case_reviews', 'batch_genealogy', 'task_similarity_cache', 'analysis_tasks_archive', 'analysis_tasks'
-      ],
       // P1-02 修复：ML 训练样本池/模型是 Python 文件持久化（ml/models/<process_code>/），不在 SQLite。
       //   SQLite 端仅 ml_prediction_results（预测缓存）。真实文件池由下方 clearMLData(pc) 逐工艺清。
       //   原映射含 ml_training_pool/ml_training_jobs/ml_models 三张不存在的表（DELETE 静默失败），
       //   导致勾选「清除 ML 训练数据」时真实训练池纹丝不动——故移除死表名。
       ml_training:      ['ml_prediction_results'],
       corpus:           ['distillation_corpus'],
-      prompt_templates: ['prompt_template_versions', 'prompt_template_usages', 'prompt_templates'],
       knowledge_docs:   ['local_knowledge_docs'],
       desens_rules:     ['desensitization_rules', 'strategy_template_activations', 'desensitization_strategy_templates'],
       expert_rules:     ['expert_experiences', 'constraint_rules'],
@@ -680,34 +746,46 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
       backup_history:   [],
     };
 
-    const cleared: string[] = [];
+    const cleared = new Set<string>();
     const auditChainNotices: string[] = [];
     const tableExists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?");
     const clearSelected = db.transaction(() => {
+      if (sections.includes('analysis_tasks')) {
+        for (const table of executeTaskCascade(db)) cleared.add(table);
+        db.prepare('DELETE FROM analysis_tasks').run();
+        cleared.add('analysis_tasks');
+      }
+      if (sections.includes('prompt_templates')) {
+        for (const tbl of ['prompt_template_usages', 'prompt_template_versions']) {
+          db.prepare(`DELETE FROM ${tbl} WHERE template_code IN (SELECT template_code FROM prompt_templates WHERE is_default = 0)`).run();
+          cleared.add(tbl);
+        }
+        db.prepare('DELETE FROM prompt_templates WHERE is_default = 0').run();
+        cleared.add('prompt_templates');
+      }
       for (const section of sections) {
         const tables = sectionTableMap[section] || [];
         for (const tbl of tables) {
           if (!tableExists.get(tbl)) continue; // 兼容旧版本库中尚不存在的可选表
           db.prepare(`DELETE FROM ${tbl}`).run();
-          cleared.push(tbl);
+          cleared.add(tbl);
         }
         if (section === 'audit_logs') {
           auditChainNotices.push('主审计日志为仅追加哈希链，未删除；已清除外发调用/外发安全/还原审计三类记录');
         }
       }
+      if (sections.includes('backup_history')) {
+        const { cleared_before } = auditRepository.clearBackupHistory(opName);
+        cleared.add('backup_history:marker@' + cleared_before);
+        auditChainNotices.push('备份历史已按仅追加方式清除（审计链未被删改，历史记录不再展示）');
+      }
+      auditRepository.writeAuditLog({ action_code: 'DATABASE_CLEARED', action_target_type: 'system', action_target_id: 0, operator_name: opName,
+        detail_json: JSON.stringify({ sections, cleared: [...cleared], backup_file: path.basename(backup.filePath!) }) });
     });
     clearSelected();
 
-    // QW1：「清除备份历史」改为仅追加实现——追加一条清除标记（后续列表按标记时间过滤），
-    //   绝不再从 audit_logs 中间挖行（那会让 verifyChain 永久断裂）。故置于清除事务之外。
-    if (sections.includes('backup_history')) {
-      const { cleared_before } = auditRepository.clearBackupHistory(opName);
-      cleared.push('backup_history:marker@' + cleared_before);
-      auditChainNotices.push('备份历史已按仅追加方式清除（审计链未被删改，历史记录不再展示）');
-    }
-
     // P1-02 修复：勾选「清除 ML 训练数据」时，逐工艺清真实 Python 文件池（data_pool.json + 模型 + OOD/MSPC/快照）。
-    //   ML 服务离线时非阻断（与自动备份同语义），cleared 标记 ml_pool:<pc> 便于审计与前端提示。
+    //   ML 服务离线不回滚已提交的 SQLite 事务，按工艺记录文件池清理结果。
     let mlPoolWarning: string | null = null;
     if (sections.includes('ml_training')) {
       try {
@@ -716,18 +794,18 @@ th{background:#f2f5f9;font-weight:bold;text-align:left;}
         // 所有已定义工艺 + 默认工艺（needle_coke）各清一次；去重防漏。
         const procs = new Set<string>(['needle_coke']);
         try { for (const p of graphRepository.listProcesses()) if (p.process_code) procs.add(p.process_code); } catch { /* 无工艺表则仅清默认 */ }
-        let anyOk = false;
+        const failed: string[] = [];
         for (const pc of procs) {
           const r = await mlBridgeService.clearMLData(pc);
-          if (r && r.ok) { cleared.push(`ml_pool:${pc}`); anyOk = true; }
+          if (r && r.ok) cleared.add(`ml_pool:${pc}`);
+          else failed.push(pc);
         }
-        if (!anyOk) mlPoolWarning = 'ML 服务离线，训练样本文件池未清除，请启动 ML 服务后重试';
+        if (failed.length) mlPoolWarning = `以下工艺的 ML 训练样本文件池未清除：${failed.join('、')}。请检查 ML 服务后重试。`;
       } catch (e) {
         mlPoolWarning = `ML 训练文件池清除失败（${(e as Error).message}），SQLite 预测缓存已清`;
       }
     }
 
-    auditRepository.writeAuditLog({ action_code: 'DATABASE_CLEARED', action_target_type: 'system', action_target_id: 0, operator_name: opName, detail_json: JSON.stringify({ sections, cleared, mlPoolWarning }) });
-    return { ok: true, sections, cleared, mlPoolWarning, auditChainNotice: auditChainNotices.join('；') || null };
-  });
+    return { ok: true, sections, cleared: [...cleared], backupFilePath: backup.filePath, mlPoolWarning, auditChainNotice: auditChainNotices.join('；') || null };
+  }
 }

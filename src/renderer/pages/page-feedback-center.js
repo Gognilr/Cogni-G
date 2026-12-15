@@ -25,14 +25,90 @@ window.fbResetFilter = function() {
   renderFeedbackCenter();
 };
 
+var _feedbackListVersion = 0;
+// 定稿只定位本次任务，原来的筛选与分页仍由 B4 管理。离开、返回列表或导航失败即释放。
+var _feedbackLanding = null;
+
+window.openFeedbackForDecision = function(taskId) {
+  var actor = currentUserInfo;
+  if (!Number.isSafeInteger(taskId) || taskId <= 0 || !actor || !Number.isSafeInteger(actor.id) || actor.id <= 0) return;
+  var request = {taskId:taskId, actor:actor, actorId:actor.id};
+  _feedbackLanding = request;
+  try { switchPage('page-feedback-center'); }
+  finally {
+    if (currentPage !== 'page-feedback-center' && _feedbackLanding === request) _feedbackLanding = null;
+  }
+};
+
+function _currentFeedbackLanding(request, version) {
+  return request && request === _feedbackLanding && version === _feedbackListVersion &&
+    request.actor === currentUserInfo && request.actor.id === request.actorId &&
+    currentPage === 'page-feedback-center' && request.root === getPageContentEl() && !document.getElementById('globalModal');
+}
+
+function _feedbackLandingHasReport(status) {
+  return status === 'feedback_completed' || status === 'reviewing' || status === 'review_completed';
+}
+
+async function _renderFeedbackLanding(request, version, root) {
+  request.root = root;
+  request.status = null;
+  if (!_currentFeedbackLanding(request, version)) return;
+  var back = '<button class="btn btn-outline" ' + gwAction('fb.landingBack', version) + '>' + t('返回反馈列表') + '</button>';
+  root.innerHTML = '<div class="gw-card p-4"><p role="status">' + t('正在核对本次决策任务…') + '</p>' + back + '</div>';
+  var row;
+  try { row = await window.api.task.getById(request.taskId); } catch (_) { row = null; }
+  if (!_currentFeedbackLanding(request, version)) return;
+  if (!row || typeof row !== 'object' || Array.isArray(row) || 'ok' in row || row.id !== request.taskId ||
+      (row.is_archived !== 0 && row.is_archived !== null) || FEEDBACK_TASK_STATUSES.indexOf(row.task_status) < 0 ||
+      typeof row.task_name !== 'string' || typeof row.task_code !== 'string' || !row.task_code.trim()) {
+    root.innerHTML = '<div class="gw-card p-4"><p role="alert">' + t('未能核实本次任务或反馈阶段，请重试或返回列表。') +
+      '</p><div class="flex gap-2"><button class="btn btn-primary" ' + gwAction('fb.landingRetry', version) + '>' +
+      t('重试') + '</button>' + back + '</div></div>';
+    return;
+  }
+  request.status = row.task_status;
+  var primary = '';
+  if (row.task_status === 'decision_finalized' || row.task_status === 'awaiting_feedback') {
+    primary = '<button class="btn btn-primary" ' + gwAction('fb.landingFeedback', version) + '>' +
+      (row.task_status === 'decision_finalized' ? t('填写反馈') : t('完成反馈')) + '</button>';
+  } else if (_feedbackLandingHasReport(row.task_status)) {
+    primary = '<button class="btn btn-primary" ' + gwAction('fb.landingReport', version) + '>' +
+      t('查看报告') + '</button>';
+  }
+  root.innerHTML = '<section class="gw-card p-4"><div class="text-sm">' + t('本次决策任务') + '</div><h2>' +
+    escapeHtml(row.task_name) + '</h2><p>' + escapeHtml(row.task_code) + ' · ' +
+    escapeHtml(t(taskStatusLabels[row.task_status] || row.task_status)) + '</p><p class="text-sm">' +
+    t('反馈完成仅表示流程已办结。可在报告中核对原记录，不能据此认定效果。') +
+    '</p><div class="flex gap-2">' + primary + '<button class="btn btn-outline" ' + gwAction('fb.landingDetail', version) +
+    '>' + t('详情') + '</button>' + back + '</div></section>';
+}
+
 async function renderFeedbackCenter() {
+  // 已打开反馈弹窗时，延迟刷新不得使原有定位卡上的按钮全部失效。
+  if (_feedbackLanding && document.getElementById('globalModal')) return;
+  var version = ++_feedbackListVersion;
   // B6修复：如果全局模态框正在显示，跳过本次渲染（防止 debounce timer 在填写反馈时刷新页面内容）
   if (document.getElementById('globalModal')) return;
+  if (_feedbackLanding) {
+    var root = getPageContentEl();
+    if (root) return _renderFeedbackLanding(_feedbackLanding, version, root);
+    return;
+  }
   // 动态计算：让内容行填满可视区域
   // #3：仅在用户未手动选「条/页」时按视口自适应；手动选过则尊重选择（否则下拉每次渲染被 calcPageSize 覆盖→永远失效）
   if (!_feedbackFilter._pageSizeManual) _feedbackFilter.pageSize = window.calcPageSize ? window.calcPageSize(40, 0) : 16;
   var el = getPageContentEl();
   if (!el) return;
+  var tab = _feedbackCenterTab;
+  var actor = typeof currentUserInfo === 'undefined' ? null : currentUserInfo;
+  var actorId = actor && actor.id;
+  var page = typeof currentPage === 'undefined' ? null : currentPage;
+  function matchesList() {
+    return version === _feedbackListVersion && tab === _feedbackCenterTab && el === getPageContentEl() &&
+      actor === (typeof currentUserInfo === 'undefined' ? null : currentUserInfo) && (!actor || actor.id === actorId) &&
+      page === (typeof currentPage === 'undefined' ? null : currentPage) && !document.getElementById('globalModal');
+  }
 
   // ── 工艺名映射（process_code → process_name），容错空映射 ──
   var _processMap = {};
@@ -42,6 +118,7 @@ async function renderFeedbackCenter() {
     _procs.forEach(function(p) { if (p.process_code) _processMap[p.process_code] = p.process_name || p.process_code; });
   } catch (e) { /* 工艺列表加载失败，工艺列显示 process_code */ }
 
+  if (!matchesList()) return;
   // ── 反馈任务列表 ──
   if (!el.querySelector('#fbKeyword')) showSkeleton(el, 6);
   var offset = (_feedbackFilter.page - 1) * _feedbackFilter.pageSize;
@@ -64,8 +141,14 @@ async function renderFeedbackCenter() {
       listParams.task_statuses = FEEDBACK_TASK_STATUSES;
     }
     var result = await window.api.task.list(listParams);
-    var tasks = result && result.tasks ? result.tasks : (Array.isArray(result) ? result : []);
-    _feedbackFilter.total = result && result.total != null ? result.total : tasks.length;
+    if (!matchesList()) return;
+    var tasks = Array.isArray(result) ? result : result && result.tasks;
+    var total = Array.isArray(result) ? result.length : result && result.total;
+    var scopes = listParams.task_status ? [listParams.task_status] : FEEDBACK_TASK_STATUSES;
+    if (!Array.isArray(tasks) || result.ok === false || !Number.isSafeInteger(total) || total < tasks.length ||
+        tasks.some(function(row) {
+          return !row || !Number.isSafeInteger(row.id) || row.id <= 0 || scopes.indexOf(row.task_status) < 0;
+        })) throw new Error(t('反馈任务列表未能核实，请刷新重试。'));
 
     // P1-3：黄金批次标记映射（task_id -> golden_batches.id），用于"…"菜单显示设为/取消黄金批次
     var goldenMap = {};
@@ -76,6 +159,8 @@ async function renderFeedbackCenter() {
       }
     } catch (e) { /* 黄金批次加载失败不阻断主列表渲染 */ }
 
+    if (!matchesList()) return;
+    _feedbackFilter.total = total;
     // ── Tab 切换头（反馈任务 / 已归档）──
     var _tabBtn = function(key, label) {
       var on = _feedbackCenterTab === key;
@@ -140,6 +225,8 @@ async function renderFeedbackCenter() {
           actions: emptyActions,
         }) + '</div>';
     } else {
+      html += '<div class="text-sm" style="padding:6px 16px;color:var(--text-secondary)">' +
+        escapeHtml(t('反馈完成仅表示流程已办结。可在报告中核对原记录，不能据此认定效果。')) + '</div>';
       html += '<div class="table-wrapper flex-1 overflow-auto"><table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
         '<th>' + t('任务编码') + '</th><th>' + t('任务名称') + '</th><th>' + t('类型') + '</th><th>' + t('所属工艺') + '</th><th>' + t('状态') + '</th><th>' + t('运行模式') + '</th><th>' + t('创建人') + '</th><th>' + t('更新时间') + '</th><th>' + t('操作') + '</th>' +
         '</tr></thead><tbody>';
@@ -181,13 +268,12 @@ async function renderFeedbackCenter() {
           '<div class="task-dropdown-item" ' + gwAction('fb.viewDetail', tid) + '>' + window.t('详情') + '</div>' +
           '<div class="task-dropdown-item" ' + gwAction('fb.openContext', tid) + '>' + window.t('上下文预览') + '</div>' +
           (t.process_code ? '<div class="task-dropdown-item" ' + gwAction('fb.openScaleup', t.process_code) + ' style="display:flex;align-items:center;gap:6px">' + icon('trending-up', { size: 14 }) + window.t('放大对照') + '</div>' : '') +
-          (st === 'archived' ? '<div class="task-dropdown-item" ' + gwAction('fb.openReportMenu', tid) + ' style="display:flex;align-items:center;gap:6px">' + icon('chart', { size: 14 }) + window.t('查看报告') + '</div>' : '') +
-          (['feedback_completed','reviewing','review_completed'].indexOf(st) !== -1 ? '<div class="task-dropdown-item" ' + gwAction('fb.reFeedback', tid) + ' title="' + window.t('追加一条新反馈记录，可多次填写') + '">' + window.t('再次反馈') + '</div>' : '') +
+          (st === 'reviewing' || st === 'archived' ? '<div class="task-dropdown-item" ' + gwAction('fb.openReportMenu', tid) + ' style="display:flex;align-items:center;gap:6px">' + icon('chart', { size: 14 }) + window.t('查看报告') + '</div>' : '') +
           (['feedback_completed','reviewing','review_completed','archived'].indexOf(st) !== -1 ? '<div class="task-dropdown-item" ' + gwAction('fb.recordEffectiveness', tid) + '>' + window.t('记录建议兑现') + '</div>' : '') +
           (st === 'feedback_completed' ? '<div class="task-dropdown-item" ' + gwAction('fb.archive', tid) + ' title="' + window.t('直接归档：数据完整保留，进入归档缓冲区') + '">' + window.t('直接归档') + '</div>' : '') +
           (st === 'feedback_completed' ? '<div class="task-dropdown-item" ' + gwAction('fb.startReview', tid) + ' title="' + window.t('案例复盘为可选项，建议仅对值得记录/复用的典型案例发起') + '">' + window.t('发起复盘（可选）') + '</div>' : '') +
           (st === 'review_completed' ? '<div class="task-dropdown-item" ' + gwAction('fb.archive', tid) + '>' + window.t('归档') + '</div>' : '') +
-          '<div class="task-dropdown-item" ' + gwAction('fb.cloneTask', tid) + '>' + window.t('克隆任务') + '</div>' +
+          (t.task_type === 'scale_up_deduction' ? '' : '<div class="task-dropdown-item" ' + gwAction('fb.cloneTask', tid) + '>' + window.t('复制任务设置') + '</div>') +
           // V6.7 J54：**不再按 task_status 藏这一项**。本页上面第 20 行自己就写清楚了
           // 「已归档(task_status='archived') 与回收站(is_archived=1) 是两回事」，
           // 可这里又按 task_status 把回收站入口藏掉了 ⇒ 结案任务在**整个产品里**
@@ -232,7 +318,7 @@ async function renderFeedbackCenter() {
     el.innerHTML = html;
 
   } catch (e) {
-    el.innerHTML = gwEmpty({ icon: 'alert', title: t('加载失败'), desc: e.message || '' });
+    if (matchesList()) el.innerHTML = gwEmpty({ icon: 'alert', title: t('加载失败'), desc: t('反馈任务列表未能核实，请刷新重试。') });
   }
 }
 
@@ -295,7 +381,7 @@ window['applyPageState_page-feedback-center'] = function(s) {
   if (s.page > 1) _feedbackFilter.page = s.page;
   if (s.pageSize) _feedbackFilter.pageSize = s.pageSize;
   if (s.tab) _feedbackCenterTab = s.tab;
-  renderFeedbackCenter();
+  if (!_feedbackLanding && (typeof currentPage === 'undefined' || currentPage === 'page-feedback-center')) renderFeedbackCenter();
 };
 
 /* ──────────────────────────────────────────────────────────────────────────
@@ -306,6 +392,21 @@ window['applyPageState_page-feedback-center'] = function(s) {
  * 原 closeTaskMenu 与业务函数的先后顺序。
  * ────────────────────────────────────────────────────────────────────────── */
 var _effectivenessTaskId = null;
+var _effectivenessSession = null;
+var _effectivenessVersion = 0;
+var _effectivenessPrefillVerified = false;
+window['leave_page-feedback-center'] = function() {
+  _feedbackLanding = null;
+  ++_feedbackListVersion;
+  clearTimeout(_feedbackFilterTimer);
+  ++_effectivenessVersion;
+  if (_effectivenessSession && _effectivenessSession.dialog === _capOpenModal()) closeModal();
+  _effectivenessSession = null;
+  _effectivenessTaskId = null;
+  _effectivenessRecommendations = [];
+  _effectivenessByRecommendation = {};
+  _effectivenessPrefillByRecommendation = {};
+};
 var _effectivenessRecommendations = [];
 var _effectivenessByRecommendation = {};
 var _effectivenessPrefillByRecommendation = {};
@@ -321,8 +422,10 @@ function effectivenessRecommendedValue(rec) {
 
 function effectivenessNumber(value) {
   if (value == null || String(value).trim() === '') return null;
-  var parsed = parseFloat(value);
-  if (!Number.isFinite(parsed)) throw new Error(t('请输入有效数值'));
+  var raw = String(value).trim();
+  var parsed = Number(raw);
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw) ||
+      !Number.isFinite(parsed) || (parsed === 0 && /[1-9]/.test(raw.split(/e/i)[0]))) throw new Error(t('请输入有效数值'));
   return parsed;
 }
 
@@ -352,6 +455,32 @@ function effectivenessMissingLabels(missing) {
   return effectivenessJsonArray(missing).map(function(key) { return labels[key] || String(key); });
 }
 
+// 缺项清单是回执的一部分，不把解析失败、未知项或与实际五个字段冲突当成“齐全”。
+function effectivenessState(row, rec) {
+  if (row.recommendation_id !== rec.id || row.task_id !== rec.task_id ||
+      row.recommended_value !== effectivenessRecommendedValue(rec) ||
+      row.approved_value !== (rec.final_execution_value == null ? null : rec.final_execution_value)) return null;
+  var keys = ['Before','Recommended','Approved','Executed','Observed'];
+  var values = [row.before_value,row.recommended_value,row.approved_value,row.executed_value,row.observed_value];
+  var missing;
+  try { missing = typeof row.missing_json === 'string' ? JSON.parse(row.missing_json) : row.missing_json; }
+  catch (_e) { return null; }
+  if (!Array.isArray(missing) || missing.some(function(key) { return !keys.includes(key); }) ||
+      new Set(missing).size !== missing.length || values.some(function(n,i) {
+        return (n !== null && !Number.isFinite(n)) || (n === null) !== missing.includes(keys[i]);
+      })) return null;
+  var candidate = row.training_candidate_id;
+  if (candidate != null && (!Number.isSafeInteger(candidate) || candidate <= 0 || missing.length > 0)) return null;
+  return { missing:effectivenessMissingLabels(missing), candidate:candidate };
+}
+
+function effectivenessSummary(state) {
+  if (!state) return t('记录不一致，请重新核对。');
+  if (state.missing.length) return t('待补录：{fields}', { fields:state.missing.join('/') });
+  return state.candidate == null ? t('五值已填，未确认有训练候选。') :
+    t('五值已填，关联候选 #{id}，未核实审核状态。', { id:state.candidate });
+}
+
 function renderRecommendationEffectivenessCards() {
   return _effectivenessRecommendations.map(function(rec) {
     var effect = _effectivenessByRecommendation[String(rec.id)] || null;
@@ -364,11 +493,10 @@ function renderRecommendationEffectivenessCards() {
     var executed = effect && effect.executed_value != null ? String(effect.executed_value) : (executedSource ? String(executedSource.value) : '');
     var observed = effect && effect.observed_value != null ? String(effect.observed_value) : (observedSource ? String(observedSource.value) : '');
     var sideEffects = effect ? effectivenessJsonArray(effect.side_effects_json).join('; ') : '';
-    var missing = effect ? effectivenessMissingLabels(effect.missing_json) : [];
+    var state = effect ? effectivenessState(effect, rec) : null;
     var statusHtml = effect
-      ? (missing.length
-          ? '<span class="tag tag-warning">' + escapeHtml(t('待补录：{fields}', { fields: missing.join('/') })) + '</span>'
-          : '<span class="tag tag-success">' + t('证据完整') + '</span>')
+      ? '<span class="tag' + (!state || state.missing.length ? ' tag-warning' : '') + '">' +
+          escapeHtml(effectivenessSummary(state)) + '</span>'
       : '<span class="tag">' + t('尚未记录') + '</span>';
     var unit = rec.unit || '';
     var windowHtml = prefill
@@ -379,14 +507,16 @@ function renderRecommendationEffectivenessCards() {
       : '';
     var observedSourceHtml = observedSource
       ? '<div class="text-xs text-gray-400" style="margin-top:4px">' + t('观察结果来源：LIMS 化验 {file} · {time}（{status}）', { file: observedSource.file_name, time: observedSource.sampled_at, status: observedSource.verification_status }) + '</div>'
-      : (!effect || effect.observed_value == null)
-        ? '<div class="text-xs text-gray-400" style="margin-top:4px">' + t('决策后时间窗内暂无已导入化验，观察结果保持待补；导入后重新打开此页可刷新。') + '</div>'
+      : !_effectivenessPrefillVerified && (!effect || effect.observed_value == null)
+        ? '<div class="text-xs" role="status">' + t('导入数据预填暂不可用') + '</div>'
+        : (!effect || effect.observed_value == null)
+        ? '<div class="text-xs text-gray-400" style="margin-top:4px">' + t('未预填化验值，观察结果保持待补。') + '</div>'
         : '';
     return '<section class="card" style="padding:var(--space-4);margin-bottom:var(--space-3)">' +
       '<div style="display:flex;justify-content:space-between;gap:var(--space-3);align-items:flex-start">' +
         '<div><div style="font-weight:600">' + escapeHtml(rec.action_target_name || rec.action_target_code || t('未命名建议')) + '</div>' +
         '<div class="text-xs text-gray-400">' + escapeHtml(rec.recommendation_code || ('#' + rec.id)) + ' · ' + escapeHtml(window.HumanLabels.enumLabel('decision', rec.expert_decision_status || 'pending')) + '</div></div>' +
-        statusHtml +
+        '<span id="effectStatus-' + rec.id + '" role="status">' + statusHtml + '</span>' +
       '</div>' + windowHtml +
       '<div class="form-grid" style="margin-top:var(--space-3)">' +
         '<div><label>' + t('执行前值') + '</label><div class="form-input" aria-readonly="true">' + effectivenessDisplayValue(before, unit) + '</div></div>' +
@@ -405,68 +535,155 @@ function renderRecommendationEffectivenessCards() {
 }
 
 async function recordRecommendationEffectiveness(taskId) {
+  if (!Number.isSafeInteger(taskId) || taskId <= 0 || !currentUserInfo) return;
+  var version = ++_effectivenessVersion, actor = currentUserInfo, actorId = actor.id;
+  var modalVersion = _capModalVersion;
+  function current() {
+    return version === _effectivenessVersion && actor === currentUserInfo && actor.id === actorId &&
+      currentPage === 'page-feedback-center' && modalVersion === _capModalVersion;
+  }
+  var invalid = t('无法核实建议或已有记录，请重新打开。');
   try {
     var recs = await window.api.recommendation.listByTask(taskId);
-    if (!Array.isArray(recs) || !recs.length) { showToast(t('该任务没有可核验的建议'), 'warning'); return; }
+    if (!current()) return;
+    if (!Array.isArray(recs)) throw new Error(invalid);
+    if (!recs.length) { showToast(t('该任务没有可核验的建议'), 'warning'); return; }
+    var ids = new Set();
+    recs.forEach(function(rec) {
+      if (!rec || rec.task_id !== taskId || !Number.isSafeInteger(rec.id) || rec.id <= 0 || ids.has(rec.id))
+        throw new Error(invalid);
+      ids.add(rec.id);
+    });
     var listed = await window.api.recommendationEffectiveness.list(taskId);
-    var effects = listed && listed.ok === true && Array.isArray(listed.data) ? listed.data : [];
-    var prefills = [];
+    if (!current()) return;
+    if (!listed || listed.ok !== true || !Array.isArray(listed.data)) throw new Error(invalid);
+    var byId = Object.create(null);
+    listed.data.forEach(function(row) {
+      if (!row || !ids.has(row.recommendation_id) || row.task_id !== taskId || byId[row.recommendation_id])
+        throw new Error(invalid);
+      byId[row.recommendation_id] = row;
+    });
+    var prefills = Object.create(null), verified = false;
     try {
-      var prefillResult = await window.api.recommendationEffectiveness.prefillImported(taskId);
-      if (prefillResult && prefillResult.ok === true && Array.isArray(prefillResult.data)) prefills = prefillResult.data;
-      else if (prefillResult && prefillResult.ok === false) showToast(gwApiErr(prefillResult, t('导入数据预填暂不可用')), 'warning');
-    } catch (prefillError) { showToast(gwApiErr(prefillError, t('导入数据预填暂不可用')), 'warning'); }
+      var result = await window.api.recommendationEffectiveness.prefillImported(taskId);
+      if (!current()) return;
+      if (!result || result.ok !== true || !Array.isArray(result.data)) throw new Error(invalid);
+      result.data.forEach(function(entry) {
+        if (!entry || !ids.has(entry.recommendation_id) || prefills[entry.recommendation_id])
+          throw new Error(invalid);
+        prefills[entry.recommendation_id] = entry;
+      });
+      verified = true;
+    } catch (_e) {
+      if (!current()) return;
+      prefills = Object.create(null);
+      showToast(t('导入数据预填暂不可用'), 'warning');
+    }
     _effectivenessTaskId = taskId;
     _effectivenessRecommendations = recs;
-    _effectivenessByRecommendation = {};
-    _effectivenessPrefillByRecommendation = {};
-    effects.forEach(function(effect) {
-      _effectivenessByRecommendation[String(effect.recommendation_id)] = effect;
-    });
-    prefills.forEach(function(prefill) {
-      _effectivenessPrefillByRecommendation[String(prefill.recommendation_id)] = prefill;
-    });
-    var body = '<p class="text-sm text-gray-400" style="margin-top:0">' + t('逐条记录建议的执行与观察结果；未填项可保存并在后续补录。只有五值证据完整的建议才进入训练候选。') + '</p>' +
+    _effectivenessByRecommendation = byId;
+    _effectivenessPrefillByRecommendation = prefills;
+    _effectivenessPrefillVerified = verified;
+    var body = '<p class="text-sm" style="margin-top:0">' +
+      t('预填值需核对来源和批次。五值填齐可能生成训练候选，不证明已按建议执行或取得效果。') + '</p>' +
       '<div id="effectivenessCards">' + renderRecommendationEffectivenessCards() + '</div>';
     var footer = '<button class="btn btn-outline" ' + gwAction('app.closeModal') + '>' + t('关闭') + '</button>';
     showModal(t('建议兑现与效果证据'), body, footer, true);
+    _effectivenessSession = { version:version, actor:actor, actorId:actorId, task:taskId, dialog:_capOpenModal() };
   } catch (e) {
-    showToast(gwApiErr(e, t('建议兑现记录失败')), 'error');
+    if (current()) showToast(gwApiErr(e, invalid), 'error');
   }
 }
 
 async function saveRecommendationEffectiveness(recommendationId) {
+  var session = _effectivenessSession;
+  function current() {
+    return session && session === _effectivenessSession && session.version === _effectivenessVersion &&
+      session.actor === currentUserInfo && session.actorId === currentUserInfo.id &&
+      session.task === _effectivenessTaskId && currentPage === 'page-feedback-center';
+  }
+  if (!current() || session.busy || !session.dialog || session.dialog !== _capOpenModal()) return;
   var rec = _effectivenessRecommendations.find(function(item) { return item.id === recommendationId; });
-  if (!rec || !_effectivenessTaskId) return;
+  if (!rec || rec.task_id !== session.task) return;
+  var invalid = t('未确认保存结果，请重新打开核对后再操作。');
+  var modal = session.dialog, version = _capModalVersion;
+  session.busy = true;
   try {
-    var executedEl = document.getElementById('effectExecuted-' + recommendationId);
-    var observedEl = document.getElementById('effectObserved-' + recommendationId);
-    var sideEffectsEl = document.getElementById('effectSideEffects-' + recommendationId);
+    var executedEl = modal.querySelector('#effectExecuted-' + recommendationId);
+    var observedEl = modal.querySelector('#effectObserved-' + recommendationId);
+    var sideEffectsEl = modal.querySelector('#effectSideEffects-' + recommendationId);
+    if (!executedEl || !observedEl || !sideEffectsEl) throw new Error(invalid);
+    var executed = effectivenessNumber(executedEl.value), observed = effectivenessNumber(observedEl.value);
+    var side = sideEffectsEl.value.split(';').map(function(value) { return value.trim(); }).filter(Boolean);
     var token = await requestCapabilityToken('recommendation.effectiveness.edit', t('记录建议兑现会影响训练候选口径，请输入密码确认'));
-    if (!token) return;
+    if (!token || !current()) return;
+    // 原验证框会替换编辑框。仅接受未切窗的免密签发或原一次密码验证成功关闭。
+    modal = _capOpenModal();
+    if (modal !== session.dialog && (modal || _capModalVersion !== version + 1)) return;
+    version = _capModalVersion;
+    if (effectivenessNumber(executedEl.value) !== executed || effectivenessNumber(observedEl.value) !== observed ||
+        JSON.stringify(sideEffectsEl.value.split(';').map(function(value) { return value.trim(); }).filter(Boolean)) !== JSON.stringify(side))
+      throw new Error(invalid);
     var result = await window.api.recommendationEffectiveness.upsert({
       recommendation_id: recommendationId,
-      executed_value: effectivenessNumber(executedEl ? executedEl.value : ''),
-      observed_value: effectivenessNumber(observedEl ? observedEl.value : ''),
+      executed_value: executed,
+      observed_value: observed,
       execution_source: _effectivenessByRecommendation[String(recommendationId)]?.executed_value == null
         ? (_effectivenessPrefillByRecommendation[String(recommendationId)]?.executed ? {reading_key:_effectivenessPrefillByRecommendation[String(recommendationId)].executed.reading_key,receipt_id:_effectivenessPrefillByRecommendation[String(recommendationId)].executed.batch_id} : null) : null,
       observation_source: _effectivenessByRecommendation[String(recommendationId)]?.observed_value == null
         ? (_effectivenessPrefillByRecommendation[String(recommendationId)]?.observed ? {reading_key:_effectivenessPrefillByRecommendation[String(recommendationId)].observed.reading_key,receipt_id:_effectivenessPrefillByRecommendation[String(recommendationId)].observed.batch_id} : null) : null,
-      side_effects: String(sideEffectsEl ? sideEffectsEl.value : '').split(';').map(function(value) { return value.trim(); }).filter(Boolean),
+      side_effects: side,
       capabilityToken: token
     });
-    if (!result || result.ok !== true) throw new Error(gwApiErr(result, t('建议兑现记录失败')));
-    _effectivenessByRecommendation[String(recommendationId)] = result.data;
-    var cards = document.getElementById('effectivenessCards');
-    if (cards) cards.innerHTML = renderRecommendationEffectivenessCards();
-    var missing = effectivenessMissingLabels(result.data.missing_json);
-    showToast(missing.length ? t('已保存，尚缺：{fields}', { fields: missing.join('/') }) : t('已保存建议兑现并进入待审核训练候选'), missing.length ? 'warning' : 'success');
+    if (!current() || _capModalVersion !== version || _capOpenModal() !== modal) return;
+    if (!result || result.ok !== true) throw new Error(gwApiErr(result, invalid));
+    var row = result.data, state = row && effectivenessState(row, rec);
+    if (!state || row.recommendation_id !== recommendationId || row.task_id !== session.task ||
+        row.executed_value !== executed || row.observed_value !== observed ||
+        JSON.stringify(JSON.parse(row.side_effects_json)) !== JSON.stringify(side)) throw new Error(invalid);
+    _effectivenessByRecommendation[String(recommendationId)] = row;
+    // 不重绘其它建议，避免抹掉其他尚未保存的值；新输入不能被旧请求标成已保存。
+    if (modal) {
+      if (effectivenessNumber(executedEl.value) !== executed || effectivenessNumber(observedEl.value) !== observed ||
+          JSON.stringify(sideEffectsEl.value.split(';').map(function(value) { return value.trim(); }).filter(Boolean)) !== JSON.stringify(side)) {
+        showToast(t('刚才的记录已保存，当前输入尚未保存。'), 'warning');
+        return;
+      }
+      var status = modal.querySelector('#effectStatus-' + recommendationId);
+      if (status) {
+        status.textContent = effectivenessSummary(state);
+        status.className = state.missing.length ? 'tag tag-warning' : 'tag';
+      }
+    }
+    showToast(t('已保存记录。') + ' ' + effectivenessSummary(state), state.missing.length || !state.candidate ? 'warning' : 'success');
   } catch (e) {
-    showToast(gwApiErr(e, t('建议兑现记录失败')), 'error');
-  }
+    if (current() && _capModalVersion === version && _capOpenModal() === modal)
+      showToast(e instanceof SyntaxError ? invalid : gwApiErr(e, invalid), 'error');
+  } finally { session.busy = false; }
 }
 
 gwRegisterActions({
+  'fb.landingBack': function (version) {
+    if (!_currentFeedbackLanding(_feedbackLanding, version)) return;
+    _feedbackLanding = null;
+    renderFeedbackCenter();
+  },
+  'fb.landingRetry': function (version) {
+    if (_currentFeedbackLanding(_feedbackLanding, version)) renderFeedbackCenter();
+  },
+  'fb.landingDetail': function (version) {
+    if (_currentFeedbackLanding(_feedbackLanding, version) && _feedbackLanding.status) viewTaskDetail(_feedbackLanding.taskId);
+  },
+  'fb.landingReport': function (version) {
+    if (_currentFeedbackLanding(_feedbackLanding, version) && _feedbackLandingHasReport(_feedbackLanding.status)) {
+      openTaskReport(_feedbackLanding.taskId);
+    }
+  },
+  'fb.landingFeedback': function (version) {
+    if (!_currentFeedbackLanding(_feedbackLanding, version)) return;
+    if (_feedbackLanding.status === 'decision_finalized') showFeedbackModal(_feedbackLanding.taskId);
+    else if (_feedbackLanding.status === 'awaiting_feedback') completeFeedback(_feedbackLanding.taskId);
+  },
   // 筛选 / 分页 / Tab（改模块变量后重渲染）
   'fb.switchTab': function (key) {
     _feedbackCenterTab = key; _feedbackFilter.task_status = ''; _feedbackFilter.page = 1; renderFeedbackCenter();
@@ -511,7 +728,6 @@ gwRegisterActions({
   'fb.openContext':   function (tid) { openContextView(tid); closeTaskMenu(); },
   'fb.openScaleup':   function (processCode) { closeTaskMenu(); window.openScaleupWithProcess(processCode); },
   'fb.openReportMenu': function (tid) { openTaskReport(tid); closeTaskMenu(); },
-  'fb.reFeedback':    function (tid) { closeTaskMenu(); showFeedbackModal(tid); },
   'fb.recordEffectiveness': function (tid) { closeTaskMenu(); recordRecommendationEffectiveness(tid); },
   'fb.saveEffectiveness': function (recommendationId) { saveRecommendationEffectiveness(recommendationId); },
   'fb.archive':       function (tid) { closeTaskMenu(); archiveTask(tid); },

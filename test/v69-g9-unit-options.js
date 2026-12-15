@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
 const root = path.resolve(__dirname, '..');
-const dir = fs.mkdtempSync('E:/CogniG-scratch/v69-g9-');
+const dir = fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g9-'));
 app.setPath('userData', path.join(dir, 'userData'));
 
 app.whenReady().then(async () => {
@@ -36,45 +36,112 @@ app.whenReady().then(async () => {
       });
     };
 
+    const massField = 'fcc_raw_rm_fcc_vgo_amount';
+    const preview = (unit, processCode = 'fcc') => decisions.changeCandidates({
+      raw_tag: 'amount-column', source_unit: unit, sample_values: [1000],
+    }, processCode);
+    const indexOfMass = decision => decision.candidates.findIndex(candidate => candidate.field_code === massField);
+    const checkScale = (mapping, code, unit, factor) => {
+      assert.strictEqual(mapping.field_code, code);
+      assert.strictEqual(mapping.source_unit, unit);
+      assert.strictEqual(mapping.target_unit, 't');
+      assert.strictEqual(mapping.scale_factor, factor);
+      assert.strictEqual(mapping.offset_value, 0);
+    };
+
     test('FCC_AMOUNT_OPTIONS_ONLY_EXECUTABLE', () => {
+      // 独立预期来自当前包的字典和内置换算登记，不能用候选列表自身判定合法性。
       const amountFields = [
-        'fcc_raw_rm_fcc_vgo_amount', 'fcc_raw_rm_fcc_air_amount',
-        'fcc_product_prod_fcc_gasoline_amount', 'fcc_product_prod_fcc_lco_amount',
-        'fcc_product_prod_fcc_lpg_amount', 'fcc_product_prod_fcc_slurry_amount',
-        'fcc_energy_electricity_amount', 'fcc_energy_steam_amount', 'fcc_energy_fuel_gas_amount',
+        [massField, 't'], ['fcc_raw_rm_fcc_air_amount', 'nm3'],
+        ['fcc_product_prod_fcc_gasoline_amount', 't'], ['fcc_product_prod_fcc_lco_amount', 't'],
+        ['fcc_product_prod_fcc_lpg_amount', 't'], ['fcc_product_prod_fcc_slurry_amount', 't'],
+        ['fcc_energy_electricity_amount', 'kwh'], ['fcc_energy_steam_amount', 't'], ['fcc_energy_fuel_gas_amount', 'nm3'],
       ];
-      for (const fieldCode of amountFields) {
-        const field = db.prepare('SELECT unit FROM field_dictionary WHERE field_code=?').get(fieldCode);
-        assert.ok(field, `FCC 字段缺失：${fieldCode}`);
-        const decision = decisions.changeCandidates({ raw_tag: 'amount-column', source_unit: null, sample_values: [1] }, 'fcc');
+      const decision = preview(null);
+      for (const [fieldCode, expectedUnit] of amountFields) {
+        const field = db.prepare('SELECT unit, process_code, standard_field_type FROM field_dictionary WHERE field_code=?').get(fieldCode);
+        assert.ok(field, 'FCC 字段缺失：' + fieldCode);
+        assert.strictEqual(field.process_code, 'fcc');
+        assert.strictEqual(normalize(field.unit), expectedUnit);
         const index = decision.candidates.findIndex(candidate => candidate.field_code === fieldCode);
-        assert.ok(index >= 0, `没有字段候选：${fieldCode}`);
+        assert.ok(index >= 0, '没有字段候选：' + fieldCode);
         const candidate = decision.candidates[index];
+        assert.strictEqual(candidate.field_process_code, 'fcc');
         const options = candidate.unit_options || [];
-        assert.ok(options.some(option => normalize(option.unit_code) === normalize(field.unit)), `${fieldCode} 必须保留规范单位 ${field.unit}`);
+        const offered = unit => options.some(option => normalize(option.unit_code) === normalize(unit));
+        assert.ok(offered(field.unit), fieldCode + ' 必须保留规范单位 ' + field.unit);
         for (const option of options) {
           assert.doesNotThrow(() => verifyChoice(decision, index, option.unit_code),
-            `${fieldCode} 展示了服务端不能提交的单位 ${option.unit_code}`);
+            fieldCode + ' 展示了服务端不能提交的单位 ' + option.unit_code);
         }
-        for (const fakeUnit of ['kg', 'g', 'Nm³', 'kWh']) {
-          if (normalize(fakeUnit) === normalize(field.unit)) continue;
-          assert.throws(() => verifyChoice(decision, index, fakeUnit), undefined,
-            `${fieldCode} 伪造提交必须由服务端拒绝：${fakeUnit}`);
+        if (expectedUnit === 't') {
+          assert.strictEqual(field.standard_field_type, 'mass', fieldCode);
+          for (const [unit, factor] of [['kg', 0.001], ['g', 0.000001]]) {
+            assert.ok(offered(unit), fieldCode + ' 缺少已登记质量单位 ' + unit);
+            checkScale(verifyChoice(decision, index, unit), fieldCode, unit, factor);
+          }
+        }
+        const invalid = expectedUnit === 't' ? ['Nm³', 'kWh'] : ['kg', 'g', 'Nm³', 'kWh'];
+        for (const unit of [...invalid, 'm', 'g9_unknown']) {
+          if (normalize(unit) === expectedUnit) continue;
+          assert.ok(!offered(unit), fieldCode + ' 不得展示 ' + unit);
+          assert.throws(() => verifyChoice(decision, index, unit),
+            { errorCode: 'OPERATOR_MAPPING_UNIT_NOT_REGISTERED' }, fieldCode + ' 必须拒绝 ' + unit);
         }
       }
     });
 
-    test('FCC_DECLARED_AMOUNT_UNIT_CONVERSION_BLOCKED', () => {
-      const directDecision = decisions.changeCandidates({ raw_tag: 'amount-column', source_unit: 't', sample_values: [1] }, 'fcc');
-      const directIndex = directDecision.candidates.findIndex(candidate => candidate.field_code === 'fcc_raw_rm_fcc_vgo_amount');
-      assert.ok(directIndex >= 0, '同单位 DIRECT 的 VGO 用量候选必须保留');
-      assert.doesNotThrow(() => verifyChoice(directDecision, directIndex, 't'), 'FCC_AMOUNT_DIRECT_IDENTITY_REMAINS_ALLOWED');
+    test('FCC_DECLARED_MASS_EXACT_CONVERSION', () => {
+      for (const [unit, factor] of [['t', 1], ['kg', 0.001], ['g', 0.000001]]) {
+        const decision = preview(unit);
+        const index = indexOfMass(decision);
+        assert.ok(index >= 0, '质量候选缺失：' + unit);
+        assert.strictEqual(decision.disposition, 'NEEDS_CONFIRMATION');
+        assert.strictEqual(decision.applied_mapping, null);
+        const mapping = verifyChoice(decision, index, unit);
+        checkScale(mapping, massField, unit, factor);
+        if (unit === 'kg') assert.strictEqual(1000 * mapping.scale_factor + mapping.offset_value, 1);
+      }
+    });
 
-      const convertedDecision = decisions.changeCandidates({ raw_tag: 'amount-column', source_unit: 'kg', sample_values: [1000] }, 'fcc');
-      const convertedIndex = convertedDecision.candidates.findIndex(candidate => candidate.field_code === 'fcc_raw_rm_fcc_vgo_amount');
-      assert.strictEqual(convertedIndex, -1, 'FCC_DECLARED_AMOUNT_UNIT_CONVERSION_BLOCKED: kg→t 无字段量纲，候选必须提前阻断');
-      assert.throws(() => verifyChoice(convertedDecision, convertedIndex, 'kg'), undefined,
-        'FCC_DECLARED_AMOUNT_FORGED_CHOICE_REJECTED');
+    test('FCC_UNREGISTERED_DIMENSION_REJECTS_CONVERSION', () => {
+      // 只在临时库撤掉量纲，保留同一字段、图谱、规范单位和已登记 kg/t，排除因候选缺失而误绿。
+      const quantities = require('../dist/services/industrial-quantity-service').industrialQuantityService;
+      const prior = preview('kg');
+      const index = indexOfMass(prior);
+      assert.ok(index >= 0);
+      db.exec('SAVEPOINT g9_dimension');
+      try {
+        assert.strictEqual(db.prepare("UPDATE field_dictionary SET standard_field_type=NULL WHERE field_code=? AND process_code='fcc' AND standard_field_type='mass'").run(massField).changes, 1);
+        quantities.clearCache();
+        const direct = preview('t');
+        assert.ok(indexOfMass(direct) >= 0);
+        checkScale(verifyChoice(direct, indexOfMass(direct), 't'), massField, 't', 1);
+        assert.strictEqual(indexOfMass(preview('kg')), -1, '无字段量纲时不得提供换算候选');
+        const manual = preview(null);
+        const current = indexOfMass(manual);
+        assert.ok(current >= 0);
+        assert.throws(() => verifyChoice(manual, current, 'kg'), { errorCode: 'OPERATOR_MAPPING_UNIT_NOT_REGISTERED' });
+        assert.throws(() => verifyChoice(prior, index, 'kg'), { errorCode: 'OPERATOR_MAPPING_CONVERSION_UNAVAILABLE' });
+      } finally {
+        db.exec('ROLLBACK TO g9_dimension; RELEASE g9_dimension');
+        quantities.clearCache();
+      }
+    });
+
+    test('FCC_REJECTS_FOREIGN_DIMENSION_AND_PROCESS', () => {
+      const current = preview('kg');
+      const index = indexOfMass(current);
+      assert.ok(index >= 0);
+      assert.strictEqual(indexOfMass(preview('m')), -1, '长度不得换算为质量');
+      assert.strictEqual(indexOfMass(preview('g9_unknown')), -1, '未登记单位不得换算');
+      const other = preview('kg', 'g9_other_process');
+      assert.strictEqual(other.disposition, 'BLOCKED');
+      assert.strictEqual(indexOfMass(other), -1, '其他工艺不得带出当前工艺质量字段');
+      // 复用原工艺的有效索引直接过服务端校验，不让测试 helper 先抛 TypeError。
+      assert.throws(() => confirmer.resolveMappedChoice(other, {
+        candidate_index: index, source_unit: 'kg', unit_action: 'CONVERT',
+      }), { errorCode: 'OPERATOR_MAPPING_CANDIDATE_INVALID' });
     });
 
     test('FCC_DENSITY_CANDIDATE_MATCHES_REGISTERED_CONVERSION', () => {

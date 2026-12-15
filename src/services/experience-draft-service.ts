@@ -61,6 +61,8 @@ function toView(row: DraftRow): PersistedExperienceDraft {
   const draft = JSON.parse(row.draft_json) as ExperienceDraft;
   return {
     ...draft,
+    source_task_id: row.source_task_id,
+    experience_code: row.experience_code,
     polarity: row.polarity,
     draft_id: row.id,
     basis_text: row.basis_text,
@@ -140,51 +142,58 @@ export class ExperienceDraftService {
       const row = db.prepare(`${SELECT_JOIN} WHERE d.id = ?`).get(draftId) as DraftRow | undefined;
       if (!row) throw new ExperienceDraftError('NOT_FOUND', '这条经验草稿不存在');
       if (row.status !== 'pending') throw new ExperienceDraftError('DRAFT_NOT_PENDING', row.status === 'confirmed' ? '这条经验已经确认过了' : '这条经验草稿已被忽略');
-      const draft = JSON.parse(row.draft_json) as ExperienceDraft;
+      const draft: ExperienceDraft = {
+        ...JSON.parse(row.draft_json),
+        source_task_id: row.source_task_id,
+        experience_code: row.experience_code,
+        polarity: row.polarity,
+      };
       const title = clean(edits?.experience_title, 200);
       const action = clean(edits?.action_text, 2000);
       const signal = clean(edits?.signal_text, 1000);
       if (title) draft.experience_title = title;
       if (draft.polarity === 'negative') {
         if (edits && 'action_text' in edits) draft.forbidden_action = action;
+        if (!draft.forbidden_action?.trim()) throw new ExperienceDraftError('INVALID_PARAM', '请填写需规避的动作后再确认');
         if (edits && 'signal_text' in edits) draft.risk_signal = signal;
       } else {
+        if (edits && 'action_text' in edits && !action) throw new ExperienceDraftError('INVALID_PARAM', '请填写推荐动作后再确认');
         if (action) draft.recommended_action = action;
+        if (!draft.recommended_action?.trim()) throw new ExperienceDraftError('INVALID_PARAM', '请填写推荐动作后再确认');
         if (edits && 'signal_text' in edits) draft.success_signal = signal;
       }
       const restored=restoreOutboundIdentityPayload(row.source_task_id,draft);
-      Object.assign(draft,restored);
+      Object.assign(draft, restored, {
+        source_task_id: row.source_task_id, experience_code: row.experience_code, polarity: row.polarity,
+      });
       assertNoOutboundAliases(draft);
       const existing = db.prepare('SELECT id FROM expert_experiences WHERE experience_code = ?').get(draft.experience_code) as { id: number } | undefined;
-      let experienceId: number;
-      if (existing) {
-        experienceId = existing.id;
-      } else {
-        experienceId = ruleRepository.createExpertExperience({
-          experience_code: draft.experience_code,
-          experience_title: draft.experience_title,
-          experience_type: draft.experience_type as ExperienceType,
-          applicable_goal_type: null, applicable_area_code: null, applicable_stage_code: null, applicable_unit_code: null,
-          trigger_condition: null,
-          recommended_action: draft.recommended_action,
-          forbidden_action: draft.forbidden_action,
-          success_signal: draft.success_signal,
-          risk_signal: draft.risk_signal,
-          experience_body: draft.experience_body,
-          owner_expert_name: actorName,
-          enabled: true,
-          source_task_id: draft.source_task_id ?? null,
-        }).id;
-        auditRepository.writeAuditLog({
-          action_code: AuditActionCode.EXPERIENCE_CREATED, action_target_type: 'expert_experience',
-          action_target_id: experienceId, operator_name: actorName,
-          detail_json: JSON.stringify({ from: 'experience_draft', draft_id: draftId, source_task_id: row.source_task_id, polarity: draft.polarity }),
-        });
-      }
+      // 同编码并不是同一次授权。旧入口已经建档（或跨来源同码）时不覆盖、不挂接、更不谎报编辑成功。
+      if (existing) throw new ExperienceDraftError('DRAFT_CODE_CONFLICT', '经验编码已存在。草稿未入库，请核对原有经验。');
+      const experienceId = ruleRepository.createExpertExperience({
+        experience_code: draft.experience_code,
+        experience_title: draft.experience_title,
+        experience_type: draft.experience_type as ExperienceType,
+        applicable_goal_type: null, applicable_area_code: null, applicable_stage_code: null, applicable_unit_code: null,
+        trigger_condition: null,
+        recommended_action: draft.recommended_action,
+        forbidden_action: draft.forbidden_action,
+        success_signal: draft.success_signal,
+        risk_signal: draft.risk_signal,
+        experience_body: draft.experience_body,
+        owner_expert_name: actorName,
+        enabled: true,
+        source_task_id: draft.source_task_id ?? null,
+      }).id;
+      auditRepository.writeAuditLog({
+        action_code: AuditActionCode.EXPERIENCE_CREATED, action_target_type: 'expert_experience',
+        action_target_id: experienceId, operator_name: actorName,
+        detail_json: JSON.stringify({ from: 'experience_draft', draft_id: draftId, source_task_id: row.source_task_id, polarity: draft.polarity }),
+      });
       const moved = db.prepare(`UPDATE experience_drafts SET status = 'confirmed', decided_at = ?, decided_by = ?, expert_experience_id = ?
         WHERE id = ? AND status = 'pending'`).run(new Date().toISOString(), actorName, experienceId, draftId);
       if (moved.changes !== 1) throw new ExperienceDraftError('DRAFT_NOT_PENDING', '这条经验草稿刚被处理过，请刷新');
-      return { experience_id: experienceId, already_in_library: !!existing };
+      return { experience_id: experienceId, already_in_library: false };
     })();
   }
 

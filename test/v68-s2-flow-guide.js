@@ -37,8 +37,8 @@ function boot({ page = 'page-task-center', role = 'admin', tasks = [], listFails
     currentUserInfo: { role },
     document: { getElementById: (id) => (id === 'flowGuideBar' ? bar : null) },
     switchPage: (p) => { calls.switched.push(p); },
-    openExpertDecision: (id) => { calls.decision.push(id); },
     window: {
+      openDecisionForTask: (id) => { calls.decision.push(id); },
       api: { task: { list: async (q) => { calls.list.push(q); if (listFails) throw new Error('offline'); return { tasks }; } } },
       startTaskAnalysis: (id) => { calls.start.push(id); },
       retryCallModel: (id) => { calls.retry.push(id); },

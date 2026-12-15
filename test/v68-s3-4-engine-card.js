@@ -157,6 +157,29 @@ app.whenReady().then(async () => {
     });
 
     // ② 卡片文案与状态源一致 ─────────────────────────────────────────────────
+    await test('06-H Q140：七态关停、未知和受控档不许承诺自动运行；保留账上数值', () => {
+      for (const phase of ['NOT_STARTED','ACCUMULATING','FAILED','RETIRED','TRAINING','SHADOW','QUALIFIED']) {
+        for (const flags of [
+          { security_profile: 'single_user', engine_enabled: false },
+          { security_profile: 'single_user' },
+          { security_profile: 'controlled', engine_enabled: true },
+          { engine_enabled: true },
+        ]) {
+          const data = { ...flags, phase, candidate_in_shadow: true, reason_code: 'ENGINE_UNEXPECTED_ERROR',
+            paired_label_record_count: 0, progress: { current: 0, required: 30 }, last_run: { status: 'INTERRUPTED' } };
+          const m = model(data);
+          const html = cardHtml([{ process_code: 'pc', process_name: '甲', data }]);
+          const label = flags.security_profile !== 'single_user' ? '受控档不自动训练'
+            : flags.engine_enabled === false ? '数据引擎不会自动运行' : '数据引擎运行状态未确认';
+          assert.ok(html.includes(label) && text(m).includes(label), html);
+          assert.ok(!/会自动开始|会自动重新训练|会自动重试|会自动重来|自动替换|自动训练、验证并上岗|正在引用本厂模型|引擎正在整理|正在用真实任务/.test(html), html);
+          assert.ok(html.includes('已配对标签记录 0 条'), html);
+          if (phase === 'ACCUMULATING' || phase === 'SHADOW') assert.ok(html.includes('0 / 30'), html);
+        }
+      }
+      console.log('PASS Q140 DASHBOARD DISCLOSURE');
+    });
+
     await test('② 未开始：引擎会跑 → 「导入数据后自动开始」；环境不跑引擎 → 另一句，两句不同', () => {
       const on = model(status.getStatus('gate_none', enabledOpts));
       const off = model(status.getStatus('gate_none', { engineEnabled: false, securityProfile: 'single_user' }));

@@ -5,16 +5,17 @@ import { z } from 'zod';
 import { argon2Verify } from 'hash-wasm';
 import { hashArgon2idPassword } from '../auth-password';
 import { IpcContext } from '../ipc-context';
-import { setIsAuthenticated, setCurrentUser, getCurrentUser, setIsQuitting } from '../ipc-context';
+import { setIsAuthenticated, setCurrentUser, getCurrentUser, setIsQuitting, getIsAuthenticated, getSessionEndSignal } from '../ipc-context';
 import { settingsRepository } from '../../repositories/settings-repository';
 import { auditRepository } from '../../repositories/audit-repository';
 import { capabilityManager } from '../ipc-capabilities';
 import { licenseService } from '../../services/license-service';
+import tierFeatures from '../../shared/license-tier-features.json';
 import { isSandboxActive } from '../sandbox-mode';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
 import { HIGH_RISK_OPS, isStepUpRequired } from '../ipc-capabilities';
-import { userRepository } from '../../repositories/user-repository';
+import { userRepository, type User } from '../../repositories/user-repository';
 import { RateLimiter } from '../utils/rate-limiter';
 import { BoundedKeyedRateLimiter } from '../utils/bounded-keyed-rate-limiter';
 import { getDatabase } from '../database';
@@ -25,10 +26,15 @@ export { ARGON2_PARAMS } from '../auth-password';
 
 // 全局配置、行业包与破坏性系统操作不属于 operator 的任务级操作面；UI 隐藏不是授权边界。
 const ADMIN_ONLY_CAPABILITY_OPS = new Set([
+  'lab.verifier.manage',
+  'workbook.review.manage',
   'graph.edit', 'graph.reset', 'pack.import', 'collab.import', 'demo.manage', 'model.qualification.assess',
   'model.champion.evaluate', 'model.champion.promote', 'model.champion.rollback',
   'setting.setSuperDevPassword', 'setting.clearDatabase', 'datadir.change',
-  'settings.control.admin',
+  'license.revoke',
+  'audit:manageStrategyTemplate',
+  'audit:upsertRuleForField',
+  'settings.control.admin', 'settings.securityProfile.switch',
   'backup:create', 'backup:createWithStored', 'backup:setPassword', 'backup:restore',
   'rule.expression.edit', 'rule:deleteConstraintRule', 'rule:confirmDraftRule',
   'rule:ignoreDraftRule', 'rule:importConstraintRules',
@@ -107,6 +113,30 @@ async function migrateOldPasswordToAdmin(): Promise<void> {
 
 /** K1：step-up 探测入参——只接受一个 op 字符串。 */
 const StepUpProbeSchema = z.string().trim().min(1).max(128);
+
+/** 只绑定二验时的主进程登录对象与账户版本，不持有明文密码。 */
+function profileProofFor(user: User, ended: AbortSignal): () => boolean {
+  return () => {
+    if (ended.aborted || !getIsAuthenticated()) return false;
+    const current = getCurrentUser();
+    const live = userRepository.findById(user.id);
+    return current?.id === user.id && current.username === user.username && current.role === 'admin' &&
+      live?.username === user.username && live.role === 'admin' && live.account_kind === 'human' &&
+      live.is_active === 1 && live.password_hash === user.password_hash && live.created_at === user.created_at;
+  };
+}
+
+// 同号同名的另一库也不是本次强二验所针对的会话；不允许重新打开库后沿用令牌。
+function labVerifierProofFor(user: User, ended: AbortSignal): () => boolean {
+  const session = getCurrentUser();
+  const db = getDatabase();
+  const stillAdmin = profileProofFor(user, ended);
+  return () => {
+    try {
+      return db.open && db === getDatabase() && getCurrentUser() === session && stillAdmin();
+    } catch { return false; }
+  };
+}
 
 export function registerAuthHandlers(ctx: IpcContext): void {
 
@@ -401,7 +431,7 @@ export function registerAuthHandlers(ctx: IpcContext): void {
 
   // P3-T1: 许可证管理 IPC
   ipcMain.handle('auth:getLicenseStatus', () => {
-    return licenseService.getLicenseStatus();
+    return { ...licenseService.getLicenseStatus(), tier_features: tierFeatures };
   });
 
   ipcMain.handle('auth:importLicense', (_event, licenseJson: string) => {
@@ -438,19 +468,29 @@ export function registerAuthHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('auth:revokeLicense', () => {
+  ipcMain.handle('auth:revokeLicense', (_event, token?: string) => {
     try { ctx.requireAdmin(); } catch (e) { return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, (e as Error).message); }
     if (isSandboxActive()) {
       return { ok: false, error: '沙箱模式下禁止许可证写操作' };
     }
-    // V6.7 J5：撤销许可证同样改变能力边界——与导入一样必须留痕。
+    try { capabilityManager.consume(token || '', 'license.revoke'); }
+    catch (error) {
+      const result = error as { errorCode?: string; message: string };
+      return ipcErr(result.errorCode || IPC_ERROR_CODES.CAPABILITY_REQUIRED, result.message);
+    }
     const before = licenseService.getLicenseStatus();
-    licenseService.revokeLicense();
-    auditRepository.writeAuditLog({
-      action_code: 'LICENSE_REVOKED', action_target_type: 'license', operator_name: ctx.actor().name,
-      detail_json: JSON.stringify({ revoked_tier: before.tier ?? null, revoked_licensee: before.licensee ?? null }),
-    });
-    return { ok: true };
+    try {
+      getDatabase().transaction(() => {
+        licenseService.revokeLicense();
+        writeAuthAudit({
+          action_code: 'LICENSE_REVOKED', action_target_type: 'license', operator_name: ctx.actor().name,
+          detail_json: JSON.stringify({ revoked_tier: before.tier ?? null, revoked_licensee: before.licensee ?? null }),
+        });
+      })();
+      return { ok: true };
+    } catch (error) {
+      return authCommitError(error);
+    }
   });
 
   ipcMain.handle('auth:getMachineFingerprint', () => {
@@ -523,7 +563,16 @@ export function registerAuthHandlers(ctx: IpcContext): void {
       return ipcOk({ token: capabilityManager.issue(op, cu.id), op, expires_in_ms: capabilityManager.ttlFor(op) });
     }
 
-    const passwordOk = await argon2Verify({ password, hash: user.password_hash });
+    const ended = getSessionEndSignal();
+    const proof = op === 'lab.verifier.manage' ? labVerifierProofFor(user, ended)
+      : op === 'settings.securityProfile.switch' ? profileProofFor(user, ended) : undefined;
+    if (proof && !proof()) return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, '请重新验证管理员身份');
+    const passwordOk = typeof password === 'string' && password.length > 0 &&
+      await argon2Verify({ password, hash: user.password_hash }).catch(() => false);
+    // 密码计算可能跨过锁屏、同人重登或切档；回收后不允许迟到的异步请求补发令牌。
+    if (ended.aborted || !getIsAuthenticated() || getCurrentUser() !== cu || (proof && !proof())) {
+      return ipcErr(IPC_ERROR_CODES.UNAUTHORIZED, '账号或会话已变化，请重新验证');
+    }
     if (!passwordOk) {
       try {
         writeAuthAudit({
@@ -550,7 +599,7 @@ export function registerAuthHandlers(ctx: IpcContext): void {
       return authCommitError(error);
     }
     // P0-#5：token 绑定签发用户（会话切换/登出时整体作废），并如实回报该 op 的真实 TTL
-    const token = capabilityManager.issue(op, cu.id);
+    const token = capabilityManager.issue(op, cu.id, proof);
     return ipcOk({ token, op, expires_in_ms: capabilityManager.ttlFor(op) });
   });
 

@@ -118,13 +118,17 @@ assert(!/\.toFixed\(\s*\d+\s*\)/.test(code), '禁止硬编码 toFixed(n)');
 // · band / detail —— V6.8 S3-6 建任务卡：band 是趋势条底色矩形（坐标已逐个 escapeHtml(String(n))），
 //   detail 是证据时段说明（各段文字已 escapeHtml，末尾接 _handoffTrendSvg 的整段 SVG）。
 const SAFE_INTERP_IDENTIFIERS = new Set(['body', 'rows', 'head', 'candHtml', 'btn', 'unmappedHtml', 'color', 'd.raw_tag', 'c.field_unit', 'band', 'detail']);
-const interpolations = (src.match(/'\s*\+\s*(?!escapeHtml)([A-Za-z_$][\w$.]*)\s*\+\s*'/g) || [])
-  .filter(m => {
+// zone 是 _limsConfirmHtml 内的完整控件，只允许这一处；下方跑真面板与真 gwSelect 验证转义。
+const zoneBlockStart = src.indexOf('function _limsConfirmHtml()');
+const zoneBlockEnd = src.indexOf('function _limsReceiptHtml()', zoneBlockStart);
+const interpolations = [...src.matchAll(/'\s*\+\s*(?!escapeHtml)([A-Za-z_$][\w$.]*)\s*\+\s*'/g)]
+  .filter(({0:m, index}) => {
+    if (index > zoneBlockStart && index < zoneBlockEnd && /^'\s*\+\s*zone\s*\+\s*'$/.test(m)) return false;
     const name = m.replace(/^'\s*\+\s*/, '').replace(/\s*\+\s*'$/, '');
     return !SAFE_INTERP_IDENTIFIERS.has(name);
   });
 assert.strictEqual(interpolations.length, 0,
-  '动态内容必须经 escapeHtml 后再拼接，发现未转义插值：' + interpolations.join(' | '));
+  '动态内容必须经 escapeHtml 后再拼接，发现未转义插值：' + interpolations.map(m => m[0]).join(' | '));
 
 // ── ⑧ 写操作有 token 与请求中锁 ─────────────────────────────────────────────
 assert(/requestCapabilityToken\(/.test(code), '写操作必须先取 Capability Token');
@@ -140,4 +144,36 @@ assert(/render\s*:\s*render/.test(code), 'GwOperatorImport 必须导出 render(c
 // ── 面向用户文案不得出现阶段开发代号 ─────────────────────────────────────────
 assert(!/\bP6\b/.test(code.replace(/GwOperatorImport|v61-p6/gi, '')), '面向用户文案不得出现 P6 阶段代号');
 
-console.log('V6.1 P6 operator import panel checks passed');
+async function verifyPreviewEscaping() {
+  const vm = require('vm');
+  const host = {};
+  const ctx = {
+    document: { addEventListener() {} },
+    t: (key, args) => /本文件的采样时区|未声明，仅采信文件内明确偏移|仅在确认来源时选择/.test(key)
+      ? '<tag>' + key : key.replace(/\{(\w+)\}/g, (_, k) => String(args?.[k] ?? '')),
+    escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
+    api: {
+      graph: { listProcesses: async () => ({ok:true, data:[{process_code:'pc'}]}) },
+      limsImport: {
+        pickFile: async () => ({ok:true, data:'<file>.csv'}),
+        previewOperator: async () => ({ok:true, data:{
+          previewNonce:'nonce', warnings:['<warning>'], automaticMapping:{status:'READY', plan:{
+            summary:{auto_apply:1, needs_confirmation:0, blocked:0}, decisions:[],
+            source_profile:{source_system_name:'<profile>'},
+          }},
+        }}),
+      },
+    },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(path.resolve(path.dirname(filePath), '../ui-components.js'), 'utf8'), ctx);
+  vm.runInNewContext(src, ctx);
+  await ctx.GwOperatorImport.render(host, { processCode:'pc' });
+  await ctx.GwOperatorImport.pickFile('lims');
+  assert(host.innerHTML.includes('opLimsTimezone') && host.innerHTML.includes('op.confirmLimsImport'));
+  assert(host.innerHTML.includes('&lt;profile&gt;') && host.innerHTML.includes('&lt;file&gt;.csv') && host.innerHTML.includes('&lt;warning&gt;'));
+  assert.strictEqual((host.innerHTML.match(/&lt;tag&gt;/g) || []).length, 3, '时区标题、选项、说明都必须转义且仅转义一次');
+  assert(!/<(?:tag|warning|file|profile)>/.test(host.innerHTML));
+}
+verifyPreviewEscaping().then(() => console.log('V6.1 P6 operator import panel checks passed'))
+  .catch(error => { console.error(error); process.exitCode = 1; });

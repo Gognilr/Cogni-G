@@ -1,155 +1,187 @@
-# W2-2 拆分自 server.py（2026-07-02 逐字搬运，行为不变）。
+"""本地规则检索：持久化稀疏词频而非文档正文，查询时按工艺计算 IDF。"""
+from collections import Counter
+import json
+import math
 import os
-# RAG 知识检索引擎。
+import tempfile
+import threading
 
-# ─────────────────────────────────────────────
-# Phase 8 Stage 3 · 8.9 RAG 规则蒸馏引擎
-# ─────────────────────────────────────────────
-# 向量后端策略：
-#   1. 优先使用 sentence-transformers bge-m3（安装时自动启用）
-#   2. 降级：scikit-learn TF-IDF（无额外依赖，已在 requirements.txt）
-# 存储：ml/models/rag_index/ 目录下 .npy 文件（numpy 格式）+ id_map.json
-# ─────────────────────────────────────────────
+from .common import ML_MODEL_DIR
+from .training_contract import valid_process
+
+# 分桶、分词、模型变化时必须重建索引，不能把旧词表下的向量当作新向量。
+_FORMAT = 'rag.char_wb.2-4.hash20.v1'
+_BUCKETS = 1 << 20
+
+
+def _valid_id(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _scope(code):
+    # 兼容未传工艺的旧调用，但旧域不是通配符。
+    if code is None:
+        return ''
+    if not valid_process(code):
+        raise ValueError('invalid process')
+    return code
+
+
+def _cosine(left, right, weights):
+    def norm(vector):
+        return math.sqrt(sum(value * value * weights.get(k, 1.) for k, value in vector.items()))
+
+    product = sum(value * right.get(k, 0) * weights.get(k, 1.) for k, value in left.items())
+    return min(1., product / (norm(left) * norm(right))) if product > 0 else 0.
+
 
 class RagEngine:
-    INDEX_DIR = os.path.join(os.path.dirname(__file__), 'models', 'rag_index')
+    INDEX_DIR = os.path.join(ML_MODEL_DIR, 'rag_index')
     BGE_MODEL_NAME = 'BAAI/bge-m3'
 
     def __init__(self):
-        self._st_model = None      # sentence-transformers 模型（懒加载）
-        self._tfidf    = None      # TF-IDF 降级模型
-        self._vectors: list = []   # [(vector_id: str, vec: np.ndarray)]
-        self._id_map:  dict = {}   # {index: vector_id}
-        self._backend  = 'none'    # 'bge-m3' | 'tfidf' | 'none'
+        self._lock = threading.RLock()
+        self._st_model = None
+        self._hasher = None
+        self._backend = 'none'
+        self._rows = {}  # {工艺: {vector_id: {特征桶: 计数或语义向量分量}}}
+        self._unreadable = False
         self._load_index()
 
-    # ── 公开接口 ──────────────────────────────────────────────────────
-    def embed(self, vector_id: str, text: str) -> dict:
-        """嵌入一条规则文本并持久化到索引。"""
-        vec = self._encode(text)
-        if vec is None:
-            return {'ok': False, 'error': '向量化失败（无可用后端）'}
-        # 去重：若 vector_id 已存在则更新
-        self._vectors = [(vid, v) for vid, v in self._vectors if vid != vector_id]
-        self._vectors.append((vector_id, vec))
-        self._save_index()
-        return {'ok': True, 'vector_id': vector_id, 'backend': self._backend}
+    def _encode(self, text, backend):
+        if not _valid_id(text):
+            raise ValueError('empty text')
+        if backend == 'bge-m3':
+            # 已有本机语义索引不可混用 TF-IDF；不发起联网下载。
+            if self._st_model is None:
+                from sentence_transformers import SentenceTransformer
+                self._st_model = SentenceTransformer(self.BGE_MODEL_NAME, device='cpu',
+                                                     local_files_only=True)
+            values = self._st_model.encode(text, normalize_embeddings=True)
+            vector = dict(enumerate(map(float, values)))
+        else:
+            if self._hasher is None:
+                from sklearn.feature_extraction.text import HashingVectorizer
+                self._hasher = HashingVectorizer(analyzer='char_wb', ngram_range=(2, 4),
+                                                n_features=_BUCKETS, alternate_sign=False, norm=None)
+            counts = self._hasher.transform([text])
+            vector = dict(zip(counts.indices.tolist(), counts.data.tolist()))
+        if not vector or not all(math.isfinite(v) for v in vector.values()):
+            raise ValueError('invalid vector')
+        return vector
 
-    def retrieve(self, query: str, top_k: int = 5) -> list:
-        """按语义相似度检索最相近规则。"""
-        if not self._vectors:
-            return []
-        q_vec = self._encode(query)
-        if q_vec is None:
-            return []
-        import numpy as _np
-        vecs = _np.stack([v for _, v in self._vectors])   # (N, D)
-        sims = vecs.dot(q_vec)                              # cosine sim（已归一化）
-        top_idx = _np.argsort(sims)[::-1][:top_k]
-        return [
-            {'vector_id': self._vectors[i][0], 'similarity': float(sims[i])}
-            for i in top_idx if sims[i] > 0.01
-        ]
+    def embed(self, vector_id: str, text: str, *, process_code=None) -> dict:
+        result = self._write([{'vector_id': vector_id, 'text': text}], process_code, replace=False)
+        if result['ok']:
+            return {'ok': True, 'vector_id': vector_id, 'backend': result['backend']}
+        return result
 
-    def rebuild(self, items: list) -> dict:
-        """从外部传入 [{vector_id, text}] 重建完整索引。"""
-        self._vectors = []
-        failed = []
-        for item in items:
-            vec = self._encode(item.get('text', ''))
-            if vec is not None:
-                self._vectors.append((item['vector_id'], vec))
-            else:
-                failed.append(item.get('vector_id', '?'))
-        self._save_index()
-        return {'ok': True, 'count': len(self._vectors), 'failed': failed, 'backend': self._backend}
+    def rebuild(self, items: list, *, process_code=None) -> dict:
+        """仅替换指定工艺；失败不清空旧索引。"""
+        return self._write(items, process_code, replace=True)
+
+    def _write(self, items, process_code, replace):
+        with self._lock:
+            if self._unreadable:
+                return {'ok': False, 'error': '本地索引无法读取，请保留旧文件并核查'}
+            backend = self._backend
+            if backend == 'none':
+                backend = 'bge-m3' if self._st_model is not None else 'tfidf'
+            try:
+                scope = _scope(process_code)
+                if not isinstance(items, list):
+                    raise ValueError('invalid items')
+                rows = {} if replace else self._rows.get(scope, {}).copy()
+                for item in items:
+                    key = item.get('vector_id') if isinstance(item, dict) else None
+                    if (not _valid_id(key) or (replace and key in rows)
+                            or ('process_code' in item and (item['process_code'] is None
+                                                            or item['process_code'] != process_code))):
+                        raise ValueError('invalid item')
+                    rows[key] = self._encode(item.get('text'), backend)
+                candidate = {**self._rows, scope: rows}
+                self._save_index(candidate, backend)
+            except Exception:
+                # 可选依赖或磁盘故障不应阻断分析，也不得向调用方报告写入成功。
+                return {'ok': False, 'error': '本地索引未更新，请核查输入、向量后端与存储'}
+            self._rows, self._backend = candidate, backend
+            return {'ok': True, 'count': len(rows), 'failed': [], 'backend': backend}
+
+    def retrieve(self, query: str, top_k: int = 5, *, process_code=None) -> list:
+        if type(top_k) is not int or top_k <= 0:
+            return []
+        with self._lock:
+            try:
+                rows = self._rows.get(_scope(process_code))
+                if not rows:
+                    return []
+                q = self._encode(query, self._backend)
+            except Exception:
+                return []
+            # 行快照只读；同一工艺内文档和查询使用相同的平滑 IDF。
+            weights = {}
+            if self._backend == 'tfidf':
+                df = Counter(k for row in rows.values() for k in row)
+                weights = {k: (1 + math.log((1 + len(rows)) / (1 + df[k]))) ** 2
+                           for k in df.keys() | q.keys()}
+        ranked = sorted(((key, _cosine(q, row, weights)) for key, row in rows.items()),
+                        key=lambda pair: (-pair[1], pair[0]))
+        return [{'vector_id': key, 'similarity': score}
+                for key, score in ranked[:top_k] if score > 0.01]
 
     def status(self) -> dict:
-        return {
-            'rule_count': len(self._vectors),
-            'backend':    self._backend,
-            'embed_model': self.BGE_MODEL_NAME if self._backend == 'bge-m3' else 'tfidf',
-            'index_dir':  self.INDEX_DIR,
-        }
+        with self._lock:
+            return {
+                'rule_count': sum(map(len, self._rows.values())),
+                'backend': self._backend,
+                'embed_model': self.BGE_MODEL_NAME if self._backend == 'bge-m3' else 'tfidf',
+                'index_dir': self.INDEX_DIR,
+                'index_read_error': self._unreadable,
+            }
 
-    # ── 内部方法 ──────────────────────────────────────────────────────
-    def _encode(self, text: str):
-        """向量化文本（先尝试 bge-m3，降级到 TF-IDF）。"""
-        import numpy as _np
-        # 尝试 bge-m3
-        if self._st_model is not None or self._backend == 'bge-m3':
-            try:
-                model = self._get_st_model()
-                if model:
-                    vec = model.encode(text, normalize_embeddings=True)
-                    return _np.array(vec, dtype=_np.float32)
-            except Exception:
-                pass
-
-        # TF-IDF 降级
+    def _save_index(self, rows, backend):
+        os.makedirs(self.INDEX_DIR, exist_ok=True)
+        filename = os.path.join(self.INDEX_DIR, 'rag_index.json')
+        tmp = None
         try:
-            tfidf = self._get_tfidf(text)
-            if tfidf is not None:
-                mat = tfidf.transform([text])
-                vec = _np.asarray(mat.todense(), dtype=_np.float32).flatten()
-                norm = _np.linalg.norm(vec)
-                return vec / norm if norm > 0 else vec
-        except Exception:
-            pass
-        return None
-
-    def _get_st_model(self):
-        if self._st_model is not None:
-            return self._st_model
-        try:
-            from sentence_transformers import SentenceTransformer
-            self._st_model = SentenceTransformer(self.BGE_MODEL_NAME, device='cpu')
-            self._backend  = 'bge-m3'
-            return self._st_model
-        except Exception:
-            return None
-
-    def _get_tfidf(self, new_text: str = ''):
-        """惰性初始化 TF-IDF：用已有语料 + 新文本拟合。"""
-        from sklearn.feature_extraction.text import TfidfVectorizer
-        corpus = [text for _, vec in self._vectors]  # 已有语料（重建时可能为空）
-        if new_text:
-            corpus.append(new_text)
-        if not corpus:
-            return None
-        if self._tfidf is None or new_text:
-            self._tfidf = TfidfVectorizer(
-                analyzer='char_wb', ngram_range=(2, 4), max_features=4096
-            )
-            self._tfidf.fit(corpus)
-            self._backend = 'tfidf'
-        return self._tfidf
-
-    def _save_index(self):
-        try:
-            import numpy as _np, json as _json
-            os.makedirs(self.INDEX_DIR, exist_ok=True)
-            ids = [vid for vid, _ in self._vectors]
-            vecs = [v.tolist() for _, v in self._vectors]
-            with open(os.path.join(self.INDEX_DIR, 'rag_index.json'), 'w', encoding='utf-8') as f:
-                _json.dump({'ids': ids, 'vectors': vecs, 'backend': self._backend}, f)
-        except Exception as e:
-            print(f'[RagEngine] 索引保存失败: {e}', flush=True)
+            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=self.INDEX_DIR,
+                                             delete=False) as f:
+                tmp = f.name
+                json.dump({'format': _FORMAT, 'backend': backend, 'rows': rows},
+                          f, ensure_ascii=False, allow_nan=False, separators=(',', ':'))
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, filename)
+            tmp = None
+        finally:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except FileNotFoundError:
+                    pass
 
     def _load_index(self):
-        idx_file = os.path.join(self.INDEX_DIR, 'rag_index.json')
-        if not os.path.exists(idx_file):
-            return
         try:
-            import numpy as _np, json as _json
-            with open(idx_file, encoding='utf-8') as f:
-                data = _json.load(f)
-            ids  = data.get('ids', [])
-            vecs = data.get('vectors', [])
-            self._backend = data.get('backend', 'tfidf')
-            self._vectors = [
-                (vid, _np.array(v, dtype=_np.float32))
-                for vid, v in zip(ids, vecs)
-            ]
-        except Exception as e:
-            print(f'[RagEngine] 索引加载失败: {e}', flush=True)
+            with open(os.path.join(self.INDEX_DIR, 'rag_index.json'), encoding='utf-8') as f:
+                data = json.load(f)
+            backend = data['backend']
+            if data['format'] != _FORMAT or backend not in ('tfidf', 'bge-m3'):
+                raise ValueError('unsupported index')
+            rows = data['rows']
+            for scope, docs in rows.items():
+                if scope and not valid_process(scope):
+                    raise ValueError('invalid scope')
+                for key, vector in docs.items():
+                    if not _valid_id(key) or not vector:
+                        raise ValueError('invalid record')
+                    if any(not 0 <= int(k) < _BUCKETS or str(int(k)) != k
+                           or type(v) not in (float, int) or not math.isfinite(v)
+                           or (backend == 'tfidf' and (v <= 0 or not float(v).is_integer()))
+                           for k, v in vector.items()):
+                        raise ValueError('invalid vector')
+                    docs[key] = {int(k): v for k, v in vector.items()}
+            self._rows, self._backend = rows, backend
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+            self._unreadable = True

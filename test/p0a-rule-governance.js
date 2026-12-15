@@ -345,9 +345,45 @@ app.whenReady().then(async () => {
     // 合法删除、确认、忽略均写入哈希链。
     const deleteToken = capabilityManager.issue('rule:deleteConstraintRule', adminId);
     assert.strictEqual((await invoke('rule:deleteConstraintRule', deleteRule.id, deleteToken)).ok, true);
+    // Q073：管理员的一次性授权不能替代同工艺来源与结构化禁调条件。
+    const rejectedConfirmation = async id => {
+      const token = capabilityManager.issue('rule:confirmDraftRule', adminId);
+      expectCode(await invoke('rule:confirmDraftRule', id, token), 'RULE_MUTATION_FAILED');
+      assert.strictEqual(ruleRepository.getConstraintRuleDetail(id).enabled, 0);
+      assert(!db.prepare("SELECT 1 FROM audit_logs WHERE action_code='CONSTRAINT_RULE_DRAFT_CONFIRMED' AND action_target_id=?").get(id));
+    };
+    await rejectedConfirmation(confirmId); // 旧手填指纹没有可验证的来源。
+
+    const pc = 'P0A_OWNER_PC';
+    const field = 'P0A_OWNER_METRIC';
+    db.prepare('INSERT INTO process_defs(process_code,process_name) VALUES(?,?)').run(pc, pc);
+    db.prepare('INSERT INTO field_dictionary(field_code,field_name,process_code) VALUES(?,?,?)').run(field, field, pc);
+    for (let i = 1; i <= 3; i++) {
+      const taskId = db.prepare("INSERT INTO analysis_tasks(task_code,task_name,task_type,creator_name,target_summary,process_code) " +
+        "VALUES (?,?,'current_optimization','P0A','fixture',?)").run('P0A_SRC_' + i, 'P0A source ' + i, pc).lastInsertRowid;
+      db.prepare("INSERT INTO recommendations(task_id,recommendation_code,recommendation_type,goal_type,goal_text," +
+        "action_target_type,action_target_code,action_target_name,action_direction,expert_decision_status) " +
+        "VALUES (?,?,'process_param','quality_target','fixture','metric',?,?,'increase','rejected')")
+        .run(taskId, 'P0A_REJ_' + i, field, field);
+    }
+    const { recommendationRepository } = require(path.join(root, 'dist', 'repositories', 'recommendation-repository'));
+    const patterns = recommendationRepository.aggregateRejectionPatterns(8, { processCode: pc, fieldCodes: [field] });
+    assert.strictEqual(ruleRepository.checkAndSeedRejectionDrafts(patterns, pc), 1);
+    const scopedId = db.prepare("SELECT id FROM constraint_rules WHERE source='auto_from_rejection' AND target_scope_code=?").get(field).id;
+    const provenance = ruleRepository.getConstraintRuleDetail(scopedId).rejection_evidence;
+    assert.strictEqual(provenance.source_task_count, 3);
+    assert.strictEqual(provenance.source_recommendation_count, 3);
+    await rejectedConfirmation(scopedId); // 有可核对的来源，尚未绑定。
+    const bindToken = capabilityManager.issue('rule.expression.edit', adminId);
+    const bound = await invoke('rule:updateConstraintRule', scopedId, {
+      binding_form: 'forbidden', binding: { fields: [field], max_change: 1, direction: 'increase' },
+    }, bindToken);
+    assert.strictEqual(bound.ok, true);
+    assert.strictEqual(ruleRepository.getConstraintRuleDetail(scopedId).enabled, 0);
     const confirmToken = capabilityManager.issue('rule:confirmDraftRule', adminId);
-    assert.strictEqual((await invoke('rule:confirmDraftRule', confirmId, confirmToken)).ok, true);
-    const confirmed = ruleRepository.getConstraintRuleDetail(confirmId);
+    assert.strictEqual((await invoke('rule:confirmDraftRule', scopedId, confirmToken)).ok, true);
+    assert.strictEqual(capabilityManager.isValid(confirmToken, 'rule:confirmDraftRule'), false);
+    const confirmed = ruleRepository.getConstraintRuleDetail(scopedId);
     assert.strictEqual(confirmed.enabled, 1);
     assert.strictEqual(confirmed.source, 'manual');
     const ignoreToken = capabilityManager.issue('rule:ignoreDraftRule', adminId);
@@ -374,6 +410,18 @@ app.whenReady().then(async () => {
         VALUES (?, ?, ?, 'success', 0, 'fixture')
       `).run(taskId, code, code).lastInsertRowid);
     };
+    // The protected expression is global, so its referenced field must belong to the common dictionary.
+    db.prepare('INSERT INTO field_dictionary(field_code,field_name,process_code) VALUES(?,?,NULL)').run('P0A_TEMP','P0A common observation');
+    db.prepare('INSERT INTO process_defs(process_code,process_name) VALUES(?,?),(?,?)')
+      .run('P0A_EXPR_SCOPE_A','P0A A','P0A_EXPR_SCOPE_B','P0A B');
+    db.prepare('INSERT INTO field_dictionary(field_code,field_name,process_code) VALUES(?,?,?)')
+      .run('P0A_EXPR_OWNED','P0A scoped observation','P0A_EXPR_SCOPE_A');
+    for(const process_code of [null,'P0A_EXPR_SCOPE_B']){
+      const before=db.prepare('SELECT COUNT(*) n FROM expression_rules').get().n;
+      assert.throws(()=>expressionRuleService.save({name:'must not persist',process_code,
+        expr:{t:'bin',op:'>',l:{t:'field',code:'P0A_EXPR_OWNED'},r:{t:'const',v:0}},severity:'hard'}),e=>e.errorCode==='EXPR_FIELD_SCOPE');
+      assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM expression_rules').get().n,before);
+    }
     const insertExpression = name => expressionRuleService.save({
       name,
       expr: {

@@ -44,6 +44,7 @@ const SYSTEM_ENGINE_ALLOWED_ACTIONS: ReadonlySet<string> = new Set(['READ', 'CRE
 export const SYSTEM_DATA_ENGINE_GRANT_ID = 'system:data-engine';
 /** 单机档管理员的隐式业务职责标记（不对应 governance_acl_grants 行）。 */
 export const SINGLE_USER_IMPLICIT_GRANT_ID = 'single_user:implicit-admin';
+const REVIEW_ACTIONS: ReadonlySet<string> = new Set(['REVIEW', 'APPROVE', 'VALIDATE', 'ACTIVATE']);
 /** R13/R14：单机产品不设第二审批人，这些资源允许本人授予自己复核类职责（审计与界面如实标「本人复核」）。 */
 const SELF_REVIEW_RESOURCE_TYPES: ReadonlySet<string> = new Set(['MODEL_VALIDATION', 'RECONCILIATION_MODEL']);
 
@@ -183,11 +184,23 @@ export class GovernanceService {
     // （单人装机时唯一的管理员必须能让自己成为验证 / 激活人），本人复核照样在审计与界面如实标注。
     // R14（2026-09-29）：正式衡算模型同理——发起人本人可批准，界面标「本人复核」。
     // 其余资源类型（生产批次、导出等）不在裁定范围，仍禁止自授复核类职责。
-    if (grantor.userId === granteeUserId && !SELF_REVIEW_RESOURCE_TYPES.has(request.resource_type)
-      && ['REVIEW', 'APPROVE', 'VALIDATE', 'ACTIVATE'].includes(request.action)) {
+    // R53：上述例外只属于明确的单机档。受控档不再给自己授予复核类职责。
+    const controlledReview = REVIEW_ACTIONS.has(request.action) && securityProfileForAuthorization() !== 'single_user';
+    if (grantor.userId === granteeUserId && REVIEW_ACTIONS.has(request.action) &&
+        (controlledReview || !SELF_REVIEW_RESOURCE_TYPES.has(request.resource_type))) {
       throw new GovernanceError('GOV_SELF_GRANT_REVIEW_FORBIDDEN', '不得给自己授予复核、批准、验证或激活职责');
     }
     const db = getDatabase();
+    if (controlledReview && !db.prepare(
+      "SELECT 1 FROM users WHERE id=? AND role='admin' AND is_active=1 AND account_kind='human'").get(grantor.userId)) {
+      throw new GovernanceError('GOV_GRANT_ADMIN_REQUIRED', '当前账号已不具备授予复核职责的权限');
+    }
+    if(request.resource_type==='FIELD_SEMANTIC'&&resourceId.startsWith('mapping:')){
+      const live=db.prepare("SELECT 1 FROM users WHERE id=? AND role='admin' AND is_active=1 AND account_kind<>'system'").get(grantor.userId);
+      if(!live)throw new GovernanceError('GOV_GRANT_ADMIN_REQUIRED','当前账号已不具备授予映射审批职责的权限');
+      const sourceScope=this.resolveResourceScope('FIELD_SEMANTIC',resourceId);
+      if(!sourceScope.process_code||sourceScope.process_code!==request.scope?.process_code)throw new GovernanceError('GOV_ACCESS_DENIED','来源版本与授权工艺不一致');
+    }
     const user = db.prepare('SELECT is_active, account_kind FROM users WHERE id=?').get(granteeUserId) as { is_active: number; account_kind: string } | undefined;
     if (!user || user.is_active !== 1) throw new GovernanceError('GOV_INVALID_USER', '被授权用户不存在或已停用');
     // 系统账号的职责只来自数据引擎的执行凭据，不接受人工授权（否则授权行本身就成了绕开凭据的后门）。
@@ -198,7 +211,7 @@ export class GovernanceService {
     // 而那句 SQLite 原话（UNIQUE constraint failed: index …）此前被原样甩到界面上
     // （装机实测原话）。重复授予不是故障，是「已经有了」——先查一次，用人话说清楚。
     const duplicate = db.prepare(
-      "SELECT id FROM governance_acl_grants"
+      "SELECT id,granted_by_user_id FROM governance_acl_grants"
       + " WHERE user_id=? AND business_duty=? AND action=? AND resource_type=? AND resource_id=?"
       + " AND COALESCE(site_code,'')=COALESCE(?,'') AND COALESCE(plant_code,'')=COALESCE(?,'')"
       + " AND COALESCE(process_code,'')=COALESCE(?,'') AND COALESCE(batch_id,'')=COALESCE(?,'')"
@@ -207,8 +220,11 @@ export class GovernanceService {
       granteeUserId, duty, request.action, request.resource_type, resourceId,
       normalized(scope.site_code), normalized(scope.plant_code),
       normalized(scope.process_code), normalized(scope.batch_id),
-    ) as { id: string } | undefined;
+    ) as { id: string; granted_by_user_id: number } | undefined;
     if (duplicate) {
+      if (controlledReview && duplicate.granted_by_user_id === granteeUserId) {
+        throw new GovernanceError('GOV_GRANT_DUPLICATE', '原有本人授权在受控档不生效；请先人工回收原授权，再由其他管理员授予');
+      }
       throw new GovernanceError('GOV_GRANT_DUPLICATE',
         '该用户已经有这条业务职责授权（同一资源、同一动作、同一作用域），无需重复授予');
     }
@@ -261,21 +277,24 @@ export class GovernanceService {
       }
       return { allowed: true, duty: allowedDuties[0], grant_id: SYSTEM_DATA_ENGINE_GRANT_ID };
     }
-    const rows = db.prepare(`SELECT id,business_duty,site_code,plant_code,process_code,batch_id
+    const singleUser = securityProfileForAuthorization() === 'single_user';
+    const rows = db.prepare(`SELECT id,granted_by_user_id,business_duty,site_code,plant_code,process_code,batch_id
       FROM governance_acl_grants
       WHERE user_id=? AND action=? AND resource_type=? AND resource_id IN (?, '*') AND revoked_at IS NULL`)
       .all(actor.userId, request.action, request.resource_type, resourceId) as Array<{
-        id: string; business_duty: GovernanceDuty; site_code: string | null; plant_code: string | null;
+        id: string; granted_by_user_id: number; business_duty: GovernanceDuty; site_code: string | null; plant_code: string | null;
         process_code: string | null; batch_id: string | null;
       }>;
+    // 不覆盖/撤销历史行；受控档只匹配由他人授予的复核类职责，仍须满足原有作用域。
     const match = rows.find(row => allowedDuties.includes(row.business_duty)
+      && (singleUser || !REVIEW_ACTIONS.has(request.action) || row.granted_by_user_id !== actor.userId)
       && scopeContains(row, request.scope || {}));
     // V6.8 单机单人（负责人 2026-09-29 裁定，R12/R13/R14 的收口）：单机档（single_user）下管理员本人
     // 隐式具备全部业务职责，不再要求逐资源给自己授权——那只是一个人给自己点确认的仪式。
     // 身份取库里的真实角色（不信调用方传入的 role）；显式授权仍优先（保留其作用域与 grant id）；
     // 受控档（controlled）保持逐项授权。grant_id 固定标记，随调用方审计落账，可追溯为「单机隐式职责」。
     // 档位读取失败按受控档处理（RV-2）：读不到就不放行隐式职责。
-    if (!match && user.role === 'admin' && securityProfileForAuthorization() === 'single_user') {
+    if (!match && user.role === 'admin' && singleUser) {
       return { allowed: true, duty: allowedDuties[0], grant_id: SINGLE_USER_IMPLICIT_GRANT_ID };
     }
     if (!match) {
@@ -307,6 +326,15 @@ export class GovernanceService {
       return row;
     }
     if (resourceType === 'FIELD_SEMANTIC') {
+      // R59: an opt-in, exact resource in the existing field review UI; unrelated historical field grants do not approve mapping changes.
+      if(id.startsWith('mapping:')){
+        const parsed=/^mapping:([0-9a-f-]{36})@([1-9][0-9]{0,8}):(.{1,128})$/.exec(id);
+        if(!parsed)throw new GovernanceError('GOV_RESOURCE_NOT_FOUND','来源映射授权键格式错误');
+        const profile=db.prepare("SELECT process_code FROM source_profiles WHERE profile_id=? AND version=? AND status='approved'").get(parsed[1],Number(parsed[2])) as {process_code:string}|undefined;
+        if(!profile)throw new GovernanceError('GOV_RESOURCE_NOT_FOUND','来源档案未审批或不存在');
+        if(parsed[3]!=='*'&&!db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=? AND (process_code IS NULL OR process_code=?)').get(parsed[3],profile.process_code))throw new GovernanceError('GOV_RESOURCE_NOT_FOUND','授权字段不属于来源工艺');
+        return {process_code:profile.process_code};
+      }
       const row = db.prepare(`SELECT process_code FROM field_dictionary
         WHERE semantic_id=? OR field_code=? LIMIT 1`).get(id, id) as GovernanceScope | undefined;
       if (!row) throw new GovernanceError('GOV_RESOURCE_NOT_FOUND', '字段语义不存在');

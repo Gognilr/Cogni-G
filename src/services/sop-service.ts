@@ -1,3 +1,5 @@
+import { isEconomicsEnabled } from '../shared/economics-flag';
+import { economicCalcService } from './economic-calc-service';
 import { getDatabase } from '../main/database';
 import { goldenBatchRepository } from '../repositories/golden-batch-repository';
 import { nextBusinessCode } from './business-code-service';
@@ -48,15 +50,23 @@ export class SopService {
   }
 
   generateFromGolden(goldenTaskId: number, actor?: WorkflowActor): { sopId: number } {
-    const taskId = parseInt(String(goldenTaskId), 10);
-    if (!Number.isFinite(taskId) || taskId <= 0) throw new Error('goldenTaskId 无效');
+    if (!Number.isSafeInteger(goldenTaskId) || goldenTaskId <= 0) throw new Error('goldenTaskId 无效');
+    return getDatabase().transaction(() => this.createGoldenDraft(goldenTaskId, actor))();
+  }
+
+  private createGoldenDraft(taskId: number, actor?: WorkflowActor): { sopId: number } {
     if (!goldenBatchRepository.isGolden(taskId)) throw new Error('该任务不是启用中的黄金批次');
     const db = getDatabase();
-    const task = db.prepare('SELECT id, task_code, task_name, process_code FROM analysis_tasks WHERE id = ?').get(taskId) as
+    const task = db.prepare("SELECT id, task_code, task_name, process_code FROM analysis_tasks WHERE id = ? AND task_type <> 'scale_up_deduction'").get(taskId) as
       { id: number; task_code: string; task_name: string; process_code?: string | null } | undefined;
     if (!task) throw new Error('黄金批次任务不存在');
-    const processCode = task.process_code || 'unknown';
-    const fields = this.fieldRows(taskId);
+    const processCode = task.process_code?.trim();
+    if (!processCode) throw new Error('黄金批次缺少工艺归属');
+    if (isEconomicsEnabled() && economicCalcService.calcForTask(taskId).status !== 'complete') {
+      throw new Error('经济输入不完整，不能以该批次生成 SOP');
+    }
+    const fields = this.fieldRows(taskId, processCode);
+    if (!fields.length) throw new Error('没有可核对的同工艺实测值，未生成 SOP 草稿');
     const sectionsMap = new Map<string, SopParamRow[]>();
     for (const f of fields) {
       const section = f.area_name || f.node_name || '未分区参数';
@@ -74,13 +84,11 @@ export class SopService {
       footer: '本 SOP 由黄金批次数据辅助生成，签发前须工艺负责人审核',
     };
     const title = `${task.task_code || ('TASK-' + task.id)} 标准作业指导书`;
-    const r = db.transaction(() => {
-      const code = nextBusinessCode('sop_documents', 'SOP');
-      return db.prepare(`
+    const code = nextBusinessCode('sop_documents', 'SOP');
+    const r = db.prepare(`
         INSERT INTO sop_documents (code, title, process_code, golden_task_id, content_json, version, status, created_by_user_id, created_by_name, updated_at)
         VALUES (?, ?, ?, ?, ?, 1, 'draft', ?, ?, datetime('now'))
       `).run(code, title, processCode, task.id, JSON.stringify(content), actor?.userId == null ? null : actor.userId, actor?.name || null);
-    })();
     return { sopId: Number(r.lastInsertRowid) };
   }
 
@@ -199,7 +207,7 @@ export class SopService {
       </body></html>`;
   }
 
-  private fieldRows(taskId: number): Array<{ field_code: string; field_name: string; unit: string | null; v: number; area_name: string | null; node_name: string | null }> {
+  private fieldRows(taskId: number, processCode: string): Array<{ field_code: string; field_name: string; unit: string | null; v: number; area_name: string | null; node_name: string | null }> {
     return getDatabase().prepare(`
       WITH values_union AS (
         SELECT field_code, field_name, unit, actual_value AS v FROM task_process_metric_values
@@ -218,18 +226,20 @@ export class SopService {
              COALESCE(area.display_name, area.node_code) AS area_name,
              COALESCE(node.display_name, node.node_code) AS node_name
         FROM values_union vu
-        LEFT JOIN field_dictionary fd ON fd.field_code = vu.field_code
+        JOIN field_dictionary fd ON fd.field_code = vu.field_code AND fd.process_code = ?
         LEFT JOIN cp_graph_node_metrics nm ON nm.field_code = vu.field_code
-        LEFT JOIN cp_graph_nodes node ON node.node_id = nm.node_id
-        LEFT JOIN cp_graph_nodes area ON area.node_code = node.parent_area_code
+        LEFT JOIN cp_graph_nodes node ON node.node_id = nm.node_id AND node.process_code=fd.process_code
+        LEFT JOIN cp_graph_nodes area ON area.node_code = node.parent_area_code AND area.process_code=fd.process_code
+       WHERE typeof(vu.v) IN ('integer','real') AND abs(vu.v) <= 1.7976931348623157e308
+         AND trim(COALESCE(vu.unit,''))=trim(COALESCE(fd.unit,''))
        ORDER BY area_name, node_name, vu.field_code
-    `).all(taskId, taskId, taskId) as Array<{ field_code: string; field_name: string; unit: string | null; v: number; area_name: string | null; node_name: string | null }>;
+    `).all(taskId, taskId, taskId, processCode) as Array<{ field_code: string; field_name: string; unit: string | null; v: number; area_name: string | null; node_name: string | null }>;
   }
 
   private buildParamRow(f: { field_code: string; field_name: string; unit: string | null; v: number }, processCode: string): SopParamRow {
     const db = getDatabase();
     const dict = db.prepare('SELECT safe_range_min, safe_range_max FROM field_dictionary WHERE field_code = ?').get(f.field_code) as { safe_range_min: number | null; safe_range_max: number | null } | undefined;
-    const limit = db.prepare('SELECT min_value, max_value FROM industrial_limits WHERE param_code = ? AND COALESCE(enabled, 1) = 1').get(f.field_code) as { min_value: number | null; max_value: number | null } | undefined;
+    const limit = db.prepare("SELECT min_value, max_value FROM industrial_limits WHERE param_code = ? AND COALESCE(enabled, 1) = 1 AND trim(COALESCE(unit,''))=?").get(f.field_code,f.unit?.trim() || '') as { min_value: number | null; max_value: number | null } | undefined;
     const rules = db.prepare(`
       SELECT rule_name, hit_action
         FROM constraint_rules
@@ -247,12 +257,12 @@ export class SopService {
       unit: f.unit,
       safe_range: { min: dict?.safe_range_min ?? null, max: dict?.safe_range_max ?? null },
       industrial_limit: { min: limit?.min_value ?? null, max: limit?.max_value ?? null },
-      operation_envelope: this.operationEnvelope(processCode, f.field_code),
+      operation_envelope: this.operationEnvelope(processCode, f.field_code, f.unit),
       actions: rules,
     };
   }
 
-  private operationEnvelope(processCode: string, fieldCode: string): { p10: number | null; p90: number | null; sample_count: number; source: string } {
+  private operationEnvelope(processCode: string, fieldCode: string, unit: string | null): { p10: number | null; p90: number | null; sample_count: number; source: string } {
     const db = getDatabase();
     const rows = db.prepare(`
       WITH ranked_a_events AS (
@@ -280,17 +290,17 @@ export class SopService {
         SELECT a.production_batch_id, p.actual_value AS v
         FROM task_process_metric_values p
         JOIN a_tasks a ON a.id = p.task_id
-        WHERE p.field_code = ? AND p.actual_value IS NOT NULL
+        WHERE p.field_code = ? AND typeof(p.actual_value) IN ('integer','real') AND trim(COALESCE(p.unit,''))=?
         UNION ALL
         SELECT a.production_batch_id, r.value_number AS v
         FROM task_raw_material_metric_values r
         JOIN a_tasks a ON a.id = r.task_id
-        WHERE r.field_code = ? AND r.value_number IS NOT NULL
+        WHERE r.field_code = ? AND typeof(r.value_number) IN ('integer','real') AND trim(COALESCE(r.unit,''))=?
         UNION ALL
         SELECT a.production_batch_id, q.actual_value_number AS v
         FROM task_product_result_values q
         JOIN a_tasks a ON a.id = q.task_id
-        WHERE q.field_code = ? AND q.actual_value_number IS NOT NULL
+        WHERE q.field_code = ? AND typeof(q.actual_value_number) IN ('integer','real') AND trim(COALESCE(q.unit,''))=?
       ),
       batch_values AS (
         SELECT production_batch_id, AVG(v) AS v
@@ -298,8 +308,8 @@ export class SopService {
         GROUP BY production_batch_id
       )
       SELECT v FROM batch_values ORDER BY v
-    `).all(processCode, fieldCode, fieldCode, fieldCode) as Array<{ v: number }>;
-    const values = rows.map(r => Number(r.v)).filter(v => isFinite(v)).sort((a, b) => a - b);
+    `).all(processCode, fieldCode, unit?.trim() || '', fieldCode, unit?.trim() || '', fieldCode, unit?.trim() || '') as Array<{ v: number }>;
+    const values = rows.map(r => r.v).filter(v => Number.isFinite(v)).sort((a, b) => a - b);
     if (values.length < 3) {
       return {
         p10: null,

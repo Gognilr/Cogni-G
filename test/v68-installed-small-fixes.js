@@ -2,10 +2,10 @@
 const assert=require('assert');
 const fs=require('fs');
 const path=require('path');
-const vm=require('vm');
+const {loadRenderer}=require('./helpers/renderer-vm');
 const {app}=require('electron');
 app.whenReady().then(async()=>{
-  const dir=fs.mkdtempSync('E:/CogniG-scratch/small-fixes-20261010-');
+  const dir=fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/small-fixes-20261010-'));
   app.setPath('userData',dir);
   const database=require('../dist/main/database');
   try {
@@ -31,16 +31,26 @@ app.whenReady().then(async()=>{
     assert.strictEqual(repo.getTaskById(fresh.task.id).task_status,'calling_model','当日 SQLite 时间格式不能被误判超时');
     assert.strictEqual(audit.getExternalCallAuditDetail(fresh.audit.id).call_status,'sending');
     console.log('PASS OBS7：过期任务与外发台账同事务收口，新鲜任务和已完成台账保持原状态');
-    const source=fs.readFileSync(path.resolve('src/renderer/pages/page-settings.js'),'utf8');
-    const start=source.indexOf('async function _refreshSettingsDemoStatus()');
-    const end=source.indexOf('\n}',start)+2;
+    // 用完整页面，避免抽段漏掉请求序号和账套显隐逻辑；无真实 IPC。
     const element={textContent:''};
-    const ctx={document:{getElementById:()=>element},t:s=>s,window:{api:{demo:{status:async()=>({ok:true,data:{installed:true,installed_detail_count:230951,book_active:false}})}}}};
-    vm.createContext(ctx);
-    vm.runInContext(source.slice(start,end),ctx);
-    await ctx._refreshSettingsDemoStatus();
-    assert.ok(element.textContent.includes('230'));
-    assert.doesNotMatch(element.textContent,/<span|class=/);
+    const demo={status:async()=>({ok:true,data:{installed:true,installed_detail_count:230951,book_active:false}})};
+    const ui=loadRenderer(['src/renderer/pages/page-settings.js'],{
+      document:{addEventListener(){},getElementById:id=>id==='settingDemoStatusText'?element:null},
+      window:{api:{demo},moduleEnabled:()=>false},
+    });
+    const refresh=()=>ui.call('_refreshSettingsDemoStatus');
+    await refresh();
+    assert.ok(element.textContent.includes((230951).toLocaleString()));
+    assert.doesNotMatch(element.textContent,/<span|class=|账套/);
+    let finish;
+    demo.status=()=>new Promise(resolve=>{finish=resolve;});
+    const late=refresh();
+    demo.status=async()=>({ok:false});
+    await refresh();
+    assert.strictEqual(element.textContent,'检测失败');
+    finish({ok:true,data:{installed:false}});
+    await late;
+    assert.strictEqual(element.textContent,'检测失败','迟到的旧响应不得覆盖当前状态');
     console.log('PASS DEF1：生产渲染函数输出纯文本计数，无 HTML 标签');
   } finally {database.closeDatabase();}
   app.exit(0);

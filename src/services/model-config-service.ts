@@ -588,6 +588,26 @@ export class ModelConfigService {
     return [...this.providers];
   }
 
+  /** 仅使用配置页已经载入的单一条目；冷启动会初始化或迁移预设，预览绝不触发。 */
+  peekFinetunePreview(id: string) {
+    if (!this.initialized || typeof id !== 'string' || !id || id.trim() !== id) return null;
+    const matches = this.providers.filter(p => p.id === id);
+    const p = matches[0];
+    if (matches.length !== 1 || p.provider_type !== 'local' || p.is_finetuned !== true
+        || typeof p.enabled !== 'boolean' || typeof p.model_name !== 'string' || !p.model_name.trim()
+        || typeof p.endpoint_url !== 'string' || !p.endpoint_url.trim()) return null;
+    return {
+      provider_id: id,
+      provider_name: (typeof p.name === 'string' && p.name.trim()) ? p.name.trim() : id,
+      is_finetuned: true,
+      provider_enabled: p.enabled,
+      finetune_info: {
+        base_model: typeof p.base_model === 'string' ? p.base_model : null,
+        finetune_method: typeof p.finetune_method === 'string' ? p.finetune_method : null,
+      },
+    };
+  }
+
   getProvider(id: string): ModelProviderConfig | null {
     this.ensureInitialized();
     return this.providers.find(p => p.id === id) || null;

@@ -26,6 +26,7 @@ import {
   isDateOnlyValue,
   isTimeOnlyValue,
   normalizeTimestamp,
+  parseStrictFiniteNumber,
   type DateOrder,
 } from './shared';
 
@@ -93,8 +94,13 @@ const cellText = (value: CellValue | undefined): string => String(value ?? '').t
  */
 export function locateHeaderRow(rows: CellValue[][]): number {
   const first = rows[0] ?? [];
-  const nonEmpty = first.filter(cell => cellText(cell) !== '').length;
+  const labels = first.filter(cell => cellText(cell) !== '');
+  const nonEmpty = labels.length;
   if (first.length >= 2 && nonEmpty >= 2 && nonEmpty / first.length >= 0.8) return 0;
+  const next = rows[1] ?? [];
+  const isData = (cell: CellValue): boolean => parseStrictFiniteNumber(cell) !== null || normalizeTimestamp(cell) !== null;
+  if (nonEmpty >= 2 && labels.every(cell => typeof cell === 'string' && !isData(cell))
+    && next.filter(cell => cellText(cell) !== '').length >= nonEmpty && next.some(isData)) return 0;
   return detectHeaderRow(rows);
 }
 

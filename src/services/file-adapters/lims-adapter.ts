@@ -27,6 +27,7 @@ import {
 } from './types';
 import { normalizeTimestamp, parseStrictFiniteNumber } from './shared';
 import { resolveAdapter } from './index';
+import { retainedHandoverExampleRow } from '../handover-template-service';
 
 // ── LIMS 专用类型 ────────────────────────────────────────────────────────────
 
@@ -89,6 +90,8 @@ export interface LabRecord {
   sampleNo: string;
   /** 采样时间，本地 ISO（G-02 五项之一） */
   sampledAt: string;
+  /** 未丢失来源语义的采样文本；绝不用历史库的本地秒键倒推。 */
+  rawSampledAt?: string;
   /** 检测时间，本地 ISO；文件未给则 null（G-02 五项之一，绝不用采样时间冒充） */
   testedAt: string | null;
   /** 审核状态原文（G-02 五项之一） */
@@ -153,6 +156,8 @@ export interface LimsMappedResult {
   dataRowCount: number;
   /** 五项中出现空值的记录数（结构合法但内容缺项，如实计数不阻断） */
   incompleteRecords: number;
+  incompleteExamples: string[];
+  mixedUnitItems: Array<{ itemName: string; units: string[] }>;
   /** 逐项缺失计数（哪一项最常缺，导入流水线可据此提示补录） */
   missingByKey: Record<string, number>;
 }
@@ -249,6 +254,8 @@ export class LimsFileAdapter {
   ): LimsMappedResult {
     const validation = options?.validation ?? this.validateSchema(parsed);
     const col = validation.columns;
+    const uniqueTime = !parsed.encodingLossy &&
+      parsed.header.filter(h => ALIAS_INDEX.get(normalizeHeader(h)) === 'sampledAt').length === 1;
     if (col.itemName === undefined || col.value === undefined) {
       throw new FileAdapterError('LIMS_SCHEMA_INVALID', '化验文件未识别到「化验项目」或「检测值」列，无法取值');
     }
@@ -260,6 +267,8 @@ export class LimsFileAdapter {
     const unmapped: UnmappedLabRow[] = [];
     const counts = new Map<string, number>();
     const missingByKey: Record<string, number> = {};
+    const incompleteExamples: string[] = [];
+    const unitsByItem = new Map<string, { itemName: string; units: Map<string, string> }>();
     let badRows = 0;
     let incompleteRecords = 0;
     const badRowExamples: string[] = [];
@@ -270,7 +279,9 @@ export class LimsFileAdapter {
     const at = (row: CellValue[], key: LimsColumnKey): string =>
       col[key] === undefined ? '' : cellText(row[col[key] as number]);
 
+    const exampleRow = retainedHandoverExampleRow(parsed, ['raw-lab', 'product-lab']);
     for (let r = parsed.headerRowIndex + 1; r < parsed.rows.length; r++) {
+      if (r === exampleRow) continue;
       const row = parsed.rows[r];
       if (!row || row.every(c => cellText(c) === '')) continue; // 全空行静默跳过
 
@@ -289,16 +300,29 @@ export class LimsFileAdapter {
       const reviewStatus = at(row, 'reviewStatus');
       const methodNo = at(row, 'methodNo') || null;
 
-      // 五项缺项如实计数（不阻断：现场化验单确有未填审核状态的情况，交由质量门降级处理）
-      let miss = 0;
-      if (!testedAt) { missingByKey.testedAt = (missingByKey.testedAt || 0) + 1; miss++; }
-      if (!reviewStatus) { missingByKey.reviewStatus = (missingByKey.reviewStatus || 0) + 1; miss++; }
-      if (!methodNo) { missingByKey.methodNo = (missingByKey.methodNo || 0) + 1; miss++; }
-      if (miss > 0) incompleteRecords++;
+      const missing = [
+        ...(!testedAt ? [['testedAt', '化验完成时间']] : []),
+        ...(!reviewStatus ? [['reviewStatus', '审核状态']] : []),
+        ...(!methodNo ? [['methodNo', '检测方法标准号']] : []),
+      ];
+      if (missing.length) {
+        incompleteRecords++;
+        for (const [key] of missing) missingByKey[key] = (missingByKey[key] || 0) + 1;
+        if (incompleteExamples.length < 50) incompleteExamples.push(`第 ${r + 1} 行（${itemName}）：缺${missing.map(([, label]) => label).join('、')}`);
+        continue;
+      }
+
+      const unit = at(row, 'unit') || null;
+      if (unit) {
+        const key = itemName.normalize('NFKC').toUpperCase();
+        const entry = unitsByItem.get(key) ?? { itemName, units: new Map<string, string>() };
+        entry.units.set(unit.normalize('NFKC').toLowerCase(), unit);
+        unitsByItem.set(key, entry);
+      }
 
       const original = {
         sampleNo, sampledAt, testedAt, reviewStatus, reviewState: normalizeReviewStatus(reviewStatus), methodNo, itemName,
-        value: num, rawValue: num, unit: at(row, 'unit') || null, analyst: at(row, 'analyst') || null,
+        value: num, rawValue: num, unit, analyst: at(row, 'analyst') || null,
         batchNo: at(row, 'batchNo') || null, sourceRow: r + 1,
       };
       const m = mappings.get(itemName) ?? mappings.get(itemName.trim());
@@ -307,7 +331,14 @@ export class LimsFileAdapter {
         counts.set(itemName, (counts.get(itemName) || 0) + 1);
         continue;
       }
+      // Excel 日期对象会被通用解析器改写成不带偏移的墙钟，与文本不可区分。
+      // 仅明确保留下偏移的 Excel 字符串、CSV/JSON 原采样文本可进入新证据路径。
+      const source = uniqueTime && col.sampledAt !== undefined ? row[col.sampledAt] : undefined;
+      const rawTime = typeof source === 'string' &&
+        (parsed.kind === 'csv' || parsed.kind === 'json' ||
+          (parsed.kind === 'excel' && /(?:Z|[+-]\d\d:\d\d)$/.test(source)));
       records.push({
+        ...(rawTime ? { rawSampledAt: source } : {}),
         sampleNo,
         sampledAt,
         testedAt,
@@ -318,7 +349,7 @@ export class LimsFileAdapter {
         fieldCode: m.field_code,
         value: num * (m.scale ?? 1) + (m.offset ?? 0),
         rawValue: num,
-        unit: at(row, 'unit') || null,
+        unit,
         analyst: at(row, 'analyst') || null,
         batchNo: at(row, 'batchNo') || null,
         sourceRow: r + 1,
@@ -333,8 +364,11 @@ export class LimsFileAdapter {
         .sort((a, b) => b.count - a.count),
       badRows,
       badRowExamples,
-      dataRowCount: parsed.dataRowCount,
+      dataRowCount: parsed.dataRowCount - (exampleRow === null ? 0 : 1),
       incompleteRecords,
+      incompleteExamples,
+      mixedUnitItems: [...unitsByItem.values()].filter(entry => entry.units.size > 1)
+        .map(entry => ({ itemName: entry.itemName, units: [...entry.units.values()] })),
       missingByKey,
     };
   }
@@ -360,7 +394,7 @@ export class LimsFileAdapter {
     const assessable = totalReadings > 0;
     const mappingCoverage = assessable ? mappedReadings / totalReadings : 0;
     const rowValidity = mapped.dataRowCount > 0 ? Math.max(0, 1 - mapped.badRows / mapped.dataRowCount) : 0;
-    const parsedRecords = mappedReadings + mapped.unmapped.length;
+    const parsedRecords = mappedReadings + mapped.unmapped.length + mapped.incompleteRecords;
     const completeness = parsedRecords > 0 ? Math.max(0, 1 - mapped.incompleteRecords / parsedRecords) : 0;
     const r2 = (n: number): number => Math.round(n * 100) / 100;
     return {

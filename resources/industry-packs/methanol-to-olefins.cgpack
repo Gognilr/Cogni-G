@@ -197,7 +197,14 @@
         "safe_range_min": 450,
         "safe_range_max": 500,
         "description": "MTO 流化床反应温度，影响烯烃选择性",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_reactor_pressure",
@@ -209,7 +216,14 @@
         "safe_range_min": 0.1,
         "safe_range_max": 0.3,
         "description": "反应器操作压力，低压有利烯烃生成",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "PRESSURE",
+        "canonical_unit": "MPa",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_methanol_conversion",
@@ -221,7 +235,14 @@
         "safe_range_min": 99,
         "safe_range_max": 100,
         "description": "甲醇单程转化率",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_p_e_ratio",
@@ -233,7 +254,14 @@
         "safe_range_min": 0.8,
         "safe_range_max": 1.3,
         "description": "丙烯/乙烯产率比，可调产品分布",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_regen_temp",
@@ -245,7 +273,14 @@
         "safe_range_min": 600,
         "safe_range_max": 700,
         "description": "催化剂再生烧焦温度",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_coke_rate",
@@ -257,19 +292,33 @@
         "safe_range_min": 0.5,
         "safe_range_max": 3,
         "description": "催化剂积碳速率，决定循环速率",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "%/h",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_cat_circ_rate",
         "field_name": "催化剂循环量",
         "unit": "t/h",
         "field_category": "process",
-        "standard_field_type": null,
+        "standard_field_type": "flow_rate",
         "sensitivity_level": "medium",
         "safe_range_min": 50,
         "safe_range_max": 500,
         "description": "反应器-再生器催化剂循环量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS_FLOW",
+        "canonical_unit": "t/h",
+        "value_semantics": "RATE",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_quench_temp",
@@ -281,7 +330,14 @@
         "safe_range_min": 30,
         "safe_range_max": 60,
         "description": "急冷塔出口气体温度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_c2_selectivity",
@@ -293,7 +349,14 @@
         "safe_range_min": 35,
         "safe_range_max": 50,
         "description": "C2= 选择性（干基）",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_c3_selectivity",
@@ -305,7 +368,14 @@
         "safe_range_min": 35,
         "safe_range_max": 50,
         "description": "C3= 选择性（干基）",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_c4plus_yield",
@@ -317,7 +387,14 @@
         "safe_range_min": 5,
         "safe_range_max": 20,
         "description": "C4+ 副产收率",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_rm_methanol_purity",
@@ -329,7 +406,14 @@
         "safe_range_min": 99,
         "safe_range_max": 99.9,
         "description": "原料甲醇纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_rm_methanol_water",
@@ -341,7 +425,14 @@
         "safe_range_min": 0,
         "safe_range_max": 5,
         "description": "原料甲醇含水量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_rm_methanol_dmether",
@@ -353,7 +444,14 @@
         "safe_range_min": 0,
         "safe_range_max": 5,
         "description": "原料中二甲醚（MTO 可接受的中间体）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_prod_ethylene_purity",
@@ -365,7 +463,14 @@
         "safe_range_min": 99.5,
         "safe_range_max": 99.95,
         "description": "聚合级乙烯纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_prod_propylene_purity",
@@ -377,7 +482,14 @@
         "safe_range_min": 99.5,
         "safe_range_max": 99.8,
         "description": "聚合级丙烯纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_prod_c4_olefin",
@@ -389,19 +501,33 @@
         "safe_range_min": 30,
         "safe_range_max": 70,
         "description": "C4+ 馏分中烯烃含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_prod_mixed_c4",
         "field_name": "混合 C4 产量",
         "unit": "t/h",
         "field_category": "intermediate",
-        "standard_field_type": null,
+        "standard_field_type": "flow_rate",
         "sensitivity_level": "low",
         "safe_range_min": 0,
         "safe_range_max": 50,
         "description": "混合 C4 副产产量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS_FLOW",
+        "canonical_unit": "t/h",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_raw_rm_mto_methanol_amount",
@@ -409,12 +535,19 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "raw_material",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_product_prod_mto_ethylene_amount",
@@ -422,12 +555,19 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_product_prod_mto_propylene_amount",
@@ -435,12 +575,19 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_energy_electricity_amount",
@@ -453,7 +600,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "ENERGY",
+        "canonical_unit": "kWh",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_energy_steam_amount",
@@ -461,12 +615,19 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "process",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "mto_energy_fuel_gas_amount",
@@ -479,7 +640,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm3",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       }
     ],
     "field_classification": [
@@ -1485,7 +1653,7 @@
     },
     "expression_rules": [
       {
-        "name": "演示·再生器温度应高于反应压力",
+        "name": "演示·再生器温度应高于MTO 反应温度",
         "process_code": "mto",
         "severity": "soft",
         "enabled": 0,
@@ -1498,11 +1666,23 @@
           },
           "r": {
             "t": "field",
-            "code": "mto_reactor_pressure"
+            "code": "mto_reactor_temp"
           }
         }
       }
+    ],
+    "instrument_precision_defaults": [
+      {
+        "instrument_class": "FLOW",
+        "relative_precision": 0.01,
+        "note": "流量计类默认相对精度 ±1%"
+      },
+      {
+        "instrument_class": "WEIGHING",
+        "relative_precision": 0.005,
+        "note": "称重/计量类默认相对精度 ±0.5%"
+      }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:d1ec6648e1b2f7f4a4da8bbeded5f440f16c5508b9781bef246d01f74b39d80d"
+  "sha256": "semantic-sha256:v1:pack.content:4db483688ddfabc992ea3f731bd4c64b3c24561effc1ffd734bde148cd9d1515"
 }

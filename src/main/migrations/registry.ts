@@ -126,6 +126,18 @@ import { migration as v116 } from './v116';
 import { migration as v117 } from './v117';
 import { migration as v118 } from './v118';
 import { migration as v119 } from './v119';
+import { migration as v120 } from './v120';
+import { migration as v121 } from './v121';
+import { migration as v122 } from './v122';
+import { migration as v123 } from './v123';
+import { migration as v124 } from './v124';
+import { migration as v125 } from './v125';
+import { migration as v126 } from './v126';
+import { migration as v127 } from './v127';
+import { migration as v128 } from './v128';
+import { migration as v129 } from './v129';
+import { migration as v130 } from './v130';
+import { migration as v131 } from './v131';
 
 export const VERSIONED_MIGRATIONS: VersionedMigration[] = [
   v002,
@@ -246,6 +258,18 @@ export const VERSIONED_MIGRATIONS: VersionedMigration[] = [
   v117,
   v118,
   v119,
+  v120,
+  v121,
+  v122,
+  v123,
+  v124,
+  v125,
+  v126,
+  v127,
+  v128,
+  v129,
+  v130,
+  v131,
 ];
 
 // 连续且递增：user_version 是单调的，缺号或乱序会让 getMigrationPlan 跳过整包迁移。

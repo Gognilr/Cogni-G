@@ -36,7 +36,16 @@ export const FN_NAMES = new Set<FnName>(Object.keys(FN_ARITY) as FnName[]);
 
 const MAX_NODES = 50;
 const MAX_DEPTH = 10;
-const EQ_TOL = 1e-9;
+// Floating-point representation tolerance, not an engineering or regulatory tolerance.
+const EQ_ABS_FLOOR = 1e-9;
+function equalNumbers(a: number, b: number): boolean {
+  const tolerance = Math.max(EQ_ABS_FLOOR, 8 * Number.EPSILON * Math.max(Math.abs(a), Math.abs(b)));
+  return a === b || Math.abs(a - b) < tolerance;
+}
+function finiteArithmetic(value: number): number {
+  if (!Number.isFinite(value)) throw new ExprEvalSkip('算术结果溢出或非有限');
+  return value;
+}
 
 // ─── 校验 ────────────────────────────────────────────────────────────────────
 
@@ -125,7 +134,7 @@ export function validateExprAst(ast: unknown, opts?: { root?: 'boolean' | 'numbe
 
 /** 求值时的「跳过本条规则」信号——缺失字段 / 除零 / 类型异常，携带中文原因。 */
 export class ExprEvalSkip extends Error {
-  constructor(public readonly reason: string) {
+  constructor(public readonly reason: string, public readonly code: 'MISSING_VALUE'|'EVALUATION_ERROR' = 'EVALUATION_ERROR') {
     super(reason);
     this.name = 'ExprEvalSkip';
   }
@@ -153,7 +162,7 @@ export function createEvaluator(valuesMap: Record<string, number>): (node: ExprN
       case 'field': {
         const v = valuesMap[node.code];
         if (v === undefined || v === null || typeof v !== 'number' || !Number.isFinite(v)) {
-          throw new ExprEvalSkip(`字段「${node.code}」缺失或非有限数值`);
+          throw new ExprEvalSkip(`字段「${node.code}」缺失或非有限数值`, v === undefined || v === null ? 'MISSING_VALUE' : 'EVALUATION_ERROR');
         }
         return v;
       }
@@ -167,17 +176,24 @@ export function createEvaluator(valuesMap: Record<string, number>): (node: ExprN
       }
       case 'bin': {
         const l = ev(node.l);
-        const r = ev(node.r);
         const op = node.op;
+        if (op === 'and' || op === 'or') {
+          if (typeof l !== 'boolean') throw new ExprEvalSkip('逻辑运算的操作数非布尔');
+          if (op === 'and' ? !l : l) return l;
+          const rhs = ev(node.r);
+          if (typeof rhs !== 'boolean') throw new ExprEvalSkip('逻辑运算的操作数非布尔');
+          return rhs;
+        }
+        const r = ev(node.r);
         if (ARITH_OPS.has(op)) {
           if (typeof l !== 'number' || typeof r !== 'number') throw new ExprEvalSkip('算术运算的操作数非数值');
           switch (op) {
-            case '+': return l + r;
-            case '-': return l - r;
-            case '*': return l * r;
+            case '+': return finiteArithmetic(l + r);
+            case '-': return finiteArithmetic(l - r);
+            case '*': return finiteArithmetic(l * r);
             case '/':
               if (r === 0) throw new ExprEvalSkip('表达式出现除零');
-              return l / r;
+              return finiteArithmetic(l / r);
           }
         }
         if (CMP_OPS.has(op)) {
@@ -187,12 +203,11 @@ export function createEvaluator(valuesMap: Record<string, number>): (node: ExprN
             case '>=': return l >= r;
             case '<': return l < r;
             case '<=': return l <= r;
-            case '==': return Math.abs(l - r) < EQ_TOL;
-            case '!=': return Math.abs(l - r) >= EQ_TOL;
+            case '==': return equalNumbers(l, r);
+            case '!=': return !equalNumbers(l, r);
           }
         }
-        if (typeof l !== 'boolean' || typeof r !== 'boolean') throw new ExprEvalSkip('逻辑运算的操作数非布尔');
-        return op === 'and' ? (l && r) : (l || r);
+        throw new ExprEvalSkip('未知的二元运算');
       }
       case 'fn': {
         if (!FN_NAMES.has(node.name)) throw new ExprEvalSkip('未知的函数');

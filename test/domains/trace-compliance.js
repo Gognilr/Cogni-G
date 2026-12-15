@@ -25,7 +25,7 @@ async function run(ctx) {
       assert(!/callModel\(/.test(body), 'retryCallModelDirect 不应再直接 callModel(');
     });
 
-    await t('S89-4 选择模型阶段不授权正文，提交阶段仅记录运行授权', () => {
+    await t('S89-4 选择和提交保留操作意图，任务外发授权由主进程确认后登记', () => {
       assert(/window\.confirmOutboundAndSend\s*=\s*window\.chooseOutboundMethod/.test(ptc),
         '兼容入口只委托到模型与路由选择');
       const selection = ptc.match(/window\.chooseOutboundMethod\s*=\s*async function[\s\S]*?\n};/);
@@ -34,8 +34,14 @@ async function run(ctx) {
         '选择模型与路由时不能预先记录外发授权');
       const submit = ptc.match(/window\.executeSubmitTask\s*=\s*async function[\s\S]*?\n};/);
       assertNotNull(submit, '应能定位用户确认继续分析后的提交函数');
-      assert(/api\.task\.update\(taskId,\s*\{\s*outbound_permission:\s*true\s*\}\)/.test(submit ? submit[0] : ''),
-        '提交分析时记录运行授权；云端正文仍须通过主进程完整请求预览');
+      const body = submit ? submit[0] : '';
+      assert(!/outbound_permission/.test(body) && /callModel\(taskId, selectedProviderIds\)/.test(body)
+        && /api\.cdp\.export\(taskId,/.test(body), '提交应进入受控直连或离线导出入口');
+      const direct = fs.readFileSync(path.join(R, 'src/services/external-model-call-service.ts'), 'utf8');
+      const guarded = direct.slice(direct.indexOf('async function executeGuardedOutboundAttempt'), direct.indexOf('export interface ModelCallConfig'));
+      assert(guarded.indexOf('if (!matchesOutboundRequestApproval(') > 0 &&
+        guarded.indexOf('recordReviewedOutboundPermission(') > guarded.indexOf('if (!matchesOutboundRequestApproval('),
+      '主进程必须在正文哈希确认后登记首次授权');
     });
   }
 

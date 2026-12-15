@@ -116,7 +116,9 @@ _service_accepting_requests = False    # HTTP 监听建立后才允许启动后�
 
 def _bundle_for(process_code: str = None):
     """按工艺返回（惰性创建并缓存）引擎束。process_code 缺省/空 → 默认工艺（needle_coke）。"""
-    pc = process_code or _DEFAULT_PROCESS
+    from engines.training_contract import valid_process
+    pc = _DEFAULT_PROCESS if process_code is None else process_code
+    if not valid_process(pc): raise ValueError('PROCESS_CODE_INVALID')
     with _engine_registry_lock:
         b = _engine_bundles.get(pc)
         if b is None:
@@ -186,14 +188,21 @@ def _versioned_bundle(process_code: str, run_id):
         key_lock = _version_load_locks.setdefault(key, threading.Lock())
     with key_lock:
         # 指纹先于加载取：取完到加载校验之间目录若被改动，下一次命中就会发现并重载。
-        fingerprint = TrainingEngine.fingerprint_dir(TrainingEngine.version_dir_path(pc, vid))
+        try:
+            fingerprint = TrainingEngine.fingerprint_dir(TrainingEngine.version_dir_path(pc, vid))
+        except FileNotFoundError:  # pruning raced with the stat walk
+            fingerprint = ()
         with _version_cache_lock:
             entry = _version_cache.get(key)
             if entry is not None and entry['fingerprint'] == fingerprint and fingerprint:
-                _version_cache[key] = _version_cache.pop(key)      # 命中 → 移到最近使用端
-                return entry
-            if entry is not None:
-                del _version_cache[key]                            # 目录已变：作废，重新校验加载
+                _version_cache[key] = _version_cache.pop(key)
+            else:
+                _version_cache.pop(key, None)
+                entry = None
+        if entry is not None:
+            # clear may revoke the catalog without deleting the already cached files.
+            TrainingEngine.assert_version_committed(pc, vid)
+            return entry
         engine = TrainingEngine.load_version(pc, vid)
         entry = {'engine': engine, 'prediction': PredictionEngine(engine), 'fingerprint': fingerprint}
         with _version_cache_lock:
@@ -213,6 +222,123 @@ def _version_entry_or_none(process_code: str, payload):
     return _versioned_bundle(process_code, requested)
 
 
+def _verify_training_snapshot(engine, row, history):
+    """Read the producer's phase-2 receipt, not just a potentially reused numeric filename."""
+    import hashlib
+    import re
+    from engines.safe_artifact_loader import verify_ml_artifacts
+    from engines.training_contract import finite_json
+
+    def require(condition):
+        if not condition:
+            raise ModelVersionUnavailable('VERSION_RECEIPT_MISMATCH', '训练数据快照与版本回执不一致')
+
+    # Phase 1 publishes artifacts.snapshot_path before the snapshot write. Only phase 2
+    # publishes the two top-level fields. Require that phase to have reached disk, too.
+    art = row['artifacts']
+    paths = row.get('artifact_paths')
+    require(row.get('snapshot_path') == art['snapshot_path'] and isinstance(paths, dict)
+            and paths.get('model_meta') == art['model_meta'] and paths.get('scaler') == art['scaler']
+            and isinstance(paths.get('models'), list) and sorted(paths['models']) == art['models'])
+    try:
+        root, inventory = verify_ml_artifacts(engine._model_dir)
+    except RuntimeError as exc:
+        raise ModelVersionUnavailable('VERSION_EVIDENCE_INVALID', '训练快照清单无效') from exc
+    require(root == engine._generation_store.process_dir)
+
+    def verified_json(relative):
+        entry = inventory[relative]
+        data = entry['path'].read_bytes()
+        require(hashlib.sha256(data).hexdigest() == entry['sha256'])
+        return json.loads(data)
+
+    def canonical(value):
+        return json.dumps(value, sort_keys=True, allow_nan=False)
+
+    require(canonical(verified_json('version_log.json')) == canonical(finite_json(history)))
+    snapshot = verified_json(f"version_snapshots/{row['version_id']}.json")
+    # The legacy snapshot has no run ID. Only accept the unique link through the
+    # process manifest's run-specific log, including time AND the frozen data digest.
+    require(isinstance(snapshot, dict) and isinstance(row.get('trained_at'), str) and row['trained_at'].strip()
+            and isinstance(row.get('pool_sha256'), str) and re.fullmatch(r'[0-9a-f]{64}', row['pool_sha256'])
+            and snapshot.get('process_code', engine._process_code) == engine._process_code
+            and snapshot.get('training_run_id', row['training_run_id']) == row['training_run_id'])
+    keys = ('version_id', 'trained_at', 'pool_sha256', 'sample_count', 'source')
+    require(all(canonical(snapshot[k]) == canonical(row[k]) for k in keys))
+    require(sum(1 for r in history if isinstance(r, dict)
+                and all(r.get(k) == row[k] for k in keys)) == 1)
+
+
+def _archived_training_receipt(engine, process_code, run_id):
+    """Q209: one committed generation, not the mutable /train_status projection."""
+    from engines.model_generation import GenerationUnavailable
+
+    def require(value):
+        if not value:
+            raise ModelVersionUnavailable('VERSION_RECEIPT_MISMATCH', '训练版本与归档证据不一致')
+
+    require(process_code == engine._process_code and engine.normalize_version_id(run_id) is not None)
+    history = engine.get_versions()
+    matches = [row for row in history if isinstance(row, dict) and row.get('training_run_id') == run_id]
+    require(len(matches) == 1)
+    row = matches[0]
+    require(row.get('process_code', process_code) == process_code)
+    require(all(type(row.get(k)) is int and row[k] > 0 for k in ('version_id', 'sample_count', 'target_count')))
+    # A numeric snapshot slot may be reused when the rolling history reaches its cap.
+    # Never attach the later run's snapshot to an older generation.
+    require(next(r for r in reversed(history) if isinstance(r, dict)
+                 and r.get('version_id') == row['version_id']) is row)
+    try:
+        # Same lock order as version pruning; the worker holds _lock for both log phases.
+        with engine._lock, engine._artifact_lock, engine._generation_store.open_version(run_id) as generation:
+            # open_version pins the committed manifest and validates identity, schema and inventory.
+            # Read only the verified metadata while the lock is held; never deserialize a model.
+            directory = generation.directory
+            with (directory / 'model_meta.json').open(encoding='utf-8') as handle:
+                meta = json.load(handle)
+            identity = meta['model_generation']
+            require(identity['generation_id'] == meta['training_run_id'] == run_id
+                    and identity['process_code'] == process_code
+                    and identity['schema_hash'] == generation.schema_hash
+                    and identity['schema_revision'] == generation.schema_revision)
+            targets = generation.targets
+            require(type(meta['sample_count']) is int and row['sample_count'] == meta['sample_count']
+                    and row['target_count'] == len(targets))
+            metrics, intervals = meta['metrics'], meta['interval_calibration']
+            require(isinstance(metrics, dict) and isinstance(intervals, dict)
+                    and set(metrics) == set(intervals) == set(targets))
+            mode = row['validation_mode']
+            require(mode in ('random_kfold', 'group_batch', 'time_rolling', 'time_rolling_batch'))
+            for key in targets:
+                require(metrics[key]['validation_mode'] == intervals[key]['split_mode'] == mode
+                        and 'r2' in metrics[key] and type(intervals[key]['calibrated']) is bool)
+                interval = intervals[key]
+                require(all(type(interval[k]) is int and interval[k] >= 0 for k in ('calibration_n', 'evaluation_n')))
+                coverage = interval['empirical_coverage']
+                if interval['calibrated']:
+                    require(interval['status'] == 'available' and type(coverage) in (int, float) and 0 <= coverage <= 1)
+                else:
+                    require(interval['status'] == 'unavailable' and coverage is None)
+            require(json.dumps(row['interval_calibration'], sort_keys=True, allow_nan=False)
+                    == json.dumps(intervals, sort_keys=True, allow_nan=False))
+            artifacts = row['artifacts']
+            require(artifacts['model_meta'] == str(directory / 'model_meta.json')
+                    and artifacts['scaler'] == str(directory / 'feature_scaler.pkl')
+                    and artifacts['models'] == [str(directory / f'xgb_model_{k}.pkl') for k in sorted(targets)]
+                    and artifacts['snapshot_path'] == os.path.join(engine.VERSION_SNAPSHOTS_DIR,
+                                                                    f"{row['version_id']}.json")
+                    and os.path.isfile(artifacts['snapshot_path']))
+            _verify_training_snapshot(engine, row, history)
+            return {'process_code': process_code, 'training_run_id': run_id,
+                    'version_id': row['version_id'], 'sample_count': meta['sample_count'],
+                    'target_count': len(targets), 'validation_mode': mode, 'model_generation': identity,
+                    'metrics': metrics, 'interval_calibration': intervals, 'artifacts': artifacts}
+    except GenerationUnavailable as exc:
+        raise ModelVersionUnavailable(exc.code, str(exc)) from exc
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise ModelVersionUnavailable('VERSION_EVIDENCE_INVALID', '该训练代的归档证据缺失或无效') from exc
+
+
 def _version_reverse_engine(entry):
     """版本引擎束上的反算引擎（惰性建，随缓存条目存活；反算任务状态因此按版本隔离，不会串到别的版本）。"""
     with _version_cache_lock:
@@ -224,7 +350,21 @@ def _version_reverse_engine(entry):
 def _stamp_served_version(result, entry, training_engine):
     """回传实际服务的版本身份（与 /predict 同口径）：主进程据此核对「请求版本 = 服务版本」。"""
     if isinstance(result, dict):
-        result['served_training_run_id'] = (entry['engine'] if entry is not None else training_engine)._loaded_training_run_id
+        result.setdefault('served_training_run_id',
+                          (entry['engine'] if entry is not None else training_engine)._loaded_training_run_id)
+    return result
+
+
+def _reverse_job_receipt(result, entry, payload):
+    """空作业没有作业版本；仅确认这次查询实际绑定的引擎，不给其他回执补签。"""
+    if (entry is not None and isinstance(result, dict) and result.get('ok') is True
+            and result == {'ok': True, 'status': 'idle', 'served_training_run_id': None}):
+        engine = entry['engine']
+        loaded = engine._loaded_training_run_id
+        scope = payload.get('process_code')
+        if (isinstance(scope, str) and scope.strip() and scope == engine._process_code
+                and isinstance(loaded, str) and loaded and loaded == payload.get('training_run_id')):
+            return dict(result, served_training_run_id=loaded)
     return result
 
 
@@ -500,6 +640,36 @@ class MLHandler(BaseHTTPRequestHandler):
         # #18/#25 P3：按请求 process_code 路由到对应工艺引擎束（缺省→默认工艺 needle_coke）。
         # 下方 do_POST 内一律用 _te/_pe/_re 局部变量（do_GET 仍用默认全局，互不影响）。
         _pc = payload.get('process_code') if isinstance(payload, dict) else None
+        from engines.training_contract import valid_process, valid_revision
+        scoped_write = self.path in ('/train', '/set_schema', '/clear_data',
+                                     '/train_from_excel', '/validate_excel', '/excel_training_outcome')
+        if (_pc is not None or scoped_write) and not valid_process(_pc):
+            self._send_error(400,'工艺编码不合法或为空',{'code':'PROCESS_CODE_INVALID'})
+            return
+        if self.path in ('/set_schema','/train') and not valid_revision(payload.get('config_revision')):
+            self._send_error(400,'需要主进程已保存的配置版本',{'code':'TRAINING_CONFIG_REVISION_REQUIRED'})
+            return
+        if self.path == '/training_versions' and (not isinstance(payload, dict) or
+                ('training_run_id' in payload and not valid_process(_pc))):
+            self._send_error(400, '指定训练版本必须明确工艺')
+            return
+        if self.path == '/suggest_sampling':
+            # 主动采样与其他 H12 端点不同：包括调试在内均须明确版本。
+            if not isinstance(payload, dict) or payload.get('training_run_id') is None:
+                self._send_json({'ok': False, 'code': 'MODEL_VERSION_UNAVAILABLE',
+                                 'error': '请先明确选择主动采样的模型版本'})
+                return
+        if self.path == '/training_activity':
+            # 仅返回全进程是否繁忙，不暴露工艺、模型或样本，也不创建缺省实例。
+            with _engine_registry_lock:
+                engines = [bundle['training'] for bundle in _engine_bundles.values()]
+            states = [engine.get_status().get('training_code') for engine in engines]
+            if not states or any(code not in ('TRAINING_IN_PROGRESS', 'TRAINING_IDLE', 'TRAINING_FAILED')
+                                 for code in states):
+                self._send_json({'ok': False})
+            else:
+                self._send_json({'ok': True, 'active': 'TRAINING_IN_PROGRESS' in states})
+            return
         _te = _engine_for(_pc)
         _pe = _predict_engine_for(_pc)
         _re = _reverse_engine_for(_pc)
@@ -513,13 +683,11 @@ class MLHandler(BaseHTTPRequestHandler):
                 if _requested_run is not None:
                     _entry = _versioned_bundle(_pc, _requested_run)
                     result = _entry['prediction'].predict(_ctx)
-                    _served_run = _entry['engine']._loaded_training_run_id
                 else:
                     result = _pe.predict(_ctx)
-                    _served_run = _te._loaded_training_run_id
-                # 回传实际服务的版本身份：主进程据此核对「请求版本 = 服务版本」，旧侧车不回传即按不一致拒用。
+                # Use the model identity from the same pinned prediction/explanation.
                 if isinstance(result, dict):
-                    result['served_training_run_id'] = _served_run
+                    result['served_training_run_id'] = result.get('model_version')
 
             elif self.path == '/model_version_status':
                 # V6.8 H10：核对某版本侧车是否可加载（并预热缓存）。不可加载 → 409 + 结构化原因，不回退。
@@ -578,17 +746,19 @@ class MLHandler(BaseHTTPRequestHandler):
                     bool(payload.get('replace_pool', False)),
                     # V6.7 J30：本批样本的稳态窗特征契约哈希；引擎据此拒收混口径入池。
                     payload.get('window_feature_schema_hash'),
+                    config_revision=payload.get('config_revision'), validation_override=payload.get('validation_override'),
                 )
 
             elif self.path == '/train_from_excel':
-                # 接收文件路径: { "file_path": "..." }
-                file_path = payload.get('file_path', '')
-                result = _te.train_from_excel(file_path)
+                result = _te.train_from_excel(payload.get('file_path', ''), payload.get('expected_sha256'),
+                                              payload.get('excel_config'), payload.get('training_run_id'))
 
             elif self.path == '/validate_excel':
-                # 训练前只读预检：{ "file_path": "..." } → 列匹配/行有效性/池内重复统计
-                file_path = payload.get('file_path', '')
-                result = _te.validate_excel(file_path)
+                result = _te.validate_excel(payload.get('file_path', ''), payload.get('expected_sha256'),
+                                            payload.get('excel_config'))
+
+            elif self.path == '/excel_training_outcome':
+                result = _te.excel_training_outcome(payload.get('training_run_id'))
 
             elif self.path == '/parse_historian_xlsx':
                 # P0-B1 历史数据导入网关：openpyxl 读 DCS 历史导出 xlsx 首个 sheet，
@@ -625,7 +795,7 @@ class MLHandler(BaseHTTPRequestHandler):
 
             elif self.path == '/export_template':
                 output_path = payload.get('output_path') or os.path.join(ML_MODEL_DIR, 'training_template.xlsx')
-                result = _te.export_template(output_path)
+                result = _te.export_template(output_path, payload.get('feature_cols'), payload.get('label_cols'), payload.get('col_meta'))
 
             elif self.path == '/set_schema':
                 feature_cols = payload.get('feature_cols', [])
@@ -642,6 +812,7 @@ class MLHandler(BaseHTTPRequestHandler):
                 result = _te.set_schema(
                     feature_cols, label_cols, model_type, monotonic, hyperparam_search, baselines, chained_targets,
                     validation_mode, validation_group_field, validation_time_field, validation_folds,
+                    config_revision=payload.get('config_revision'),
                     window_feature_schema=payload.get('window_feature_schema')  # V6.1 M9：特征契约声明
                 )
 
@@ -661,20 +832,20 @@ class MLHandler(BaseHTTPRequestHandler):
                 # #24：轮询反算任务状态（进度 / 完成结果 / 错误）（H12：按版本的任务状态随版本引擎存活）
                 _ve = _version_entry_or_none(_pc, payload)
                 _rv = _version_reverse_engine(_ve) if _ve is not None else _re
-                result = _stamp_served_version(_rv.get_job(), _ve, _te)
+                result = _reverse_job_receipt(_rv.get_job(), _ve, payload)
 
             elif self.path == '/reverse_infer_cancel':
                 # #24：请求中断当前反算
                 _ve = _version_entry_or_none(_pc, payload)
                 _rv = _version_reverse_engine(_ve) if _ve is not None else _re
-                result = _stamp_served_version(_rv.cancel_job(), _ve, _te)
+                result = _reverse_job_receipt(_rv.cancel_job(), _ve, payload)
 
             elif self.path == '/suggest_sampling':
                 # P5-4/G4：主动采样建议（LHS 候选 + GP(EI/纯探索) 或 区间宽+OOD 评分 + 物理极限过滤）
-                # V6.8 H12：带 training_run_id → 用该版本的模型与训练期中位数评分
-                _ve = _version_entry_or_none(_pc, payload)
-                result = _stamp_served_version(
-                    _suggest_sampling_handler(_ve['engine'] if _ve is not None else _te, payload), _ve, _te)
+                # 固定所选版本，仅使用该任务已编译的工况和可调变量。
+                _ve = _versioned_bundle(_pc, payload['training_run_id'])
+                _view = _ve['engine'].pin_for_inference()
+                result = _stamp_served_version(_suggest_sampling_handler(_view, payload), _ve, _view)
 
             elif self.path == '/discover_correlations':
                 # G5：符号回归机理发现（SINDy，特征库 + LASSO/BIC 稀疏拟合 + 可读工程公式）
@@ -692,12 +863,16 @@ class MLHandler(BaseHTTPRequestHandler):
                 # W3-6：可选 error_stream = 按时间序的绝对误差数组（实时误差漂移检测）
                 # V6.8 H12：带 training_run_id → 用该版本训练期固化的参考分布 / 误差漂移结论
                 _ve = _version_entry_or_none(_pc, payload)
-                result  = _stamp_served_version(
-                    (_ve['engine'] if _ve is not None else _te).compute_drift_status(
-                        context, error_stream=payload.get('error_stream')), _ve, _te)
+                _view = (_ve['engine'] if _ve is not None else _te).pin_for_inference()
+                result = _stamp_served_version(
+                    _view.compute_drift_status(context, error_stream=payload.get('error_stream')), _ve, _view)
 
             elif self.path == '/training_versions':
-                result = {'ok': True, 'versions': _te.get_versions()}
+                if 'training_run_id' in payload:
+                    versions = [_archived_training_receipt(_te, _pc, payload['training_run_id'])]
+                else:
+                    versions = _te.get_versions()  # monitoring history, not a formal receipt
+                result = {'ok': True, 'versions': versions}
 
             elif self.path == '/get_version_snapshot':
                 # P6-8：读取训练集版本快照文件
@@ -717,14 +892,46 @@ class MLHandler(BaseHTTPRequestHandler):
             elif self.path == '/train_status':
                 result = _te.get_status()
 
+            elif self.path == '/cluster_info' and isinstance(payload, dict) and any(
+                    k in payload for k in ('training_run_id', 'task_id', 'prediction_context')):
+                # Formal requests must not fall through to the legacy monitor. Derive
+                # the assignment in the pinned predictor's own normalized space.
+                _tid, _run = payload.get('task_id'), payload.get('training_run_id')
+                _ctx = payload.get('prediction_context')
+                if (not valid_process(_pc) or type(_tid) is not int or _tid < 1
+                        or not isinstance(_run, str) or not _run.strip() or _run.strip() != _run
+                        or not isinstance(_ctx, dict) or _ctx.get('process_code') != _pc
+                        or type(_ctx.get('task_id')) is not int or _ctx.get('task_id') != _tid
+                        or not isinstance(_ctx.get('feature_row'), dict)):
+                    self._send_error(400, '任务工况簇需要完整的本次任务、工艺和版本')
+                    return
+                _entry = _versioned_bundle(_pc, _run)
+                _view = _entry['engine'].pin_for_inference()
+                _row = _ctx['feature_row']
+                _valid = (_view._loaded_training_run_id == _run and _view._process_code == _pc
+                          and bool(_view._feature_cols)
+                          and all(type(_row.get(c)) in (int, float) and math.isfinite(_row[c])
+                                  for c in _view._feature_cols))
+                _result = (_view.predict_with_model(_ctx) or {}) if _valid else {}
+                _cluster, _count = _result.get('cluster_id'), _result.get('n_clusters')
+                _ready = (_result.get('ood_status') == 'in_dist' and not _result.get('blocked')
+                          and not _result.get('baseline_dominant')
+                          and _result.get('uncertainty_decision') == 'PREDICT'
+                          and type(_count) is int and type(_cluster) is int and 0 <= _cluster < _count)
+                result = {'ok': _ready, 'process_code': _view._process_code, 'task_id': _tid,
+                          'served_training_run_id': _view._loaded_training_run_id,
+                          'cluster_id': _cluster if _ready else None,
+                          'n_clusters': _count if _ready else None}
+
             elif self.path == '/cluster_info':
-                # ADV-4: 返回当前 K-Means 分群信息
+                # Read all clustering fields from one generation.
+                _view = _te.pin_for_inference()
                 result = {
                     'ok': True,
-                    'n_clusters': _te._n_clusters,
-                    'cluster_sample_counts': _te._cluster_sample_counts,
-                    'cluster_centers': _te._cluster_centers,
-                    'has_cluster_models': len(_te._cluster_models) > 0,
+                    'n_clusters': _view._n_clusters,
+                    'cluster_sample_counts': _view._cluster_sample_counts,
+                    'cluster_centers': _view._cluster_centers,
+                    'has_cluster_models': len(_view._cluster_models) > 0,
                     'min_samples_required': _te.KMEANS_MIN_SAMPLES,
                     'current_sample_count': len(_te._data_pool),
                 }
@@ -733,8 +940,8 @@ class MLHandler(BaseHTTPRequestHandler):
                 # K4：仅返回训练时已固化的脱敏 OOF 评估工件；绝不以当前数据临时重算。
                 # V6.8 H12：带 training_run_id → 读该版本训练时固化的证据（meta 内），不是最近一次训练的
                 _ve = _version_entry_or_none(_pc, payload)
-                result = _stamp_served_version(
-                    (_ve['engine'] if _ve is not None else _te).get_model_card_evidence(), _ve, _te)
+                _view = (_ve['engine'] if _ve is not None else _te).pin_for_inference()
+                result = _stamp_served_version(_view.get_model_card_evidence(), _ve, _view)
 
             elif self.path == '/dag_analysis':
                 # 接收 {col_names: [...], data: [[...], ...]}
@@ -786,32 +993,37 @@ class MLHandler(BaseHTTPRequestHandler):
                         result = {'ok': False, 'error': f'BBN 更新计算失败: {bbn_err}'}
 
             # ── Phase 8 Stage 3 · 8.9 RAG 规则蒸馏端点 ──────────────────────
+            # 仅未提供工艺字段的旧调用可访问旧域。显式 null 不能回落。
+            elif (self.path in ('/rag/embed', '/rag/retrieve', '/rag/rebuild')
+                  and (not isinstance(payload, dict) or ('process_code' in payload and _pc is None))):
+                self._send_error(400, '工艺编码不合法或为空', {'code': 'PROCESS_CODE_INVALID'})
+                return
             elif self.path == '/rag/embed':
                 # 嵌入并持久化一条规则文本
-                # 入参: {vector_id: str, text: str}
+                # 入参: {vector_id: str, text: str, process_code?: str}
                 vector_id = payload.get('vector_id', '')
                 text      = payload.get('text', '')
                 if not vector_id or not text:
                     result = {'ok': False, 'error': 'vector_id 和 text 不能为空'}
                 else:
-                    result = _rag_engine.embed(vector_id, text)
+                    result = _rag_engine.embed(vector_id, text, process_code=_pc)
 
             elif self.path == '/rag/retrieve':
                 # 语义检索最相近规则
-                # 入参: {query: str, top_k?: int}
+                # 入参: {query: str, top_k?: int, process_code?: str}
                 query = payload.get('query', '')
                 top_k = min(int(payload.get('top_k', 5)), 20)
                 if not query:
                     result = {'ok': False, 'error': 'query 不能为空'}
                 else:
-                    hits  = _rag_engine.retrieve(query, top_k)
+                    hits  = _rag_engine.retrieve(query, top_k, process_code=_pc)
                     result = {'ok': True, 'hits': hits, 'total': len(hits)}
 
             elif self.path == '/rag/rebuild':
-                # 从外部语料重建完整索引
-                # 入参: {items: [{vector_id, text}]}
-                items = payload.get('items', [])
-                result = _rag_engine.rebuild(items)
+                # 仅重建当前工艺或旧域；缺少 items 时不得清空索引
+                # 入参: {items: [{vector_id, text}], process_code?: str}
+                items = payload.get('items')
+                result = _rag_engine.rebuild(items, process_code=_pc)
             # ──────────────────────────────────────────────────────────────────
 
             else:

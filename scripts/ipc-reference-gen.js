@@ -280,7 +280,7 @@ for (const channel of allChannels) {
 }
 rows.sort((a, b) => (a.domain === b.domain ? a.channel.localeCompare(b.channel) : a.domain.localeCompare(b.domain)));
 
-// ── B-7：对账——manifest 行数应能与 602 个 handler 对上；解释差额来源 ────────
+// ── B-7：对账——manifest 行数应能与 注册的 handler 对上；解释差额来源 ────────
 const rowsWithHandler = rows.filter((r) => r.handler_at).length;
 const rowsWithoutHandler = rows.filter((r) => !r.handler_at); // preload 暴露但找不到 handler（正常在 ipc:contract 里会报错，此处应为 0）
 const channelAliasChannels = new Set((require('./ipc-contract-check.js').CHANNEL_ALIAS_ALLOWLIST || []).map((e) => e.channel));
@@ -298,7 +298,7 @@ const stats = {
   needs_token_true: rows.filter((r) => r.needs_token).length,
 };
 
-// ── B-9：101 个「暴露未消费」入口——域分布 + 仓库内其他引用方（只做事实标注）──
+// ── B-9：「暴露未消费」入口——域分布 + 仓库内其他引用方（只做事实标注）──
 const nonRendererSearchDirs = ['scripts', 'test', 'docs', 'src/main', 'src/services', 'ml']
   .map((d) => path.join(ROOT, d))
   .filter((d) => fs.existsSync(d));
@@ -336,7 +336,7 @@ function classifyExternalRefs(refs) {
   return '未发现仓库内其他引用（需人工核实是否为预留/规划中接口）';
 }
 
-const unconsumedWarnings = project.warnings; // 101 条，来自 analyzeProject 的 EXPOSED_API_WITHOUT_RENDERER
+const unconsumedWarnings = project.warnings; // 来自 analyzeProject 的 EXPOSED_API_WITHOUT_RENDERER
 const unconsumedRows = unconsumedWarnings.map((w) => {
   const domain = w.api.split('.')[0];
   const refs = findExternalReferences(w.channel);
@@ -371,18 +371,18 @@ out.push('');
 out.push(`- 生成时间：${manifest.generated_at}`);
 out.push(`- 活口径基线（与 \`npm run ipc:contract\` 一致）：renderer ${project.summary.rendererMethods} methods / ${project.summary.rendererCalls} calls；preload ${project.summary.preloadMethods}；handlers ${project.summary.handlers}；backend-only exceptions ${project.summary.backendOnlyExceptions}；exposed without renderer ${project.summary.exposedWithoutRenderer}`);
 out.push('');
-out.push('## 〇、对账：域清单行数 vs. 602 个 handler');
+out.push(`## 〇、对账：域清单行数 vs. ${handlers.length} 个 handler`);
 out.push('');
 out.push('域清单以 `preload 暴露的 channel ∪ handler 注册的 channel` 为行的并集，逐行标注返回轨/schema/token。');
 out.push('');
 out.push(`- 域清单总行数：**${stats.total_rows}**`);
-out.push(`- 其中能匹配到 handler 的行数：**${stats.rows_with_handler}**（应等于 handler 总数 602：实测 ${handlers.length}）`);
+out.push(`- 其中能匹配到 handler 的行数：**${stats.rows_with_handler}**（应等于 handler 总数 ${handlers.length}）`);
 out.push(`- 无法匹配到 handler 的行数：**${stats.rows_without_handler}**（正常应为 0——若非 0，说明该 channel 只有 preload 暴露但没有注册 handler，这是 \`ipc:contract\` 的 \`PRELOAD_WITHOUT_HANDLER\` 错误项，理论上已被门禁挡住，不应出现在绿色基线里）`);
-out.push(`- 差额来源说明：域清单行数按 **channel** 去重（1 channel = 1 行），而不是按 preload **method** 计（因为存在 4 个 channel-alias 例外——${[...channelAliasChannels].join('、')}——两个 method 共享同一个 handler，method 数会比 channel 数多；handler 数与 channel 数天然一一对应，故对账以 handler 数 602 为准）。`);
+out.push(`- 差额来源说明：域清单行数按 **channel** 去重（1 channel = 1 行），而不是按 preload **method** 计（因为存在 ${channelAliasChannels.size} 个 channel-alias 例外——${[...channelAliasChannels].join('、')}——两个 method 共享同一个 handler，method 数会比 channel 数多；handler 数与 channel 数天然一一对应，故对账以 handler 数 ${handlers.length} 为准）。`);
 out.push('');
 out.push('## 一、新旧双轨与 schema/Capability Token 分布统计');
 out.push('');
-out.push('| 维度 | 数量 | 占比（/handlers=602）|');
+out.push(`| 维度 | 数量 | 占比（/handlers=${handlers.length}）|`);
 out.push('|---|---|---|');
 out.push(`| 返回轨 = \`ipc_result\`（新轨，走 ipcOk/ipcErr/executePolicy） | ${stats.return_mode_ipc_result} | ${(stats.return_mode_ipc_result / handlers.length * 100).toFixed(1)}% |`);
 out.push(`| 返回轨 = \`raw_or_unknown\`（旧轨，裸返回/未识别） | ${stats.return_mode_raw_or_unknown} | ${(stats.return_mode_raw_or_unknown / handlers.length * 100).toFixed(1)}% |`);
@@ -408,12 +408,12 @@ for (const [domain, list] of [...byDomain.entries()].sort((a, b) => a[0].localeC
   out.push('| channel | preload 方法 | 渲染端消费方 | 返回轨 | schema | Token | 证据 |');
   out.push('|---|---|---|---|---|---|---|');
   for (const r of list) {
-    const consumers = r.consumers.length ? r.consumers.slice(0, 6).join('<br>') + (r.consumers.length > 6 ? `<br>…共 ${r.consumers.length} 处` : '') : '—（无渲染端消费，见「三、未消费入口」）';
+    const consumers = r.consumers.length ? r.consumers.slice(0, 6).join('<br>') + (r.consumers.length > 6 ? `<br>…共 ${r.consumers.length} 处` : '') : r.preload_at === null ? '—（仅主进程，无页面调用口）' : '—（无渲染端消费，见「三、未消费入口」）';
     out.push(`| \`${r.channel}\` | ${r.api === '(无 preload 暴露)' ? '—' : r.api.split(' / ').map((a) => '`' + a + '`').join(' / ')} | ${consumers} | ${r.return_mode} | ${r.has_schema ? '✓' : '—'} | ${r.needs_token ? '✓' : '—'} | ${r.token_evidence || '—'} |`);
   }
   out.push('');
 }
-out.push('## 三、101 个「preload 暴露但渲染端不消费」入口（评审专用，仅事实标注，不作删除结论）');
+out.push(`## 三、${unconsumedRows.length} 个「preload 暴露但渲染端不消费」入口（评审专用，仅事实标注，不作删除结论）`);
 out.push('');
 out.push('来自 `ipc-contract-check.js` 的 `EXPOSED_API_WITHOUT_RENDERER` 警告（report-only，不影响 `ipc:contract` PASS）。');
 out.push('下表按域列出，并在仓库内 `scripts/ test/ docs/ src/main/ src/services/ ml/`（排除 preload.ts 与 handler 注册文件自身）搜索该 channel 字面量的其他引用，作为「谁在用」的事实线索。');

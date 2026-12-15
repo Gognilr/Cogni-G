@@ -25,13 +25,14 @@ async function test(name, run) {
 const provider = (id, extra) => Object.assign({ id, name: '模型' + id, model_name: 'm-' + id, provider_type: 'cloud', api_key_configured: true, enabled: true, is_default: false }, extra);
 
 function boot(providers, doc) {
-  const calls = { update: [], submit: [] };
+  const calls = { update: [], submit: [], caps: [], queue: [] };
   const env = loadRenderer(['src/renderer/pages/page-task-center.js'], {
     document: doc || { getElementById: () => null, querySelectorAll: () => [] },
-    currentOperatorName: '测试员',
+    currentOperatorName: '测试员', currentPage:'page-dashboard',
+    requestCapabilityToken: async op=>{ calls.caps.push(op); return 'fixture-cap'; },
     window: {
       api: {
-        model: { listProviders: async () => providers },
+        model: { listProviders: async () => providers, enqueue: async (...args)=>{ calls.queue.push(args); return {success:true,position:0}; } },
         task: { update: async (...a) => { calls.update.push(a); return { ok: true }; }, transition: async (...a) => { calls.submit.push(a); return { ok: true }; } },
       },
     },
@@ -92,6 +93,7 @@ function allIds(html) {
     await env.call('executeSubmitTask', 1);
     assert.ok(env.toasts.some((t) => /请至少勾选一个大模型/.test(t.message)), '应提示至少勾选一个模型');
     assert.strictEqual(calls.update.length, 0, '未勾选模型时不得写外发授权');
+    assert.deepStrictEqual([calls.caps.length,calls.queue.length],[0,0]);
   });
 
   await test('⑥ 使用者手动多勾 → 仍可多模型并行（能力保留，只是不再默认）', async () => {
@@ -100,9 +102,13 @@ function allIds(html) {
       querySelectorAll: (sel) => (sel === '.provider-cb:checked' ? [{ value: 'a' }, { value: 'b' }] : []),
     };
     const { env, calls } = boot([provider('a'), provider('b', { is_default: true })], doc);
-    try { await env.call('executeSubmitTask', 1); } catch (_) { /* 后续提交链依赖更多全局，只关心是否越过了「至少勾选」闸 */ }
+    await env.call('executeSubmitTask', 1);
     assert.ok(!env.toasts.some((t) => /请至少勾选一个大模型/.test(t.message)), '手动勾选 2 个模型不应被拦');
-    assert.strictEqual(calls.update.length, 1, '勾选后应记录外发授权并继续');
+    assert.strictEqual(calls.update.length,0,'选择模型不是外发确认，不得提前写授权');
+    assert.deepStrictEqual(calls.caps,['model:enqueue']);
+    assert.strictEqual(calls.queue.length,1);
+    const [id,actor,cap,ids]=calls.queue[0];
+    assert.deepStrictEqual([id,actor,cap,Array.from(ids)],[1,'测试员','fixture-cap',['a','b']]);
   });
 
   console.log(`[V68-S1-MODEL-DEFAULT-CHECK] ${passed}/${passed + failed} 通过`);

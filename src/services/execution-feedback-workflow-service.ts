@@ -4,6 +4,8 @@ import { recommendationRepository } from '../repositories/recommendation-reposit
 import { biasCorrectionService } from './bias-correction-service';
 import { experienceDraftService, type PersistedExperienceDraft } from './experience-draft-service';
 import { stableContentSha256, WorkflowActor, workflowService } from './workflow-service';
+import { TaskStatus } from '../shared/enums';
+import { taskStateMachine } from './task-state-machine';
 
 export class FeedbackWorkflowError extends Error {
   constructor(public readonly errorCode: string, message: string) {
@@ -46,7 +48,7 @@ export interface SubmitExecutionFeedbackResult {
   payloadHash: string;
 }
 
-interface TaskRow { id: number; task_status: string; production_batch_id: string | null; process_code: string | null; }
+interface TaskRow { id: number; is_archived: number; task_status: string; production_batch_id: string | null; process_code: string | null; }
 
 function normalizeActualValues(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
@@ -66,6 +68,19 @@ function normalizeActualValues(raw: string | undefined): string | undefined {
     normalized[key] = value;
   }
   return Object.keys(normalized).length > 0 ? JSON.stringify(normalized) : undefined;
+}
+
+// Reject only a provably reversed end point. The start may include a pre-execution baseline.
+// A mixed floating/local and offset timestamp has no shared clock; do not invent one here.
+function endsBeforeExecution(end: string, execution: string): boolean {
+  const shape = /^(\d{4}-\d\d-\d\d)[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(Z|[+-]\d\d:?\d\d)?$/i;
+  const a = shape.exec(end);
+  const b = shape.exec(execution);
+  if (!a || !b || !!a[2] !== !!b[2]) return false;
+  // Date.parse alone normalizes non-existent calendar dates such as 30 February.
+  if ([a[1], b[1]].some(day => new Date(day + 'T00:00:00Z').toISOString().slice(0, 10) !== day)) return false;
+  const time = (v: string) => Date.parse(v.replace(' ', 'T') + (a[2] ? '' : 'Z'));
+  return time(end) < time(execution);
 }
 
 function normalizeTime(value: unknown, label: string, required = false): string | null {
@@ -110,6 +125,49 @@ function normalizeTrajectory(raw: SubmitExecutionFeedbackInput['execution_trajec
   });
 }
 
+/** 反馈可有多次登记；重提必须回到原提交的同一业务行，不能按任务取最近记录。
+ * 仅使用同事务产生的审计回执定位。缺少唯一凭据（包括旧库缺回执）须待核，不猜。
+ */
+function originalFeedback(taskId: number, actorId: number | null, actorName: string,
+  payloadHash: string, evidenceHash: string, keyHash: string) {
+  const db = getDatabase();
+  const conflict = (): never => {
+    throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', '原反馈回执缺失、存在冲突或内容已变化，请核对记录');
+  };
+  const receipts = db.prepare(`
+    SELECT detail_json FROM audit_logs
+    WHERE action_code='execution_feedback_submitted' AND action_target_type='task'
+      AND action_target_id=? AND operator_name=?
+      AND CASE WHEN json_valid(detail_json) THEN json_extract(detail_json,'$.payload_sha256') END=?
+      AND CASE WHEN json_valid(detail_json) THEN COALESCE(json_extract(detail_json,'$.request_sha256'),?) END=?
+    LIMIT 2`).all(taskId, actorName, payloadHash, keyHash, keyHash) as Array<{ detail_json: string }>;
+  if (receipts.length !== 1) return conflict();
+  const receipt = JSON.parse(receipts[0].detail_json);
+  if (!Number.isSafeInteger(receipt.feedback_id) || receipt.feedback_id < 1 ||
+      receipt.feedback_evidence_sha256 !== evidenceHash) return conflict();
+  const row = db.prepare('SELECT * FROM execution_feedbacks WHERE id=? AND task_id=?')
+    .get(receipt.feedback_id, taskId) as Record<string, unknown> | undefined;
+  if (!row || row.feedback_user !== actorName || row.recommendation_id !== receipt.recommendation_id ||
+      row.feedback_evidence_sha256 !== evidenceHash) return conflict();
+  // 不能只相信行上存的摘要；按首次提交协议从实际留存的各字段重建原载荷。
+  try {
+    const read = (key: string) => JSON.parse(String(row[key]));
+    const replay = {
+      task_id: row.task_id, recommendation_id: row.recommendation_id, actor_user_id: actorId,
+      actual_execution_note: row.actual_execution_note, actual_result_summary: row.actual_result_summary,
+      deviation_reason: row.deviation_reason, actual_values_json: row.actual_values_json,
+      production_batch_id: row.production_batch_id, execution_trajectory: read('execution_trajectory_json'),
+      executed_at: row.executed_at, observation_started_at: row.observation_started_at,
+      observation_ended_at: row.observation_ended_at, observation_window: read('observation_window_json'),
+      operating_snapshot: read('operating_snapshot_json'), actual_quality: read('actual_quality_json'),
+      actual_energy: read('actual_energy_json'), actual_revenue: row.actual_revenue, abort_reason: row.abort_reason,
+      feedback_evidence_status: row.feedback_evidence_status, feedback_evidence_sha256: row.feedback_evidence_sha256,
+    };
+    if (stableContentSha256(replay) !== payloadHash) return conflict();
+  } catch { return conflict(); }
+  return row as unknown as ReturnType<typeof recommendationRepository.saveExecutionFeedback>;
+}
+
 class ExecutionFeedbackWorkflowService {
   submit(input: SubmitExecutionFeedbackInput, actor: WorkflowActor): SubmitExecutionFeedbackResult {
     const db = getDatabase();
@@ -131,7 +189,7 @@ class ExecutionFeedbackWorkflowService {
     const actualRevenue = input.actual_revenue == null ? null : (typeof input.actual_revenue === 'number' && Number.isFinite(input.actual_revenue)
       ? input.actual_revenue : (() => { throw new FeedbackWorkflowError('INVALID_PARAM', 'actual_revenue 必须是有限数值'); })());
     const abortReason = String(input.abort_reason || '').trim() || null;
-    const scopeTask = db.prepare('SELECT id, task_status, production_batch_id, process_code FROM analysis_tasks WHERE id = ?').get(input.task_id) as TaskRow | undefined;
+    const scopeTask = db.prepare('SELECT id, is_archived, task_status, production_batch_id, process_code FROM analysis_tasks WHERE id = ?').get(input.task_id) as TaskRow | undefined;
     if (!scopeTask) throw new FeedbackWorkflowError('NOT_FOUND', '任务不存在');
     if (productionBatchId && scopeTask.production_batch_id && productionBatchId !== scopeTask.production_batch_id) {
       throw new FeedbackWorkflowError('ENTITY_ACCESS_DENIED', '反馈批次与任务绑定批次不一致');
@@ -166,24 +224,29 @@ class ExecutionFeedbackWorkflowService {
     const payloadHash = stableContentSha256(normalized);
     const idempotencyKey = String(input.idempotency_key || `feedback:${input.task_id}:${payloadHash}`).trim();
     if (!idempotencyKey) throw new FeedbackWorkflowError('INVALID_PARAM', 'idempotency_key 不能为空');
+    const keyHash = stableContentSha256({ task_id: input.task_id, idempotency_key: idempotencyKey });
 
     return db.transaction((): SubmitExecutionFeedbackResult => {
-      const task = db.prepare('SELECT id, task_status, production_batch_id, process_code FROM analysis_tasks WHERE id = ?').get(input.task_id) as TaskRow | undefined;
+      const task = db.prepare('SELECT id, is_archived, task_status, production_batch_id, process_code FROM analysis_tasks WHERE id = ?').get(input.task_id) as TaskRow | undefined;
       if (!task) throw new FeedbackWorkflowError('NOT_FOUND', '任务不存在');
 
-      const prior = db.prepare(`
-        SELECT id, content_sha256 FROM workflow_action_logs
+      const priorLogs = db.prepare(`
+        SELECT id, actor_user_id, actor_name, content_sha256 FROM workflow_action_logs
          WHERE entity_type = 'task' AND entity_id = ?
            AND action = 'submit_execution_feedback' AND note = ?
-         ORDER BY id DESC LIMIT 1
-      `).get(input.task_id, idempotencyKey) as { id: number; content_sha256: string | null } | undefined;
+         LIMIT 2
+      `).all(input.task_id, idempotencyKey) as Array<{ id: number; actor_user_id: number | null; actor_name: string; content_sha256: string | null }>;
+      if (priorLogs.length > 1) throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', '反馈请求存在多条登记，请核对记录');
+      const prior = priorLogs[0];
       if (prior) {
         if (prior.content_sha256 !== payloadHash) {
           throw new FeedbackWorkflowError('IDEMPOTENCY_CONFLICT', '同一幂等键对应不同反馈内容');
         }
-        const feedback = db.prepare('SELECT * FROM execution_feedbacks WHERE task_id = ? ORDER BY id DESC LIMIT 1')
-          .get(input.task_id) as ReturnType<typeof recommendationRepository.saveExecutionFeedback> | undefined;
-        if (!feedback) throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', '幂等日志存在但反馈记录缺失');
+        if (prior.actor_user_id !== normalized.actor_user_id) {
+          throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', '反馈提交人不匹配');
+        }
+        const feedback = originalFeedback(input.task_id, prior.actor_user_id, prior.actor_name,
+          payloadHash, feedbackEvidenceSha256, keyHash);
         return {
           feedback,
           experienceCandidates: experienceDraftService.listPendingForTask(input.task_id),
@@ -191,6 +254,11 @@ class ExecutionFeedbackWorkflowService {
         };
       }
 
+      // 精确的旧回执只读重放走上面的分支；新的业务写入必须复核当前在用状态与范围。
+      if (task.is_archived || task.production_batch_id !== scopeTask.production_batch_id
+          || task.process_code !== scopeTask.process_code) {
+        throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', '任务已移入回收站或关联对象已改变，请刷新核对');
+      }
       if (expectedTaskStatus !== null && task.task_status !== expectedTaskStatus) {
         throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', `任务状态已由 ${expectedTaskStatus} 变为 ${task.task_status}`);
       }
@@ -212,11 +280,19 @@ class ExecutionFeedbackWorkflowService {
         .get(input.task_id) as { n: number };
       if (pending.n > 0) throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', '仍有建议尚未完成专家决策');
 
+      if (completeEvidence && observationEndedAt && executedAt && endsBeforeExecution(observationEndedAt, executedAt)) {
+        throw new FeedbackWorkflowError('INVALID_PARAM', '观察窗已在执行前结束，请核对执行时间和观察结束时间');
+      }
+      // “直接填反馈”仍是一个用户动作；两条合法边同属本次提交事务。
+      if (task.task_status === TaskStatus.DECISION_FINALIZED &&
+          !taskStateMachine.transition(input.task_id, TaskStatus.AWAITING_FEEDBACK, actor.name)) {
+        throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', '任务状态已变化，请刷新后重试');
+      }
       let feedback!: ReturnType<typeof recommendationRepository.saveExecutionFeedback>;
       let candidates: PersistedExperienceDraft[] = [];
       workflowService.transition({
         entityType: 'task', entityId: input.task_id, action: 'submit_execution_feedback',
-        fromStatus: task.task_status, toStatus: 'feedback_completed', actor,
+        fromStatus: TaskStatus.AWAITING_FEEDBACK, toStatus: TaskStatus.FEEDBACK_COMPLETED, actor,
         content: normalized,
         note: idempotencyKey,
         update: tx => {
@@ -226,7 +302,7 @@ class ExecutionFeedbackWorkflowService {
             actual_execution_note: normalized.actual_execution_note || undefined,
             actual_result_summary: summary,
             deviation_reason: normalized.deviation_reason || undefined,
-            feedback_user: actor.name,
+            feedback_user: actor.name.trim(),
             actual_values_json: actualValuesJson,
             execution_trajectory_json: JSON.stringify(trajectory),
             executed_at: executedAt || undefined,
@@ -242,17 +318,19 @@ class ExecutionFeedbackWorkflowService {
             feedback_evidence_status: feedbackEvidenceStatus,
             feedback_evidence_sha256: feedbackEvidenceSha256,
           });
-          biasCorrectionService.recomputeAndStoreBias(input.task_id, actualValuesJson);
+          if (!taskStateMachine.transition(input.task_id, TaskStatus.FEEDBACK_COMPLETED, actor.name)) {
+            throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', '任务状态已变化，请刷新后重试');
+          }
+          const marked = tx.prepare(`UPDATE analysis_tasks SET feedback_status = 'completed'
+            WHERE id = ? AND task_status = ?`).run(input.task_id, TaskStatus.FEEDBACK_COMPLETED);
+          if (marked.changes !== 1) throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', '任务状态已变化，请刷新后重试');
+          const predictionDigest = biasCorrectionService.recomputeAndStoreBias(input.task_id, actualValuesJson);
           candidates = experienceDraftService.persistForTask(input.task_id);
-          const moved = tx.prepare(`UPDATE analysis_tasks
-              SET task_status = 'feedback_completed', feedback_status = 'completed', updated_at = ?
-              WHERE id = ? AND task_status = ?`)
-            .run(new Date().toISOString(), input.task_id, task.task_status);
-          if (moved.changes !== 1) throw new FeedbackWorkflowError('WORKFLOW_CONFLICT', '任务状态已变化，请刷新后重试');
           auditRepository.writeAuditLog({
             action_code: 'execution_feedback_submitted', action_target_type: 'task',
-            action_target_id: input.task_id, operator_name: actor.name,
-            detail_json: JSON.stringify({ feedback_id: feedback.id, recommendation_id: normalized.recommendation_id, payload_sha256: payloadHash, feedback_evidence_status: feedbackEvidenceStatus, feedback_evidence_sha256: feedbackEvidenceSha256 }),
+            action_target_id: input.task_id, operator_name: actor.name.trim(),
+            detail_json: JSON.stringify({ process_code:task.process_code, prediction_digest:predictionDigest,
+              feedback_id: feedback.id, recommendation_id: normalized.recommendation_id, request_sha256: keyHash, payload_sha256: payloadHash, feedback_evidence_status: feedbackEvidenceStatus, feedback_evidence_sha256: feedbackEvidenceSha256 }),
           });
         },
       });

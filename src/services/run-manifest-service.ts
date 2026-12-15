@@ -134,6 +134,43 @@ function protectSensitive(value: unknown, protectedCodes: Set<string>, inherited
   return { value: out, modes };
 }
 
+
+/**
+ * R48: old what-if, scale-up and offline writers know a task id, not a snapshot id.
+ * Only an unambiguous frozen batch input of the SAME task/process/version is eligible.
+ * A missing pin leaves the existing historical run non-authoritative; never fabricate
+ * a production snapshot, repin a replay, or upgrade an unrelated deduction run.
+ */
+function implicitBatchPin(db: Database.Database, input: RunManifestInput, taskId: number|null, anchors: ManifestAnchors) {
+  if (!taskId || !anchors.uids || !anchors.processCode || input.sourceManifestId != null ||
+      input.evidenceSnapshotId != null || input.evidenceSnapshotArtifactUid != null ||
+      !((input.entityType === 'whatif_snapshot' && input.algorithmVersion === 'v5.5-whatif-v1') ||
+        (input.entityType === 'scaleup_run' && input.algorithmVersion === 'v5.5-scaleup-v1') ||
+        (input.entityType === 'offline_import' && input.algorithmVersion === 'offline-gateway-v2'))) return null;
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('production_evidence_snapshots') WHERE name='snapshot_status'").get()) return null;
+  const heads = db.prepare(`SELECT s.id,s.snapshot_sha256,s.artifact_uid,s.batch_id,a.status,a.content_sha256
+    FROM production_evidence_snapshots s
+    JOIN analysis_tasks t ON t.id=s.task_id AND t.process_code=s.process_code AND t.production_batch_id=s.batch_id
+    JOIN production_batches b ON b.id=s.batch_id AND b.process_code=s.process_code AND b.status='confirmed'
+    LEFT JOIN artifact_versions a ON a.artifact_uid=s.artifact_uid AND a.kind='EVIDENCE_SNAPSHOT'
+    WHERE s.task_id=? AND s.process_code=? AND s.snapshot_contract_version=2
+      AND s.recommendation_id IS NULL AND s.superseded_by_snapshot_id IS NULL`).all(taskId,anchors.processCode) as
+    {id:string; snapshot_sha256:string; artifact_uid:string; batch_id:string; status:string;content_sha256:string}[];
+  if (heads.length !== 1 || heads[0].status !== 'ACTIVE' || heads[0].content_sha256 !== heads[0].snapshot_sha256) return null;
+  const head = heads[0];
+  const { readPinnedProductionEvidence } = require('./pinned-production-evidence') as typeof import('./pinned-production-evidence');
+  const pin = readPinnedProductionEvidence(db,taskId,head.id,head.snapshot_sha256);
+  const f = pin.frozen;
+  if (pin.current_status !== 'VALID' || pin.invalidated_at || pin.invalidation_reason ||
+      !['QUALIFIED','CONDITIONAL','EXPERIMENTAL'].includes(pin.frozen_status) ||
+      pin.frozen_gate?.scope !== 'BATCH_INPUT' || f.process_code !== anchors.processCode ||
+      f.production_batch_id !== head.batch_id || f.recommendation_id !== null ||
+      f.anchors.graph.artifact_uid !== anchors.uids.graph || f.anchors.units.artifact_uid !== anchors.uids.units ||
+      f.anchors.field_semantics.artifact_uid !== anchors.uids.semantics ||
+      f.anchors.constraints.artifact_uid !== anchors.uids.constraints) return null;
+  return head;
+}
+
 /** 不可变运行清单：所有 hash 都基于递归键排序，不依赖调用方对象属性插入顺序。 */
 export class RunManifestService {
   create(input: RunManifestInput): DecisionRunManifest {
@@ -158,6 +195,7 @@ export class RunManifestService {
     // （scaleup 显式传 null，whatif 与离线导入连传都不传），"上游变了→历史决策失效"
     // 因此从来没有输入。这里补上，缺工艺时如实留空而不是编一个全局锚。
     const anchors = this.resolveAnchors(db, input, taskId);
+    const batchPin = implicitBatchPin(db, input, taskId, anchors);
     const payload = {
       entity_type: input.entityType, entity_id: entityId, task_id: taskId,
       input_snapshot_sha256: stableContentSha256(input.inputSnapshot),
@@ -170,8 +208,8 @@ export class RunManifestService {
       settings_json: stableJson(settings),
       algorithm_version: input.algorithmVersion || null,
       source_manifest_id: input.sourceManifestId == null ? null : positiveId(input.sourceManifestId, 'sourceManifestId'),
-      evidence_snapshot_id: typeof input.evidenceSnapshotId === 'string' && input.evidenceSnapshotId.trim() ? input.evidenceSnapshotId.trim() : null,
-      evidence_snapshot_artifact_uid: typeof input.evidenceSnapshotArtifactUid === 'string' && input.evidenceSnapshotArtifactUid.trim() ? input.evidenceSnapshotArtifactUid.trim() : null,
+      evidence_snapshot_id: typeof input.evidenceSnapshotId === 'string' && input.evidenceSnapshotId.trim() ? input.evidenceSnapshotId.trim() : batchPin?.id ?? null,
+      evidence_snapshot_artifact_uid: typeof input.evidenceSnapshotArtifactUid === 'string' && input.evidenceSnapshotArtifactUid.trim() ? input.evidenceSnapshotArtifactUid.trim() : batchPin?.artifact_uid ?? null,
     };
     const manifestSha = stableContentSha256(payload);
     const manifestColumns = new Set((db.prepare('PRAGMA table_info(decision_run_manifests)').all() as Array<{ name: string }>).map(row => row.name));

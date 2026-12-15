@@ -46,6 +46,11 @@ interface RelationSpec {
  */
 export class ReferentialIntegrityService {
   private repairModeActive = false;
+  private repairModeEntry = new AbortController();
+
+  /** 仅实际进入修复模式才退役正常模式资源；单独 scan 不改变状态。 */
+  getRepairModeEntrySignal(): AbortSignal { return this.repairModeEntry.signal; }
+
   private lastReport: ReferentialIntegrityReport | null = null;
   private readonly relations: RelationSpec[] = [
     // Q3（V6.0 退役）：hazop_rows → hazop_studies 关系声明已随 HAZOP 中心退役摘除
@@ -124,8 +129,11 @@ export class ReferentialIntegrityService {
   /** 启动/人工修复后调用：只有完整复检为 0 才解除只读修复态。 */
   refreshRepairMode(maxRowsRaw?: unknown): ReferentialIntegrityReport {
     const report = this.scan(maxRowsRaw);
+    const wasActive = this.repairModeActive;
     this.repairModeActive = report.repair_mode.active;
     this.lastReport = report;
+    if (!wasActive && this.repairModeActive) this.repairModeEntry.abort();
+    if (wasActive && !this.repairModeActive) this.repairModeEntry = new AbortController();
     return report;
   }
 

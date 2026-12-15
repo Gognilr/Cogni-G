@@ -251,7 +251,9 @@ async function main() {
       assert.deepStrictEqual(reportModule.judgeVerdict(150, 250, 100), { verdict: 'below', deviation: 50 });
       assert.deepStrictEqual(reportModule.judgeVerdict(150, 250, 250), { verdict: 'hit', deviation: 0 });
       assert.strictEqual(reportModule.judgeVerdict(250, 150, 200).verdict, 'hit', '区间两端颠倒也按有序处理');
-      assert.strictEqual(reportModule.judgeVerdict(null, 250, 200).verdict, 'no_range');
+      assert.strictEqual(reportModule.judgeVerdict(null, 250, 200).verdict, 'hit', 'Q021 单边上限之内');
+      assert.strictEqual(reportModule.judgeVerdict(null, 250, 300).verdict, 'above', 'Q021 单边上限以外');
+      assert.strictEqual(reportModule.judgeVerdict(null, null, 200).verdict, 'no_range', 'Q021 两端都缺不能判命中');
       // 导出：报告 HTML 含区间与对比，不含任何字段编码 / 绝对放大依据
       const doc = reportModule.buildDeductionReport(A.taskId);
       assert.ok(doc.html.includes('命中区间') && doc.html.includes('本次无本厂历史数据支撑'));

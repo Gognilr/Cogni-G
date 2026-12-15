@@ -145,6 +145,7 @@ function createMinimalV1Fixture(filePath, opts = {}) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       field_code TEXT NOT NULL UNIQUE,
       classification_level TEXT NOT NULL DEFAULT 'A',
+      classification TEXT NOT NULL DEFAULT 'B', restore_whitelist INTEGER NOT NULL DEFAULT 0,
       external_send_allowed INTEGER NOT NULL DEFAULT 1,
       enabled INTEGER NOT NULL DEFAULT 1
     );
@@ -160,6 +161,9 @@ function createMinimalV1Fixture(filePath, opts = {}) {
     CREATE TABLE cp_graph_nodes (
       node_id TEXT PRIMARY KEY,
       node_name TEXT NOT NULL,
+      display_name TEXT NOT NULL, node_code TEXT, z REAL NOT NULL DEFAULT 0, unit TEXT,
+      linked_field_code TEXT, equipment_class TEXT, parent_area_code TEXT, parent_stage_code TEXT,
+      physical_constraints_json TEXT, class_attrs_json TEXT, is_active INTEGER NOT NULL DEFAULT 1,
       node_type TEXT NOT NULL DEFAULT 'unit',
       process_code TEXT
     );
@@ -168,6 +172,8 @@ function createMinimalV1Fixture(filePath, opts = {}) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       node_id TEXT NOT NULL,
       field_code TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0, is_external_send INTEGER NOT NULL DEFAULT 1,
+      FOREIGN KEY(node_id) REFERENCES cp_graph_nodes(node_id),
       UNIQUE(node_id, field_code)
     );
 
@@ -204,6 +210,8 @@ function createMinimalV1Fixture(filePath, opts = {}) {
     CREATE TABLE field_dictionary (
       field_code TEXT PRIMARY KEY,
       field_name TEXT NOT NULL,
+      process_code TEXT, standard_field_type TEXT, safe_range_min REAL, safe_range_max REAL,
+      constraint_type TEXT NOT NULL DEFAULT 'soft', lag_minutes INTEGER NOT NULL DEFAULT 0,
       unit TEXT
     );
 
@@ -220,7 +228,69 @@ function createMinimalV1Fixture(filePath, opts = {}) {
     );
     CREATE INDEX idx_hist_field_time ON historian_samples(field_code,sampled_at);
     CREATE TABLE expert_experiences (id INTEGER PRIMARY KEY, experience_code TEXT);
-    CREATE TABLE process_defs (process_code TEXT PRIMARY KEY);
+    CREATE TABLE process_defs (process_code TEXT PRIMARY KEY, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+
+    -- Synthetic v1 only: the minimal drill does not run createCoreSchema.
+    -- legacy-baseline.ts: graph/limit/unit/window inputs already existed before v2.
+    -- Leave all versioned evidence tables, columns and triggers to their actual packs.
+    CREATE TABLE cp_graph_edges (
+      edge_id TEXT PRIMARY KEY, from_node TEXT NOT NULL REFERENCES cp_graph_nodes(node_id),
+      to_node TEXT NOT NULL REFERENCES cp_graph_nodes(node_id), edge_type TEXT NOT NULL DEFAULT 'material',
+      from_port TEXT, to_port TEXT, medium TEXT, flow_quantity REAL, flow_unit TEXT,
+      linked_flow_field_code TEXT, is_feedback_loop INTEGER NOT NULL DEFAULT 0, design_pressure REAL,
+      design_temperature REAL, design_params_json TEXT, is_active INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE cp_graph_area_defs (
+      area_code TEXT PRIMARY KEY, area_name TEXT NOT NULL, area_segment INTEGER NOT NULL DEFAULT 1, process_code TEXT
+    );
+    CREATE TABLE cp_graph_stage_defs (
+      stage_code TEXT PRIMARY KEY, stage_name TEXT NOT NULL, area_code TEXT, process_code TEXT
+    );
+    CREATE TABLE industrial_limits (
+      param_code TEXT PRIMARY KEY, param_name TEXT NOT NULL, min_value REAL NOT NULL, max_value REAL NOT NULL,
+      unit TEXT, enabled INTEGER NOT NULL DEFAULT 1, pack_id TEXT
+    );
+    CREATE TABLE units (
+      id INTEGER PRIMARY KEY, unit_code TEXT NOT NULL, display_label TEXT NOT NULL, group_label TEXT NOT NULL,
+      dimension TEXT, convertible INTEGER NOT NULL DEFAULT 0, pack_id TEXT DEFAULT 'builtin', UNIQUE(unit_code,pack_id)
+    );
+    CREATE TABLE steady_state_windows (
+      window_id INTEGER PRIMARY KEY, batch_id INTEGER, win_start TEXT NOT NULL, win_end TEXT NOT NULL,
+      stats_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'candidate', task_id INTEGER, process_code TEXT
+    );
+
+    -- db-schema.ts: pre-existing core tables watched by the definition and lab migrations.
+    CREATE TABLE constraint_rules (
+      id INTEGER PRIMARY KEY, rule_code TEXT NOT NULL UNIQUE, rule_name TEXT NOT NULL, rule_type TEXT NOT NULL,
+      target_scope_type TEXT NOT NULL, target_scope_code TEXT NOT NULL, trigger_expression TEXT NOT NULL,
+      lower_bound REAL, upper_bound REAL, priority_level TEXT NOT NULL DEFAULT 'medium',
+      hit_action TEXT NOT NULL DEFAULT 'warn', rule_description TEXT, enabled INTEGER NOT NULL DEFAULT 1, pack_id TEXT,
+      source TEXT NOT NULL DEFAULT 'manual'
+    );
+    CREATE TABLE task_raw_material_metric_values (
+      id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES analysis_tasks(id),
+      task_raw_material_id INTEGER NOT NULL, field_code TEXT NOT NULL, value_number REAL, value_text TEXT,
+      unit TEXT, data_source TEXT, sampled_at TEXT
+    );
+    CREATE TABLE task_process_metric_values (
+      id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES analysis_tasks(id),
+      task_process_stage_id INTEGER NOT NULL, task_process_unit_id INTEGER NOT NULL,
+      field_code TEXT NOT NULL, actual_value REAL, unit TEXT, data_source TEXT, sampled_at TEXT
+    );
+    CREATE TABLE task_product_result_values (
+      id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES analysis_tasks(id),
+      field_code TEXT NOT NULL, actual_value_number REAL, unit TEXT
+    );
+    CREATE TABLE task_stage_result_values (
+      id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES analysis_tasks(id),
+      task_process_stage_id INTEGER NOT NULL, result_code TEXT NOT NULL,
+      current_value_number REAL, current_value_text TEXT, unit TEXT
+    );
+    CREATE TABLE quality_lag_configs (
+      id INTEGER PRIMARY KEY, quality_field_code TEXT NOT NULL, process_field_code TEXT NOT NULL,
+      lag_minutes_min INTEGER NOT NULL DEFAULT 0, lag_minutes_max INTEGER NOT NULL DEFAULT 0,
+      enabled INTEGER NOT NULL DEFAULT 1
+    );
 
     CREATE TABLE users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -259,9 +329,9 @@ function createMinimalV1Fixture(filePath, opts = {}) {
       UNIQUE(from_unit, dimension, pack_id)
     );
 
-    INSERT INTO cp_graph_nodes(node_id,node_name,node_type,process_code) VALUES
-      ('N1','节点1','unit','P1'),
-      ('N2','节点2','unit','P1');
+    INSERT INTO cp_graph_nodes(node_id,node_name,display_name,node_type,process_code) VALUES
+      ('N1','节点1','节点1','unit','P1'),
+      ('N2','节点2','节点2','unit','P1');
 
     PRAGMA user_version = 1;
   `);

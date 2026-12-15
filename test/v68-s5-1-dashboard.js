@@ -267,9 +267,11 @@ app.whenReady().then(async () => {
       const { api, calls } = makeApi();
       let badge = 0; let drawer = 0;
       const r = boot({ api, globals: { window: { api, __securityProfile: 'single_user', refreshAttentionBadge: () => { badge++; }, dgQOpenResolve: () => { drawer++; } } } });
+      const targets = [];
+      r.env.window.openDecisionForTask = id => { targets.push(id); r.switched.push('page-decision-center'); };
       r.env.actions['dash.openFinding'](11);
       assert.deepStrictEqual(r.switched, ['page-decision-center']);
-      assert.strictEqual(r.env.window._attnFocusTaskId, 11);
+      assert.deepStrictEqual(targets, [11]);
       r.env.actions['dash.openImportExceptions']();
       assert.strictEqual(drawer, 1); assert.deepStrictEqual(r.switched, ['page-decision-center'], '抽屉在位时不切页');
       const ackedBefore = calls.length;

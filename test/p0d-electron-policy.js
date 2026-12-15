@@ -101,10 +101,13 @@ for (const [relativePath, label] of [
 
 // P0-B 固定依赖属于同一发布基线，Electron 升级不得冲掉。
 assert.equal(rootPackage.dependencies.xlsx, 'https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz');
-assert.equal(rootPackage.dependencies['adm-zip'], '0.6.0');
+assert.equal(rootPackage.dependencies['adm-zip'], '0.6.1');
+assert.equal(installedVersion(rootLock, 'adm-zip'), '0.6.1');
+assert.equal(rootPackage.dependencies.zod, '4.6.7');
+assert.equal(installedVersion(rootLock, 'zod'), '4.6.7');
 assert.equal(rootPackage.dependencies.uuid, '11.1.1');
-assert.equal(installedVersion(rootLock, 'fast-uri'), '3.1.4');
-assert.equal(installedVersion(gatewayLock, 'fast-uri'), '3.1.4');
+assert.equal(installedVersion(rootLock, 'fast-uri'), '3.1.9');
+assert.equal(installedVersion(gatewayLock, 'fast-uri'), '3.1.9');
 
 const rootMain = readText('src/main/index.ts');
 const reportWindow = readText('src/main/ipc/system.ts');

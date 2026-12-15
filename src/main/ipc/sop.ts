@@ -34,15 +34,6 @@ export function registerSopHandlers(ctx: IpcContext): void {
     }
     catch (e) { return ipcErr('SOP_GENERATE_FAILED', (e as Error).message); }
   });
-  ipcMain.handle('sop:update', (_event, params: { id: number; content_json: unknown }, token?: string) => {
-    const authErr = requireSopToken(token);
-    if (authErr) return authErr;
-    try {
-      const user = ctx.currentUser();
-      return ipcOk(sopService.updateSop(params.id, params.content_json, { userId: user.id, name: user.display_name || user.username, role: user.role }));
-    }
-    catch (e) { return ipcErr('SOP_UPDATE_FAILED', (e as Error).message); }
-  });
   ipcMain.handle('sop:issue', (_event, id: number, token?: string) => {
     const authErr = requireSopToken(token);
     if (authErr) return authErr;
@@ -62,6 +53,7 @@ export function registerSopHandlers(ctx: IpcContext): void {
     const authErr = requireSopToken(token);
     if (authErr) return authErr;
     try {
+      ctx.requireAdmin();
       const user = ctx.currentUser();
       return ipcOk(sopService.createRevision(id, {
         userId: user.id,

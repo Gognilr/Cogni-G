@@ -1,3 +1,6 @@
+import { verifiedCaptureSql } from '../shared/contracts/evidence-rule-scope';
+import { ENGINE_ADMITTED_DATA_ORIGINS } from './ml-engine-contract';
+import { isActionableRole } from './pinned-production-evidence';
 import { randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
@@ -52,7 +55,8 @@ export type ModelStatus = 'DEVELOPMENT' | 'VALIDATED' | 'QUALIFIED' | 'SUSPENDED
 export type OodStatus = 'IN_DOMAIN' | 'NEAR_BOUNDARY' | 'OUT_OF_DOMAIN';
 export type RuleVerdict = 'corroborated' | 'magnitude_doubt' | 'contradicted' | 'unverifiable';
 export type SafetyStatus = 'WITHIN' | 'EXCEEDED' | 'NO_LIMIT_DEFINED';
-export type MvStatus = 'MV_ACTIONABLE' | 'NON_MV';
+export type MvStatus = 'MV_ACTIONABLE' | 'NON_MV' | 'NOT_APPLICABLE';
+export type EvidenceGateScope = 'BATCH_INPUT' | 'RECOMMENDATION';
 export type EconomicStatus = 'ACTUAL_COMPLETE' | 'ESTIMATED' | 'SCENARIO' | 'DECLARED_MISSING';
 
 /** 归一化后的七维事实（evaluate 的纯输入）。null = 缺证。 */
@@ -109,7 +113,7 @@ function mk(dim: BlockedReason['dim'], code: string, message: string, fix: strin
  * 四态联判纯函数：无副作用、无 I/O、可脱离 DB 单测。
  * 优先级：Blocked > Experimental > Conditional > Qualified。
  */
-export function evaluate(dims: SevenDims): EvidenceVerdict {
+export function evaluate(dims: SevenDims, scope: EvidenceGateScope = 'RECOMMENDATION'): EvidenceVerdict {
   const reasons: BlockedReason[] = [];
 
   // —— Blocked 短路（fail-closed；全部收集以便清单化，但状态一旦 Blocked 即定）——
@@ -124,7 +128,7 @@ export function evaluate(dims: SevenDims): EvidenceVerdict {
     reasons.push(mk('RULE', 'RULE_CONTRADICTED', '建议与机理/硬规则冲突', '复核规则或放弃该动作'));
   if (dims.safety === 'EXCEEDED')
     reasons.push(mk('SAFETY', 'SAFETY_EXCEEDED', '越绝对极值或越 max_step_change', '缩小步长至安全区间内'));
-  if (dims.mv !== 'MV_ACTIONABLE')
+  if (scope !== 'BATCH_INPUT' && dims.mv !== 'MV_ACTIONABLE')
     reasons.push(mk('MV', 'TARGET_NOT_MV', '建议目标非可操纵变量', '改为对 MV 变量给建议'));
   if (reasons.length > 0) return { status: 'BLOCKED', reasons, conditions: [], experimental: [] };
 
@@ -914,6 +918,7 @@ function jsonRecord(raw: unknown): Record<string, unknown> {
 }
 
 function finiteNumber(raw: unknown): number | null {
+  if (typeof raw !== 'number' && (typeof raw !== 'string' || !raw.trim())) return null;
   const value = typeof raw === 'number' ? raw : Number(raw);
   return Number.isFinite(value) ? value : null;
 }
@@ -951,16 +956,15 @@ export function deriveSnapshotEvidenceV2(
         FROM industrial_limits WHERE param_code=? AND enabled=1`).get(fact.field_code) as {
           param_code: string; param_name: string; min_value: number; max_value: number; unit: string | null; enabled: number;
         } | undefined;
-      if (!limit || !Number.isFinite(limit.min_value) || !Number.isFinite(limit.max_value) || value === null) {
-        safety = 'NO_LIMIT_DEFINED';
-        safetyRows.push({ field_code: fact.field_code, value, status: 'NO_LIMIT_DEFINED', limit: null });
-        continue;
-      }
-      const within = value >= limit.min_value && value <= limit.max_value;
-      safetyRows.push({ field_code: fact.field_code, value, status: within ? 'WITHIN' : 'EXCEEDED',
-        limit: { param_code: limit.param_code, param_name: limit.param_name, min_value: limit.min_value,
-          max_value: limit.max_value, unit: limit.unit, enabled: limit.enabled } });
-      if (!within) safety = 'EXCEEDED';
+      const lower = finiteNumber(limit?.min_value);
+      const upper = finiteNumber(limit?.max_value);
+      const comparable = !!limit && canonicalUnit(fact.unit) === canonicalUnit(limit.unit)
+        && (lower !== null || upper !== null) && !(lower !== null && upper !== null && lower > upper);
+      const status: SafetyStatus = !comparable || value === null ? 'NO_LIMIT_DEFINED'
+        : ((lower !== null && value < lower) || (upper !== null && value > upper)) ? 'EXCEEDED' : 'WITHIN';
+      safetyRows.push({ field_code: fact.field_code, value, unit: fact.unit, status, limit: limit ?? null });
+      // EXCEEDED > 缺证 > WITHIN，不取决于 SQL 或字段的遍历顺序。
+      if (status === 'EXCEEDED' || (status === 'NO_LIMIT_DEFINED' && safety !== 'EXCEEDED')) safety = status;
     }
     if (operationalFacts.length === 0) safety = 'NO_LIMIT_DEFINED';
   }
@@ -1036,10 +1040,14 @@ export function deriveSnapshotEvidenceV2(
   if (refs.model_refs.length === 0) modelStatus = 'NOT_USED';
   // 多个模型引用没有可判定的单一模型维，保持 null 并 fail-closed。
 
-  const targetFieldCode = typeof refs.consumer_refs.target_field_code === 'string'
-    ? refs.consumer_refs.target_field_code.trim() : '';
-  let mv: MvStatus = 'NON_MV';
-  let mvTrace: Record<string, unknown> = { target_field_code: targetFieldCode || null, status: 'NON_MV', source: 'field_dictionary' };
+  const scope: EvidenceGateScope = refs.recommendation_id == null ? 'BATCH_INPUT' : 'RECOMMENDATION';
+  const recommendation = scope === 'RECOMMENDATION'
+    ? db.prepare('SELECT action_target_code FROM recommendations WHERE id=? AND task_id=?')
+      .get(refs.recommendation_id, authoritative.task_id) as { action_target_code: string | null } | undefined : undefined;
+  const targetFieldCode = recommendation?.action_target_code?.trim() || '';
+  let mv: MvStatus = scope === 'BATCH_INPUT' ? 'NOT_APPLICABLE' : 'NON_MV';
+  let mvTrace: Record<string, unknown> = { target_field_code: targetFieldCode || null, status: mv,
+    recommendation_id: refs.recommendation_id, source: 'recommendations + field_dictionary' };
   if (targetFieldCode && hasColumns(db, 'field_dictionary', ['field_code', 'variable_role', 'is_manipulable'])) {
     const target = db.prepare(`SELECT field_code,variable_role,is_manipulable,can_ml_input,normal_range_min,
         normal_range_max,max_step_change
@@ -1048,7 +1056,7 @@ export function deriveSnapshotEvidenceV2(
         normal_range_min: number | null; normal_range_max: number | null; max_step_change: number | null;
       } | undefined;
     const fact = authoritative.facts.find(item => item.field_code === targetFieldCode);
-    const actionable = !!target && (target.variable_role === 'MV' || target.is_manipulable === 1)
+    const actionable = !!target && isActionableRole(target.variable_role,target.is_manipulable)
       && !!fact && typeof fact.value === 'number' && Number.isFinite(fact.value);
     mv = actionable ? 'MV_ACTIONABLE' : 'NON_MV';
     mvTrace = { target_field_code: targetFieldCode, status: mv, field: target ?? null,
@@ -1091,12 +1099,13 @@ export function deriveSnapshotEvidenceV2(
     hierarchicalDivergence: false,
     missingEvidence: refs.model_refs.length === 0 ? ['没有与 task/batch/window 精确关联的模型资格引用'] : undefined,
   });
-  const verdict = evaluate(dims);
+  if (scope === 'BATCH_INPUT') dims.mv = 'NOT_APPLICABLE';
+  const verdict = evaluate(dims, scope);
   return {
     dims,
     verdict,
     trace: stableSnapshotValue({
-      gate_version: EVIDENCE_GATE_VERSION, derivation_source: 'SERVER_DB_FACTS', status: verdict.status,
+      gate_version: EVIDENCE_GATE_VERSION, scope, recommendation_id: refs.recommendation_id, derivation_source: 'SERVER_DB_FACTS', status: verdict.status,
       reasons: verdict.reasons, conditions: verdict.conditions, experimental: verdict.experimental,
       data: { batch_id: authoritative.batch_id, task_id: authoritative.task_id, grade: dims.dataGrade },
       model: { status: dims.modelStatus, refs: modelRows,
@@ -1114,6 +1123,27 @@ export function deriveSnapshotEvidenceV2(
  * 精确收集快照的非 facts 引用。所有显式 id 均逐条查库；多 revision 场景不做 latest 选择。
  * 空事件/周期/模型/衡算是合法的明确空值，但显式引用一旦给出就必须完整可证。
  */
+const OBSERVATION_LOOKBACK_DAYS = 90;
+// SQLite parses its own UTC "YYYY-MM-DD HH:MM:SS" timestamps. Never let the OS timezone
+// reinterpret them in JS. Discovery and proof must use the exact same predicate.
+const OBSERVATION_FILTER = `task_id=? AND batch_id=? AND purpose='ANALYSIS'
+  AND actual_capture_method='TASK_MEASUREMENT' AND data_origin IN (${ENGINE_ADMITTED_DATA_ORIGINS.map(()=>'?').join(',')})
+  AND predicted_value IS NOT NULL AND observed_at IS NOT NULL AND actual_value IS NOT NULL
+  AND julianday(created_at)<=julianday(observed_at)
+  AND julianday(observed_at) BETWEEN julianday(?) AND julianday(?)
+  AND julianday(created_at)<=julianday(?) AND ${verifiedCaptureSql('snapshot')}`;
+const PROVENANCE_COLUMNS = ['actual_capture_method','data_origin'];
+function observationScope(taskId:number,batchId:string,asOf:number): (number|string)[] {
+  const end = new Date(asOf).toISOString();
+  return [taskId,batchId,...ENGINE_ADMITTED_DATA_ORIGINS,new Date(asOf-OBSERVATION_LOOKBACK_DAYS*86400000).toISOString(),end,end,end];
+}
+export function listSnapshotPredictionObservations(db:Database.Database,modelId:number,taskId:number,batchId:string,asOf:number) {
+  if (!hasColumns(db,'prediction_observations',PROVENANCE_COLUMNS)) throw new Error('C1_MODEL_PROVENANCE_SCHEMA_REQUIRED');
+  return db.prepare(`SELECT id,target_field_code,predicted_value,predicted_lower,predicted_upper,actual_value,actual_unit,
+    actual_lineage_id,observed_at,created_at,actual_capture_method,data_origin FROM prediction_observations o WHERE model_registry_id=? AND ${OBSERVATION_FILTER}
+    ORDER BY id`).all(modelId,...observationScope(taskId,batchId,asOf)) as Array<Record<string,unknown>>;
+}
+
 export function collectValidatedSnapshotReferencesV2(
   db: Database.Database,
   input: CreateEvidenceSnapshotV2Input,
@@ -1123,6 +1153,9 @@ export function collectValidatedSnapshotReferencesV2(
   const startMs = instant(authoritative.evidence_window.start) as number;
   const endMs = instant(authoritative.evidence_window.end) as number;
 
+  // 观察可在批次结束后回填；窗口以服务端冻结时刻为上界，而不是允许调用方选“截至日期”。
+  // 只对与此任务/批次精确绑定的 ANALYSIS 观测生效。动态时钟不写入内容 hash。
+  const asOf = Date.now();
   let recommendationId: number | null = null;
   if (input.recommendation_id != null) {
     if (!Number.isSafeInteger(input.recommendation_id) || Number(input.recommendation_id) <= 0) {
@@ -1246,11 +1279,11 @@ export function collectValidatedSnapshotReferencesV2(
   const rawModelIds = input.model_registry_ids;
   const modelIds: number[] = [];
   if (rawModelIds === undefined) {
-    if (hasColumns(db, 'prediction_observations', ['model_registry_id', 'task_id', 'batch_id', 'observed_at'])) {
-      const discovered = db.prepare(`SELECT DISTINCT model_registry_id FROM prediction_observations
-        WHERE task_id=? AND batch_id=? AND observed_at IS NOT NULL AND observed_at>=? AND observed_at<=? AND purpose='ANALYSIS'
-        ORDER BY model_registry_id`).all(authoritative.task_id, authoritative.batch_id,
-        authoritative.evidence_window.start, authoritative.evidence_window.end) as Array<{ model_registry_id: number }>;
+    if (!hasColumns(db,'prediction_observations',PROVENANCE_COLUMNS)) {
+      reasons.push(blockedReason('C1_SCHEMA_INCOMPLETE','缺少 v126 实绩采集来源，不能为模型作证'));
+    } else if (hasColumns(db, 'prediction_observations', ['model_registry_id', 'task_id', 'batch_id', 'observed_at', 'created_at', 'purpose','actual_value','predicted_value'])) {
+      const discovered = db.prepare(`SELECT DISTINCT model_registry_id FROM prediction_observations o
+        WHERE ${OBSERVATION_FILTER} ORDER BY model_registry_id`).all(...observationScope(authoritative.task_id,authoritative.batch_id,asOf)) as Array<{ model_registry_id:number }>;
       modelIds.push(...discovered.map(row => Number(row.model_registry_id)));
     }
   } else if (!Array.isArray(rawModelIds) || rawModelIds.some(id => !Number.isSafeInteger(id) || id <= 0)) {
@@ -1268,7 +1301,7 @@ export function collectValidatedSnapshotReferencesV2(
       'qualified_by','qualified_at','created_at','updated_at',
     ]) && hasColumns(db, 'prediction_observations', [
       'id','model_registry_id','task_id','batch_id','target_field_code','predicted_value','predicted_lower',
-      'predicted_upper','actual_value','actual_unit','actual_lineage_id','observed_at','created_at',
+      'predicted_upper','actual_value','actual_unit','actual_lineage_id','observed_at','created_at','purpose',...PROVENANCE_COLUMNS,
     ]);
     if (!modelSchema) reasons.push(blockedReason('C1_SCHEMA_INCOMPLETE', '模型引用所需表或列不完整'));
     else for (const modelId of modelIds) {
@@ -1318,13 +1351,7 @@ export function collectValidatedSnapshotReferencesV2(
         reasons.push(blockedReason('C1_MODEL_REFERENCE_INVALID', (error as Error).message, { source: String(modelId) }));
         continue;
       }
-      const observations = (db.prepare(`SELECT id,target_field_code,predicted_value,predicted_lower,predicted_upper,
-          actual_value,actual_unit,actual_lineage_id,observed_at,created_at
-        FROM prediction_observations WHERE model_registry_id=? AND task_id=? AND batch_id=? AND purpose='ANALYSIS' ORDER BY id`)
-        .all(modelId, authoritative.task_id, authoritative.batch_id) as Array<Record<string, unknown>>)
-        .filter(row => {
-          const at = instant(row.observed_at ?? row.created_at); return at !== null && at >= startMs && at <= endMs;
-        });
+      const observations = listSnapshotPredictionObservations(db,modelId,authoritative.task_id,authoritative.batch_id,asOf);
       if (observations.length === 0) {
         reasons.push(blockedReason('C1_MODEL_REFERENCE_INVALID',
           '模型没有与该 task/batch/evidence window 精确关联的预测证据', { source: String(modelId) }));
@@ -1576,7 +1603,8 @@ export class ProductionEvidenceGateService {
         consumer_refs: { ...referenceResult.refs.consumer_refs, evidence_gate: derivation.trace },
       });
       const snapshotSha = hashCanonicalSnapshotContentV2(content);
-      const scope = `${facts.value.process_code}:batch:${facts.value.batch_id}:task:${facts.value.task_id}`;
+      const scope = `${facts.value.process_code}:batch:${facts.value.batch_id}:task:${facts.value.task_id}`
+        + (referenceResult.refs.recommendation_id == null ? '' : `:recommendation:${referenceResult.refs.recommendation_id}`);
       attemptedContent = content; attemptedHash = snapshotSha; attemptedScope = scope;
 
       const existing = db.prepare(`SELECT id,task_id,batch_id,process_code,snapshot_sha256,snapshot_status,
@@ -1589,8 +1617,8 @@ export class ProductionEvidenceGateService {
       const prior = db.prepare(`SELECT id,task_id,batch_id,process_code,snapshot_sha256,snapshot_status,
           artifact_uid,supersedes_snapshot_id,superseded_by_snapshot_id,evidence_json,created_at
         FROM production_evidence_snapshots
-        WHERE snapshot_contract_version=2 AND process_code=? AND task_id=? AND batch_id=?
-        ORDER BY created_at,id`).all(facts.value.process_code, facts.value.task_id, facts.value.batch_id) as ExistingV2Row[];
+        WHERE snapshot_contract_version=2 AND process_code=? AND task_id=? AND batch_id=? AND recommendation_id IS ?
+        ORDER BY created_at,id`).all(facts.value.process_code, facts.value.task_id, facts.value.batch_id, referenceResult.refs.recommendation_id) as ExistingV2Row[];
       let predecessor: ExistingV2Row | null = null;
       if (prior.length > 0 && !requestedSupersedes) {
         return blocked(blockedReason('C1_SUPERSEDES_REQUIRED',
@@ -1835,7 +1863,7 @@ export class ProductionEvidenceGateService {
     const id = positiveInt(taskId, 'task_id');
     const cap = Number.isSafeInteger(limit) && limit > 0 && limit <= 500 ? limit : 50;
     const db = getDatabase();
-    return db.prepare('SELECT id, task_id, recommendation_id, batch_id, evidence_status, data_grade, model_status, ood_status, rule_status, safety_status, economic_status, created_at FROM production_evidence_snapshots WHERE task_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?')
+    return db.prepare('SELECT id, task_id, recommendation_id, batch_id, evidence_status, data_grade, model_status, ood_status, rule_status, safety_status, economic_status, snapshot_contract_version, snapshot_status, snapshot_sha256, invalidated_at, invalidation_reason, created_at FROM production_evidence_snapshots WHERE task_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?')
       .all(id, cap) as Array<Record<string, unknown>>;
   }
 }

@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const vm = require('vm');
+const { loadRenderer } = require('./helpers/renderer-vm');
 const root = path.resolve(__dirname, '..');
 const serviceSource = fs.readFileSync(path.join(root, 'src/services/license-service.ts'), 'utf8');
 const labels = /LICENSE_FEATURE_LABELS[^=]*=\s*\{([\s\S]*?)\n\};/.exec(serviceSource)[1];
@@ -68,17 +69,25 @@ test('ISSUER_SIGNS_CURRENT_FORMAT_AND_REJECTS_WRONG_KEY', () => {
   const tampered = Buffer.from(JSON.stringify({ ...p, machine_fingerprint: 'f'.repeat(32) }));
   assert.strictEqual(crypto.verify(null, tampered, pair.publicKey, Buffer.from(doc.signature, 'base64')), false);
 });
-test('ISSUER_CURRENT_CLIENT_ACCEPTS_AND_REJECTS', () => {
+function loadClient(platform = 'linux', execFileSync) {
   const ts = require('typescript');
   const js = ts.transpileModule(serviceSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText;
   const settings = new Map(); const module = { exports: {} };
   // 显式替换公钥依赖，执行客户端原模块（不改产品源码/dist/生产公钥）。
   const instrumented = js.replace(productionPublicKey, publicB64);
-  vm.runInNewContext(instrumented, { module, exports: module.exports, Buffer, console, require: name => {
+  vm.runInNewContext(instrumented, { module, exports: module.exports, Buffer, console, process: { platform }, require: name => {
     if (name === '../repositories/settings-repository') return { settingsRepository: { get: k => settings.get(k), set: (k, v) => settings.set(k, v) } };
+    if (name === 'child_process' && execFileSync) return { execFileSync };
+    if (name === 'os' && execFileSync) return {
+      cpus: () => [{ model: 'Test CPU' }],
+      networkInterfaces: () => ({ eth: [{ internal: false, mac: '11:22:33:44:55:66' }] }),
+    };
     return require(name);
   } });
-  const client = new module.exports.LicenseService();
+  return new module.exports.LicenseService();
+}
+test('ISSUER_CURRENT_CLIENT_ACCEPTS_AND_REJECTS', () => {
+  const client = loadClient();
   client.getMachineFingerprint = () => fp; client.getMachineFingerprintLegacy = () => 'f'.repeat(32);
   const payload = issuer.createPayload(base, new Date());
   const signed = JSON.stringify(issuer.signLicense(payload, privatePem, publicB64));
@@ -89,6 +98,34 @@ test('ISSUER_CURRENT_CLIENT_ACCEPTS_AND_REJECTS', () => {
   assert.throws(() => client.importLicense(signed), /机器指纹不匹配/);
   const unbound = issuer.createPayload({ ...base, machineFingerprint: '', allowUnbound: true }, new Date());
   assert.strictEqual(client.importLicense(JSON.stringify(issuer.signLicense(unbound, privatePem, publicB64))).valid, true);
+});
+test('WINDOWS_MACHINE_ID_RECOVERS_AND_EXISTING_BOUND_LICENSES_SURVIVE', () => {
+  const calls = [];
+  const guid = '01234567-89ab-40cd-8123-456789abcdef';
+  const uuid = '12345678-9ABC-40DE-8123-456789ABCDEF';
+  const fingerprint = id => crypto.createHash('md5').update('Test CPU|' + id).digest('hex');
+  const client = loadClient('win32', (command, args) => {
+    calls.push(command);
+    if (command === 'reg.exe') {
+      assert.ok(args.includes('MachineGuid'));
+      if (calls.length === 1) throw new Error('temporary registry read failure');
+      return '    MachineGuid    REG_SZ    ' + guid + '\r\n';
+    }
+    assert.strictEqual(command, 'powershell.exe');
+    return uuid + '\r\n';
+  });
+  assert.strictEqual(client.getMachineFingerprint(), 'unknown');
+  assert.strictEqual(client.getMachineFingerprint(), fingerprint(guid));
+  assert.strictEqual(client.getMachineFingerprint(), fingerprint(guid));
+  assert.deepStrictEqual(calls, ['reg.exe', 'reg.exe']);
+  for (const id of [guid, '11:22:33:44:55:66', uuid]) {
+    const payload = issuer.createPayload({ ...base, machineFingerprint: fingerprint(id) }, new Date());
+    assert.ok(client.importLicense(JSON.stringify(issuer.signLicense(payload, privatePem, publicB64))).valid);
+  }
+  assert.deepStrictEqual(calls, ['reg.exe', 'reg.exe', 'powershell.exe']);
+  const unavailable = loadClient('win32', () => { throw new Error('read unavailable'); });
+  const signed = issuer.signLicense(issuer.createPayload(base, new Date()), privatePem, publicB64);
+  assert.throws(() => unavailable.importLicense(JSON.stringify(signed)), /无法验证绑定许可证/);
 });
 test('ISSUER_REISSUE_PRESERVES_FROZEN_AUTHORIZATION', () => {
   const old = issuer.createPayload(base, now); old.features = ['ml.train', 'legacy.feature']; old.grace_days = 30;
@@ -119,6 +156,47 @@ test('ISSUER_PERSIST_AND_CORRUPT_RECORDS_FAIL_CLOSED', () => {
 test('ISSUER_TOOL_HAS_NO_KEY_GENERATION_OR_LOCAL_MACHINE_BINDING', () => {
   assert.ok(!/generateKeyPairSync|os\.cpus|networkInterfaces|Get-CimInstance/.test(toolSource));
 });
+
+async function checkLicensePage() {
+  const requiredEnterprise = [
+    'ml.train', 'offline.cdp', 'multi.model.dispatch', 'causal.dag',
+    'cognigraph.edit', 'graphrag.inference', 'dxf.import', 'econ.advanced',
+  ];
+  assert.deepStrictEqual(issuer.createPayload({ ...base, tier: 'enterprise' }, now).features, requiredEnterprise);
+  const page = { innerHTML: '' };
+  const env = loadRenderer(['src/renderer/pages/page-license-center.js'], {
+    document: { querySelector: () => page },
+    showSkeleton: () => {},
+    icon: (name, opts) => '<i class="' + name + '" style="color:' + (opts?.color || '') + '"></i>',
+    window: {
+      HumanLabels: { enumLabel: (_type, key) => key },
+      api: {
+        license: {
+          getStatus: async () => ({
+            tier: 'enterprise', valid: false, in_grace_period: false, days_remaining: 0,
+            features: [], authorized_packs: ['styrene'], tier_features: issuer.TIER_FEATURES,
+          }),
+          getMachineFingerprint: async () => ({ fingerprint: 'unknown' }),
+        },
+        pack: { listBundled: async () => ({ ok: true, data: [{ manifest: { process_code: 'styrene', pack_name: '苯乙烯' } }] }) },
+        graph: { listProcesses: async () => ({ ok: true, data: [] }) },
+      },
+    },
+  });
+  await env.window.renderLicenseCenter();
+  const statusCard = page.innerHTML.slice(0, page.innerHTML.indexOf('授权详情'));
+  assert.match(statusCard, /已过期/);
+  assert.match(statusCard, /class="alert" style="color:var\(--danger/);
+  assert.doesNotMatch(statusCard, /已激活|0 天后到期/);
+  assert.match(page.innerHTML, /title="styrene">苯乙烯/);
+  for (const key of currentFeatures) {
+    const row = page.innerHTML.match(/<tr>.*?<\/tr>/g).find(line => line.includes('>' + key + '</td>'));
+    assert.ok(row, 'missing feature row: ' + key);
+    const cells = [...row.matchAll(/<td style="text-align:center[^>]*>(.*?)<\/td>/g)];
+    const expected = ['standard', 'enterprise', 'flagship'].map(tier => issuer.createPayload({ ...base, tier }, now).features.includes(key));
+    assert.deepStrictEqual(cells.map(cell => cell[1].includes('class="check"')), expected, key);
+  }
+}
 async function cliSession(steps) {
   const { PassThrough, Writable } = require('stream');
   const { runCli } = require('../scripts/license-tool');
@@ -144,6 +222,8 @@ async function cliSession(steps) {
   } finally { clearTimeout(timeout); input.end(); }
 }
 (async () => {
+  await checkLicensePage();
+  console.log('PASS LICENSE_PAGE_TIER_FEATURES_AND_HARD_EXPIRY'); passed++;
   const menu = '选择操作 [0-5]：';
   const normal = await cliSession([[menu, '2'], ['选择版本 [1/2/3]：', '3'], ['被授权方名称：', 'CLI客户'],
     ['有效天数 [默认365]：', '365'], ['宽限天数 [默认7]：', '30'], ['选择机器授权 [1/2，默认1]：', ''],

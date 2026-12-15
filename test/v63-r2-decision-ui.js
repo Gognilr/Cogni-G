@@ -1,6 +1,6 @@
 'use strict';
 
-/** V6.3 R2 窄门：现有决策中心必须消费真实 decisionPipeline，并 fail-closed 渲染六步。 */
+/** V6.3 R2 窄门：正式详情只读；原 R2 维护合同及六步失败状态仍须独立验证。 */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -29,7 +29,10 @@ assert.match(pipelineOptionsSource, /DECISION_PIPELINE_OPTIONS_UNAVAILABLE/, '�
 assert.match(pipelineOptionsSource, /getLatestForManifest\(manifest\.id\)/, 'options 必须使用编排器审计重放一致恢复流水线状态');
 assert.match(pipelineOptionsSource, /active_run: activeRun/, 'options 必须把最近状态交给页面做 RUNNING/FAILED/CANCELLED 恢复');
 assert.match(source, /active_run/, 'renderer 必须消费主进程返回的 active_run');
-assert.match(source, /body \+= _renderDecisionPipelinePanel\(taskId, taskObj, recs, mlPredRaw\)/, '流水线必须嵌入现有决策详情');
+// R48 supersedes the placement requirement, not the maintenance IPC contract.
+const detail = source.slice(source.indexOf('window.viewDecisionDetail ='), source.indexOf('window._currentDecisionTaskId = null;', source.indexOf('window.viewDecisionDetail =')));
+assert.match(detail, /window\.renderDecisionLocalComparison\(taskObj, recs, _snapshots, _fetched\[7\]\)/, '正式决策详情仅使用有依据的只读结果');
+assert.doesNotMatch(detail, /_renderDecisionPipelinePanel\(|dec\.pipeline(?:Start|Refresh|Cancel|Retry)|decisionPipeline\.(?:start|retry|cancel|get)\s*\(/, '正式详情不展示或调用手工流水线');
 assert.match(source, /<select id="decisionPipelineManifest"/, 'manifest 必须使用安全下拉而非手填 ID');
 assert.match(source, /<select id="decisionPipelineModel"/, 'model 必须使用安全下拉而非手填 ID');
 assert.doesNotMatch(source, /<input id="decisionPipeline(?:Manifest|Model)"/, '不得保留 manifest/model 手填输入框');

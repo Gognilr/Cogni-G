@@ -82,4 +82,102 @@ check('资格服务、生产模型选择与模型卡共用回测判据，随机�
   assert.ok(renderer.includes('min_interval_coverage') && renderer.includes('留空时模型不能取得生产资格'));
 });
 
-console.log(`v68-d1-production-backtest: ${passed}/7 passed`);
+check('无效冻结值不能出现总体阻断却单目标通过', () => {
+  for (const bad of [null,undefined,NaN,Infinity,-0.1,0,1.2,'0.8',true]) {
+    const result = assessProductionBacktest(makeMetrics(), ['quality'], bad);
+    assert.strictEqual(result.passed,false);
+    assert.strictEqual(result.targets.quality.passed,false);
+    assert.ok(result.targets.quality.missing.some(reason=>reason.includes('冻结')));
+  }
+  for (const row of [{skill_score:1.01},{previous_value_baseline:{available:true,skill_score:1.01}}]) {
+    assert.strictEqual(assessProductionBacktest(makeMetrics({status:row}),['quality'],0.94).passed,false);
+  }
+  assert.strictEqual(assessProductionBacktest(makeMetrics(),['quality'],0.94).passed,true);
+});
+
+check('预登记与训练清单须一一对应，错误声明不能冒充单目标通过', () => {
+  const valid = ['quality'];
+  for (const bad of [null,undefined,{},[],[null],[''],['quality',''],[' quality'],['quality','quality'],
+      ['quality',null],['quality',false],['quality',1],['quality','yield'],['yield']]) {
+    const train = assessProductionBacktest(makeMetrics(),bad,0.9,{registeredTargets:valid});
+    const pre = assessProductionBacktest(makeMetrics(),valid,0.9,{registeredTargets:bad});
+    assert.strictEqual(train.passed,false);
+    assert.strictEqual(pre.passed,false);
+    assert.strictEqual(pre.targets.quality.passed,false);
+  }
+  const metrics = makeMetrics();
+  metrics.version.target_count = 2;
+  assert.strictEqual(assessProductionBacktest(metrics,valid,0.9).passed,false);
+  metrics.version.target_count = 1;
+  metrics.status.hidden = {...metrics.status.quality};
+  assert.strictEqual(assessProductionBacktest(metrics,valid,0.9).passed,false);
+  delete metrics.status.hidden;
+  metrics.version.interval_calibration.hidden = {...metrics.version.interval_calibration.quality};
+  assert.strictEqual(assessProductionBacktest(metrics,valid,0.9).passed,false);
+});
+
+check('两目标顺序无关；不能用聚合数、另一目标或另一种切分填补失败项', () => {
+  const metrics = makeMetrics();
+  metrics.status.yield = {...metrics.status.quality};
+  metrics.version.target_count = 2;
+  metrics.version.interval_calibration.yield = {...metrics.version.interval_calibration.quality};
+  metrics.version.empirical_coverage = 1;
+  const assess = () => assessProductionBacktest(metrics,['yield','quality'],0.90,
+    {registeredTargets:['quality','yield']});
+  assert.strictEqual(assess().passed,true);
+  for (const bad of [{empirical_coverage:0.89},{status:'unavailable'},{empirical_coverage:null},
+      {split_mode:'time_rolling'},{split_mode:'group_batch'},undefined]) {
+    if (bad) metrics.version.interval_calibration.yield = {...metrics.version.interval_calibration.quality,...bad};
+    else delete metrics.version.interval_calibration.yield;
+    const result = assess();
+    assert.strictEqual(result.passed,false);
+    assert.strictEqual(result.targets.quality.passed,true);
+    assert.strictEqual(result.targets.yield.passed,false);
+  }
+  delete metrics.status.yield;
+  assert.strictEqual(assess().passed,false);
+  for (const name of ['model-qualification-service','ml-model-eligibility','model-card-service','ml-engine-orchestrator']) {
+    const source = fs.readFileSync(path.join(root,'src','services',name+'.ts'),'utf8');
+    assert.match(source,/assessProductionBacktest\([^;]+registeredTargets:/,name);
+  }
+});
+check('显式校准、计数或基线冲突不能借用另一目标的高分', () => {
+  const metrics = makeMetrics();
+  const quality = metrics.status.quality;
+  quality.baseline = {kind:'train_mean'};
+  quality.previous_value_baseline.forecast_horizon = 'one_step_ahead';
+  const interval = metrics.version.interval_calibration.quality;
+  Object.assign(interval,{calibrated:true,calibration_n:40,evaluation_n:50});
+  const assess = () => assessProductionBacktest(metrics,['quality','yield'],0.9,
+    {registeredTargets:['yield','quality']});
+  metrics.status.yield = {...quality};
+  metrics.version.interval_calibration.yield = {...interval};
+  assert.strictEqual(assess().passed,true);
+  const wrong = [
+    ['baseline',{kind:'previous_observed_value'},'train_mean_skill_score'],
+    ['previous_value_baseline',{...quality.previous_value_baseline,kind:'train_mean'},'previous_value_skill_score'],
+    ['previous_value_baseline',{...quality.previous_value_baseline,forecast_horizon:'two_steps'},'previous_value_skill_score'],
+  ];
+  for (const [field,value,score] of wrong) {
+    metrics.status.yield = {...quality,[field]:value};
+    const result = assess();
+    assert.strictEqual(result.passed,false);
+    assert.strictEqual(result.targets.quality.passed,true);
+    assert.strictEqual(result.targets.yield.passed,false);
+    assert.strictEqual(result.targets.yield[score],null);
+  }
+  metrics.status.yield = {...quality};
+  for (const field of ['calibrated','calibration_n','evaluation_n']) {
+    for (const bad of field==='calibrated'?[false,'true',1,null]:[0,-1,0.9,'20',null,Number.MAX_SAFE_INTEGER+1]) {
+      metrics.version.interval_calibration.yield = {...interval,[field]:bad};
+      const result = assess();
+      assert.strictEqual(result.passed,false);
+      assert.strictEqual(result.targets.quality.passed,true);
+      assert.strictEqual(result.targets.yield.passed,false);
+      assert.strictEqual(result.targets.yield.interval_coverage,null);
+    }
+  }
+});
+assert.strictEqual(passed,11);
+console.log('v68-d1-production-backtest: '+passed+'/11 passed');
+console.log('PASS Q209 TARGET SCOPE AND THRESHOLD');

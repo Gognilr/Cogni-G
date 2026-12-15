@@ -43,6 +43,77 @@ app.whenReady().then(async () => {
     const makeTask = (code, status = TaskStatus.CALLING_MODEL) =>
       Number(addTask.run(code, code, status).lastInsertRowid);
 
+    // V7 W5-2 Q037：真库中手工当前值与文件实测列分别可作为诊断输入，只有目标时保持草稿。
+    const { processRepository } = require(path.join(root, 'dist', 'repositories', 'process-repository'));
+    db.prepare("INSERT INTO process_defs (process_code,process_name,is_builtin) VALUES ('q037_proc','Q037 合成工艺',0)").run();
+    function makeReviewDraft(name, product, externalSend = true, forcedRouting = null) {
+      const task = taskRepository.createTask({
+        task_name: name, task_type: 'review_diagnosis', task_source: 'manual',
+        confidentiality_level: 'normal', creator_name: 'P1 Test', target_summary: '虚构复盘验证', process_code: 'q037_proc', forced_routing_policy: forcedRouting,
+      });
+      const id = task.id;
+      processRepository.saveTaskDeviceAreas(id, [{ area_code: 'q037-area', area_name: '示例装置', area_index: 1 }]);
+      const area = processRepository.getTaskDeviceAreas(id)[0];
+      processRepository.saveTaskProcessStages(id, area.id, [{ stage_code: 'q037-stage', stage_name: '示例阶段', stage_index: 1 }]);
+      const stage = processRepository.getTaskProcessStages(id)[0];
+      processRepository.saveTaskProcessUnits(id, stage.id, [{
+        unit_code: 'q037-unit', unit_name: '示例设备', unit_type: 'other', unit_index: 1,
+      }]);
+      const unit = processRepository.getTaskProcessUnits(id)[0];
+      processRepository.saveTaskProcessMetricValues(id, stage.id, unit.id, [{
+        field_code: 'q037-input', field_name: '示例过程', actual_value: 1, unit: 'kg', is_external_send: externalSend,
+      }]);
+      processRepository.saveTaskStageResultValues(id, stage.id, [{
+        result_code: 'q037-intermediate', result_name: '示例中间产品', current_value_number: 1, unit: 'kg',
+      }]);
+      processRepository.saveTaskProductResultValues(id, [{
+        field_code: 'q037-product', field_name: '示例产品', unit: 'kg', ...product,
+      }]);
+      return id;
+    }
+    const manualReview = makeReviewDraft('Q037 录入当前观察', { current_value_number: 0 });
+    const importReview = makeReviewDraft('Q037 导入明确实测', { actual_value_number: 0 });
+    for (const id of [manualReview, importReview]) {
+      assert.strictEqual(taskStateMachine.transition(id, TaskStatus.READY_FOR_REVIEW, 'P1 Test'), true);
+      assert.strictEqual(taskRepository.getTaskById(id).task_status, TaskStatus.READY_FOR_REVIEW);
+    }
+    const targetOnly = makeReviewDraft('Q037 仅目标', { target_value_number: 10 });
+    assert.throws(() => taskStateMachine.transition(targetOnly, TaskStatus.READY_FOR_REVIEW, 'P1 Test'), /成品质量未录入/);
+    const noSend = makeReviewDraft('Q037 保留外发选择门', { current_value_number: 1 }, false);
+    assert.throws(() => taskStateMachine.transition(noSend, TaskStatus.READY_FOR_REVIEW, 'P1 Test'), /允许外发/);
+    for (const id of [targetOnly, noSend]) {
+      assert.strictEqual(taskRepository.getTaskById(id).task_status, TaskStatus.DRAFT);
+      assert.strictEqual(Number(db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_target_type='analysis_task' AND action_target_id=? AND action_code='TASK_STATUS_CHANGED'").get(id).n), 0);
+    }
+    console.log('PASS Q037 review draft requires a product observation and retains all other submission gates');
+
+    const { requiresLoopbackOnly, isLiteralLoopback } = require(path.join(root, 'dist', 'services', 'routing-lock'));
+    const { prepareAuthorizedOutboundEnvelope } = require(path.join(root, 'dist', 'services', 'outbound', 'authorized-outbound-envelope'));
+    const { cdpExportService } = require(path.join(root, 'dist', 'services', 'cdp-export-service'));
+    for (const policy of ['cloud_only', 'hybrid']) {
+      const id = makeReviewDraft('03-A ' + policy, { actual_value_number: 0 }, false, policy);
+      assert.throws(() => taskStateMachine.transition(id, TaskStatus.READY_FOR_REVIEW, 'P1 Test'), /允许外发/);
+      assert.strictEqual(requiresLoopbackOnly(db, id), false);
+    }
+    const lockedTarget = makeReviewDraft('03-A 锁不替代观察', { target_value_number: 1 }, false, 'local_only');
+    assert.throws(() => taskStateMachine.transition(lockedTarget, TaskStatus.READY_FOR_REVIEW, 'P1 Test'), /成品质量未录入/);
+    const lockedId = makeReviewDraft('03-A 仅本机', { actual_value_number: 0 }, false, 'local_only');
+    assert.strictEqual(requiresLoopbackOnly(db, lockedId), true);
+    assert.strictEqual(requiresLoopbackOnly(db, noSend), false);
+    assert.strictEqual(requiresLoopbackOnly(db, makeReviewDraft('03-A 保留旧路径', { actual_value_number: 1 }, true, 'local_only')), false);
+    assert.throws(() => requiresLoopbackOnly(db, -1), /任务不可用/);
+    assert.strictEqual(taskStateMachine.transition(lockedId, TaskStatus.READY_FOR_REVIEW, 'P1 Test'), true);
+    assert.throws(() => taskStateMachine.transition(lockedId, TaskStatus.AWAITING_OFFLINE_RESULT, 'P1 Test'), /ROUTING_LOCAL_ONLY/);
+    assert.strictEqual(prepareAuthorizedOutboundEnvelope(taskRepository.getTaskById(lockedId), 1, true).code, 'ROUTING_LOCAL_ONLY');
+    const blockedFile = path.join(dir, 'blocked.cdp');
+    await assert.rejects(cdpExportService.exportTaskToPath(lockedId, blockedFile, {}, 'P1 Test', true), /ROUTING_LOCAL_ONLY/);
+    assert.strictEqual(fs.existsSync(blockedFile), false);
+    assert.strictEqual(taskRepository.getTaskById(lockedId).task_status, TaskStatus.READY_FOR_REVIEW);
+    for (const url of ['http://127.0.0.1:8080', 'http://[::1]:8080']) assert.strictEqual(isLiteralLoopback(url), true);
+    for (const url of ['http://localhost', 'http://10.0.0.1', 'https://example.invalid', 'http://user@127.0.0.1', null])
+      assert.strictEqual(isLiteralLoopback(url), false);
+    console.log('PASS 03-A local task accepts measured zero, refuses cloud and CDP without creating a file');
+
     // 成功两跳在一个外层事务内完成，重复回调不得重复迁移或写终态审计。
     const successTask = makeTask('P1-STATE-SUCCESS');
     const successResult = taskStateMachine.finalizeModelCall(successTask, 'succeeded', 'P1 Test');
@@ -312,6 +383,28 @@ app.whenReady().then(async () => {
       }));
       replace(ruleEngineService, 'checkMLOutput', () => ({ passed: true, violations: [], summary: '通过' }));
       replace(ruleEngineService, 'evaluateGlobalConstraints', () => ({ passed: true, violations: [], summary: '通过' }));
+      // 严格分支走真实调用服务与 HTTP 封装，仅在 fetch 边界注入失败响应，绝不联网。
+      const requests = [];
+      replace(global, 'fetch', async (url, init) => {
+        requests.push({ url, redirect: init.redirect });
+        return new Response('synthetic denial', { status: 403 });
+      });
+      await assert.rejects(httpTransport.executeHttpAttempt('http://10.0.0.1', {}, '{}', 1000, undefined, lockedId, true),
+        /ROUTING_LOCAL_ONLY/);
+      const lockedRun = async (id, providerId) => {
+        const runId = makeTask(id);
+        db.prepare("UPDATE analysis_tasks SET process_code='P1_PROCESS', forced_routing_policy='local_only' WHERE id=?").run(runId);
+        return externalModelCallService.callExternalModel(runId, 'P1 Test', { forceProviderId: providerId });
+      };
+      const vanished = await lockedRun('P1-03-A-VANISHED', 'provider-not-present');
+      assert.match(vanished.error_message || '', /ROUTING_LOCAL_ONLY/);
+      assert.strictEqual(requests.length, 0);
+      const denied = await lockedRun('P1-03-A-BOUND', providerA.id);
+      assert.strictEqual(denied.success, false);
+      assert(requests.length > 0, '本机请求未到达合成传输：' + denied.error_message);
+      assert(requests.every(x => x.url === providerA.endpoint_url && x.redirect === 'error'));
+      console.log('PASS 03-A missing binding fails closed; pinned model reaches simulated fetch with redirects disabled');
+
       replace(httpTransport, 'executeHttpAttempt', async () => {
         throw new Error('injected real provider exception');
       });
@@ -532,6 +625,68 @@ app.whenReady().then(async () => {
     assert.strictEqual(afterManaged.is_active, beforeManaged.is_active);
     assert.strictEqual(userRepository.findById(adminId).password_hash, beforeAdminHash);
 
+    // W5-2 S02：注册真实录入 handler，在独立测试库验证合法编辑与父任务绑定。
+    require(path.join(root, 'dist', 'main', 'ipc', 'process')).registerProcessHandlers(ctx);
+    const subTask = makeTask('P1-S02-OWN', TaskStatus.DRAFT);
+    const nextTask = makeTask('P1-S02-NEXT', TaskStatus.DRAFT);
+    const assignTask = db.prepare('UPDATE analysis_tasks SET creator_user_id=?, executor_user_id=? WHERE id=?');
+    assignTask.run(operatorId, null, subTask);
+    assignTask.run(operatorId, null, nextTask);
+    const operator = { id: operatorId, username: 'p1-operator', display_name: 'P1 Operator', role: 'operator' };
+    context.setCurrentUser(operator);
+    const raw = await invoke('process:saveRawMaterial', subTask, {
+      material_type_code: 'p1-s02-material', material_type_name: 'Synthetic material',
+    });
+    const metric = { field_code: 'p1-s02-field', field_name: 'Synthetic field', unit: 'kg', value_number: 4 };
+    assert.strictEqual(await invoke('process:saveRawMaterialMetrics', subTask, raw.id, [metric]), true);
+    const rawMetrics = () => processRepository.getTaskRawMaterialMetrics(subTask);
+    const before = rawMetrics();
+    assert.strictEqual(before.length, 1);
+    assert.strictEqual(before[0].task_raw_material_id, raw.id);
+    assert.strictEqual(before[0].value_number, 4);
+    assert.strictEqual(await invoke('process:updateRawMaterialMetricValue', before[0].id, { value_number: 5 }), true);
+    assert.strictEqual(rawMetrics()[0].value_number, 5);
+    assert.strictEqual(rawMetrics()[0].unit, 'kg');
+    const persisted = rawMetrics();
+    assert.strictEqual(await invoke('process:saveRawMaterialMetrics', subTask, raw.id, []), true);
+
+    const invalid = { errorCode: 'INVALID_PARAM' };
+    for (const id of [String(raw.id), '', 0, -1, 0.1, null, NaN, true, Number.MAX_SAFE_INTEGER + 1]) {
+      await assert.rejects(invoke('process:deleteRawMaterial', id), invalid);
+      await assert.rejects(invoke('process:updateRawMaterialMetricValue', id, { value_number: 99 }), invalid);
+      await assert.rejects(invoke('process:saveRawMaterialMetrics', subTask, id, [metric]), invalid);
+      await assert.rejects(invoke('process:clearTaskSection', id, 'raw'), invalid);
+    }
+    await assert.rejects(invoke('process:deleteRawMaterial', Number.MAX_SAFE_INTEGER), { errorCode: 'ENTITY_NOT_FOUND' });
+    assert.deepStrictEqual(rawMetrics(), persisted);
+    await assert.rejects(invoke('process:saveRawMaterialMetrics', nextTask, raw.id, [metric]), { errorCode: 'ENTITY_NOT_FOUND' });
+    assert.deepStrictEqual(processRepository.getTaskRawMaterialMetrics(nextTask), []);
+    assert.deepStrictEqual(rawMetrics(), persisted);
+
+    // 没有现行归属则拒绝；合法分派保留通常业务权限，不是收紧为仅创建人。
+    assignTask.run(adminId, null, subTask);
+    await assert.rejects(invoke('process:deleteRawMaterial', raw.id), { errorCode: 'ENTITY_ACCESS_DENIED' });
+    await assert.rejects(invoke('process:clearTaskSection', subTask, 'raw'), { errorCode: 'ENTITY_ACCESS_DENIED' });
+    await assert.rejects(invoke('process:updateRawMaterialMetricValue', before[0].id, { value_number: 6 }),
+      { errorCode: 'ENTITY_ACCESS_DENIED' });
+    assert.deepStrictEqual(rawMetrics(), persisted);
+    assignTask.run(adminId, operator.id, subTask);
+    assert.strictEqual(await invoke('process:updateRawMaterialMetricValue', before[0].id, { value_number: 6 }), true);
+    assert.strictEqual(rawMetrics()[0].value_number, 6);
+    const historical = rawMetrics();
+    db.prepare('UPDATE analysis_tasks SET is_archived=1 WHERE id=?').run(subTask);
+    await assert.rejects(invoke('process:deleteRawMaterialMetricValue', before[0].id), { errorCode: 'TASK_INPUTS_FROZEN' });
+    assert.deepStrictEqual(rawMetrics(), historical);
+
+    const nextRaw = await invoke('process:saveRawMaterial', nextTask, {
+      material_type_code: 'p1-s02-open', material_type_name: 'Synthetic editable material',
+    });
+    assert.strictEqual(await invoke('process:saveRawMaterialMetrics', nextTask, nextRaw.id, [metric]), true);
+    assert.strictEqual(await invoke('process:deleteRawMaterial', nextRaw.id), true);
+    assert.deepStrictEqual(processRepository.getTaskRawMaterials(nextTask), []);
+    assert.deepStrictEqual(processRepository.getTaskRawMaterialMetrics(nextTask), []);
+    assert.deepStrictEqual(rawMetrics(), historical);
+    console.log('PASS S02 task sub-records: strict ids, truthful parent, owner/assignee and frozen history');
     console.log('P1 state/auth audit regression passed');
   } finally {
     ipcMain.handle = originalHandle;

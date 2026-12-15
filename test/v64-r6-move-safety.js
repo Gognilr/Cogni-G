@@ -299,6 +299,67 @@ check('TC64-MOVE-SAFETY-7：目标目录只剩一个孤儿 -wal 也必须判为�
   }
 });
 
+check('Q160 指针提交失败：按本次搬迁记录回滚，原指针及 WAL 不变，目标其他文件不动', () => {
+  const { dir, from, to } = tempPair('commit');
+  const original = fs.renameSync;
+  try {
+    const pointer = location.pointerFilePath(dir);
+    const old = JSON.stringify({ data_dir: from, configured_at: 'fixture' });
+    writeFile(pointer, old);
+    const names = ['chemical-decision.db', 'chemical-decision.db-wal', 'chemical-decision.db-shm', 'ml/file.txt'];
+    names.forEach(name => writeFile(path.join(from, name), name));
+    writeFile(path.join(to, 'logs/unrelated'), 'KEEP');
+    fs.renameSync = (src, dst) => {
+      if (dst === pointer) throw new Error('pointer commit denied');
+      return original(src, dst);
+    };
+    assert.throws(() => location.changeDataDir(from, dir, to), /pointer commit denied/);
+    assert.strictEqual(fs.readFileSync(pointer, 'utf8'), old);
+    assert.strictEqual(location.canReopenDataDir(dir, from), true);
+    for (const name of names) {
+      assert.strictEqual(fs.readFileSync(path.join(from, name), 'utf8'), name);
+      assert.ok(!fs.existsSync(path.join(to, name)));
+    }
+    assert.strictEqual(fs.readFileSync(path.join(to, 'logs/unrelated'), 'utf8'), 'KEEP');
+  } finally { fs.renameSync = original; cleanup(dir); }
+});
+
+check('Q160 指针提交和回滚都失败：保留剩余文件和中断标记，拒绝开库与再次搬迁', () => {
+  const { dir, from, to } = tempPair('rollback');
+  const original = fs.renameSync;
+  try {
+    const db = 'chemical-decision.db';
+    writeFile(path.join(from, db), 'KEEP');
+    fs.renameSync = (src, dst) => {
+      if (dst === location.pointerFilePath(from) || dst === path.join(from, db)) throw new Error('rename denied');
+      return original(src, dst);
+    };
+    assert.throws(() => location.changeDataDir(from, from, to), /回滚未完成/);
+    assert.strictEqual(fs.readFileSync(path.join(to, db), 'utf8'), 'KEEP');
+    assert.strictEqual(location.canReopenDataDir(from, from), false);
+    assert.throws(() => location.readPointer(from), /已停止开库/);
+    assert.throws(() => location.changeDataDir(from, from, path.join(dir, 'retry')));
+  } finally { fs.renameSync = original; cleanup(dir); }
+});
+
+check('Q160 主库移动中断：已经移动的 WAL 原样退回而非删掉', () => {
+  const { dir, from, to } = tempPair('wal-failure');
+  const original = fs.renameSync;
+  try {
+    const db = 'chemical-decision.db';
+    writeFile(path.join(from, db), 'MAIN');
+    writeFile(path.join(from, db + '-wal'), 'WAL');
+    fs.renameSync = (src, dst) => {
+      if (dst === path.join(to, db)) throw new Error('main locked');
+      return original(src, dst);
+    };
+    assert.throws(() => location.changeDataDir(from, from, to), /main locked/);
+    assert.strictEqual(fs.readFileSync(path.join(from, db + '-wal'), 'utf8'), 'WAL');
+    assert.strictEqual(fs.readFileSync(path.join(from, db), 'utf8'), 'MAIN');
+    assert.strictEqual(location.canReopenDataDir(from, from), true);
+  } finally { fs.renameSync = original; cleanup(dir); }
+});
+
 console.log(`TC64-MOVE-SAFETY：通过 ${passed.length}，失败 ${failed.length}`);
 for (const name of passed) console.log(`  PASS ${name}`);
 for (const name of failed) console.log(`  FAIL ${name}`);

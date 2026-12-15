@@ -19,8 +19,16 @@ assert(ipc.includes('t.process_code = ? AND v.actual_value IS NOT NULL'), '步�
 // S3 数据引擎调用。原两条「preload 暴露新契约 / 页面传当前工艺」升级为守「已撤出」，上面的服务端工艺边界断言照旧。
 assert(!/suggestSampling\s*:/.test(preload), 'R18：研究页签已移除，preload 不得再暴露 ml.suggestSampling');
 assert(!/\.suggestSampling\(/.test(page), 'R18：模型治理页不得再调用主动采样');
-// V6.8 H12：带 training_run_id 时改用该版本的引擎，缺省仍是按 process_code 选出的局部引擎 _te。
-assert(server.includes("_suggest_sampling_handler(_ve['engine'] if _ve is not None else _te, payload)"), 'ML 路由必须使用按 process_code 选出的局部引擎（带版本时用版本引擎）');
+// V7：主动采样必须显式选版；缺失/空版本的无加载路径由 test_v70_w44_idle_version.py 守。
+// 只核该路由的执行语句，不能靠另一分支或过期注释中的调用片段蒙混过关。
+const samplingRoute = server.replace(/\r/g, '').match(/^ +elif self\.path == '\/suggest_sampling':\n((?: {16}[^\n]*\n|\n)+)/m);
+assert(samplingRoute, '主动采样路由缺失');
+const steps = samplingRoute[1].split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#'));
+assert.deepStrictEqual(steps, [
+  "_ve = _versioned_bundle(_pc, payload['training_run_id'])",
+  "_view = _ve['engine'].pin_for_inference()",
+  'result = _stamp_served_version(_suggest_sampling_handler(_view, payload), _ve, _view)',
+], 'ML 路由须按工艺与版本选择并固定引擎，在同一视图上采样且标明实际服务版本');
 assert(engine.includes("'optimizer_generated': True"), '优化器建议必须携带显式来源标记，供 N2 安全门识别');
 
 const python = path.join(root, 'ml', '.venv', 'Scripts', 'python.exe');

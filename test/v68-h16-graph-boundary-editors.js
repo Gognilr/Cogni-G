@@ -192,11 +192,11 @@ app.whenReady().then(async () => {
       await rejectNode('不存在的单位', JSON.stringify({ hh_temp: { min: 320, max: 470, unit: '约摸度' } }), 'UNIT_UNKNOWN');
       await rejectNode('单位不是文字', JSON.stringify({ hh_temp: { min: 320, max: 470, unit: 5 } }), 'UNIT_UNKNOWN');
     });
-    await test('③ 节点：非数值被拒（NOT_A_NUMBER）——文字、数字文本、缺一端、null', async () => {
+    await test('③ 节点：非数值被拒（NOT_A_NUMBER）——文字、数字文本、两端皆空（Q-186 起允许只填一端）', async () => {
       await rejectNode('文字', JSON.stringify({ hh_temp: { min: 'abc', max: 470 } }), 'NOT_A_NUMBER');
       await rejectNode('数字文本', JSON.stringify({ hh_temp: { min: '320', max: '470' } }), 'NOT_A_NUMBER');
-      await rejectNode('缺上限', JSON.stringify({ hh_temp: { min: 320 } }), 'NOT_A_NUMBER');
-      await rejectNode('null', JSON.stringify({ hh_temp: { min: null, max: 470 } }), 'NOT_A_NUMBER');
+      await rejectNode('两端皆空', JSON.stringify({ hh_temp: { min: null, max: null } }), 'NOT_A_NUMBER');
+      await rejectNode('单端写成文字', JSON.stringify({ hh_temp: { min: 320, max: 'x' } }), 'NOT_A_NUMBER');
     });
     await test('③ 节点：未知参数 / 不是结构 / 不是合法文本被拒（FIELD_UNKNOWN / NOT_AN_OBJECT / INVALID_JSON）', async () => {
       await rejectNode('未知参数', JSON.stringify({ nonexistent_field: { min: 1, max: 2 } }), 'FIELD_UNKNOWN');
@@ -417,7 +417,7 @@ app.whenReady().then(async () => {
         s(0, fieldCode, mn, mx, '°C'); await x.r.actions['pgb.nodeSave']();
         assert.deepStrictEqual(x.log.updates, [], label + ' 不得调用通道'); assert.ok(x.r.toasts.some(t => t.type === 'error'), label);
       };
-      await bad('颠倒', '450', '350'); await bad('非数值', 'abc', '5'); await bad('缺上限', '5', ''); await bad('未选参数', '1', '2', '');
+      await bad('颠倒', '450', '350'); await bad('非数值', 'abc', '5'); await bad('两端皆空（Q-186 起允许只填一端，但不能都空）', '', ''); await bad('未选参数', '1', '2', '');
       const dup = mkEd(); await dup.r.context.pgbOpenNodeConstraints('hn1');
       await dup.r.actions['pgb.nodeAddRow'](); // 第二行
       const sd = (i, f, a, b) => { dup.elOf('pgbF_' + i).value = f; dup.elOf('pgbMin_' + i).value = a; dup.elOf('pgbMax_' + i).value = b; dup.elOf('pgbU_' + i).value = '°C'; };

@@ -276,7 +276,16 @@ app.whenReady().then(async () => {
 
       // M6_SOFT 尚无质量评估 → 该数据集等级"未评估" → 正式训练必须被挡在 ML 之前。
       let mlCalls = 0;
+      const schemaCalls = [];
       const orig = mlBridge.trainFromSamples;
+      const origTransport = mlBridge.callMLService;
+      mlBridge.callMLService = async (endpoint, body, ...args) => {
+        if (endpoint === '/set_schema') {
+          schemaCalls.push(body);
+          return {ok:true,process_code:body.process_code,config_revision:body.config_revision};
+        }
+        return origTransport.call(mlBridge,endpoint,body,...args);
+      };
       mlBridge.trainFromSamples = async (s, pc, runId) => { mlCalls++; return { ok: true, total: s.length, _runId: runId }; };
       let thrown = null;
       try { await histSvc.confirmWindows([winId], 'ml_pool', { operatorName: 'M6测试' }); }
@@ -284,13 +293,19 @@ app.whenReady().then(async () => {
       assert.ok(thrown, '009: 未评估数据经真实入口也必须被阻断');
       assert.strictEqual(mlCalls, 0,
         '009: 闸门必须在 ML 之前——被阻断时 ML 一次都不能被调用（否则是"先训练后补记"）');
+      assert.deepStrictEqual(schemaCalls, [], '009: 未准入不得给侧车发布配置');
+      assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM ml_training_configs WHERE process_code='M6-PC'").get().n, 0,
+        '009: 未准入的数据不能先占用持久配置');
       const winStatus = db.prepare('SELECT status FROM steady_state_windows WHERE window_id=?').get(winId).status;
       assert.strictEqual(winStatus, 'candidate', '009: 阻断不得把窗落成 confirmed');
 
       // 补齐评估后放行，并证明 training_run_id 真的传给了 ML。
       setGrade('M6_SOFT', 'A');
       let passedRunId = null;
-      mlBridge.trainFromSamples = async (s, pc, runId) => { mlCalls++; passedRunId = runId; return { ok: true, total: s.length }; };
+      let actualContract;
+      mlBridge.trainFromSamples = async (s, pc, runId, _replace, _hash, contract) => {
+        mlCalls++; passedRunId = runId; actualContract = contract; return { ok: true, total: s.length };
+      };
       // V6.7 J28：`/train` 返回 ok 只代表**入池**成功，收据写的是训练的**真实结果**。
       // 本用例测的是"闸门在前 + run ID 贯穿"，不是 Python 训练本身，所以训练结果也要做替身；
       // 不替身的话这里断言的其实是"没有侧车时收据也该写 validated"——那正是 J28 修掉的假话。
@@ -304,7 +319,11 @@ app.whenReady().then(async () => {
           // V6.7 J39：IPC 层注入的正是这两个字段（operatorName + operatorUserId）。
           { operatorName: 'M6测试', operatorUserId: j39OperatorId });
         assert.strictEqual(res.confirmed, 1, '009: 准入通过后必须正常确认');
-      } finally { mlBridge.trainFromSamples = orig; mlBridge.awaitTrainingOutcome = origOutcome; }
+      } finally { mlBridge.trainFromSamples = orig; mlBridge.awaitTrainingOutcome = origOutcome; mlBridge.callMLService = origTransport; }
+      assert.strictEqual(schemaCalls.length, 1);
+      assert.strictEqual(actualContract.revision, schemaCalls[0].config_revision);
+      assert.strictEqual(actualContract.validationOverride.mode, 'time_rolling');
+      assert.strictEqual(schemaCalls[0].validation_mode, 'group_batch');
       assert.strictEqual(mlCalls, 1, '009: 放行后 ML 恰好被调用一次');
       assert.ok(passedRunId && /^run-/.test(passedRunId), `009: 必须把 training_run_id 传给 ML（实际 ${passedRunId}）`);
       const receipt = db.prepare('SELECT status, process_code FROM model_training_runs WHERE training_run_id=?').get(passedRunId);
@@ -377,7 +396,18 @@ app.whenReady().then(async () => {
 
       let passedRunId = null;
       const orig = mlBridge.trainFromSamples;
-      mlBridge.trainFromSamples = async (s, pc, runId) => { passedRunId = runId; return { ok: true, total: s.length }; };
+      const origTransport = mlBridge.callMLService;
+      let configuredSchema, actualContract;
+      mlBridge.callMLService = async (endpoint, body, ...args) => {
+        if (endpoint === '/set_schema') {
+          configuredSchema = body;
+          return {ok:true,process_code:body.process_code,config_revision:body.config_revision};
+        }
+        return origTransport.call(mlBridge,endpoint,body,...args);
+      };
+      mlBridge.trainFromSamples = async (s, pc, runId, _replace, _hash, contract) => {
+        passedRunId = runId; actualContract = contract; return { ok: true, total: s.length };
+      };
       // V6.7 J28：收据写训练的真实结果，因此训练结果同样要替身（本用例测的是候选/收据/来源可追溯）。
       const origOutcome = mlBridge.awaitTrainingOutcome;
       mlBridge.awaitTrainingOutcome = async () => ({
@@ -388,8 +418,15 @@ app.whenReady().then(async () => {
       // V6.7 J36：训练产物清单只有侧车知道。不替身它，`registrableMetrics` 的
       // "摆形状"分支在本门里永远不执行，正向断言就成了恒真。
       const origVer = mlBridge.trainingVersionFor;
-      mlBridge.trainingVersionFor = async (rid) => ({
+      // Q209: this double bypasses the bridge, so supply the same pinned shape, not a mutable history row.
+      mlBridge.trainingVersionFor = async (rid, pc) => ({
         version_id: 7, training_run_id: rid, sample_count: 1, target_count: 1,
+        process_code: pc, validation_mode: 'random_kfold',
+        model_generation: { contract_version: 2, process_code: pc, generation_id: rid,
+          schema_revision: configuredSchema.config_revision, schema_hash: 'f'.repeat(64) },
+        metrics: { M6_SOFT: { r2: 0.62, mae: 0.3, skill_score: 0.41, validation_mode: 'random_kfold' } },
+        interval_calibration: { M6_SOFT: { calibrated: false, status: 'unavailable', split_mode: 'random_kfold',
+          empirical_coverage: null, calibration_n: 0, evaluation_n: 0 } },
         artifacts: {
           snapshot_path: 'C:/ml/version_snapshots/7.json',
           model_meta: 'C:/ml/model_meta.json',
@@ -401,7 +438,9 @@ app.whenReady().then(async () => {
       // V6.7 J39：IPC 层从 currentUser 注入 actor；服务层必须把它写进收据。
       try { res = await histSvc.pairLabelsWithFeatures({ commit: true, actor: { userId: j39OperatorId, name: 'M6测试' } }); }
       finally { mlBridge.trainFromSamples = orig; mlBridge.awaitTrainingOutcome = origOutcome;
-        mlBridge.trainingVersionFor = origVer; }
+        mlBridge.trainingVersionFor = origVer; mlBridge.callMLService = origTransport; }
+      assert.strictEqual(actualContract.revision, configuredSchema.config_revision);
+      assert.strictEqual(actualContract.validationOverride, undefined);
       assert.strictEqual(res.committed, 1, '010: 一条化验值必须配成一条样本');
       assert.ok(passedRunId && /^run-/.test(passedRunId), '010: 配对入池必须带 training_run_id');
       const after = db.prepare('SELECT COUNT(*) c FROM model_training_runs').get().c;
@@ -435,6 +474,9 @@ app.whenReady().then(async () => {
       assert.ok(Array.isArray(cfg.target_field_codes) && cfg.target_field_codes.length > 0,
         '010/J34: 收据必须声明目标列');
       // 与 J29 送给侧车的那份必须同源：收据说一套、侧车训另一套，等于证据对不上模型。
+      assert.strictEqual(cfg.config_revision, configuredSchema.config_revision);
+      assert.deepStrictEqual(cfg.feature_field_codes,configuredSchema.feature_cols);
+      assert.deepStrictEqual(cfg.target_field_codes,configuredSchema.label_cols);
       assert.ok(cfg.target_field_codes.every(t => !cfg.feature_field_codes.includes(t)),
         '010/J34: 目标列不得同时出现在特征列里（角色判定只有 splitTrainingSchemaColumns 一个入口）');
       // V6.7 J35：注册闸要求 `validation_json.passed === true` 且其 dataset_sha256 与收据一致

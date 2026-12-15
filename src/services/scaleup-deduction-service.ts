@@ -25,7 +25,7 @@ import { auditRepository } from '../repositories/audit-repository';
 import { taskRepository, SCALEUP_DEDUCTION_CREATE_GRANT } from '../repositories/task-repository';
 import { TaskType, TaskSource, ConfidentialityLevel } from '../shared/enums';
 import { semanticSha256Hex } from '../shared/contracts/canonical-hash';
-import { scaleBasis, scaleBasisMissingError } from './scaleup-service';
+import { compareScaleBases } from './scaleup-service';
 import { scaleupFieldMappingService } from './scaleup-field-mapping-service';
 import { TaskLayerPlacement, layerForBinding, type BoundInfo, type TaskValueLayer } from './task-layer-placement';
 import { recordOrigin } from './data-provenance-service';
@@ -33,7 +33,7 @@ import { SCALEUP_BASIS_LINEAGE_SOURCE_SYSTEM, taskValueEntityType, type TaskValu
 
 export type DeductionBlockCode =
   | 'SCALEUP_PROJECT_NOT_FOUND' | 'SCALEUP_PROJECT_NOT_ACTIVE' | 'SCALEUP_LEVELS_INVALID'
-  | 'SCALEUP_LEVEL_UNBOUND' | 'SCALEUP_BASIS_MISSING'
+  | 'SCALEUP_LEVEL_UNBOUND' | 'SCALEUP_BASIS_MISSING' | 'SCALEUP_BASIS_INCOMPATIBLE'
   | 'BASE_TASK_NOT_FOUND' | 'BASE_TASK_PROCESS_MISMATCH' | 'BASE_TASK_TRASHED' | 'BASE_TASK_IS_DEDUCTION' | 'BASE_TASK_NO_VALUES'
   | 'SCALEUP_NO_CONFIRMED_MAPPING' | 'SCALEUP_NO_CARRIED_FIELDS' | 'SCALEUP_NO_EXTERNAL_SEND_FIELD';
 
@@ -233,6 +233,16 @@ function snapshotOf(fromPc: string, toPc: string, plan: DeductionPlan): Record<s
 }
 
 export class ScaleupDeductionService {
+  /** 使用建任务时同一取值和排序口径；基准或推演任一侧已变更均不复用敏感度。 */
+  frozenBasisMatches(baseId: number, taskId: number, carried: ReadonlyArray<{
+    from_field_code: string; to_field_code: string;
+  }>, expected: string): boolean {
+    const base = readBaseValues(baseId), task = readBaseValues(taskId);
+    const pairs = carried.map(c => [c.to_field_code, base.get(c.from_field_code)?.value]);
+    if (pairs.some(([code, v]) => typeof v !== 'number' || task.get(String(code))?.value !== v)) return false;
+    return semanticSha256Hex('scaleup.deduction-basis-values', pairs) === expected;
+  }
+
   /** 只读：就绪判定。缺项一次列全；不写库。 */
   assess(input: DeductionInput): DeductionReadiness {
     const db = getDatabase();
@@ -263,19 +273,13 @@ export class ScaleupDeductionService {
 
     // 放大倍数：必须是有限正数；缺依据不按 1 计。
     if (from && to) {
-      const fromBasis = scaleBasis(from.scale_basis_json);
-      const toBasis = scaleBasis(to.scale_basis_json);
-      if (fromBasis === null) block('SCALEUP_BASIS_MISSING', scaleBasisMissingError(fromLabel));
-      if (toBasis === null) block('SCALEUP_BASIS_MISSING', scaleBasisMissingError(toLabel));
-      if (fromBasis !== null && toBasis !== null) {
-        const ratio = toBasis / fromBasis;
-        if (Number.isFinite(ratio) && ratio > 0) {
-          out.scale_ratio = ratio;
-          out.extrapolation_exceeded = ratio > settingPositive('scaleup_extrapolation_ratio', 10);
-          if (out.extrapolation_exceeded) out.notes.push('放大倍数超出可信外推范围，结论会带外推警示');
-        } else {
-          block('SCALEUP_BASIS_MISSING', `${fromLabel}级到${toLabel}级的放大倍数算不出有限的正数，请检查两级的放大依据`);
-        }
+      const bases = compareScaleBases(from.scale_basis_json, to.scale_basis_json, fromLabel, toLabel);
+      for (const message of bases.missing) block('SCALEUP_BASIS_MISSING', message);
+      if (bases.incompatible) block('SCALEUP_BASIS_INCOMPATIBLE', bases.incompatible);
+      if (bases.ratio !== null) {
+        out.scale_ratio = bases.ratio;
+        out.extrapolation_exceeded = bases.ratio > settingPositive('scaleup_extrapolation_ratio', 10);
+        if (out.extrapolation_exceeded) out.notes.push('放大倍数超出可信外推范围，结论会带外推警示');
       }
     }
 
@@ -286,7 +290,7 @@ export class ScaleupDeductionService {
       block('BASE_TASK_NOT_FOUND', '找不到所选的基准任务，请重新选择');
     } else {
       if (base.is_archived === 1) block('BASE_TASK_TRASHED', '所选基准任务已在回收站，请重新选择');
-      if (base.task_type === TaskType.SCALE_UP_DEDUCTION) block('BASE_TASK_IS_DEDUCTION', '放大推演任务本身不能再当基准任务（它的数值已经是换算来的）');
+      if (base.task_type === TaskType.SCALE_UP_DEDUCTION) block('BASE_TASK_IS_DEDUCTION', '放大推演任务本身不能再当基准任务（它的数值来自另一个基准任务）');
       if (fromPc && (base.process_code || '').trim() !== fromPc) {
         block('BASE_TASK_PROCESS_MISMATCH', `所选基准任务不属于${fromLabel}级绑定的工艺，请从该工艺的任务里选`);
       }
@@ -298,12 +302,12 @@ export class ScaleupDeductionService {
       const plan = planBasis(fromPc, toPc, input.base_task_id);
       out.plan = plan;
       if (plan.unmapped.length + plan.excluded_unit_conversion.length + plan.excluded_unbound.length + plan.excluded_many_to_one.length + plan.carried.length === 0) {
-        block('BASE_TASK_NO_VALUES', '所选基准任务里还没有任何数值，换算不出东西。请先在该任务里录入或导入数据');
+        block('BASE_TASK_NO_VALUES', '所选基准任务还没有可带入的数值。请先在该任务里录入或导入数据');
       } else if (plan.carried.length === 0) {
         if (plan.mode === 'MAPPED' && plan.confirmed_mapping_count === 0) {
           block('SCALEUP_NO_CONFIRMED_MAPPING', '两个级别的工艺不同，还没有确认过任何字段的对应关系。请先确认至少一个字段对应');
         } else {
-          block('SCALEUP_NO_CARRIED_FIELDS', '基准任务里没有一个字段能换算到目标装置（缺对应关系、需人工换算单位或目标装置没有该测点），无法发起放大推演');
+          block('SCALEUP_NO_CARRIED_FIELDS', '基准任务里没有一个字段能带入目标装置（缺对应关系、需人工换算单位或目标装置没有该测点），无法发起放大推演');
         }
       } else if (!hasExternalSendField(plan)) {
         block('SCALEUP_NO_EXTERNAL_SEND_FIELD', '能带入目标装置的字段里没有一个允许外发，将无法获得有效分析结果。请先在目标装置图谱里勾选允许外发的测点');
@@ -363,9 +367,9 @@ export class ScaleupDeductionService {
 
     const projectRow = db.prepare('SELECT name FROM scaleup_projects WHERE id = ?').get(input.project_id) as { name: string } | undefined;
     const projectName = String(projectRow?.name ?? '').trim().slice(0, MAX_PROJECT_NAME_IN_TASK_NAME);
-    const ratioText = readiness.scale_ratio >= 100 ? String(Math.round(readiness.scale_ratio)) : String(Math.round(readiness.scale_ratio * 100) / 100);
+    const ratioText = String(Number(readiness.scale_ratio.toPrecision(6)));
     // 目标摘要由本地模板生成，不含任何用户自由输入（任务名、字段名、工艺码都不进来）。
-    const targetSummary = `放大推演：把起始规模的基准工况按字段对应关系换算到目标装置，在目标装置安全边界内给出可中试验证的参数范围。放大倍数约 ${ratioText} 倍${readiness.extrapolation_exceeded ? '（超出可信外推范围）' : ''}。基准值不是目标装置当前读数。`;
+    const targetSummary = `放大推演：按字段对应关系带入起始规模原值，未按规模折算，在目标装置安全边界内给出可中试验证的参数范围。放大倍数约 ${ratioText} 倍${readiness.extrapolation_exceeded ? '（超出可信外推范围）' : ''}。基准值不是目标装置当前读数。`;
     const mlStatus = null;
 
     const tx = db.transaction(() => {

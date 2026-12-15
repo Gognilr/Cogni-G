@@ -16,6 +16,10 @@ import { getDatabase } from '../main/database';
 import { routingPolicyRepository } from '../repositories/routing-policy-repository';
 import { modelConfigService, normalizeProviderEndpoint } from './model-config-service';
 import { buildProviderHeaders, buildProviderRequestBody, normalizeProviderResponseText } from './outbound/provider-protocol';
+import {
+  evidenceForExtractedText, loadTaskRecognitionScope, markConflictingReadings,
+  parseExplicitRecognitionReading, type ExplicitReading, type RecognitionReceipt,
+} from './task-recognition-evidence';
 
 // ─── 内置提取 Prompt ─────────────────────────────────────────────────────────
 
@@ -59,7 +63,7 @@ const EventSchema = z.object({
   started_at: z.string().optional(),
   ended_at: z.string().optional(),
   description: z.string(),
-  affected_node_names: z.array(z.string()).default([]),
+  affected_node_names: z.array(z.string().max(128)).max(16).default([]),
 });
 
 const ValueSchema = z.object({
@@ -70,8 +74,8 @@ const ValueSchema = z.object({
 });
 
 const ExtractOutputSchema = z.object({
-  events: z.array(EventSchema).default([]),
-  values: z.array(ValueSchema).default([]),
+  events: z.array(EventSchema).max(100).default([]),
+  values: z.array(ValueSchema).max(1000).default([]),
 });
 
 export type ExtractedEvent = z.infer<typeof EventSchema>;
@@ -96,8 +100,11 @@ export interface EventCandidate {
   started_at: string | undefined;
   ended_at: string | undefined;
   description: string;
-  raw_node_names: string[];       // LLM 原文
+  raw_node_names: string[];       // 模型提候选，原文再校验
   node_matches: Array<{ raw_name: string; match: NodeMatch | null }>;
+  can_apply: boolean;
+  source_line: string | null;
+  process_code: string | null;
 }
 
 export interface ValueCandidate {
@@ -106,6 +113,7 @@ export interface ValueCandidate {
   unit: string | undefined;
   sampled_at: string | undefined;
   field_match: FieldMatch | null;
+  evidence: RecognitionReceipt;
 }
 
 export interface LlmExtractResult {
@@ -128,98 +136,68 @@ export interface LlmExtractParams {
 export const LLM_EXTRACT_LOCAL_MODEL_REQUIRED_MESSAGE =
   '粘贴日志识别需要本地模型；也可直接手工录入或导入文件。';
 
-// ─── Levenshtein 编辑距离 ─────────────────────────────────────────────────────
+type NodeEntry = { node_id: string; node_name: string; node_code: string };
 
-function levenshtein(a: string, b: string): number {
-  const m = a.length, n = b.length;
-  const dp: number[][] = Array.from({ length: m + 1 }, (_, i) =>
-    Array.from({ length: n + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0))
-  );
-  for (let i = 1; i <= m; i++) {
-    for (let j = 1; j <= n; j++) {
-      dp[i][j] = a[i - 1] === b[j - 1]
-        ? dp[i - 1][j - 1]
-        : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
-    }
+function loadNodeEntries(processCode: string | null): NodeEntry[] {
+  return processCode ? getDatabase().prepare(
+    'SELECT node_id, display_name AS node_name, node_code FROM cp_graph_nodes WHERE is_active=1 AND process_code=?',
+  ).all(processCode) as NodeEntry[] : [];
+}
+
+function exactNode(query: string, nodes: NodeEntry[]): NodeMatch | null {
+  const name = query.trim().normalize('NFC');
+  if (!name || name.length > 128) return null;
+  const exact = nodes.filter(node => [node.node_name, node.node_code].some(candidate => candidate?.trim().normalize('NFC') === name));
+  if (exact.length !== 1) return null;
+  return { node_id: exact[0].node_id, node_name: exact[0].node_name, score: 1 };
+}
+
+function explicitEventTime(value: string | undefined, original: string): boolean {
+  if (!value || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(value) || !Number.isFinite(Date.parse(value + 'Z'))) return false;
+  const date = new Date(value + 'Z');
+  if (date.toISOString().slice(0, 19) !== value) return false;
+  const pattern = new RegExp('(?:^|[^0-9])' + value.replace('T', '[T ]') + '(?=$|[\\s,，;；。])');
+  return pattern.test(original);
+}
+
+// A recognition receipt is a transcription, not a summary. Use literal spans for
+// every script, including mixed device IDs. Leftover words (e.g. 未 or 第二台)
+// could change the meaning or identify a different event: leave them for review.
+function exactEventLine(line: string, event: ExtractedEvent, note: string): boolean {
+  const start = event.started_at;
+  if (!start || !explicitEventTime(start, line) || !/[\p{L}\p{N}]/u.test(note)) return false;
+  const timeForms = (value: string): string[] => [value, value.replace('T', ' ')];
+  const remaining = [timeForms(start), [note],
+    ...event.affected_node_names.map(name => [name.trim().normalize('NFC')])];
+  if (event.ended_at) {
+    if (event.ended_at < start || !explicitEventTime(event.ended_at, line)) return false;
+    remaining.push(timeForms(event.ended_at));
   }
-  return dp[m][n];
-}
 
-// ─── 字段匹配（复用 OCR 匹配逻辑） ───────────────────────────────────────────
-
-interface FieldEntry {
-  field_code: string;
-  field_name: string;
-  aliases: string[];
-}
-
-function loadFieldEntries(): FieldEntry[] {
-  const db = getDatabase();
-  const rows = db.prepare(
-    `SELECT field_code, field_name, aliases_json FROM field_dictionary WHERE field_name IS NOT NULL`
-  ).all() as Array<{ field_code: string; field_name: string; aliases_json: string | null }>;
-  return rows.map(r => ({
-    field_code: r.field_code,
-    field_name: r.field_name,
-    aliases: r.aliases_json ? (JSON.parse(r.aliases_json) as string[]) : [],
-  }));
-}
-
-function matchFieldName(query: string, fields: FieldEntry[]): FieldMatch | null {
-  const q = query.trim();
-  let best: FieldEntry | null = null;
-  let bestDist = 2;  // 门限：距离 ≤ 1 才采纳
-  for (const f of fields) {
-    for (const cand of [f.field_name, ...f.aliases]) {
-      const dist = levenshtein(q, cand);
-      if (dist < bestDist) { bestDist = dist; best = f; }
-      if (bestDist === 0) break;
-    }
-    if (bestDist === 0) break;
-  }
-  if (!best) return null;
-  return { field_code: best.field_code, field_name: best.field_name, score: 1 - bestDist };
-}
-
-// ─── 节点匹配 ─────────────────────────────────────────────────────────────────
-
-interface NodeEntry {
-  node_id: string;
-  node_name: string;
-  node_code: string;
-}
-
-function loadNodeEntries(): NodeEntry[] {
-  const db = getDatabase();
-  const rows = db.prepare(
-    `SELECT node_id, display_name AS node_name, node_code FROM cp_graph_nodes WHERE is_active = 1`
-  ).all() as Array<{ node_id: string; node_name: string; node_code: string }>;
-  return rows;
-}
-
-function matchNodeName(query: string, nodes: NodeEntry[]): NodeMatch | null {
-  const q = query.trim();
-  if (!q) return null;
-  let best: NodeEntry | null = null;
-  let bestDist = 3;  // 节点名稍宽松（代码如 T-101 较短，允许距离 ≤ 2）
-  for (const n of nodes) {
-    for (const cand of [n.node_name, n.node_code]) {
-      if (!cand) continue;
-      // 子串匹配优先（完全包含则距离视为 0）
-      if (cand.includes(q) || q.includes(cand)) {
-        const dist = 0;
-        if (dist < bestDist) { bestDist = dist; best = n; }
-      } else {
-        const dist = levenshtein(q, cand);
-        if (dist < bestDist) { bestDist = dist; best = n; }
+  // Up to 16 names, two times and one description in a line of at most 1000
+  // characters. Never treat an identifier as a pattern or split a word in two.
+  const separator = /[ \t\u3000,，、:：]/;
+  let offset = 0;
+  while (remaining.length) {
+    let found = -1, end = -1;
+    for (let i = 0; i < remaining.length; i++) {
+      for (const token of remaining[i]) {
+        if (!token || !line.startsWith(token, offset)) continue;
+        const next = offset + token.length;
+        if (next < line.length && !separator.test(line[next]) &&
+            !(remaining.length === 1 && /^[。；;！!]$/.test(line.slice(next)))) continue;
+        if (found !== -1) return false;
+        found = i;
+        end = next;
       }
-      if (bestDist === 0) break;
     }
-    if (bestDist === 0) break;
+    if (found === -1) return false;
+    remaining.splice(found, 1);
+    offset = end;
+    if (!remaining.length) return offset === line.length || /^[。；;！!]$/.test(line.slice(offset));
+    while (offset < line.length && separator.test(line[offset])) offset++;
   }
-  if (!best) return null;
-  const score = Math.max(0, 1 - bestDist / 3);
-  return { node_id: best.node_id, node_name: best.node_name, score };
+  return false;
 }
 
 // ─── 模型选择（local_only 优先） ──────────────────────────────────────────────
@@ -294,14 +272,14 @@ async function callLlm(model: ModelConfig, text: string): Promise<string> {
   try {
     const resp = await fetch(model.endpoint_url, {
       method: 'POST',
+      redirect: 'error',
       headers,
       body,
       signal: controller.signal,
     });
     clearTimeout(timer);
     if (!resp.ok) {
-      const errText = await resp.text().catch(() => '');
-      throw new Error(`HTTP ${resp.status}: ${errText.slice(0, 200)}`);
+      throw new Error(`HTTP ${resp.status}`);
     }
     const responseText = normalizeProviderResponseText(await resp.text());
     const json = JSON.parse(responseText) as { choices?: Array<{ message?: { content?: string } }> };
@@ -350,51 +328,59 @@ export async function extractFromText(params: LlmExtractParams): Promise<LlmExtr
   // 2. 调用 LLM
   const rawText = await callLlm(model, text);
 
-  // 3. 解析 + Zod 验证
-  let parseOk = false;
-  let events: EventCandidate[] = [];
-  let values: ValueCandidate[] = [];
+  return { ...buildLocalTextRecognitionPreview(rawText, text, params.taskId), raw_text: rawText,
+    model_used: model.model_name, source };
+}
 
+/** Parse a local response and bind it to the supplied source and task, with no model or network call. */
+export function buildLocalTextRecognitionPreview(
+  rawOutput: string, originalText: string, taskId: number,
+): Pick<LlmExtractResult, 'events' | 'values' | 'parse_ok'> {
+  let parsed: z.infer<typeof ExtractOutputSchema>;
   try {
-    const jsonStr = extractJsonFromText(rawText);
-    const parsed = JSON.parse(jsonStr);
-    const validated = ExtractOutputSchema.parse(parsed);
-    parseOk = true;
-
-    // 4. 字段匹配
-    const fieldEntries = loadFieldEntries();
-    const nodeEntries = loadNodeEntries();
-
-    events = validated.events.map((e: ExtractedEvent): EventCandidate => ({
-      event_type: e.event_type,
-      started_at: e.started_at,
-      ended_at: e.ended_at,
-      description: e.description,
-      raw_node_names: e.affected_node_names,
-      node_matches: e.affected_node_names.map(name => ({
-        raw_name: name,
-        match: matchNodeName(name, nodeEntries),
-      })),
-    }));
-
-    values = validated.values.map((v: ExtractedValue): ValueCandidate => ({
-      raw_field_name: v.field_name,
-      value: v.value,
-      unit: v.unit,
-      sampled_at: v.sampled_at,
-      field_match: matchFieldName(v.field_name, fieldEntries),
-    }));
+    parsed = ExtractOutputSchema.parse(JSON.parse(extractJsonFromText(rawOutput)));
   } catch {
-    // Zod/JSON 解析失败 — 返回 parse_ok=false，前端展示原始文本
-    parseOk = false;
+    return { events: [], values: [], parse_ok: false };
   }
+  const scope = loadTaskRecognitionScope(taskId);
+  const original = originalText.normalize('NFC');
+  const explicitReadings = original.split(/\r?\n/).map(parseExplicitRecognitionReading).filter((reading): reading is ExplicitReading => !!reading);
+  const nodes = loadNodeEntries(scope.processCode);
 
-  return {
-    events,
-    values,
-    raw_text: rawText,
-    parse_ok: parseOk,
-    model_used: model.model_name,
-    source,
-  };
+  const sourceLines = original.split(/\r?\n/).map(line => line.trim()).filter(line => line && line.length <= 1000);
+  const events = parsed.events.map((event): EventCandidate => {
+    // Never compose a plausible event from different log lines or from an empty device list.
+    const note = event.description.trim().normalize('NFC');
+    const names = event.affected_node_names;
+    const matches = !note || !names.length || names.length > 16 ? [] :
+      sourceLines.filter(line => exactEventLine(line, event, note));
+    const candidateNodes = names.map(name => ({ raw_name: name, match: matches.length === 1 ? exactNode(name, nodes) : null }));
+    const source = matches.length === 1 && candidateNodes.every(node => node.match !== null) ? matches[0] : null;
+    const nodeMatches = source ? candidateNodes : names.map(name => ({ raw_name: name, match: null }));
+    return {
+      event_type: event.event_type, started_at: event.started_at, ended_at: event.ended_at, description: event.description,
+      raw_node_names: names, node_matches: nodeMatches, process_code: scope.processCode, source_line: source,
+      can_apply: !!scope.processCode && !!source && new Set(nodeMatches.map(n => n.match?.node_id)).size === names.length,
+    };
+  });
+
+  // Flag contradictions even if the model omitted a conflicting original reading.
+  const values = parsed.values.map((value): ValueCandidate => {
+    const evidence = evidenceForExtractedText(value, explicitReadings, scope);
+    return {
+      raw_field_name: value.field_name, value: value.value, unit: value.unit, sampled_at: value.sampled_at,
+      field_match: null, evidence,
+    };
+  });
+  const relatedSourceReceipts = explicitReadings.map(reading => evidenceForExtractedText({
+    field_name: reading.label, value: reading.value, unit: reading.unit || undefined,
+  }, [reading], scope));
+  markConflictingReadings([...values.map(value => value.evidence), ...relatedSourceReceipts]);
+  for (const value of values) {
+    const target = value.evidence.target;
+    if (target && !value.evidence.block_reason) {
+      value.field_match = { field_code: target.field_code, field_name: target.field_name, score: 1 };
+    }
+  }
+  return { events, values, parse_ok: true };
 }

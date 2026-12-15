@@ -54,6 +54,31 @@ const input = {
 };
 
 const context = buildC5OutboundContext(input);
+const { projectOutboundContextLayers, projectOutboundDerivedContext } = require('../dist/services/outbound/context-projection');
+const layerFixture = {
+  layer3_process_dynamic: [{area_code:'AA', stages:[{stage_code:'SS', units:[{unit_code:'UU', metrics:[
+    {field_code:'FLOW_A', actual_value:0.4, setpoint_value:318.721, average_value:391.349, max_value:419.276, min_value:300.298},
+  ]}]}]}],
+  layer4_intermediate: [
+    {result_code:'INTERMEDIATE_B', current_value:0.8, target_value:236.497, deviation_value:24.917, target_deviation_ratio:0.4189},
+    {result_code:'SECRET_FIELD', current_value:967.549},
+  ],
+  layer5_product_quality: [{field_code:'FLOW_A', current_value:0.15, target_value:326.598, deviation_value:1.337, target_deviation_ratio:0.579}],
+  computed_fields: [{field_code:'FLOW_A', value:331.25, expr:'private_formula'}, {field_code:'SECRET_FIELD', value:881.5}],
+  cycle_context: {cycle_phase_hours:2, natural_language:'private_trajectory', FLOW_A__cyc_mean:118.0, SECRET_FIELD__cyc_max:771.2},
+};
+projectOutboundContextLayers(layerFixture);
+projectOutboundDerivedContext(layerFixture, field => field === 'FLOW_A' ? {map: x => x / 100, mapDelta: x => x / 100} : null);
+const layerOut = buildC5OutboundContext({...input, payload:layerFixture, field_classifications:{
+  SECRET_FIELD:'C',FLOW_A:'B',INTERMEDIATE_B:'B',
+}});
+const layerJson = JSON.stringify(layerOut.payload);
+assert(layerJson.includes('INTERMEDIATE_B'));
+assert(!layerJson.includes('SECRET_FIELD'));
+for (const marker of ['deviation_value','target_deviation_ratio','setpoint_value','average_value','min_value','max_value',
+  'target_value','private_formula','private_trajectory','967.549','881.5','771.2']) assert(!layerJson.includes(marker),marker);
+assert.deepStrictEqual(layerFixture.computed_fields,[{field_code:'FLOW_A',value:3.3125}]);
+assert.deepStrictEqual(layerFixture.cycle_context,{cycle_phase_hours:2,features:[{field_code:'FLOW_A',statistic:'mean',value:1.18}]});
 assert.strictEqual(context.contract, 'outbound_context.v6.2');
 assert.strictEqual(context.schema_version, 'v6.2-c5.1');
 assert.strictEqual(context.report.allowed, true);

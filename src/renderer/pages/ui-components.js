@@ -565,6 +565,8 @@
       )).filter(function (el) { return el.offsetParent !== null; });
     }
     function onKey(e) {
+      // A native modal above this drawer owns its own Escape and Tab lifecycle.
+      if (e.target && e.target.closest && e.target.closest('dialog[open]')) return;
       if (e.key === 'Escape') { e.preventDefault(); close(); return; }
       if (e.key === 'Tab') {
         var f = focusables(); if (!f.length) { e.preventDefault(); drawer.focus(); return; }
@@ -579,7 +581,11 @@
     overlay.querySelector('.gw-drawer-close').addEventListener('click', close);
     document.addEventListener('keydown', onKey, true);
     // 入场后把焦点移进抽屉（focus-trap 起点）
-    setTimeout(function () { var f = focusables(); (f[0] || drawer).focus(); }, 30);
+    setTimeout(function () {
+      if (!overlay.isConnected || document.querySelector('dialog[open]') ||
+          (document.activeElement !== prevFocus && document.activeElement !== document.body)) return;
+      var f = focusables(); (f[0] || drawer).focus();
+    }, 30);
     return { close: close, el: drawer };
   }
   window.gwDrawer = gwDrawer;
@@ -1124,28 +1130,27 @@
     if (_gwFieldLabelCache instanceof Map) return;       // 已加载，直接用
     if (_gwFieldLabelCache instanceof Promise) return _gwFieldLabelCache; // 共享进行中的 Promise
     // 首次或失败后重试：创建 Promise 立即赋值（后续并发直接等此 Promise）
-    var p = (async function() {
+    var p = Promise.resolve().then(async function() {
       var map = new Map();
       var ok = false;
       try {
         var r = typeof window.api !== 'undefined' && window.api.dict ? await window.api.dict.listFields() : null;
-        var arr = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
-        arr.forEach(function(f) {
+        var arr = Array.isArray(r) ? r : (r && r.ok !== false ? r.data : null);
+        if (Array.isArray(arr)) arr.forEach(function(f) {
           if (f && f.field_code) map.set(String(f.field_code), f.field_name || f.field_code);
         });
-        ok = true;
+        ok = Array.isArray(arr);
       } catch (e) { /* 离线降级 */ }
       // 成功→固化为 Map；失败→回到 null 允许下次重试
+      if (_gwFieldLabelCache !== p) return window.gwFieldLabelInit();
       _gwFieldLabelCache = ok ? map : null;
-    })();
+    });
     _gwFieldLabelCache = p;
     return p;
   };
 
   // 字典写入后主动失效（由 page-process-graph 字段保存/删除路径调用）
   window.gwFieldLabelClear = function() { _gwFieldLabelCache = null; };
-  // 兼容旧名（graph 页已有 invalidateFieldMeta 调用点）
-  window.invalidateFieldMeta = window.gwFieldLabelClear;
 
   /**
    * gwFieldLabel(field_code) → string

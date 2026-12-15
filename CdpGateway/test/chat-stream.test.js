@@ -137,6 +137,22 @@ function call(port, extra) {
     } finally { await s.close(); }
   });
 
+  await check('Q-217 多行 JSON 和尾部 CRLF 在明确及缺失响应类型时都完整解析', async () => {
+    const response = { choices: [{ message: { content: '合成完整正文' }, finish_reason: 'length' }], usage: { total_tokens: 9 } };
+    for (const [body, contentType] of [[JSON.stringify(response, null, 2), 'application/json; charset=utf-8'],
+      [JSON.stringify(response) + '\r\n', 'application/vnd.provider+json'], [JSON.stringify(response, null, 2) + '\n', undefined]]) {
+      const s = await stub(async (_req, res) => {
+        res.writeHead(200, contentType ? { 'Content-Type': contentType } : {});
+        const bytes = Buffer.from(body);
+        res.write(bytes.subarray(0, 3));
+        res.end(bytes.subarray(3));
+      });
+      try {
+        assert.deepStrictEqual(await call(s.port), { text: '合成完整正文', finishReason: 'length', usage: { total_tokens: 9 } });
+      } finally { await s.close(); }
+    }
+  });
+
   await check('流在半路断开（无 [DONE]、无 finish_reason）：报中断，不把半截正文当结果', async () => {
     const s = await stub(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' });

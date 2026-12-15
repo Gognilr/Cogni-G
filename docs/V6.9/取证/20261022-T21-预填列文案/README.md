@@ -4,8 +4,8 @@
 
 实现文件：operator-import-panel.js、locales/en.js。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t11-t12-t21](green-t11-t12-t21.log)，数字exit0。
-- 回退 [t21](red-t21.log)，数字exit1；必须命中：`T21_PREFILLED_COLUMNS_DISTINGUISHED`。
+- 恢复后专项 `green-t11-t12-t21.log`（原始日志未随此快照入库；[退出码回执](green-t11-t12-t21.exit)），数字exit0。
+- 回退 `red-t21.log`（原始日志未随此快照入库；[退出码回执](red-t21.exit)），数字exit1；必须命中：`T21_PREFILLED_COLUMNS_DISTINGUISHED`。
 
 
 

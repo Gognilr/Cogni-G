@@ -10,7 +10,7 @@ const path = require('path');
 const { app, ipcMain } = require('electron');
 
 const SANDBOX = process.argv.includes('--sandbox');
-const dir = fs.mkdtempSync('E:/CogniG-scratch/v68-obs5-lock-');
+const dir = fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/v68-obs5-lock-'));
 app.setPath('userData', dir);
 if (SANDBOX) fs.writeFileSync(path.join(dir, '.sandbox-active'), '1');
 

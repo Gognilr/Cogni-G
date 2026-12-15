@@ -6,13 +6,28 @@
   function errorText(result) { return gwApiErr(result, t('读取对应关系失败，请稍后重试')); }
   function active(s) { return state === s; }
   function candidate() { return state && state.decision && state.decision.candidates[parseInt(state.selection, 10)]; }
+  function jobHtml(s) {
+    if (!s.job) return '';
+    var job = s.job;
+    var html = '';
+      var names = { QUEUED: t('等待更新'), RUNNING: t('正在更新'), DONE: t('更新完成'), FAILED: t('更新未完成') };
+      html += '<p role="status">' + escapeHtml(names[job.status] || t('等待更新')) + '：' + escapeHtml(t('已处理 {n} / {total} 份回执', {
+        n: job.progress.done.length + job.progress.skipped.length, total: job.receipts.length })) + '</p>';
+      if (job.status === 'FAILED') html += '<p role="alert">' + escapeHtml(t('更新未完成：{reason}', { reason: job.error ? gwApiErr(job.error, t('原因未记录，请稍后重试')) : t('原因未记录，请稍后重试') })) + '</p><button class="gw-btn" ' + gwAction('bc.retry', job.job_id) + '>' + escapeHtml(t('重试更新')) + '</button>';
+      (job.affected_tasks || []).forEach(function (task) {
+        html += '<p>' + escapeHtml(t('受影响任务：{name}', { name: task.task_name })) + ' <button class="gw-btn" ' + gwAction('bc.task', task.id) + '>' + escapeHtml(t('查看任务')) + '</button></p>';
+      });
+      if ((job.affected_models || []).length) html += '<p>' + escapeHtml(t('已有 {n} 个模型用过这些数据，模型保持原样', { n: job.affected_models.length })) + '</p>';
+      (job.result && job.result.receipts_skipped || []).forEach(function (receipt) { html += '<p>' + escapeHtml(receipt.reason) + '</p>'; });
+    return html;
+  }
   function render() {
     var s = state;
-    if (!s) return;
+    if (!s || s.reviewing) return;
     var body = '<div id="bindingCorrectionPanel" class="gw-card">';
     if (s.error) body += '<p role="alert">' + escapeHtml(s.error) + '</p>';
     if (s.preview) {
-      body += '<p>' + escapeHtml(t('修改一列后，同来源文件的数据会自动更新。已有分析和决策保持原样，可另建任务重新分析。')) + '</p>';
+      body += '<p>' + escapeHtml(t('先核对影响并提议。只有批准后才会应用；原分析和决策保持不变。')) + '</p>';
       body += '<div class="table-wrapper"><table class="gw-table"><thead><tr><th>' + escapeHtml(t('位号')) + '</th><th>' + escapeHtml(t('当前对应')) + '</th><th>' + escapeHtml(t('操作')) + '</th></tr></thead><tbody>';
       s.preview.columns.forEach(function (column) {
         var name = column.field_name ? column.field_name + (column.field_unit ? ' · ' + column.field_unit : '')
@@ -26,8 +41,10 @@
     if (s.decision) {
       var options = [{ value: '', label: t('请选择对应参数') }].concat(s.decision.candidates.map(function (field, index) {
         return { value: String(index), label: field.field_name + (field.field_unit ? ' · ' + field.field_unit : '') };
-      })).concat([{ value: 'SKIP', label: t('不导入此列') }, { value: 'DEFER', label: t('以后再说（原值先保存）') }]);
+      })).concat([{ value: 'SKIP', label: t('不导入此列') }]);
+      if (!s.decision.allow_skip_only) options.push({ value: 'DEFER', label: t('以后再说（原值先保存）') });
       body += '<div class="gw-card"><p>' + escapeHtml(t('正在修改位号：{name}', { name: s.decision.raw_tag })) + '</p>' +
+        (s.decision.allow_skip_only ? '<p role="status">' + escapeHtml(t('该化验项目有多个来源单位，可选择不导入此列。')) + '</p>' : '') +
         gwSelect({ id: 'bcChoice', value: s.selection, options: options, attrs: gwAction.on('change', 'bc.select') });
       var selected = candidate();
       if (selected && selected.field_unit) {
@@ -46,20 +63,10 @@
           escapeHtml(reason) + ' <button class="gw-btn gw-btn-sm" ' + gwAction('bc.focusMissingChoice') + '>' +
           escapeHtml(t('定位到缺少的选择')) + '</button></div>';
       }
-      body += '<button class="gw-btn primary" ' + (!ready || s.busy ? 'disabled ' : '') + gwAction('bc.save') + '>' + escapeHtml(t('保存对应并更新数据')) + '</button></div>';
+      body += '<button class="gw-btn primary" ' + (!ready || s.busy ? 'disabled ' : '') + gwAction('bc.save') + '>' + escapeHtml(t('预览对应变更')) + '</button></div>';
     }
-    if (s.job) {
-      var job = s.job;
-      var names = { QUEUED: '等待更新', RUNNING: '正在更新', DONE: '更新完成', FAILED: '更新未完成' };
-      body += '<p role="status">' + escapeHtml(t(names[job.status] || '等待更新')) + '：' + escapeHtml(t('已处理 {n} / {total} 份回执', {
-        n: job.progress.done.length + job.progress.skipped.length, total: job.receipts.length })) + '</p>';
-      if (job.status === 'FAILED') body += '<p role="alert">' + escapeHtml(t('操作未完成，请稍后重试')) + '</p><button class="gw-btn" ' + gwAction('bc.retry', job.job_id) + '>' + escapeHtml(t('重试更新')) + '</button>';
-      (job.affected_tasks || []).forEach(function (task) {
-        body += '<p>' + escapeHtml(t('受影响任务：{name}', { name: task.task_name })) + ' <button class="gw-btn" ' + gwAction('bc.task', task.id) + '>' + escapeHtml(t('查看任务')) + '</button></p>';
-      });
-      if ((job.affected_models || []).length) body += '<p>' + escapeHtml(t('已有 {n} 个模型用过这些数据，模型保持原样', { n: job.affected_models.length })) + '</p>';
-      (job.result && job.result.receipts_skipped || []).forEach(function (receipt) { body += '<p>' + escapeHtml(receipt.reason) + '</p>'; });
-    }
+    body += '<button class="gw-btn" ' + gwAction('bc.proposals') + '>' + escapeHtml(t('查看映射提议')) + '</button>';
+    body += '<div id="bcJobArea">' + jobHtml(s) + '</div>';
     body += '</div>';
     showModal(t('查看与修改对应'), body, '<button class="gw-btn" ' + gwAction('bc.close') + '>' + escapeHtml(t('关闭')) + '</button>', false);
   }
@@ -95,7 +102,10 @@
     if (!result.ok) { s.error = errorText(result); render(); return; }
     s.job = result.data;
     if (!document.getElementById('bindingCorrectionPanel')) return;
-    render();
+    // Q-127：排队/运行期间只更新进度区，不销毁重建整个弹窗（否则正在展开的下拉框每 0.6 秒被收起）
+    var running = s.job.status === 'QUEUED' || s.job.status === 'RUNNING';
+    var jobArea = document.getElementById('bcJobArea');
+    if (running && jobArea) jobArea.innerHTML = jobHtml(s); else render();
     if (s.job.status === 'QUEUED' || s.job.status === 'RUNNING') setTimeout(function () { if (active(s)) poll(s, jobId); }, 600);
     else if (s.job.status === 'DONE') {
       try {
@@ -119,16 +129,17 @@
       choice.candidate_index = parseInt(s.selection, 10);
       if (selected.field_unit) { if (!s.unit) return; choice.source_unit = s.unit; choice.unit_action = normUnit(s.unit) === normUnit(selected.field_unit) ? 'DIRECT' : 'CONVERT'; }
     }
-    var token = await requestCapabilityToken('historian.import', t('修改对应并重算同来源的数据，请输入密码确认'));
+    await review(s, {entry:'RECEIPT', batch_id:s.batchId, expected_mapping_revision:s.expectedRevision, choice:choice});
+  }
+  async function review(s,draft) {
+    if (!s || s.reviewing) return;
+    s.reviewing=true;
+    var proposal;
+    try { proposal = await (draft ? window.GwMappingChangeReview.open(draft) : window.GwMappingChangeReview.list()); }
+    finally { s.reviewing=false; }
     if (!active(s)) return;
-    if (!token) { render(); return; }
-    s.busy = true; s.error = ''; render();
-    var result = await window.api.sourceProfile.changeColumnMapping({ batch_id: s.batchId, expected_mapping_revision: s.expectedRevision, choice: choice }, token);
-    if (!active(s)) return;
-    s.busy = false;
-    if (!result.ok) { s.error = errorText(result); render(); return; }
-    s.decision = null; render();
-    if (result.data.rebind_job_id) poll(s, result.data.rebind_job_id);
+    if (proposal && proposal.status==='APPROVED') { return open(s.batchId); }
+    render();
   }
   async function reanalyse(id, taskId) {
     var token = await requestCapabilityToken('historian.import', t('用更正后的数据新建分析任务，请输入密码确认'));
@@ -151,6 +162,7 @@
     };
   }
   gwRegisterActions({
+    'bc.proposals': withErrorMessage(function(){return review(state,null);}),
     'bc.open': withErrorMessage(open), 'bc.edit': withErrorMessage(edit), 'bc.save': withErrorMessage(save),
     'bc.close': withErrorMessage(function () { state = null; closeModal(); }),
     'bc.focusMissingChoice': withErrorMessage(function () {

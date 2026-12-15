@@ -225,13 +225,15 @@ async function run(ctx) {
   // ══ S26 Phase 8 Stage 3 回归：语料采集 + RAG + Few-Shot ════════════════════
   section('S26 Phase 8 Stage 3（语料全保真 + RAG 规则蒸馏 + Few-Shot 银行）');
 
+  // 只使用本域自己的真实定稿 + COMPLETE 提交，不能借用共享库任务编号或旧手标。
+  const qualifiedTaskId = corpusRepo ? require('../fixtures/q163-corpus').qualify(db) : null;
   // ── T4 新增方法 markAsRagRule ──
   if(!corpusRepo){ skip('corpusRepo 未加载'); }
   else {
     let ragUuid;
     await t('T4 create RAG 候选语料', ()=>{
       const e = corpusRepo.create({
-        task_id:1, task_type:'current_optimization',
+        task_id:qualifiedTaskId, task_type:'current_optimization',
         usable_for_rag:false, usable_for_fewshot:true,
         desensitized_prompt:'如何提升收率？',
         cloud_response_full:'建议提高温度至最优区间...',
@@ -249,38 +251,35 @@ async function run(ctx) {
       assertEq(entry?.rule_category, 'process', '类别正确');
       assertEq(entry?.distilled_rule, '温度升高10度可提升收率约5%', '规则文本正确');
     });
-    await t('T4 validate 进入 Few-Shot 候选池', ()=>{
+    await t('T4 定稿且反馈达标自动进入 Few-Shot 候选池，复核只留痕', ()=>{
       if(!ragUuid) return;
+      assertEq(corpusRepo.getByUuid(ragUuid)?.validated, 1, '未手标也应达标');
       const ok = corpusRepo.validate(ragUuid, '专家A');
       assert(ok, '验证成功');
       const entry = corpusRepo.getByUuid(ragUuid);
       assertEq(entry?.validated, 1, 'validated=1');
     });
     await t('T4 exportSFT 含CoT 条目（validated=1）', ()=>{
-      const rows = corpusRepo.exportSFT();
-      // 此时有 validated=1 且 usable_for_sft 需为 1（本条是 fewshot only）
-      // 用 sft+validated 的另一条测试
+      assert(!corpusRepo.exportSFT().some(row => row.corpus_uuid === ragUuid), 'Few-Shot 不自动成为 SFT');
       const e2 = corpusRepo.create({
-        task_id:2, usable_for_sft:true,
+        task_id:qualifiedTaskId, usable_for_sft:true,
         desensitized_prompt:'SFT 问题', cloud_response_full:'SFT 答案',
         cloud_cot:'思维链内容', desens_state:'desensitized',
       });
-      corpusRepo.validate(e2.corpus_uuid, '专家B');
-      const rows2 = corpusRepo.exportSFT();
+      const rows2 = corpusRepo.exportSFT().filter(row => row.corpus_uuid === e2.corpus_uuid);
       assert(rows2.length >= 1, 'validated SFT 条目可导出');
       assertEq(typeof rows2[0].instruction, 'string', 'instruction 是字符串');
       assertEq(typeof rows2[0].output, 'string', 'output 是字符串');
     });
     await t('T4 exportDPO 偏好对格式正确', ()=>{
       const e3 = corpusRepo.create({
-        task_id:3, usable_for_dpo:true,
+        task_id:qualifiedTaskId, usable_for_dpo:true,
         candidate_a:'方案A降温5度', candidate_b:'方案B提压0.1MPa',
         preferred_label:'a', preference_reason:'方案A能耗更低',
         preference_judge:'deepseek-r1',
         desensitized_prompt:'优化问题', desens_state:'desensitized',
       });
-      corpusRepo.validate(e3.corpus_uuid, '专家C');
-      const dpoRows = corpusRepo.exportDPO();
+      const dpoRows = corpusRepo.exportDPO().filter(row => row.corpus_uuid === e3.corpus_uuid);
       assert(dpoRows.length >= 1, 'DPO 条目可导出');
       assertEq(dpoRows[0].chosen, '方案A降温5度', 'chosen 是优选方案');
       assertEq(dpoRows[0].rejected, '方案B提压0.1MPa', 'rejected 是次选方案');
@@ -303,7 +302,7 @@ async function run(ctx) {
       // 此时应能检索到
       const block = fewShotSvc.retrieve('current_optimization', 3);
       // 有至少一条 validated 的 fewshot 条目（来自 markAsRagRule 那条）
-      assert(block.examples.length >= 1 || block.block_text === '', '有条目或空字符串均合法');
+      assert(block.examples.length >= 1 && block.block_text !== '', '已达标范例应生成非空文本');
     });
     await t('Few-Shot retrieve 无匹配类型时返回空', ()=>{
       const block = fewShotSvc.retrieve('nonexistent_type_xyz', 3);
@@ -420,7 +419,7 @@ async function run(ctx) {
     await t('DPO 偏好对导出格式验证', ()=>{
       // 创建一条 DPO 条目并导出
       const e = corpusRepo.create({
-        task_id:1, usable_for_dpo:true, usable_for_fewshot:false,
+        task_id:qualifiedTaskId, usable_for_dpo:true, usable_for_fewshot:false,
         desensitized_prompt:'优化问题_S27',
         candidate_a:'方案X：降低进料比', candidate_b:'方案Y：提高回流比',
         preferred_label:'b', preference_reason:'提高回流比能耗更低',

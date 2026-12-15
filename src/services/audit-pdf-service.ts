@@ -16,6 +16,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { getDatabase } from '../main/database';
+import { auditRepository } from '../repositories/audit-repository';
 import { taskRepository } from '../repositories/task-repository';
 import { economicCalcService } from './economic-calc-service';
 import { resolveCjkFont, CJK_FONT_MISSING_ERROR } from './pdf-font';
@@ -29,6 +30,28 @@ export interface AuditPdfExportResult {
   success: boolean;
   filePath?: string;
   error?: string;
+}
+
+// 三张审计表的 SQLite datetime('now') 是 UTC，其他写入方也可能给出带偏移的 ISO。
+// PDF 会被异地核对：每个时刻标出导出机当时的 UTC 偏移，不能套用今天的夏令时。
+function auditClock(language: 'zh' | 'en') {
+  const local = new Intl.DateTimeFormat(language === 'en' ? 'en-US' : 'zh-CN', {
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    second: '2-digit', hourCycle: 'h23', timeZoneName: 'longOffset',
+  });
+  return (value: string | Date): string => {
+    if (value instanceof Date) return local.format(value);
+    const parts = typeof value === 'string' &&
+      /^(\d{4}-\d{2}-\d{2})[ T]([01]\d|2[0-3])(:\d{2}:\d{2}(?:\.\d+)?)(Z|[+-]\d{2}:?\d{2})?$/i.exec(value.trim());
+    if (!parts) return '—';
+    const [, day, hour, rest, offset] = parts;
+    const wall = day + 'T' + hour + rest;
+    const utc = Date.parse(wall + 'Z');
+    // Date.parse 会把 2 月 30 日进位到 3 月，不能为不明时间生成新证据。
+    if (!Number.isFinite(utc) || !new Date(utc).toISOString().startsWith(day)) return '—';
+    const instant = offset ? Date.parse(wall + offset) : utc;
+    return Number.isFinite(instant) ? local.format(instant) : '—';
+  };
 }
 
 export class AuditPdfService {
@@ -45,57 +68,68 @@ export class AuditPdfService {
     explicitFilePath?: string,
     language: 'zh' | 'en' = 'zh'
   ): Promise<AuditPdfExportResult> {
-    const task = taskRepository.getTaskById(taskId);
-    if (!task) {
-      return { success: false, error: `任务 ${taskId} 不存在` };
-    }
-
+    // IPC 已在保存对话框返回后重新授权。只在同步取数阶段持有快照，
+    // 避免封面、操作及后续章节各取一个时点；不跨 PDF 排版或文件写入。
     const db = getDatabase();
+    const readSnapshot = db.transaction(() => {
+      const task = taskRepository.getTaskById(taskId);
+      if (!task) return null;
+      // 与任务审计列表共用主库/归档分界与去重，反转为从早到晚（同秒按 id）。
+      const auditLogs = auditRepository.listAuditLogsByTask(taskId).reverse();
 
-    // 查询审计日志
-    const auditLogs = db.prepare(
-      "SELECT * FROM audit_logs WHERE action_target_type = 'analysis_task' AND action_target_id = ? ORDER BY created_at ASC"
-    ).all(taskId) as Array<{ id: number; action_code: string; operator_name: string; detail_json: string | null; created_at: string }>;
+      // 查询外部调用记录
+      const callAudits = db.prepare(
+        'SELECT * FROM external_call_audits WHERE task_id = ? ORDER BY created_at ASC'
+      ).all(taskId) as Array<{ id: number; request_id: string; endpoint_name: string; call_status: string; http_status: number | null; error_message: string | null; duration_ms: number | null; created_at: string }>;
 
-    // 查询外部调用记录
-    const callAudits = db.prepare(
-      'SELECT * FROM external_call_audits WHERE task_id = ? ORDER BY created_at ASC'
-    ).all(taskId) as Array<{ id: number; request_id: string; endpoint_name: string; call_status: string; http_status: number | null; error_message: string | null; duration_ms: number | null; created_at: string }>;
+      // 查询建议决策摘要
+      const recommendations = db.prepare(
+        'SELECT recommendation_code, action_target_name, action_direction, confidence_level, expert_decision_status, created_at FROM recommendations WHERE task_id = ? ORDER BY id'
+      ).all(taskId) as Array<{ recommendation_code: string; action_target_name: string; action_direction: string; confidence_level: string; expert_decision_status: string; created_at: string }>;
 
-    // 查询建议决策摘要
-    const recommendations = db.prepare(
-      'SELECT recommendation_code, action_target_name, action_direction, confidence_level, expert_decision_status, created_at FROM recommendations WHERE task_id = ? ORDER BY id'
-    ).all(taskId) as Array<{ recommendation_code: string; action_target_name: string; action_direction: string; confidence_level: string; expert_decision_status: string; created_at: string }>;
-
-    // 报告正式性判定（GX-1 修复）：
-    //   econ_calc_snapshots 表没有 calc_status 列（原查询必抛 no such column），且语义上
-    //   snapshot() 只在 status==='complete' 时才允许落库（economic-calc-service.ts），因此
-    //   「存在锁定快照」= 正式经济依据。无快照时用实时核算区分「草稿口径」与「根本无经济配置」。
-    let formalStatus: 'formal' | 'draft_incomplete' | 'not_available';
-    if (!isEconomicsEnabled()) {
-      // 经济模块已下线：不查询 econ_calc_snapshots、不调用 economicCalcService，
-      // 报告正式性一律按「无可用快照」处理（诚实降级，不是伪造正式）。
-      formalStatus = 'not_available';
-    } else {
-      const hasFormalSnapshot = !!db.prepare(
-        'SELECT id FROM econ_calc_snapshots WHERE task_id = ? ORDER BY created_at DESC, id DESC LIMIT 1'
-      ).get(taskId);
-      if (hasFormalSnapshot) {
-        formalStatus = 'formal';
+      // 报告正式性判定（GX-1 修复）：
+      //   econ_calc_snapshots 表没有 calc_status 列（原查询必抛 no such column），且语义上
+      //   snapshot() 只在 status==='complete' 时才允许落库（economic-calc-service.ts），因此
+      //   「存在锁定快照」= 正式经济依据。无快照时用实时核算区分「草稿口径」与「根本无经济配置」。
+      let formalStatus: 'formal' | 'draft_incomplete' | 'not_available';
+      if (!isEconomicsEnabled()) {
+        // 经济模块已下线：不查询 econ_calc_snapshots、不调用 economicCalcService，
+        // 报告正式性一律按「无可用快照」处理（诚实降级，不是伪造正式）。
+        formalStatus = 'not_available';
       } else {
-        try {
-          const liveEcon = economicCalcService.calcForTask(taskId);
-          const hasAnyEconLine = liveEcon.raw_lines.length + liveEcon.energy_lines.length + liveEcon.product_lines.length > 0;
-          formalStatus = hasAnyEconLine ? 'draft_incomplete' : 'not_available';
-        } catch {
-          formalStatus = 'not_available';
+        const hasFormalSnapshot = !!db.prepare(
+          'SELECT id FROM econ_calc_snapshots WHERE task_id = ? ORDER BY created_at DESC, id DESC LIMIT 1'
+        ).get(taskId);
+        if (hasFormalSnapshot) {
+          formalStatus = 'formal';
+        } else {
+          try {
+            const liveEcon = economicCalcService.calcForTask(taskId);
+            const hasAnyEconLine = liveEcon.raw_lines.length + liveEcon.energy_lines.length + liveEcon.product_lines.length > 0;
+            formalStatus = hasAnyEconLine ? 'draft_incomplete' : 'not_available';
+          } catch {
+            formalStatus = 'not_available';
+          }
         }
       }
-    }
 
-    const ruleChecks = db.prepare(
-      'SELECT check_stage, passed, determinate, summary, checked_at FROM rule_check_logs WHERE task_id = ? ORDER BY checked_at ASC, id ASC'
-    ).all(taskId) as Array<{ check_stage: string; passed: number; determinate: number; summary: string; checked_at: string }>;
+      const ruleChecks = db.prepare(
+        'SELECT check_stage, passed, determinate, summary, checked_at FROM rule_check_logs WHERE task_id = ? ORDER BY checked_at ASC, id ASC'
+      ).all(taskId) as Array<{ check_stage: string; passed: number; determinate: number; summary: string; checked_at: string }>;
+
+      return { task, auditLogs, callAudits, recommendations, formalStatus, ruleChecks };
+    });
+    let snapshot: ReturnType<typeof readSnapshot>;
+    try {
+      snapshot = readSnapshot();
+    } catch {
+      // 任一节读取失败都不能输出半份报告，也不创建文件。
+      return { success: false, error: language === 'en'
+        ? 'Could not read the complete task audit report and archive. No PDF was generated.'
+        : '无法完整读取任务审计报告及归档记录，未生成 PDF。' };
+    }
+    if (!snapshot) return { success: false, error: `任务 ${taskId} 不存在` };
+    const { task, auditLogs, callAudits, recommendations, formalStatus, ruleChecks } = snapshot;
 
     // 安全修复：默认输出到用户"文档"目录而非桌面（审计报告 #9）
     // 共享主机/漫游桌面环境下，桌面文件容易被其他人看到；文档目录更私密
@@ -140,11 +174,14 @@ export class AuditPdfService {
 
         // ── 水印辅助：在当前页对角线方向绘制半透明文字 ──
         const en = language === 'en';
+        const clock = auditClock(language);
         const formalLabel = formalStatus === 'formal'
           ? (en ? 'FORMAL' : '正式')
           : (en ? 'DRAFT / NOT FORMAL' : '草稿 / 非正式');
         const watermarkText = `${formalLabel} · ${en ? 'Confidential' : '机密'} · ${task.task_code} · ${operatorName}`;
         const drawWatermark = (): void => {
+          // PDFKit 的 save/restore 只保护绘图状态，不能替我们复原文字起点。
+          const { x, y } = doc;
           const { width, height } = doc.page;
           doc.save();
           doc.fillOpacity(0.07);
@@ -152,6 +189,8 @@ export class AuditPdfService {
           doc.rotate(-45, { origin: [width / 2, height / 2] });
           doc.text(watermarkText, -60, height / 2 - 18, { align: 'center', width: width + 120 });
           doc.restore();
+          doc.x = x;
+          doc.y = y;
           // 重置字体设置，防止水印状态泄漏到后续内容
           doc.fillOpacity(1).fill('#000000').fontSize(9);
         };
@@ -162,7 +201,10 @@ export class AuditPdfService {
         // ── 辅助函数：安全截断长字符串 ──
         const truncate = (s: string | null | undefined, max = 80): string => {
           if (!s) return '-';
-          return s.length > max ? s.slice(0, max) + '...' : s;
+          if (s.length <= max) return s;
+          // 不扩大原摘要范围，也不在 UTF-16 代理对中间断开。
+          const prefix = s.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
+          return prefix + (en ? '… [truncated]' : '…〔已截断〕');
         };
 
         // 首页也绘制水印（pageAdded 只在 addPage 后触发）
@@ -183,7 +225,7 @@ export class AuditPdfService {
         }
         doc
           .text(`${en ? 'Created by' : '创建人'}: ${task.creator_name}`, { align: 'center' })
-          .text(`${en ? 'Generated at' : '报告生成时间'}: ${new Date().toLocaleString(en ? 'en-US' : 'zh-CN')}`, { align: 'center' })
+          .text(`${en ? 'Generated at' : '报告生成时间'}: ${clock(new Date())}`, { align: 'center' })
           .text(`${en ? 'Generated by' : '报告生成人'}: ${operatorName}`, { align: 'center' });
 
         doc.addPage();
@@ -193,33 +235,25 @@ export class AuditPdfService {
         doc.moveDown(0.3);
         doc.fontSize(9);
 
+        doc.text(en
+          ? 'Scope: analysis_task entries only (current and archived). Other audit categories, including task, are not included.'
+          : '范围：仅列分析任务（analysis_task）的主库和归档记录，不含任务（task）等其他类别的审计。');
+        doc.moveDown(0.4);
         if (auditLogs.length === 0) {
-          doc.text(en ? 'No audit log records.' : '暂无审计日志记录。');
+          doc.text(en ? 'No entries in this scope.' : '上述范围内暂无记录。');
         } else {
-          // 表头
-          const col = [30, 160, 100, 90, 140];
-          doc.font('CJK-Bold')
-            .text('#', col[0], doc.y, { continued: true, width: col[1] - col[0] })
-            .text(en ? 'Action' : '操作代码', { continued: true, width: col[2] - col[1] })
-            .text(en ? 'Operator' : '操作人', { continued: true, width: col[3] - col[2] })
-            .text(en ? 'Time' : '时间', { continued: true, width: col[4] - col[3] })
-            .text(en ? 'Summary' : '摘要');
-          doc.moveTo(30, doc.y).lineTo(560, doc.y).stroke();
-          doc.font('CJK');
-
+          // 按记录自然换行，避免把列宽当横坐标相减、长代码覆盖后列。
           for (let i = 0; i < auditLogs.length; i++) {
             const log = auditLogs[i];
             let detail = '';
             if (log.detail_json) {
               try { detail = truncate(JSON.stringify(JSON.parse(log.detail_json)), 60); } catch { detail = truncate(log.detail_json, 60); }
             }
-            doc.text(`${i + 1}`, col[0], doc.y, { continued: true, width: col[1] - col[0] })
-              .text(log.action_code, { continued: true, width: col[2] - col[1] })
-              .text(log.operator_name, { continued: true, width: col[3] - col[2] })
-              .text(log.created_at.slice(0, 16), { continued: true, width: col[4] - col[3] })
-              .text(detail);
-
-            if (doc.y > 750) doc.addPage();
+            if (doc.y > doc.page.height - 100) doc.addPage();
+            doc.font('CJK-Bold').text(`#${i + 1}  ${en ? 'Action' : '操作代码'}: ${log.action_code}`);
+            doc.font('CJK').text(`${en ? 'Operator' : '操作人'}: ${log.operator_name}    ${en ? 'Time' : '时间'}: ${clock(log.created_at)}`);
+            if (detail) doc.text(`${en ? 'Summary' : '摘要'}: ${detail}`);
+            doc.moveDown(0.45);
           }
         }
 
@@ -238,7 +272,7 @@ export class AuditPdfService {
             doc.font('CJK')
               .text(`  ${en ? 'Endpoint' : '端点'}: ${truncate(call.endpoint_name, 60)}`)
               .text(`  ${en ? 'Status' : '状态'}: ${call.call_status}  HTTP: ${call.http_status ?? '-'}  ${en ? 'Duration' : '耗时'}: ${call.duration_ms != null ? call.duration_ms + 'ms' : '-'}`)
-              .text(`  ${en ? 'Time' : '时间'}: ${call.created_at.slice(0, 19)}`);
+              .text(`  ${en ? 'Time' : '时间'}: ${clock(call.created_at)}`);
             if (call.error_message) {
               doc.text(`  ${en ? 'Error' : '错误'}: ${truncate(call.error_message, 100)}`);
             }
@@ -288,7 +322,7 @@ export class AuditPdfService {
               : check.passed === 1 ? (en ? 'PASSED' : '通过') : (en ? 'FAILED' : '未通过');
             doc.text(`${en ? 'Stage' : '阶段'}: ${check.check_stage}  ${en ? 'Status' : '状态'}: ${status}`)
               .text(`${en ? 'Reason' : '说明'}: ${check.summary || '-'}`)
-              .text(`${en ? 'Time' : '时间'}: ${check.checked_at}`)
+              .text(`${en ? 'Time' : '时间'}: ${clock(check.checked_at)}`)
               .moveDown(0.3);
           }
         }
@@ -297,10 +331,10 @@ export class AuditPdfService {
         doc.addPage();
         doc.fontSize(11).text(en ? 'Report statistics' : '报告统计', { underline: true });
         doc.fontSize(10)
-          .text(`${en ? 'Audit logs' : '审计日志条数'}: ${auditLogs.length}`)
+          .text(`${en ? 'Audit entries shown (analysis_task)' : '本报告列出的分析任务审计条数'}: ${auditLogs.length}`)
           .text(`${en ? 'Model calls' : '模型调用次数'}: ${callAudits.length}`)
           .text(`${en ? 'Recommendations' : '建议总数'}: ${recommendations.length}`)
-          .text(`${en ? 'Accepted' : '已采纳建议'}: ${recommendations.filter(r => r.expert_decision_status === 'accepted' || r.expert_decision_status === 'partially_accepted').length}`)
+          .text(`${en ? 'Accepted (including partial)' : '已采纳建议（含部分采纳）'}: ${recommendations.filter(r => r.expert_decision_status === 'accepted' || r.expert_decision_status === 'partially_accepted').length}`)
           .text(`${en ? 'Rejected' : '已驳回建议'}: ${recommendations.filter(r => r.expert_decision_status === 'rejected').length}`);
 
         doc.end();

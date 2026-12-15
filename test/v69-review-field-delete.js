@@ -8,7 +8,7 @@ const handlers = new Map();
 const originalHandle = ipcMain.handle;
 ipcMain.handle = (channel, handler) => handlers.set(channel, handler);
 app.whenReady().then(async () => {
-  const scratchRoot = path.resolve('E:/CogniG-scratch/v69-field-delete-20261019');
+  const scratchRoot = path.resolve(require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-field-delete-20261019'));
   const requestedScratch = process.env.FIELD_DELETE_RUN_DIR;
   const scratch = path.resolve(requestedScratch || path.join(scratchRoot, `run-${process.pid}`));
   const validScratch = scratch.toLowerCase().startsWith(`${scratchRoot}${path.sep}`.toLowerCase());

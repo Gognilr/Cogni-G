@@ -5,13 +5,16 @@ z-normalized 形状的 DTW。调用方必须显式提供批次特征和（可选
 访问网络、不持久化，也不会把缺失证据伪装成完整相似度。
 """
 from engines.common import _try_import_ml
+from engines.training_contract import valid_process
 
 
 def _finite_number(value):
+    if isinstance(value, bool):
+        return None
     try:
         value = float(value)
         return value if value == value and abs(value) != float('inf') else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -32,6 +35,8 @@ def _normalise_shap(raw, fields):
 
 
 def _z_norm(np, values):
+    if not isinstance(values, (list, tuple)) or any(_finite_number(v) is None for v in values):
+        return None
     arr = np.asarray(values, dtype=float)
     if arr.ndim != 1 or arr.size < 4 or not np.isfinite(arr).all():
         return None
@@ -61,28 +66,54 @@ def _dtw_shape_distance(np, left, right):
     return float(prev[-1] / (left.size + right.size))
 
 
+def _batch_key(value):
+    if type(value) is int and 0 < value < 2**53:
+        return str(value)
+    if isinstance(value, str) and value and value == value.strip():
+        return value
+    return None
+
+
 def find_similar_batches(payload):
     """Rank candidate batches without external state.
 
     Contract:
-      query: {features: {field: number}, trajectory?: number[]}
-      candidates: [{batch_id, features: {...}, trajectory?: number[]}]
+      process_code: str
+      query: {process_code, batch_id, features: {field: number}, trajectory?: number[]}
+      candidates: [{process_code, batch_id, features: {...}, trajectory?: number[]}]
       shap_importance: {field: signed-or-absolute importance} (optional)
 
     Output always carries evidence_status/reasons. A candidate with neither usable
     static nor trajectory evidence is omitted rather than assigned a synthetic score.
     """
+    payload = payload if isinstance(payload, dict) else {}
+    query = payload.get('query') if isinstance(payload.get('query'), dict) else {}
+    pc = payload.get('process_code')
+    query_id = _batch_key(query.get('batch_id'))
+    if not valid_process(pc) or query.get('process_code') != pc or query_id is None:
+        return {'ok': False, 'error': 'Batch identity or process missing', 'reason': 'BATCH_SCOPE_MISMATCH'}
+    query_features = query.get('features') if isinstance(query.get('features'), dict) else {}
+    supplied = payload.get('candidates')
+    top_k = payload.get('top_k', 5)
+    if not query_features or not isinstance(supplied, list) or type(top_k) is not int or not 1 <= top_k <= 100:
+        return {'ok': False, 'error': 'Invalid comparison request'}
+    # 先隔离再估计协方差与归一化尺度；同批不自匹配，重复批次不能重复加权或任意选一条。
+    scoped = {}
+    for row in supplied:
+        if not isinstance(row, dict) or row.get('process_code') != pc:
+            continue
+        key = _batch_key(row.get('batch_id'))
+        if key is None or key == query_id:
+            continue
+        scoped[key] = None if key in scoped else row
+    candidates = [c for c in scoped.values() if c is not None]
+    if not candidates:
+        return {'ok': True, 'available': False, 'process_code': pc, 'matches': [],
+                'reason': 'NO_COMPARABLE_BATCH_EVIDENCE', 'feature_count': 0}
     ok, modules = _try_import_ml()
     if not ok:
         return {'ok': False, 'error': 'ML dependencies unavailable (numpy required)'}
     np = modules['np']
-    payload = payload if isinstance(payload, dict) else {}
-    query = payload.get('query') if isinstance(payload.get('query'), dict) else {}
-    query_features = query.get('features') if isinstance(query.get('features'), dict) else {}
-    candidates = payload.get('candidates') if isinstance(payload.get('candidates'), list) else []
-    top_k = max(1, min(int(payload.get('top_k', 5) or 5), 100))
-    if not query_features or not candidates:
-        return {'ok': False, 'error': 'query.features and candidates are required'}
 
     # A feature enters covariance only if query + at least three historical batches have it.
     fields = []
@@ -98,8 +129,8 @@ def find_similar_batches(payload):
 
     # Reference covariance is historical-only. Regularization is documented in output.
     covariance_inverse = None
+    reference_rows = []
     if fields:
-        reference_rows = []
         for candidate in candidates:
             features = candidate.get('features') if isinstance(candidate, dict) else None
             row = [_finite_number(features.get(field)) if isinstance(features, dict) else None for field in fields]
@@ -140,7 +171,7 @@ def find_similar_batches(payload):
                     'dtw_distance': dtw_distance, 'reasons': reasons})
 
     if not raw:
-        return {'ok': True, 'available': False, 'matches': [],
+        return {'ok': True, 'available': False, 'process_code': pc, 'matches': [],
                 'reason': 'NO_COMPARABLE_BATCH_EVIDENCE', 'feature_count': len(fields)}
 
     # Normalize each evidence channel by its median to combine heterogeneous units.
@@ -159,7 +190,7 @@ def find_similar_batches(payload):
         complete = row['static_distance'] is not None and row['dtw_distance'] is not None and not row['reasons']
         candidate = row['candidate']
         matches.append({
-            'batch_id': candidate.get('batch_id', candidate.get('id', row['index'])),
+            'process_code': pc, 'batch_id': candidate['batch_id'],
             'similarity': round(1.0 / (1.0 + combined), 6),
             'static_mahalanobis_distance': None if row['static_distance'] is None else round(row['static_distance'], 6),
             'trajectory_dtw_distance': None if row['dtw_distance'] is None else round(row['dtw_distance'], 6),
@@ -167,7 +198,7 @@ def find_similar_batches(payload):
             'evidence_reasons': row['reasons'],
         })
     matches.sort(key=lambda item: item['similarity'], reverse=True)
-    return {'ok': True, 'available': True, 'matches': matches[:top_k],
-            'feature_count': len(fields), 'covariance_reference_count': len(candidates),
+    return {'ok': True, 'available': True, 'process_code': pc, 'matches': matches[:top_k],
+            'feature_count': len(fields), 'covariance_reference_count': len(reference_rows),
             'method': {'static': 'SHAP_WEIGHTED_MAHALANOBIS', 'trajectory': 'Z_NORMALIZED_DTW'},
             'warnings': [shap_note] if shap_note else []}

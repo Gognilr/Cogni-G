@@ -21,8 +21,7 @@ if (i3cG8Mutation) {
   };
 }
 const root = path.resolve(__dirname, '..');
-const scratch = 'E:/CogniG-scratch'; fs.mkdirSync(scratch, { recursive: true });
-const dir = fs.mkdtempSync(path.join(scratch, 'v69-i3c-'));
+const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cogni-v69-i3c-'));
 app.setPath('userData', path.join(dir, 'userData'));
 app.whenReady().then(async () => {
   let passed = 0, failed = 0, exitCode = 1;
@@ -165,7 +164,10 @@ app.whenReady().then(async () => {
         '标签来源回执更正时应立即标注其配对到的另一回执旧窗');
       assert.strictEqual(groupService.resolveImportDataGroup(db, crossWindow), null, '跨回执标签关联的 QUEUED 窗不得作为导入数据组');
       trainingPointsWhileCorrected = trainingPointCount();
-      assert.strictEqual(trainingPointsWhileCorrected, 0, '旧窗被更正标注后训练读口应排除其覆盖的规范点');
+      assert.ok(trainingPointsWhileCorrected < trainingPointsBeforeCorrection, '旧窗覆盖的原回执训练点必须排除');
+      const currentPoints = trainingReader.readProcessWindow({ start: oldWindow.win_start, end: oldWindow.win_end, pageSize: 500 }).points;
+      assert.ok(currentPoints.length > 0 && currentPoints.every(point => point.sources.every(source => source.receiptId !== batchId)),
+        '同窗保留的训练点只能由未被更正的回执支撑');
       console.log(`PASS TRAINING_READER_COUNT_BEFORE_AFTER_CORRECTION ${trainingPointsBeforeCorrection}->${trainingPointsWhileCorrected}`);
       const crossAdmission = require('../dist/services/training-admission-service').evaluateTrainingAdmission(db,
         { purpose: 'RESEARCH', entities: [{ entityType: 'steady_window', entityId: String(crossWindowId) }] });
@@ -284,8 +286,13 @@ app.whenReady().then(async () => {
       assert.strictEqual(candidates.ok, true, '有范围的操作员可读取服务端候选');
       assert.ok(candidates.data.decision.candidates.some(c => c.field_code === 'fcc_rxn_temp'));
       const token = require('../dist/main/ipc-capabilities').capabilityManager.issue('historian.import', operatorId);
-      const allowed = await changeHandler({}, { batch_id: batchId, expected_mapping_revision: candidates.data.current_mapping_revision, choice: { raw_tag: 'PI-1', defer: true } }, token);
-      assert.strictEqual(allowed.ok, true, '有范围与令牌的操作员可修改对应：' + JSON.stringify(allowed));
+      const draft={entry:'RECEIPT',batch_id:batchId,expected_mapping_revision:candidates.data.current_mapping_revision,choice:{raw_tag:'PI-1',defer:true}};
+      assert.strictEqual((await changeHandler({},draft,token)).ok,false,'有导入令牌也不能走旧入口');
+      const impact=await handlers.get('mappingChange:preview')({},{draft});assert.ok(impact.ok,JSON.stringify(impact));
+      const proposal=await handlers.get('mappingChange:propose')({},{draft,preview_hash:impact.data.preview_hash,request_id:require('crypto').randomUUID(),reason:'专项更正'});assert.ok(proposal.ok,JSON.stringify(proposal));assert.equal(proposal.data.status,'PENDING');
+      const approval=require('../dist/main/ipc-capabilities').capabilityManager.issue('mapping.change.approve',operatorId);
+      const allowed=await handlers.get('mappingChange:decide')({},{proposal_id:proposal.data.proposal_id,preview_hash:impact.data.preview_hash,reason:'本人确认',decision:'APPROVE'},approval);
+      assert.ok(allowed.ok,JSON.stringify(allowed));assert.equal(allowed.data.status,'APPROVED');
       assert.strictEqual(rebind.runRebindJob(db, allowed.data.rebind_job_id).status, 'DONE');
       context.setCurrentUser({ id: uid, username: 'i3c', display_name: actor.operatorName, role: 'admin' });
     });

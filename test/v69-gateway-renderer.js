@@ -1,14 +1,16 @@
 'use strict';
 const assert = require('assert');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { _electron } = require('playwright');
 const root = path.resolve(__dirname, '..');
-const receipt = path.join(root, 'docs/V6.9/取证/20261022-T5-T6-T15-T16-网关');
-fs.mkdirSync(receipt, { recursive: true });
 const variant = process.argv.find(arg => arg.startsWith('--variant='))?.split('=')[1] || 'green';
 async function main() {
-  const scratch = fs.mkdtempSync('E:/CogniG-scratch/v69-gateway-renderer-');
+  const isolated = fs.mkdtempSync(path.join(os.tmpdir(), 'cognig-v69-gateway-renderer-'));
+  const scratch = path.join(isolated, 'user-data');
+  const receipt = path.join(isolated, 'screenshots');
+  fs.mkdirSync(receipt);
   let app;
   const errors = [];
   try {
@@ -61,7 +63,19 @@ async function main() {
       await page.locator('[data-action="save-model-form"]').click();
       await page.waitForFunction(() => document.getElementById('modelFormCard').style.display==='none');
     }
-    await save('合成模型甲'); await save('合成模型乙');
+    await page.evaluate(() => applyLoadedPayload('synthetic.cdp', {
+      task: { task_type: 'target_achievement' },
+      request: { messages: [{ role: 'system', content: '合成脱敏正文\n<F_1234>' }] },
+    }));
+    await page.locator('#btnTogglePreview').click();
+    assert.equal(await page.locator('#dataPreview pre').textContent(), '合成脱敏正文\n<F_1234>');
+    assert.ok(await page.locator('#noModelHint').isVisible());
+    await save('合成模型甲');
+    await page.evaluate(() => switchTab('send'));
+    assert.ok(!await page.locator('#noModelHint').isVisible());
+    assert.equal(await page.locator('#modelCheckList input:checked').count(), 1);
+    console.log('PASS Q218_PKG_MESSAGES_AND_NEW_MODEL_REFRESH');
+    await save('合成模型乙');
     assert.equal(await page.locator('.gw-mc-item').count(),2);
     await page.locator('[data-action="delete-model"]').first().click();
     await page.getByRole('button', {name:'确认删除', exact:true}).click();
@@ -127,6 +141,9 @@ async function main() {
     await page.waitForFunction(()=>document.documentElement.lang==='zh-CN' && typeof window.gatewaySetLanguage==='function');
     assert.equal(await page.locator('#gwLanguage').inputValue(),'zh','T18_LANGUAGE_PREFERENCE_PERSISTED');
     console.log('PASS T18_ENGLISH_ALL_TABS_NO_CHINESE; T18_SWITCH_BACK_CHINESE; T18_LANGUAGE_PREFERENCE_PERSISTED');
-  } finally { if(app) await app.close(); }
+  } finally {
+    if (app) await app.close();
+    console.log(`Gateway renderer screenshots: ${receipt}`);
+  }
 }
 main().then(()=>process.exit(0)).catch(error=>{console.error(error);process.exit(1);});

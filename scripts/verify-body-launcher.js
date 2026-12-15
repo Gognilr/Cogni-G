@@ -10,65 +10,92 @@ function ownerTokenFromArgs() {
   return index >= 0 ? String(process.argv[index + 1] || '') : '';
 }
 
-function startBody(ownerToken) {
-  const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
-  const body = pkg.scripts && pkg.scripts['verify:body'];
-  if (typeof body !== 'string' || body.trim() === '') {
-    throw new Error('package.json 缺少 verify:body 脚本。');
-  }
-  if (!/^[a-f0-9]{48}$/.test(ownerToken)) {
-    throw new Error('VERIFY_PROCESS_OWNER_MISSING：缺少受控 owner token。');
-  }
+function splitTopLevelSteps(commandLine) {
+  return String(commandLine || '')
+    .split(/\s*&&\s*/)
+    .map(step => step.trim())
+    .filter(Boolean);
+}
+
+function spawnStep(step, env) {
   if (process.platform === 'win32') {
-    // `call` forces cmd.exe to remain the parent until the complete compound
-    // verify command returns; without it cmd can hand off `node body.js` and exit,
-    // leaving an orphan outside the verified launcher tree.
-    const ownedBody = `set "COGNIG_VERIFY_PROCESS_OWNER=${ownerToken}"&&call ${body}`;
-    return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', ownedBody], {
+    return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `call ${step}`], {
       cwd: process.cwd(),
-      env: process.env,
+      env,
       stdio: 'inherit',
       windowsHide: true,
     });
   }
-  const ownedBody = `COGNIG_VERIFY_PROCESS_OWNER=${ownerToken} ${body}`;
-  return spawn(process.env.SHELL || '/bin/sh', ['-c', ownedBody], {
+  return spawn(process.env.SHELL || '/bin/sh', ['-c', step], {
     cwd: process.cwd(),
-    env: process.env,
+    env,
     stdio: 'inherit',
   });
 }
 
 const ownerToken = ownerTokenFromArgs();
-let child = null;
 let started = false;
 
 function launchBodyOnce() {
   if (started) return;
   started = true;
+  if (!/^[a-f0-9]{48}$/.test(ownerToken)) {
+    console.error('[verify-body-launcher] VERIFY_PROCESS_OWNER_MISSING：缺少受控 owner token。');
+    process.exit(1);
+  }
+  let steps;
   try {
-    child = startBody(ownerToken);
+    const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
+    const body = pkg.scripts && pkg.scripts['verify:body'];
+    if (typeof body !== 'string' || body.trim() === '') {
+      throw new Error('package.json 缺少 verify:body 脚本。');
+    }
+    steps = splitTopLevelSteps(body);
+    if (steps.length === 0) throw new Error('verify:body 不含可执行步骤。');
   } catch (error) {
     console.error(`[verify-body-launcher] ${error.message}`);
     process.exit(1);
+    return;
   }
-  child.once('spawn', () => {
-    // cmd/sh 可能在启动 npm/node 后立即退出，因此这里只回报 PID 作为诊断信息。
-    // 真正的回收根是仍存活的 verify-body-launcher：其命令行含 owner token，
-    // watchdog 从该已验证根快照整个后代树。
-    if (typeof process.send === 'function') process.send({ type: 'body-root', pid: child.pid });
-  });
-  child.once('error', error => {
-    console.error(`[verify-body-launcher] ${error.message}`);
-    process.exit(1);
-  });
-  child.once('exit', (code, signal) => {
-    if (signal) {
-      console.error(`[verify-body-launcher] verify:body 被信号 ${signal} 终止。`);
-      process.exit(1);
+
+  const runEnv = {
+    ...process.env,
+    COGNIG_VERIFY_PROCESS_OWNER: ownerToken,
+  };
+  delete runEnv.COGNIG_VERIFY_ALREADY_BUILT;
+
+  const runIndex = index => {
+    if (index >= steps.length) {
+      process.exit(0);
+      return;
     }
-    process.exit(Number.isInteger(code) ? code : 1);
-  });
+    const step = steps[index];
+    const child = spawnStep(step, runEnv);
+    child.once('spawn', () => {
+      process.send({ type: 'body-root', pid: child.pid });
+    });
+    child.once('error', error => {
+      console.error(`[verify-body-launcher] ${error.message}`);
+      process.exit(1);
+    });
+    child.once('exit', (code, signal) => {
+      if (signal) {
+        console.error(`[verify-body-launcher] verify:body 步骤被信号 ${signal} 终止：${step}`);
+        process.exit(1);
+        return;
+      }
+      // Index is 1-based in this tree's verify:body. Don't log commands or owner tokens.
+      if (Number.isInteger(code)) fs.writeSync(1, '[verify-step-exit] ' + (index + 1) + ' ' + code + '\n');
+      if (code !== 0) {
+        process.exit(Number.isInteger(code) ? code : 1);
+        return;
+      }
+      if (step === 'npm run build') runEnv.COGNIG_VERIFY_ALREADY_BUILT = '1';
+      runIndex(index + 1);
+    });
+  };
+
+  runIndex(0);
 }
 
 if (typeof process.send !== 'function') {

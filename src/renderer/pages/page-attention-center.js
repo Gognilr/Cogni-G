@@ -36,23 +36,41 @@ async function renderAttentionCenter() {
   await _renderAttentionList();
 }
 
+var _attnReadGeneration = 0;
 async function _renderAttentionList() {
   var host = document.getElementById('attnContent');
   if (!host) return;
+  var generation = ++_attnReadGeneration;
+  var visit = window._pageVisit;
+  _attnCache = null;
+  var data = null;
   try {
     var res = await window.api.attention.getOutstanding({
       limit: _attnFilter.pageSize,
+      outstandingOnly: true,
       offset: (_attnFilter.page - 1) * _attnFilter.pageSize,
       severity: _attnFilter.severity,
       showMuted: _attnFilter.showMuted,
     });
-    _attnCache = (res && res.ok !== false) ? (res.data || res) : { findings: [], counts: {} };
-  } catch (e) {
-    _attnCache = { findings: [], counts: {} };
+    data = (res && res.ok !== false) ? (res.ok === true ? res.data : res) : null;
+  } catch (e) { /* 失败不是空列表 */ }
+  if (generation !== _attnReadGeneration || document.getElementById('attnContent') !== host ||
+      visit !== window._pageVisit || (visit && !_isPageVisit(visit))) return;
+  var countsValid = data && data.counts && ['total', 'critical', 'high', 'medium', 'muted'].every(function (key) {
+    return Number.isInteger(data.counts[key]) && data.counts[key] >= 0;
+  });
+  if (!countsValid || !Array.isArray(data.findings) || !Number.isInteger(data.total) || data.total < 0) {
+    _attnCache = null;
+    var toolbar = document.getElementById('attnToolbarHost');
+    if (toolbar) toolbar.innerHTML = '';
+    host.innerHTML = gwEmpty({ icon: 'alert', title: t('读取失败'),
+      action: '<button class="gw-btn" ' + gwAction('attn.retryRead') + '>' + escapeHtml(t('重试')) + '</button>' });
+    return;
   }
-  var findings = (_attnCache && _attnCache.findings) || [];
-  var filteredTotal = Number((_attnCache && _attnCache.total) || 0);
-  var counts = (_attnCache && _attnCache.counts) || { total: 0, critical: 0, high: 0, medium: 0, muted: 0 };
+  _attnCache = data;
+  var findings = data.findings;
+  var filteredTotal = data.total;
+  var counts = data.counts;
 
   if (!findings.length && _attnFilter.page > 1 && filteredTotal <= (_attnFilter.page - 1) * _attnFilter.pageSize) {
     _attnFilter.page--;
@@ -85,7 +103,7 @@ async function _renderAttentionList() {
     host2.innerHTML = gwToolbar({
       subtitle: t('任务派生 · 按严重度排序 · 非实时快照'),
       filters: filters, actions: actions,
-      count: counts.total, countLabel: t('待办'),
+      count: counts[_attnFilter.severity || 'total'], countLabel: t('待办'),
     });
   }
 
@@ -194,14 +212,22 @@ function _attnSetSeverity(val) {
 // 降不到 0——功能名不副实。条数与范围现在都由服务端同一个 CTE 给出。
 // 本操作只标记已确认，不采纳建议、不提交反馈、不改任务状态。
 async function _attnBulkHandleCurrent() {
-  var pending = (_attnCache && _attnCache.counts) ? _attnCache.counts.total : 0;
+  var snapshot = _attnCache, visit = window._pageVisit;
+  var severity = _attnFilter.severity || '', showMuted = !!_attnFilter.showMuted;
+  var pending = snapshot && snapshot.counts && snapshot.counts[severity || 'total'];
+  if (!Number.isSafeInteger(pending) || pending < 0) { showToast(t('读取失败'), 'error'); return; }
   if (!pending) { showToast(t('当前筛选没有可确认的发现'), 'info'); return; }
   showConfirmModal(t('将确认当前筛选的 {n} 条发现（含未加载的后续页）。此操作只标记已确认，不会自动采纳建议或改变任务状态。', { n: pending }), async function() {
-    var res = await window.api.attention.bulkAck({
-      severity: _attnFilter.severity || '',
-      showMuted: !!_attnFilter.showMuted,
-    });
-    if (!res || res.ok === false) { showToast(gwApiErr(res, t('批量确认失败')), 'error'); return; }
+    function current() {
+      return visit === window._pageVisit && (!visit || _isPageVisit(visit)) && snapshot === _attnCache &&
+        severity === _attnFilter.severity && showMuted === !!_attnFilter.showMuted;
+    }
+    if (!current()) return;
+    var res;
+    try { res = await window.api.attention.bulkAck({ severity: severity, showMuted: showMuted }); }
+    catch (_) { if (current()) showToast(t('批量确认失败'), 'error'); return; }
+    if (!current()) return;
+    if (!res || res.ok !== true || !res.data || !Number.isSafeInteger(res.data.acked) || !Number.isSafeInteger(res.data.denied)) { showToast(gwApiErr(res, t('批量确认失败')), 'error'); return; }
     var d = res.data || {};
     // 如实回报：无权限的条数单独说，不混进"已确认"里。
     if (d.denied > 0) {
@@ -255,23 +281,26 @@ async function _attnBulkHandleTask(taskId) {
   });
 }
 
-// 一键前往来源页（决策中心）。带任务上下文供决策中心定位（若其支持）。
+// 直接进入获授权任务的决策详情。
 function _attnGoto(taskId) {
-  try { window._attnFocusTaskId = taskId; } catch (e) { /* ignore */ }
-  switchPage('page-decision-center');
+  if (window._attnDrawerHandle) { window._attnDrawerHandle.close(); window._attnDrawerHandle = null; }
+  return window.openDecisionForTask(taskId);
 }
 
 // 处置：确认 / 静默 / 认领 / 恢复
 async function _attnSetAck(findingKey, state) {
-  try {
-    await window.api.attention.setAck({ findingKey: findingKey, state: state });
-  } catch (e) { /* 失败静默：下次进页重算 */ }
+  var visit = window._pageVisit, res;
+  try { res = await window.api.attention.setAck({ findingKey: findingKey, state: state }); }
+  catch (_) { res = null; }
+  if (visit !== window._pageVisit || (visit && !_isPageVisit(visit))) return;
+  if (!res || res.ok !== true) { showToast(gwApiErr(res, t('操作失败')), 'error'); return; }
   await _renderAttentionList();
   if (window.refreshAttentionBadge) window.refreshAttentionBadge();
 }
 
 // P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）
 gwRegisterActions({
+  'attn.retryRead': function () { return _renderAttentionList(); },
   'attn.setSeverity': function (val) { _attnSetSeverity(val); },
   'attn.bulkHandle': function () { _attnBulkHandleCurrent(); },
   'attn.bulkHandlePage': function () { _attnBulkHandlePage(); },

@@ -30,7 +30,13 @@ app.whenReady().then(async () => {
     // 「能力在、入口没有」的成因——模型注册在真客户环境因此不可达（死层第四次）。
     // 断言就地升级成守住修复：它必须**在** preload 里，而不是必须不在。
     assert(preload.includes("'modelRegistry:registerCandidate'"), 'V6.7 J38：模型注册必须桥到 renderer，摘出 preload 会让这条链重新变成死层');
-    for (const channel of ['task:create', 'rule:checkMLOutput', 'recommendation:decide', 'workflow:submitExecutionFeedback']) {
+    // Q113/Q114: the decision screen reads historical snapshots; it must
+    // never run a new rule check to populate an old decision.
+    for (const retired of ['rule:checkMLOutput','rule:checkRestored']) {
+      assert(!preload.includes(retired), '退役的规则重算入口不得恢复：'+retired);
+    }
+    for (const channel of ['task:create', 'audit:listDecisionSnapshots', 'recommendation:decide', 'workflow:submitExecutionFeedback',
+      'modelRegistry:validate', 'modelRegistry:approve', 'modelRegistry:activate']) {
       // modelRegistry:registerCandidate 在上面单独断言（J38 起它必须公开）。
       assert(preload.includes(`'${channel}'`), `preload 必须公开 ${channel}`);
     }
@@ -44,6 +50,7 @@ app.whenReady().then(async () => {
     const capability = require(dist('main', 'ipc-capabilities')).capabilityManager;
     const addUser = db.prepare('INSERT INTO users (username,display_name,password_hash,role) VALUES (?,?,?,?)');
     const operatorId = Number(addUser.run('t2-owner', 'T2 Owner', 'x', 'operator').lastInsertRowid);
+    const peerId = Number(addUser.run('t2-peer', 'T2 Peer', 'x', 'operator').lastInsertRowid);
     const adminId = Number(addUser.run('t2-admin', 'T2 Admin', 'x', 'admin').lastInsertRowid);
     const validatorId = Number(addUser.run('t2-validator', 'T2 Validator', 'x', 'admin').lastInsertRowid);
     const activatorId = Number(addUser.run('t2-activator', 'T2 Activator', 'x', 'admin').lastInsertRowid);
@@ -57,8 +64,10 @@ app.whenReady().then(async () => {
     const ctx = context.createIpcContext();
     require(dist('main', 'ipc', 'task')).registerTaskHandlers(ctx);
     require(dist('main', 'ipc', 'rule')).registerRuleHandlers(ctx);
+    require(dist('main', 'ipc', 'audit')).registerAuditHandlers(ctx);
     require(dist('main', 'ipc', 'model-registry')).registerModelRegistryHandlers(ctx);
     const invoke = async (channel, ...args) => {
+      assert(preload.includes("'"+channel+"'"), '只调用在用公开 IPC：'+channel);
       const handler = handlers.get(channel); assert(handler, `缺失 handler: ${channel}`); return handler({}, ...args);
     };
 
@@ -70,8 +79,21 @@ app.whenReady().then(async () => {
     assert.strictEqual(task.creator_user_id, operatorId);
     assert.strictEqual(task.creator_name, 'forged', '显示名兼容载荷，但归属必须取会话 user_id');
     const taskId = task.id;
-    const rule = await invoke('rule:checkMLOutput', taskId, { predictions: [] });
-    assert(rule && typeof rule === 'object', '规则 IPC 必须返回可消费结果');
+    // No snapshot means no historical verdict. Seed only the analysis
+    // artifact; the read is through the same public IPC as the decision page.
+    const readHistory = () => invoke('audit:listDecisionSnapshots', taskId);
+    assert.deepStrictEqual(await readHistory(), []);
+    const history = JSON.stringify([{rule_code:'T2-NOTE',violation_level:'SOFT_WARNING'}]);
+    db.prepare("INSERT INTO decision_snapshots (snapshot_id,task_id,triggered_rules) VALUES ('T2-SNAP',?,?)").run(taskId,history);
+    const stored = db.prepare('SELECT * FROM decision_snapshots WHERE task_id=?').all(taskId);
+    assert.strictEqual(stored.length,1);
+    assert.strictEqual(stored[0].triggered_rules,history);
+    assert.deepStrictEqual(await readHistory(),stored);
+    context.setCurrentUser(actor(peerId, 't2-peer', 'T2 Peer', 'operator'));
+    await assert.rejects(readHistory,e=>e.errorCode==='ENTITY_ACCESS_DENIED');
+    context.setCurrentUser(actor(operatorId, 't2-owner', 'T2 Owner', 'operator'));
+    assert.deepStrictEqual(await readHistory(),stored);
+    assert.deepStrictEqual(db.prepare('SELECT * FROM decision_snapshots WHERE task_id=?').all(taskId),stored);
 
     // 推荐是分析输出夹具；后续专家决策与反馈均走真实 workflow IPC/事务。
     const recId = Number(db.prepare(`INSERT INTO recommendations

@@ -21,6 +21,13 @@ interface ProtectedSecretEnvelope {
   versions: ProtectedSecretVersion[];
 }
 
+/** 明文材料仅可进入以备份密码加密的载荷。 */
+export interface BackupKeyring {
+  name: ProtectedSettingSecretName;
+  active_version: number;
+  versions: Array<Omit<ProtectedSecretVersion, 'ciphertext'> & { material: string }>;
+}
+
 export interface CollabMachineSigningKey {
   version: number;
   privateKeyPem: string;
@@ -129,6 +136,43 @@ export class ProtectedSettingsSecretService {
     this.validate(name, plain);
     this.decryptedCache.set(cacheKey, plain);
     return plain;
+  }
+
+  exportBackupKeyrings(db: Database.Database): BackupKeyring[] {
+    return SECRET_NAMES.flatMap(name => {
+      const raw = readSetting(db, protectedKey(name));
+      if (!raw) return [];
+      const envelope = parseEnvelope(raw, name);
+      return [{ name, active_version: envelope.active_version, versions: envelope.versions.map(item => {
+        const material = decryptLocalSecret(item.ciphertext, purpose(name, item.version));
+        this.validate(name, material);
+        return { version: item.version, created_at: item.created_at, material };
+      }) }];
+    });
+  }
+
+  restoreBackupKeyrings(db: Database.Database, keyrings: unknown): void {
+    if (!Array.isArray(keyrings)) throw new Error('备份的密钥环记录无效');
+    let restored = 0;
+    for (const name of SECRET_NAMES) {
+      const raw = readSetting(db, protectedKey(name));
+      if (!raw) continue;
+      const saved = parseEnvelope(raw, name);
+      const portable = keyrings.find((item): item is BackupKeyring => !!item && item.name === name);
+      if (!portable || portable.active_version !== saved.active_version || !Array.isArray(portable.versions)
+          || portable.versions.length !== saved.versions.length) throw new Error('备份的密钥环与主库快照不匹配');
+      const versions = saved.versions.map((item, index) => {
+        const input = portable.versions[index];
+        if (!input || input.version !== item.version || input.created_at !== item.created_at || typeof input.material !== 'string') {
+          throw new Error('备份的密钥版本与主库快照不匹配');
+        }
+        this.validate(name, input.material);
+        return { ...item, ciphertext: encryptLocalSecret(input.material, purpose(name, item.version)).value };
+      });
+      writeSetting(db, protectedKey(name), JSON.stringify({ ...saved, versions }));
+      restored++;
+    }
+    if (restored !== keyrings.length) throw new Error('备份含有重复或未识别的密钥环');
   }
 
   private ensureOne(db: Database.Database, name: ProtectedSettingSecretName, actorName: string): ProtectedSecretEnvelope {

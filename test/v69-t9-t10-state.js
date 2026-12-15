@@ -29,7 +29,7 @@ app.whenReady().then(async()=>{
     require('../dist/main/ipc/model').registerModelHandlers({mainWindowId:null,currentUser:()=>actor,getMainWindow:()=>null,requireAuth:()=>{},assertEntityAccess:()=>{},sensitiveIpcLimiter:{tryRemoveTokens:()=>true}});
     ipcMain.handle=originalHandle;licenseService.requireFeature=()=>{};
     dialog.showSaveDialog=async()=>({canceled:false,filePath:output});
-    cdpExportService.buildPayload=async id=>{assert.equal(taskRepository.getTaskById(id).task_status,'awaiting_offline_result','T10_STATE_ADVANCED_BEFORE_FILE');return Buffer.alloc(40);};
+    cdpExportService.buildPayload=async id=>{assert.equal(taskRepository.getTaskById(id).task_status,'awaiting_offline_result','T10_STATE_ADVANCED_BEFORE_FILE');return {bytes:Buffer.alloc(40),record(){}};};
     const invoke=id=>handlers.get('cdp:export')({sender:{id:1}},id,'',{},capabilityManager.issue('cdp:export',userId));
     await check('T10_FAILED_TASK_OFFLINE_FINAL_AWAITING',async()=>{const id=task('analysis_failed');output=path.join(dir,'success.cdp');const result=await invoke(id);assert.equal(result.ok,true,JSON.stringify(result));assert.equal(taskRepository.getTaskById(id).task_status,'awaiting_offline_result');assert.ok(fs.existsSync(output));});
     await check('T10_STATE_REJECTION_WRITES_NO_FILE',async()=>{const id=task('draft');output=path.join(dir,'rejected.cdp');const result=await invoke(id);assert.equal(result.ok,false);assert.equal(fs.existsSync(output),false);});

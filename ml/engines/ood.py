@@ -25,7 +25,14 @@ def _mspc_fit(np, X_scaled, var_keep=0.90, sp_stats=None):
             return None
         cum = np.cumsum(eigvals) / total
         k = int(np.searchsorted(cum, var_keep) + 1)
-        k = max(1, min(k, d - 1))                   # 至少留 1 个残差维给 SPE
+        # Keep a residual direction and a positive F denominator. A rank-one
+        # point cloud cannot establish independent SIMCA control limits.
+        tol = max(n, d) * np.finfo(float).eps * float(eigvals[0])
+        rank = int(np.count_nonzero(eigvals > tol))
+        max_k = min(d - 1, n - 2, rank - 1)
+        if max_k < 1 or sp_stats is None:
+            return None
+        k = max(1, min(k, max_k))
         P = eigvecs[:, :k]                          # d×k 载荷
         lam = eigvals[:k]                          # 保留特征值
         lam_res = eigvals[k:]                      # 残差特征值（SPE 限用）
@@ -49,13 +56,16 @@ def _mspc_fit(np, X_scaled, var_keep=0.90, sp_stats=None):
                 return float('inf')
             return float(th1 * (term ** (1.0 / h0)))
 
+        lims = [t2_lim(0.95), t2_lim(0.99), spe_lim(0.95), spe_lim(0.99)]
+        if not all(math.isfinite(v) and v > 0 for v in lims):
+            return None  # no valid independent evidence; never publish Infinity
         return {
             'components': P.tolist(), 'eigenvalues': lam.tolist(),
             'residual_eigenvalues': lam_res.tolist(),
             'n_components': int(k), 'n_samples': int(n), 'n_features': int(d),
             'var_explained': round(float(cum[k - 1]), 4),
-            't2_limit_95': t2_lim(0.95), 't2_limit_99': t2_lim(0.99),
-            'spe_limit_95': spe_lim(0.95), 'spe_limit_99': spe_lim(0.99),
+            't2_limit_95': lims[0], 't2_limit_99': lims[1],
+            'spe_limit_95': lims[2], 'spe_limit_99': lims[3],
         }
     except Exception as e:
         print(f'[ML MSPC] 拟合失败（跳过）: {e}')

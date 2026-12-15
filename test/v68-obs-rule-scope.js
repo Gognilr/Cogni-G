@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('assert'),fs=require('fs'),os=require('os'),path=require('path');const {app}=require('electron');const {loadRenderer}=require('./helpers/renderer-vm');
 const root=path.resolve(__dirname,'..');let failed=0,passed=0;async function test(name,fn){try{await fn();passed++;console.log('PASS '+name);}catch(e){failed++;console.error('FAIL '+name+': '+e.stack);}}
-app.whenReady().then(async()=>{const dir=fs.mkdtempSync('E:/CogniG-scratch/v68-obs8-');app.setPath('userData',dir);let database;try{
+app.whenReady().then(async()=>{const dir=fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/v68-obs8-'));app.setPath('userData',dir);let database;try{
  database=require(path.join(root,'dist/main/database'));database.initDatabase(path.join(dir,'scope.db'));const db=database.getDatabase();
  for(const pc of ['obs_fcc','obs_nc'])db.prepare('INSERT INTO process_defs(process_code,process_name) VALUES (?,?)').run(pc,pc);
  for(const [code,pc] of [['obs_fcc_f','obs_fcc'],['obs_nc_f','obs_nc'],['obs_shared',null]])db.prepare('INSERT INTO field_dictionary(field_code,field_name,unit,process_code) VALUES (?,?,?,?)').run(code,code,'℃',pc);

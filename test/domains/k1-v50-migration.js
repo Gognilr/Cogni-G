@@ -1,5 +1,7 @@
 'use strict';
 
+const { reverseEvidenceFixturePacks } = require('./migration-reliability');
+
 /** V6.3 Q1：V6.0 K1 v50 资格/证据合包迁移领域。 */
 async function run({
   R, testDir, path, fs, db, dbMod, C, V50_REVERSE_SQL,
@@ -47,7 +49,7 @@ async function run({
       const k1Upgrade = path.join(k1Dir, 'upgrade.db');
       fs.copyFileSync(k1Base, k1Upgrade);
       let reverseErr = null;
-      try { const d = new BetterSqliteK1(k1Upgrade); require('../helpers/reverse-v117-fixture')(d,migK1); d.exec(migK1.V60_REVERSE_SQL + migK1.V59_REVERSE_SQL + V50_REVERSE_SQL); d.pragma('user_version = 49'); d.close(); } catch (e) { reverseErr = e; }
+      try { const d = new BetterSqliteK1(k1Upgrade); reverseEvidenceFixturePacks(d, migK1); require('../helpers/reverse-v117-fixture')(d,migK1); d.exec(migK1.V60_REVERSE_SQL + migK1.V59_REVERSE_SQL + V50_REVERSE_SQL); d.pragma('user_version = 49'); d.close(); } catch (e) { reverseErr = e; }
       await t('SK1-3 路径④反向脚本：六表摘净并回到 v49', () => {
         if (reverseErr) throw reverseErr;
         const d = new BetterSqliteK1(k1Upgrade);
@@ -66,7 +68,7 @@ async function run({
       const k1Fail = path.join(k1Dir, 'fail.db');
       fs.copyFileSync(k1Base, k1Fail);
       let seedErr = null;
-      try { const d = new BetterSqliteK1(k1Fail); require('../helpers/reverse-v117-fixture')(d,migK1); d.exec(migK1.V60_REVERSE_SQL + migK1.V59_REVERSE_SQL + V50_REVERSE_SQL); d.exec('CREATE TABLE model_qualifications (id TEXT PRIMARY KEY)'); d.pragma('user_version = 49'); d.close(); } catch (e) { seedErr = e; }
+      try { const d = new BetterSqliteK1(k1Fail); reverseEvidenceFixturePacks(d, migK1); require('../helpers/reverse-v117-fixture')(d,migK1); d.exec(migK1.V60_REVERSE_SQL + migK1.V59_REVERSE_SQL + V50_REVERSE_SQL); d.exec('CREATE TABLE model_qualifications (id TEXT PRIMARY KEY)'); d.pragma('user_version = 49'); d.close(); } catch (e) { seedErr = e; }
       await t('SK1-5 路径③失败夹具：v49 态预置畸形资格表', () => { if (seedErr) throw seedErr; });
       let failedMigration = null, failState = null;
       try { dbMod.initDatabase(k1Fail); } catch (e) { failedMigration = e; }

@@ -45,6 +45,7 @@ export interface RebindProgress {
   skipped: Array<{ batch_id: number; reason: string }>;
   unchanged: number[];
   written: Record<string, number>;
+  qualityPending?: number[];
 }
 
 export interface RebindResult {
@@ -72,6 +73,18 @@ export function bindingFromProfileRevision(
   mappingRevision: number,
   frozenPlan?: unknown,
 ): ReceiptBinding {
+  if (mappingRevision <= 0) return plannedBinding([],[],new Map(),frozenPlan);
+  const choices = readColumnMappingChoices(db, profileId, profileVersion, mappingRevision);
+  const rows = db.prepare(`SELECT raw_tag_normalized, field_code, scale_factor, offset_value FROM source_profile_mappings
+    WHERE profile_id=? AND profile_version=? AND mapping_revision=?`).all(profileId, profileVersion, mappingRevision) as Array<{
+    raw_tag_normalized: string; field_code: string; scale_factor: number; offset_value: number;
+  }>;
+  const ignored = hasTable(db,'source_profile_ignored_tags') ? db.prepare('SELECT raw_tag_normalized FROM source_profile_ignored_tags WHERE profile_id=? AND profile_version=? AND mapping_revision=?').all(profileId,profileVersion,mappingRevision) as Array<{raw_tag_normalized:string}> : [];
+  return plannedBinding(rows,ignored.map(x=>x.raw_tag_normalized),choices,frozenPlan);
+}
+
+type BindingRow = {raw_tag_normalized:string;field_code:string;scale_factor:number;offset_value:number};
+function plannedBinding(rows:BindingRow[], ignored:string[], choices:ReadonlyMap<string,string>, frozenPlan:unknown):ReceiptBinding {
   const binding: ReceiptBinding = { byTag: new Map(), ignored: new Set() };
   const plan = frozenPlan as { decisions?: Array<{ raw_tag: string; disposition: string; applied_mapping: { field_code: string; scale_factor: number; offset_value: number; template_id?: string | null } | null }> } | undefined;
   for (const decision of plan?.decisions ?? []) {
@@ -80,23 +93,10 @@ export function bindingFromProfileRevision(
       binding.byTag.set(normalizeRawTag(decision.raw_tag), { field_code: applied.field_code, scale: applied.scale_factor, offset: applied.offset_value });
     }
   }
-  if (mappingRevision <= 0) return binding;
-  const choices = readColumnMappingChoices(db, profileId, profileVersion, mappingRevision);
-  const rows = db.prepare(`SELECT raw_tag_normalized, field_code, scale_factor, offset_value FROM source_profile_mappings
-    WHERE profile_id=? AND profile_version=? AND mapping_revision=?`).all(profileId, profileVersion, mappingRevision) as Array<{
-    raw_tag_normalized: string; field_code: string; scale_factor: number; offset_value: number;
-  }>;
   for (const row of rows) {
     binding.byTag.set(normalizeRawTag(row.raw_tag_normalized), { field_code: row.field_code, scale: row.scale_factor, offset: row.offset_value });
   }
-  if (hasTable(db, 'source_profile_ignored_tags')) {
-    const ignored = db.prepare(`SELECT raw_tag_normalized FROM source_profile_ignored_tags
-      WHERE profile_id=? AND profile_version=? AND mapping_revision=?`).all(profileId, profileVersion, mappingRevision) as Array<{ raw_tag_normalized: string }>;
-    for (const row of ignored) {
-      const key = normalizeRawTag(row.raw_tag_normalized);
-      if (!binding.byTag.has(key)) binding.ignored.add(key);
-    }
-  }
+  for (const key of ignored.map(normalizeRawTag)) if(!binding.byTag.has(key)) binding.ignored.add(key);
   for (const [tag, choice] of choices) {
     if (choice === 'MAPPED') {
       if (!rows.some(row => normalizeRawTag(row.raw_tag_normalized) === tag)) binding.byTag.delete(tag);
@@ -108,6 +108,7 @@ export function bindingFromProfileRevision(
   }
   return binding;
 }
+
 
 function frozenPlanOf(db: Database.Database, batchId: number): unknown | null {
   const row = db.prepare('SELECT mapping_plan_json FROM historian_import_mapping_receipts WHERE batch_id=?').get(batchId) as { mapping_plan_json: string } | undefined;
@@ -167,6 +168,21 @@ function receiptsOfProfile(db: Database.Database, profileId: string, profileVers
     JOIN historian_import_batches h ON h.batch_id=r.batch_id
     WHERE r.profile_id=? AND r.profile_version=?`).all(profileId, profileVersion) as Array<{ batch_id: number }>) ids.add(Number(row.batch_id));
   return [...ids].sort((a, b) => a - b);
+}
+
+/** The dry-run and the job read the very same receipt union, frozen template and binding semantics. */
+export function previewRebind(db:Database.Database, profileId:string, profileVersion:number, rows:BindingRow[], ignored:string[], choices:ReadonlyMap<string,string>) {
+  const scanned=receiptsOfProfile(db,profileId,profileVersion), affected:number[]=[], unavailable:number[]=[];
+  const fields=new Set<string>();
+  for (const id of scanned) {
+    const raw=db.prepare('SELECT 1 FROM historian_raw_blocks WHERE batch_id=? LIMIT 1').get(id) || readLabRawRecords(db,id).length>0;
+    const current=raw ? receiptBindingNow(db,id) : null;
+    if(!current){unavailable.push(id);continue;}
+    const target=plannedBinding(rows,ignored,choices,frozenPlanOf(db,id));
+    const diff=diffBindings(current.binding,target);
+    if(diff.changed||hasStaleUnmappedRows(db,id,target)){affected.push(id);for(const field of diff.fields)fields.add(field);}
+  }
+  return {scanned,affected,unavailable,fields:[...fields].sort()};
 }
 
 /**
@@ -310,6 +326,7 @@ export function runRebindJob(db: Database.Database, jobId: string, options: { ma
               row.reason === 'REVOKE' ? 'REVOKE' : 'REBIND', jobId, row.actor_name, new Date().toISOString(),
             );
             progress.written[batchId] = derived.created + derived.reused + derived.conflicts;
+            (progress.qualityPending ??= []).push(batchId);
           } else {
             progress.unchanged.push(batchId);
           }
@@ -349,13 +366,50 @@ export function runPendingRebindJobs(db: Database.Database): RebindJobView[] {
 }
 
 let scheduled = false;
+
+/** 质量结果和待重评标记在同一个事务提交，重启也能补上已提交的回执。 */
+export function runPendingRebindQualityAssessments(
+  db: Database.Database,
+  reassess: (batchId: number) => void,
+  onError?: (error: Error) => void,
+  maxReceipts = Number.POSITIVE_INFINITY,
+  failedThisRun = new Set<string>(),
+): boolean {
+  const pending = db.prepare(`SELECT j.job_id, q.value AS batch_id
+    FROM historian_rebind_jobs j, json_each(j.progress_json, '$.qualityPending') q
+    WHERE j.job_id || ':' || q.value NOT IN (SELECT value FROM json_each(?))
+    ORDER BY j.created_at, j.rowid, q.key LIMIT ?`)
+    .all(JSON.stringify([...failedThisRun]), Number.isFinite(maxReceipts) ? maxReceipts + 1 : -1) as Array<{ job_id: string; batch_id: number }>;
+  for (const { job_id, batch_id } of pending.slice(0, maxReceipts)) {
+    try {
+      db.transaction(() => {
+        const progress = getRebindJob(db, job_id)?.progress;
+        if (!progress?.qualityPending?.includes(batch_id)) return;
+        if (db.prepare('SELECT 1 FROM historian_import_batches WHERE batch_id=?').get(batch_id)) reassess(batch_id);
+        progress.qualityPending = progress.qualityPending.filter(id => id !== batch_id);
+        db.prepare('UPDATE historian_rebind_jobs SET progress_json=? WHERE job_id=?').run(JSON.stringify(progress), job_id);
+      })();
+    } catch (error) {
+      failedThisRun.add(`${job_id}:${batch_id}`);
+      onError?.(new Error(`回执 #${batch_id} 更正后的质量评估失败：${(error as Error).message}`));
+    }
+  }
+  return pending.length > maxReceipts;
+}
+
 /**
  * 主进程里异步跑未完成的作业：每轮推进一个回执后让出事件循环，不卡界面。
  * 重复调用只排一轮；调度异常交给 onError 记录，持久作业留待下次调度。
  */
-export function scheduleRebindJobs(getDb: () => Database.Database, onError?: (error: Error) => void, onComplete?: (job: RebindJobView) => void): void {
+export function scheduleRebindJobs(
+  getDb: () => Database.Database,
+  onError?: (error: Error) => void,
+  onComplete?: (job: RebindJobView) => void,
+  reassess?: (batchId: number) => void,
+): void {
   if (scheduled) return;
   scheduled = true;
+  const failedThisRun = new Set<string>();
   const tick = (): void => {
     let more = false;
     try {
@@ -367,6 +421,7 @@ export function scheduleRebindJobs(getDb: () => Database.Database, onError?: (er
         if (progressed.status === 'DONE') onComplete?.(progressed);
         more = true;
       }
+      if (reassess && runPendingRebindQualityAssessments(db, reassess, onError, 1, failedThisRun)) more = true;
     } catch (error) {
       onError?.(error as Error);
     }

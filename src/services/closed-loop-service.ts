@@ -1,3 +1,5 @@
+import { readRejectionReasons } from '../shared/contracts/rejection-reasons';
+import { getDatabase } from '../main/database';
 import { taskRepository } from '../repositories/task-repository';
 import { restoreOutboundIdentityPayload } from './outbound/outbound-identity-projection';
 import { processRepository } from '../repositories/process-repository';
@@ -7,13 +9,14 @@ import { auditRepository } from '../repositories/audit-repository';
 import { taskStateMachine } from './task-state-machine';
 import { caseAutoSedimentationService } from './case-auto-sedimentation-service';
 import { isScaleupDeductionTaskType } from '../shared/scaleup-deduction-exclusion';
-import { TaskStatus, AuditActionCode, CaseType, ConclusionFlag, ExperienceType } from '../shared/enums';
+import { TaskStatus, AuditActionCode, CaseType } from '../shared/enums';
 
 export interface DeviationSummary {
   total_recommendations: number;
   accepted_count: number;
   partially_accepted_count: number;
   rejected_count: number;
+  pending_count: number;
   deviations: DeviationItem[];
   overall_conclusion: string;
 }
@@ -41,7 +44,7 @@ export interface ExperienceDraft {
 }
 
 export interface ReviewResult {
-  deviation_summary: DeviationSummary;
+  deviation_summary: DeviationSummary | null;
   experience_drafts: ExperienceDraft[];
   case_review_id: number | null;
 }
@@ -55,6 +58,7 @@ export class ClosedLoopService {
     const partially = recommendations.filter(r => r.expert_decision_status === 'partially_accepted');
     const rejected = recommendations.filter(r => r.expert_decision_status === 'rejected');
 
+    const pendingCount = recommendations.length - accepted.length - partially.length - rejected.length;
     const deviations: DeviationItem[] = [];
     for (const rec of recommendations) {
       const suggestedRange = rec.suggested_range_min != null && rec.suggested_range_max != null
@@ -64,14 +68,16 @@ export class ClosedLoopService {
       let deviationDesc = '';
       if (rec.expert_decision_status === 'accepted') {
         deviationDesc = rec.final_execution_value != null
-          ? `执行值: ${rec.final_execution_value} ${rec.unit || ''}，建议范围: ${suggestedRange}`
-          : '已采纳，但未记录执行值';
+          ? `已采纳，决策记录值: ${rec.final_execution_value} ${rec.unit || ''}，建议范围: ${suggestedRange}`
+          : '已采纳，但无决策记录值';
       } else if (rec.expert_decision_status === 'partially_accepted') {
         deviationDesc = rec.final_execution_value != null
-          ? `部分采纳，执行值: ${rec.final_execution_value} ${rec.unit || ''}，建议范围: ${suggestedRange}`
-          : '部分采纳，但未记录执行值';
-      } else {
+          ? `部分采纳，决策记录值: ${rec.final_execution_value} ${rec.unit || ''}，建议范围: ${suggestedRange}`
+          : '部分采纳，但无决策记录值';
+      } else if (rec.expert_decision_status === 'rejected') {
         deviationDesc = `已驳回，建议范围: ${suggestedRange}`;
+      } else {
+        deviationDesc = `尚未形成有效决策，建议范围: ${suggestedRange}`;
       }
 
       if (rec.expert_feedback_note) {
@@ -87,20 +93,19 @@ export class ClosedLoopService {
       });
     }
 
-    let overallConclusion = '';
-    if (rejected.length === recommendations.length) {
-      overallConclusion = '所有建议均被驳回，模型建议与专家判断存在较大偏差。';
-    } else if (partially.length > 0) {
-      overallConclusion = `部分建议被部分采纳或驳回（${partially.length}条部分采纳，${rejected.length}条驳回），模型建议存在一定偏差。`;
-    } else {
-      overallConclusion = `所有建议均被采纳（${accepted.length}条），模型建议与专家判断基本一致。`;
-    }
+    // 决策、实际执行和随后测得的效果不是同一个事实。对未识别状态保留待决，
+    // 不把“没有驳回”当作“全部采纳”，也不从采纳率推断工艺是否改善。
+    const counts = `${accepted.length} 条采纳，${partially.length} 条部分采纳，${rejected.length} 条驳回，${pendingCount} 条待决`;
+    const overallConclusion = pendingCount > 0
+      ? `${counts}。尚有建议未决，暂不能形成完整复盘结论。`
+      : `${counts}。以上仅为决策记录，不代表实际执行或效果。`;
 
     return {
       total_recommendations: recommendations.length,
       accepted_count: accepted.length,
       partially_accepted_count: partially.length,
       rejected_count: rejected.length,
+      pending_count: pendingCount,
       deviations,
       overall_conclusion: overallConclusion,
     };
@@ -109,8 +114,8 @@ export class ClosedLoopService {
   /**
    * 经验沉淀候选生成（正/反双向）。
    *
-   * - 正向（accepted / partially_accepted）：沉淀「推荐动作 + 成功信号」，
-   *   成功信号优先取本任务真实反馈结果（execution_feedbacks.actual_result_summary）。
+   * - 正向（accepted / partially_accepted）：保留「推荐动作 + 决策记录值」供核对，
+   *   任务级反馈文字供人工核对，不是逐条成功证据。
    * - 反向（rejected）：沉淀「禁止动作 + 风险信号」，风险信号取驳回标签 + 专家备注 + 偏差原因。
    *   反向经验喂给 prompt-rendering-service 一直空着的 forbidden_action 槽位（「别再犯」类教训）。
    *
@@ -125,7 +130,7 @@ export class ClosedLoopService {
     if (isScaleupDeductionTaskType((task as { task_type?: string | null }).task_type)) return [];
 
     // 取本任务最新一条执行反馈（getExecutionFeedbacksByTask 按 created_at DESC，[0] 为最新），
-    // 用真实结果增强成功/风险信号；无反馈则降级用建议自身字段。
+    // 原有任务级摘要只读展示，不用它替代逐条执行结果。
     let fbResult: string | null = null;
     let fbDeviation: string | null = null;
     try {
@@ -174,8 +179,8 @@ export class ClosedLoopService {
           experience_body: [
             ...bodyCommon,
             `⚠ 拦截历史: ${flagText}`,
-            `实际执行: ${rec.final_execution_value ?? '未记录'} ${rec.unit || ''}`,
-            `实际结果: ${fbResult || '未记录'}`,
+            `决策记录值: ${rec.final_execution_value ?? '未记录'} ${rec.unit || ''}`,
+            `任务反馈摘要（归属待核）: ${fbResult || '未记录'}`,
             `专家备注: ${rec.expert_feedback_note || '无'}`,
           ].join('\n'),
           source_task_id: taskId,
@@ -186,14 +191,15 @@ export class ClosedLoopService {
           experience_code: `EXP-POS-${codeBase}-${rec.recommendation_code}`,
           experience_title: `经验·${rec.goal_text.slice(0, 28)}`,
           experience_type: 'tuning',
-          recommended_action: `${rec.action_direction} ${rec.action_target_name}，执行值 ${rec.final_execution_value ?? rec.suggested_range_min ?? '待定'} ${rec.unit || ''}`,
+          recommended_action: `${rec.action_direction} ${rec.action_target_name}，决策记录值 ${rec.final_execution_value ?? '待定'} ${rec.unit || ''}`,
           forbidden_action: null,
-          success_signal: fbResult || (rec.final_execution_value != null ? `执行值为 ${rec.final_execution_value} ${rec.unit || ''}` : null),
+          // 尚无逐条、可核对的效果证据。不要把决策值或任务级自由文本写成成功信号。
+          success_signal: null,
           risk_signal: rec.risk_notes || null,
           experience_body: [
             ...bodyCommon,
-            `实际执行: ${rec.final_execution_value ?? '未记录'} ${rec.unit || ''}`,
-            `实际结果: ${fbResult || '未记录'}`,
+            `决策记录值: ${rec.final_execution_value ?? '未记录'} ${rec.unit || ''}`,
+            `任务反馈摘要（归属待核）: ${fbResult || '未记录'}`,
             `约束与风险: ${rec.constraint_notes || '无'} | ${rec.risk_notes || '无'}`,
             `专家备注: ${rec.expert_feedback_note || '无'}`,
           ].join('\n'),
@@ -227,140 +233,108 @@ export class ClosedLoopService {
     return drafts;
   }
 
-  /** 解析 recommendations.rejection_tags_json（[{label,category}|{parent,child}] 等）为「大类/子项」可读串。 */
   private _parseRejectionTags(raw: string | null | undefined): string {
-    if (!raw) return '';
-    try {
-      const tags = JSON.parse(raw) as Array<{ parent?: string; child?: string; label?: string; category?: string }>;
-      if (!Array.isArray(tags)) return '';
-      return tags
-        .map(t => {
-          const cat = t.category ?? t.parent ?? '';
-          const item = t.label ?? t.child ?? '';
-          return cat && item ? `${cat}/${item}` : (item || cat);
-        })
-        .filter(Boolean)
-        .join('、');
-    } catch {
-      return '';
-    }
+    return readRejectionReasons(raw).localText;
   }
 
   createCaseReviewFromTask(taskId: number) {
-    const caseReview = ruleRepository.createCaseReviewFromTask(taskId);
-    if (!caseReview) return null;
-
-    const deviationSummary = this.generateDeviationSummary(taskId);
-    if (!deviationSummary) return caseReview;
-
-    const conclusionFlag = this.determineConclusionFlag(deviationSummary);
-    let caseType = CaseType.SUCCESS;
-    if (conclusionFlag === 'risk') caseType = CaseType.DEVIATION;
-    else if (conclusionFlag === 'fail') caseType = CaseType.FAILURE;
-
-    return ruleRepository.updateCaseReview(caseReview.id, {
-      deviation_summary: deviationSummary.overall_conclusion,
-      review_summary: JSON.stringify(deviationSummary),
-      case_type: caseType,
-    }) || caseReview;
+    return this.recordDecisionDifference(taskId, false);
   }
 
-  completeReview(taskId: number, operatorName: string): ReviewResult | null {
-    const task = taskRepository.getTaskById(taskId);
-    if (!task) return null;
+  private hasDecisionDifference(summary: DeviationSummary | null): summary is DeviationSummary {
+    return summary != null && summary.pending_count === 0 &&
+      (summary.partially_accepted_count > 0 || (summary.accepted_count > 0 && summary.rejected_count > 0));
+  }
 
-    const deviationSummary = this.generateDeviationSummary(taskId);
-    const experienceDrafts = this.generateExperienceDrafts(taskId);
+  private recordDecisionDifference(taskId: number, completing: boolean) {
+    if (!Number.isSafeInteger(taskId) || taskId <= 0) return null;
+    return getDatabase().transaction(() => {
+      const summary = this.generateDeviationSummary(taskId);
+      if (summary?.pending_count) throw new Error('还有建议待决，请先核对。');
+      if (!this.hasDecisionDifference(summary)) return null;
+      const created = ruleRepository.createCaseReviewFromTask(taskId, completing);
+      if (!created) return null;
+      const review = JSON.stringify(summary);
+      const saved = ruleRepository.updateCaseReview(created.id, {
+        deviation_summary: summary.overall_conclusion,
+        review_summary: review,
+      });
+      if (!saved || saved.id !== created.id || !Number.isSafeInteger(saved.id) || saved.id <= 0 ||
+          saved.linked_task_id !== taskId || saved.case_type !== CaseType.DEVIATION ||
+          (saved.golden_flag !== false && (saved.golden_flag as unknown) !== 0) ||
+          saved.review_summary !== review || saved.deviation_summary !== summary.overall_conclusion) {
+        throw new Error('偏差案例未保存');
+      }
+      return saved;
+    })();
+  }
 
-    taskRepository.updateTask(taskId, {
-      review_status: 'completed',
-      expert_note: deviationSummary?.overall_conclusion || null,
-    } as any);
+  completeReview(taskId: number, operatorName: string): ReviewResult {
+    const result = getDatabase().transaction((): ReviewResult => {
+      const task = taskRepository.getTaskById(taskId);
+      if (!task || task.is_archived || task.task_status !== TaskStatus.REVIEWING) {
+        throw new Error('任务不在复盘中，请刷新后按当前状态操作');
+      }
+      const summary = this.generateDeviationSummary(taskId);
+      if (summary?.pending_count) throw new Error('还有建议待决，请先核对。');
+      const drafts = this.generateExperienceDrafts(taskId);
+      if (!taskStateMachine.transition(taskId, TaskStatus.REVIEW_COMPLETED, operatorName)) {
+        throw new Error('任务状态已改变，请刷新后重试');
+      }
+      const updated = taskRepository.updateTask(taskId, {
+        review_status: 'completed',
+        ...(summary && !task.expert_note ? { expert_note: summary.overall_conclusion } : {}),
+      });
+      if (!updated || updated.review_status !== 'completed') throw new Error('任务复盘未保存');
 
-    taskStateMachine.transition(taskId, TaskStatus.REVIEW_COMPLETED, operatorName);
+      // 自动路径只为有明确分歧的决策创建“偏差”记录。库中没有“效果待证”的案例类型：
+      // 单凭全采纳 / 全驳回或没有建议，不能自动建立成功 / 失败案例。人工入口同样受限，只有同任务同完整偏差正文才视为自动路径的重复项。
+      let caseId: number | null = null;
+      if (this.hasDecisionDifference(summary) && !isScaleupDeductionTaskType(task.task_type)
+        && !getDatabase().prepare(`SELECT 1 FROM case_reviews
+          WHERE linked_task_id=? AND case_type=? AND deviation_summary=? AND review_summary=? LIMIT 1`)
+          .get(taskId, CaseType.DEVIATION, summary.overall_conclusion, JSON.stringify(summary))) {
+        const saved = this.recordDecisionDifference(taskId, true);
+        if (!saved || saved.case_type !== CaseType.DEVIATION) throw new Error('偏差案例未保存');
+        caseId = saved.id;
+      }
+      auditRepository.writeAuditLog({
+        action_code: AuditActionCode.REVIEW_COMPLETED,
+        action_target_type: 'analysis_task',
+        action_target_id: taskId,
+        operator_name: operatorName,
+        detail_json: JSON.stringify({
+          deviation_summary: summary?.overall_conclusion,
+          experience_drafts_count: drafts.length,
+          case_review_id: caseId,
+        }),
+      });
+      return { deviation_summary: summary, experience_drafts: drafts, case_review_id: caseId };
+    })();
 
-    let caseReviewId: number | null = null;
-    try {
-      const caseReview = this.createCaseReviewFromTask(taskId);
-      if (caseReview) caseReviewId = caseReview.id;
-    } catch {
-      // Case review creation is best-effort
+    // 原可选派生不在复盘事务内；不对无案例的行调用语料沉淀。
+    if (result.case_review_id != null) {
+      try { caseAutoSedimentationService.sediment(taskId, result.case_review_id); } catch { /* 辅助动作 */ }
     }
-    try { caseAutoSedimentationService.sediment(taskId, caseReviewId); } catch { /* evidence sedimentation is best-effort */ }
-
-    // P2-T9: 样本权重分层 — 根据偏差摘要自动分类并写入 execution_feedbacks
     try {
-      const sampleClass = this._classifyFeedbackSample(deviationSummary);
+      const sampleClass = this._classifyFeedbackSample(result.deviation_summary);
       const sampleWeight = sampleClass === 'A' ? 1.0 : (sampleClass === 'B' ? 0.5 : 2.0);
       recommendationRepository.updateTaskFeedbackSampleClass(taskId, sampleClass, sampleWeight);
-    } catch {
-      // 样本分类为尽力而为，失败不阻断主流程
-    }
-
-    auditRepository.writeAuditLog({
-      action_code: AuditActionCode.REVIEW_COMPLETED,
-      action_target_type: 'analysis_task',
-      action_target_id: taskId,
-      operator_name: operatorName,
-      detail_json: JSON.stringify({
-        deviation_summary: deviationSummary?.overall_conclusion,
-        experience_drafts_count: experienceDrafts.length,
-        case_review_id: caseReviewId,
-      }),
-    });
-
-    return {
-      deviation_summary: deviationSummary!,
-      experience_drafts: experienceDrafts,
-      case_review_id: caseReviewId,
-    };
-  }
-
-  convertDraftToExperience(draft: ExperienceDraft, ownerName: string): boolean {
-    try {
-      ruleRepository.createExpertExperience({
-        experience_code: draft.experience_code,
-        experience_title: draft.experience_title,
-        experience_type: draft.experience_type as ExperienceType,
-        applicable_goal_type: null,
-        applicable_area_code: null,
-        applicable_stage_code: null,
-        applicable_unit_code: null,
-        trigger_condition: null,
-        recommended_action: draft.recommended_action,
-        forbidden_action: draft.forbidden_action,
-        success_signal: draft.success_signal,
-        risk_signal: draft.risk_signal,
-        experience_body: draft.experience_body,
-        owner_expert_name: ownerName,
-        enabled: true,
-        // 经验沉淀闭环：回填来源任务，支持「哪些经验来自任务 X」溯源
-        source_task_id: draft.source_task_id ?? null,
-      });
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  private determineConclusionFlag(summary: DeviationSummary | null): ConclusionFlag {
-    if (!summary) return ConclusionFlag.PASS;
-    if (summary.rejected_count === summary.total_recommendations) return ConclusionFlag.FAIL;
-    if (summary.partially_accepted_count > 0 || summary.rejected_count > 0) return ConclusionFlag.RISK;
-    return ConclusionFlag.PASS;
+    } catch { /* 旧样本分类不参与复盘提交，也不是有效性判定 */ }
+    return result;
   }
 
   /**
    * P2-T9 样本权重分层：根据偏差摘要计算反馈样本分类。
    *
    * 分类规则：
-   *   A（正样本，weight=1.0）: rejected_count === 0（所有建议全部采纳）
+   *   A（正样本，weight=1.0）: 所有建议全部采纳
    *   C（负样本，weight=2.0）: rejected_count / total >= 0.8（80%以上被驳回）
    *   B（混合，weight=0.5）  : 介于两者之间
    */
   private _classifyFeedbackSample(summary: DeviationSummary | null): 'A' | 'B' | 'C' {
     if (!summary || summary.total_recommendations === 0) return 'B';
-    if (summary.rejected_count === 0) return 'A';
+    if (summary.accepted_count === summary.total_recommendations) return 'A';
     const rejectedRatio = summary.rejected_count / summary.total_recommendations;
     if (rejectedRatio >= 0.8) return 'C';
     return 'B';

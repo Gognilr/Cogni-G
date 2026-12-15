@@ -6,7 +6,7 @@
  * （recordPrediction / recordActual）服务层与 handler 都在，但 **preload 没桥到渲染层**
  * （V6.3 R2 把它们判成 backend_only 摘掉了），也没有任何服务端自动登记 ⇒ 这张表恒为 0 行。
  * 后果不是"少一张表"：模型资格的 `verified_labels_by_target` 数的就是这张表里
- * actual_value 非空的行，于是 M8 的证据完成**永远到不了**，正式建议链也就永远开不了。
+ * 同工艺、批次已确认且独立核验的任务测量（按不同任务计数），于是 M8 的证据完成**永远到不了**，正式建议链也就永远开不了。
  *
  * 判据守**能力**：台账写得进、实绩回得了、误差与覆盖率由服务端现算、入口真的桥到渲染层，
  * 且资格评估读到的「已核验标签」真的随之增加。
@@ -110,6 +110,37 @@ app.whenReady().then(() => {
     passed += 1;
 
     // ── ④ 区间覆盖率按真值算 ─────────────────────────────────────────────────
+    assert.strictEqual(observations.coverage(model.id).total,0,'手工输入留在台账，但不能代替引擎预测');
+    assert.strictEqual(prediction.data_origin,'TEST_MANUAL');
+    // 守住原来的覆盖率及资格读口，同时用产品自动登记而非人工输入构造两条有效证据。
+    db.prepare("UPDATE ml_model_registry SET status='active' WHERE id=?").run(model.id);
+    db.prepare("INSERT INTO process_defs(process_code,process_name,is_builtin) VALUES ('j41_pc','J41 fixture',1)").run();
+    const reviewedMeasurement = require('./reviewed-measurement-fixture');
+    function measured(day,point,low,high,actual,withSource=true) {
+      const at = '2026-07-'+day+'T00:00:00.000Z';
+      const sampled = '2026-07-'+day+'T02:00:00.000Z';
+      const batch = 'J41-B-'+day;
+      db.prepare(`INSERT INTO production_batches(id,process_code,batch_type,batch_no,status,created_at,updated_at)
+        VALUES (?,'j41_pc','production',?,'confirmed',?,?)`).run(batch,batch,at,at);
+      // The gate counts distinct tasks, not two predictions on a single task.
+      const task=Number(db.prepare(`INSERT INTO analysis_tasks
+        (task_code,task_name,task_type,creator_name,target_summary,process_code,production_batch_id,data_origin)
+        VALUES (?,'J41','current_optimization','fixture','J41','j41_pc',?,'IMPORTED')`).run('J41-T-'+day,batch).lastInsertRowid);
+      const row=observations.autoRegisterTaskPrediction({task_id:task,computed_at:at,
+        prediction_json:JSON.stringify({predictions:[{field_code:TARGET,predicted_value:point,conf_lo:low,conf_hi:high}]})},'engine fixture');
+      assert.deepStrictEqual(row.registered,[TARGET]);
+      assert.strictEqual(row.model_registry_id,model.id);
+      assert.strictEqual(row.batch_id,batch);
+      if (withSource) return reviewedMeasurement(db,observations,task,TARGET,actual,sampled);
+      const legacy = observations.backfillActualFromTask({task_id:task,field_code:TARGET,actual_value:actual,observed_at:sampled},'lab fixture');
+      assert.strictEqual(legacy.filled,true);
+      const old = observations.get(legacy.observation_id);
+      assert.strictEqual(old.actual_capture_method,'UNKNOWN');
+      assert.strictEqual(old.actual_lineage_id,null);
+    }
+    measured('25',90,88,92,91,false);
+    assert.strictEqual(observations.coverage(model.id).total,0,'无血缘实绩不能计入覆盖率或资格');
+    measured('26',90,88,92,91);
     const coverage = observations.coverage(model.id);
     assert.strictEqual(coverage.total, 1);
     assert.strictEqual(coverage.with_interval, 1);
@@ -119,6 +150,8 @@ app.whenReady().then(() => {
       predicted_value: 50, predicted_lower: 49, predicted_upper: 51,
     }, 'j41-validator');
     observations.recordActual(outside.id, { actual_value: 60 }, 'j41-validator');
+    assert.strictEqual(observations.coverage(model.id).coverage,1,'手填第二条不能改变正式覆盖率');
+    measured('27',50,49,51,60);
     assert.strictEqual(observations.coverage(model.id).coverage, 0.5, '一条落在区间外时覆盖率必须掉到 0.5');
     passed += 1;
 

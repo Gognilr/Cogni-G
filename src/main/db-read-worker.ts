@@ -1,5 +1,6 @@
 import { parentPort } from 'worker_threads';
 import Database from 'better-sqlite3';
+import { assessReidentification } from '../services/reidentification-risk-service';
 
 type ReadOperation = 'historicalParamStats' | 'kAnonymity' | 'historianWindowBuckets';
 
@@ -45,43 +46,6 @@ function historicalParamStats(
     min,
     max,
     count: values.length,
-  };
-}
-
-function kAnonymity(
-  db: Database.Database,
-  taskId: number,
-): { k: number; vulnerable_fields: string[]; total_fields: number } {
-  const mappings = db.prepare(`
-    SELECT strategy_type, desensitized_value, original_field_code
-    FROM task_field_mappings
-    WHERE task_id = ?
-    ORDER BY created_at DESC
-  `).all(taskId) as Array<{
-    strategy_type: string;
-    desensitized_value: string;
-    original_field_code: string;
-  }>;
-  if (mappings.length === 0) return { k: 0, vulnerable_fields: [], total_fields: 0 };
-
-  const valueCounts = new Map<string, string[]>();
-  for (const mapping of mappings) {
-    const key = `${mapping.strategy_type}:${mapping.desensitized_value}`;
-    const fields = valueCounts.get(key) ?? [];
-    fields.push(mapping.original_field_code);
-    valueCounts.set(key, fields);
-  }
-
-  let minK = Infinity;
-  const vulnerable: string[] = [];
-  for (const fields of valueCounts.values()) {
-    minK = Math.min(minK, fields.length);
-    if (fields.length === 1) vulnerable.push(...fields);
-  }
-  return {
-    k: minK === Infinity ? 0 : minK,
-    vulnerable_fields: [...new Set(vulnerable)],
-    total_fields: mappings.length,
   };
 }
 
@@ -152,7 +116,7 @@ function execute(request: ReadRequest): unknown {
         if (!Number.isInteger(request.payload.taskId) || (request.payload.taskId ?? 0) <= 0) {
           throw new Error('taskId 必须是正整数');
         }
-        result = kAnonymity(db, request.payload.taskId!);
+        result = assessReidentification(db, request.payload.taskId!);
       } else {
         if (!Number.isInteger(request.payload.taskId) || (request.payload.taskId ?? 0) <= 0) throw new Error('taskId 必须是正整数');
         if (typeof request.payload.fieldCode !== 'string' || request.payload.fieldCode.length === 0) throw new Error('fieldCode 不能为空');

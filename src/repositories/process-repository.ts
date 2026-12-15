@@ -11,6 +11,7 @@ import { batchTraceService } from '../services/batch-trace-service';
 import { predictionObservationService } from '../services/prediction-observation-service';
 import { inspectTaskValueEvidence } from '../services/task-value-evidence-service';
 import { assertTaskValuesWritable, assertValueRowWritable } from '../shared/scaleup-deduction-exclusion';
+import { assertTaskInputsWritable } from '../shared/task-input-lifecycle';
 import { createProcessHistorianReader } from '../services/authorized-historian-reader';
 import { wallTimeToEpochSeconds } from '../services/historian-field-read-service';
 
@@ -98,6 +99,7 @@ export class ProcessRepository {
 
   saveTaskRawMaterial(taskId: number, material: Omit<RawMaterialCondition, 'id' | 'task_id'>): RawMaterialCondition {
     const db = getDatabase();
+    assertTaskInputsWritable(db, taskId);
     const stmt = db.prepare(`
       INSERT INTO task_raw_materials (task_id, material_type_code, material_type_name, material_batch_code,
         supplier_code, source_note, is_replaceable, procurement_constraint, raw_note)
@@ -127,6 +129,10 @@ export class ProcessRepository {
   saveTaskRawMaterialMetrics(taskId: number, rawMaterialId: number, metrics: Omit<RawMaterialMetricValue, 'id' | 'task_id' | 'task_raw_material_id'>[]): void {
     const db = getDatabase();
     assertTaskValuesWritable(db, taskId); // S4-2c：放大推演任务的值行只读
+    if (!Number.isSafeInteger(rawMaterialId) || rawMaterialId <= 0 ||
+        !db.prepare('SELECT 1 FROM task_raw_materials WHERE id=? AND task_id=?').get(rawMaterialId, taskId)) {
+      throw Object.assign(new Error('原料记录不可用或与当前任务不符'), { errorCode: 'INVALID_MATERIAL_PARENT' });
+    }
     const stmt = db.prepare(`
       INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name,
         value_number, value_text, unit, is_external_send, expert_comment)
@@ -171,6 +177,7 @@ export class ProcessRepository {
 
   saveTaskDeviceAreas(taskId: number, areas: Omit<DeviceArea, 'id' | 'task_id'>[]): void {
     const db = getDatabase();
+    assertTaskInputsWritable(db, taskId);
     const stmt = db.prepare(`
       INSERT INTO task_device_areas (task_id, area_code, area_name, area_index, constraint_summary, expert_note)
       VALUES (?, ?, ?, ?, ?, ?)
@@ -229,6 +236,7 @@ export class ProcessRepository {
 
   saveTaskProcessStages(taskId: number, deviceAreaId: number, stages: Omit<ProcessStage, 'id' | 'task_id' | 'task_device_area_id'>[]): void {
     const db = getDatabase();
+    assertTaskInputsWritable(db, taskId);
     const stmt = db.prepare(`
       INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index, stage_goal, stage_constraint, stage_note)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -249,6 +257,7 @@ export class ProcessRepository {
 
   saveTaskProcessUnits(taskId: number, stageId: number, units: Omit<ProcessUnit, 'id' | 'task_id' | 'task_process_stage_id'>[]): void {
     const db = getDatabase();
+    assertTaskInputsWritable(db, taskId);
     const stmt = db.prepare(`
       INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index, is_key_unit, constraint_summary)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -459,11 +468,29 @@ export class ProcessRepository {
 
   saveDataQualityFlag(taskId: number, flag: Partial<Omit<DataQualityFlag, 'id' | 'task_id'>>): DataQualityFlag {
     const db = getDatabase();
+    assertTaskInputsWritable(db, taskId);
     const result = db.prepare(`
       INSERT INTO task_data_quality_flags (task_id, field_code, quality_type, quality_note, affected_duration_minutes)
       VALUES (?, ?, ?, ?, ?)
     `).run(taskId, flag.field_code, flag.quality_type, flag.quality_note ?? null, flag.affected_duration_minutes ?? null);
     return db.prepare('SELECT * FROM task_data_quality_flags WHERE id = ?').get(result.lastInsertRowid) as DataQualityFlag;
+  }
+
+  hasQualityFlagField(taskId: number, fieldCode: string): boolean {
+    return !!getDatabase().prepare(`SELECT 1 FROM task_raw_material_metric_values WHERE task_id=@taskId AND field_code=@fieldCode
+      UNION ALL SELECT 1 FROM task_process_metric_values WHERE task_id=@taskId AND field_code=@fieldCode
+      UNION ALL SELECT 1 FROM task_stage_result_values WHERE task_id=@taskId AND result_code=@fieldCode
+      UNION ALL SELECT 1 FROM task_product_result_values WHERE task_id=@taskId AND field_code=@fieldCode LIMIT 1`)
+      .get({ taskId, fieldCode });
+  }
+
+  /** Only invoked with an exact, session-verified manual row by the owning IPC transaction. */
+  removeManualFlag(taskId: number, flagId: number): void {
+    const db = getDatabase();
+    if (!db.inTransaction) throw new Error('撤销标记需要审计事务');
+    assertTaskValuesWritable(db, taskId);
+    const changed = db.prepare('DELETE FROM task_data_quality_flags WHERE task_id=? AND id=?').run(taskId, flagId);
+    if (changed.changes !== 1) throw new Error('标记不存在或已变化');
   }
 
   listDataQualityFlags(taskId: number): DataQualityFlag[] {
@@ -707,19 +734,64 @@ export class ProcessRepository {
     return retained.map(point => point.value);
   }
 
+  /** Q137: bind the instance to the actual-value slot. Never take a process,
+   * stage or equipment name from the renderer as historical read authority. */
+  taskActualScope(taskId:number, rowId:number, fieldCode:string, unit:string) {
+    const row = getDatabase().prepare(`
+      SELECT t.id AS taskId,t.process_code AS process,t.data_origin AS origin,t.created_at AS started,
+        a.id AS areaId,s.id AS stageId,u.id AS equipmentId,
+        a.area_code AS area,s.stage_code AS stage,u.unit_code AS equipment,m.field_code AS field,m.unit AS unit
+      FROM task_process_metric_values m JOIN analysis_tasks t ON t.id=m.task_id
+      JOIN task_process_stages s ON s.task_id=t.id AND s.id=m.task_process_stage_id
+      JOIN task_process_units u ON u.task_id=t.id AND u.id=m.task_process_unit_id AND u.task_process_stage_id=s.id
+      JOIN task_device_areas a ON a.task_id=t.id AND a.id=s.task_device_area_id
+      WHERE t.id=? AND m.id=? AND m.field_code=? AND m.unit=? AND t.pack_id IS NULL
+        AND t.task_type<>'scale_up_deduction' AND COALESCE(t.task_source,'')<>'system_demo_seed'
+        AND t.data_origin IN ('IMPORTED','REAL_PRODUCTION','TEST_MANUAL') AND julianday(t.created_at) IS NOT NULL
+    `).get(taskId,rowId,fieldCode,unit) as {
+      taskId:number; process:string; origin:string; started:string; areaId:number; stageId:number; equipmentId:number;
+      area:string; stage:string;
+      equipment:string; field:string; unit:string;
+    } | undefined;
+    if (!row || row.taskId!==taskId || row.field!==fieldCode || row.unit!==unit ||
+        ![row.process,row.area,row.stage,row.equipment,row.field,row.unit,row.started].every(
+          x=>typeof x==='string' && !!x && x===x.trim())) return null;
+    return row;
+  }
+
+  /** A read-only reference, not model evidence. Restrict even admins to
+   * actually assigned history; no implicit global access or time-series fallback. */
+  taskActualSanity(scope:NonNullable<ReturnType<ProcessRepository['taskActualScope']>>, actorId:number, value:number) {
+    if (!Number.isSafeInteger(actorId) || actorId<=0 || !Number.isFinite(value)) throw new Error('INVALID_PARAMS');
+    const rows=getDatabase().prepare(`
+      SELECT MIN(m.actual_value) AS v
+      FROM task_process_metric_values m JOIN analysis_tasks t ON t.id=m.task_id
+      JOIN task_process_stages s ON s.task_id=t.id AND s.id=m.task_process_stage_id
+      JOIN task_process_units u ON u.task_id=t.id AND u.id=m.task_process_unit_id AND u.task_process_stage_id=s.id
+      JOIN task_device_areas a ON a.task_id=t.id AND a.id=s.task_device_area_id
+      WHERE t.id<>@taskId AND t.process_code=@process AND t.data_origin=@origin
+        AND t.task_type<>'scale_up_deduction' AND t.pack_id IS NULL AND COALESCE(t.task_source,'')<>'system_demo_seed'
+        AND @actorId IN (t.creator_user_id,t.responsible_user_id,t.executor_user_id)
+        AND julianday(t.analysis_completed_at)<julianday(@started)
+        AND julianday(t.created_at)<=julianday(t.analysis_completed_at)
+        AND a.area_code=@area AND s.stage_code=@stage AND u.unit_code=@equipment
+        AND m.field_code=@field AND m.unit=@unit
+      GROUP BY t.id HAVING COUNT(*)=1 AND COUNT(m.actual_value)=1
+    `).all({...scope,actorId}) as {v:unknown}[];
+    const values=rows.map(row=>row.v).filter((v):v is number=>typeof v==='number' && Number.isFinite(v));
+    return this.judgeSanityValues(scope.field,value,values,scope.unit);
+  }
+
   /**
-   * P6-9 MAD 罕见值拦截 + 数字换位检测。
+   * Legacy aggregate for non-editor consumers only. P6-9 MAD 罕见值拦截 + 数字换位检测。
    * 只提示，不阻断——罕见值可能是真实异常工况记录。
    */
   valueSanityCheck(fieldCode: string, value: number): {
-    level: 'ok' | 'rare' | 'suspect_transposition';
+    level: 'ok' | 'rare' | 'suspect_transposition' | 'not_evaluated';
+    reason?: 'INSUFFICIENT_HISTORY' | 'DEGENERATE_HISTORY' | 'PHYSICAL_LIMIT_HANDLED_ELSEWHERE';
     detail: { median: number; mad: number; k: number; candidate?: number } | null;
   } {
     const db = getDatabase();
-
-    // 读取 k 倍数（默认 5）
-    const kRow = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'mad_sanity_k'").get() as { setting_value: string } | undefined;
-    const k = kRow ? (parseFloat(kRow.setting_value) || 5) : 5;
 
     // 收集历史值：任务实例值 ∪ 规范时序最近 1000 个唯一字段时间键
     const taskRows = db.prepare(`
@@ -740,19 +812,33 @@ export class ProcessRepository {
     const values = [...taskRows.map(row => row.v), ...histValues]
       .filter((v): v is number => typeof v === 'number' && isFinite(v));
 
-    if (values.length < 20) return { level: 'ok', detail: null };
+    return this.judgeSanityValues(fieldCode,value,values);
+  }
+
+  private judgeSanityValues(fieldCode:string,value:number,values:number[],unit?:string): {
+    level: 'ok' | 'rare' | 'suspect_transposition' | 'not_evaluated';
+    reason?: 'INSUFFICIENT_HISTORY' | 'DEGENERATE_HISTORY' | 'PHYSICAL_LIMIT_HANDLED_ELSEWHERE';
+    detail: { median: number; mad: number; k: number; candidate?: number } | null;
+  } {
+    const db = getDatabase();
+    // 读取 k 倍数（默认 5）
+    const kRow = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'mad_sanity_k'").get() as { setting_value: string } | undefined;
+    const configuredK = kRow ? Number.parseFloat(kRow.setting_value) : 5;
+    const k = Number.isFinite(configuredK) && configuredK > 0 ? configuredK : 5;
+
+    if (values.length < 20) return { level: 'not_evaluated', reason: 'INSUFFICIENT_HISTORY', detail: null };
 
     // 若值超出物理极限（已有其他警告），不在此处重复标记
     const limitRow = db.prepare(
       // V6.8 S4-2a 顺带修复：industrial_limits 的主键列叫 param_code，此前这里写成不存在的 field_code，
       // 历史值凑够 20 个之后每次调用都抛 no such column（只在样本量够大的现场才会暴露）。
-      "SELECT min_value, max_value FROM industrial_limits WHERE param_code = ? AND enabled = 1"
-    ).get(fieldCode) as { min_value: number | null; max_value: number | null } | undefined;
-    if (limitRow) {
+      "SELECT min_value, max_value, unit FROM industrial_limits WHERE param_code = ? AND enabled = 1"
+    ).get(fieldCode) as { min_value: number | null; max_value: number | null; unit?:string } | undefined;
+    if (limitRow && (unit===undefined || limitRow.unit===unit)) {
       const outside =
         (limitRow.min_value !== null && value < limitRow.min_value) ||
         (limitRow.max_value !== null && value > limitRow.max_value);
-      if (outside) return { level: 'ok', detail: null };
+      if (outside) return { level: 'not_evaluated', reason: 'PHYSICAL_LIMIT_HANDLED_ELSEWHERE', detail: null };
     }
 
     // 计算中位数
@@ -768,18 +854,19 @@ export class ProcessRepository {
       ? (absDevs[n / 2 - 1] + absDevs[n / 2]) / 2
       : absDevs[Math.floor(n / 2)];
 
-    if (mad === 0) return { level: 'ok', detail: null };
+    if (!Number.isFinite(mad) || mad === 0) return { level: 'not_evaluated', reason: 'DEGENERATE_HISTORY', detail: null };
     if (Math.abs(value - median) <= k * mad) return { level: 'ok', detail: null };
 
     // 值属于统计罕见，检查是否为数字换位错误
     const p25 = sorted[Math.max(0, Math.floor(n * 0.25))];
     const p75 = sorted[Math.min(n - 1, Math.floor(n * 0.75))];
 
-    // 相邻位两两交换生成候选
+    // 仅交换相邻的两个数字，不移动正负号、小数点，不对科学计数法猜测。
     const valStr = String(value);
+    if (!/^-?\d+(?:\.\d+)?$/.test(valStr)) return { level: 'rare', detail: { median, mad, k } };
     let suspectCandidate: number | undefined;
     for (let i = 0; i < valStr.length - 1; i++) {
-      if (valStr[i] !== valStr[i + 1]) {
+      if (valStr[i] !== valStr[i + 1] && /[0-9]/.test(valStr[i]) && /[0-9]/.test(valStr[i + 1])) {
         const swapped = valStr.slice(0, i) + valStr[i + 1] + valStr[i] + valStr.slice(i + 2);
         const cand = parseFloat(swapped);
         if (!isNaN(cand) && isFinite(cand) && cand !== value && cand >= p25 && cand <= p75) {

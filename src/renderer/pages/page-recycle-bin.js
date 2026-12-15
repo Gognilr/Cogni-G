@@ -10,6 +10,7 @@
 // 回收站列表过滤状态
 var _recycleFilter = { keyword: '', task_type: '', page: 1, pageSize: 20, total: 0 };
 var _recycleFilterTimer = null;
+var _recycleReadSeq = 0;
 
 async function renderRecycleBin() {
   var el = getPageContentEl();
@@ -26,24 +27,41 @@ async function renderRecycleBin() {
 
 async function _renderRecycleBinList() {
   var container = document.getElementById('recycleBinContent');
-  if (!container) return;
-
-  var offset = (_recycleFilter.page - 1) * _recycleFilter.pageSize;
-  var data = [], total = 0;
-  try {
-    var res = await window.api.task.listSoftArchived({
-      keyword: _recycleFilter.keyword || undefined,
-      task_type: _recycleFilter.task_type || undefined,
-      limit: _recycleFilter.pageSize,
-      offset: offset,
-    });
-    data = res && res.tasks ? res.tasks : [];
-    total = res && res.total != null ? res.total : data.length;
-    _recycleFilter.total = total;
-  } catch (e) {
-    data = [];
-    _recycleFilter.total = 0;
+  var actor = currentUserInfo;
+  if (!container || !actor || currentPage !== 'page-recycle-bin') return;
+  var seq = ++_recycleReadSeq;
+  function current() {
+    return seq === _recycleReadSeq && actor === currentUserInfo && currentPage === 'page-recycle-bin' &&
+      container === document.getElementById('recycleBinContent');
   }
+
+  var page = _recycleFilter.page, limit = _recycleFilter.pageSize;
+  var data = null;
+  try {
+    // 恢复末页最后一条后，只补读一次实际末页；不可用的回执不等于空列表。
+    for (var attempt = 0; attempt < 2; attempt++) {
+      var offset = (page - 1) * limit;
+      var res = await window.api.task.listSoftArchived({
+        keyword: _recycleFilter.keyword || undefined,
+        task_type: _recycleFilter.task_type || undefined,
+        limit: limit, offset: offset,
+      });
+      if (!current()) return;
+      if (!res || res.ok === false || res.success === false || res.errorCode ||
+          !Number.isSafeInteger(res.total) || res.total < 0 || !Array.isArray(res.tasks) ||
+          res.tasks.length !== Math.min(limit, Math.max(0, res.total - offset)) ||
+          res.tasks.some(function (row) { return !row || !Number.isSafeInteger(row.id) || row.id < 1; })) break;
+      if (res.total > 0 && offset >= res.total) {
+        page = Math.ceil(res.total / limit);
+        continue;
+      }
+      data = res.tasks;
+      _recycleFilter.page = res.total === 0 ? 1 : page;
+      _recycleFilter.total = res.total;
+      break;
+    }
+  } catch (_error) { /* 下方给出可重试状态，不展示异常原文。 */ }
+  if (!current()) return;
 
   var _rbFilters = [
     '<input class="gw-input" style="width:200px;height:36px;box-sizing:border-box" placeholder="' + escapeHtml(t('搜索任务名/编码...')) + '" ' +
@@ -61,9 +79,15 @@ async function _renderRecycleBinList() {
     '<button class="gw-btn-outline" style="height:36px;box-sizing:border-box;padding:0 14px;font-size:calc(12px * var(--font-scale))" ' + gwAction('recycle.resetFilter') + '>' + t('重置') + '</button>'
   ];
   // Z1 界面普查：工具栏外无内边距，右侧「共 N 条」贴边被截（任务中心 / 反馈页均有这层）
-  var html = '<div style="padding:14px 16px 0">' + gwToolbar({ filters: _rbFilters, count: _recycleFilter.total }) + '</div>';
+  var html = '<div style="padding:14px 16px 0">' + gwToolbar({ filters: _rbFilters, count: data ? _recycleFilter.total : null }) + '</div>';
 
-  if (data.length === 0) {
+  if (!data) {
+    html += gwEmpty({ icon: 'info', title: t('回收站读取失败'),
+      action: '<button class="gw-btn-outline" ' + gwAction('recycle.retry') + '>' + t('重试') + '</button>' });
+  } else if (!data.length && (_recycleFilter.keyword || _recycleFilter.task_type)) {
+    html += gwEmpty({ icon: 'info', title: t('暂无匹配的分析任务'),
+      action: '<button class="gw-btn-outline" ' + gwAction('recycle.resetFilter') + '>' + t('清除筛选') + '</button>' });
+  } else if (data.length === 0) {
     html += gwEmpty({ icon: 'trash', title: t('回收站为空'), desc: t('在任务列表「⋯」菜单中点击「移入回收站」可将任务隐藏至此处，随时可恢复') });
   } else {
     html += '<table class="gw-table w-full text-left"><thead class="sticky-head"><tr>' +
@@ -136,13 +160,14 @@ function _recycleFilterKeywordInputHandler() {
 
 // ── P1-4 事件委托注册（只在模块加载时执行一次）───────────────────────────────
 gwRegisterActions({
+  'recycle.retry': _renderRecycleBinList,
   'recycle.filterKeywordInput': _recycleFilterKeywordInputHandler,
   'recycle.filterTypeChange': function (el) {
     _recycleFilter.task_type = el.value; _recycleFilter.page = 1; _renderRecycleBinList();
   },
   'recycle.resetFilter': function () {
     _recycleFilter = { keyword: '', task_type: '', page: 1, pageSize: 20, total: 0 };
-    _renderRecycleBinList();
+    return _renderRecycleBinList();
   },
   'recycle.restore': function (id, taskCode) { restoreArchivedTask(id, taskCode); },
   'recycle.viewDetail': function (id) { viewTaskDetail(id); },

@@ -133,6 +133,8 @@ app.whenReady().then(() => {
     db.prepare("DELETE FROM report_registry WHERE entity_type='production_batch'").run();
     db.prepare('UPDATE analysis_tasks SET responsible_user_id=NULL,executor_user_id=NULL').run();
     db.prepare('DELETE FROM user_access_scopes').run();
+    // Only after the live-facts refusal and fixture cleanup: v129 watches assignment columns.
+    require('./domains/migration-reliability').reverseEvidenceFixturePacks(db, migrations);
     db.exec(migrations.V63_REVERSE_SQL);
     assert(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='user_access_scopes'").get());
     assert(!db.prepare("SELECT 1 FROM pragma_table_info('analysis_tasks') WHERE name='responsible_user_id'").get());

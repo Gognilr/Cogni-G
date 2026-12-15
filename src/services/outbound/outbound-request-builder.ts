@@ -23,7 +23,8 @@ import { auditRepository } from '../../repositories/audit-repository';
 import { semanticHashRef, semanticSha256Hex } from '../../shared/contracts/canonical-hash';
 import { contextRetrievalService } from '../context-retrieval-service';
 import { stripRealFieldNames, stripStructuralIdentifiers } from './outbound-scrub';
-import { fieldAliasForClassification, projectOutboundIdentityPayload } from './outbound-identity-projection';
+import { currentModelCallSignal } from '../calling-model-watchdog';
+import { fieldAliasForClassification } from './outbound-identity-projection';
 import { buildKnowledgeContext, buildAnalysisOptions, buildSecurityContext, buildAnalysisHints, buildResamplingSuggestions, buildMLContextBlock, fetchRagBlocks } from './context-builders';
 import { buildOutboundEnvelope, type EnvelopeResult } from './context-envelope';
 import { MAX_OUTBOUND_REQUEST_BYTES } from './http-transport';
@@ -43,7 +44,7 @@ export interface MlPredictionForOutbound {
 
 export interface RuleResultForOutbound {
   passed: boolean;
-  violations: Array<{ field_code: string; violation_level: string; rule_description: string; actual_value: number; limit_value: number }>;
+  violations: Array<{ field_code: string; violation_level: string; rule_description: string; actual_value: number | null; limit_value: number | null }>;
   summary: string;
 }
 
@@ -72,7 +73,7 @@ export interface RenderedOutboundPrompt {
  *
  * 云端（含离线导出）走确定性脱敏；本地 provider 用原始包（真实字段名是激活知识库的关键）。
  */
-export async function renderOutboundPrompt(input: {
+type RenderOutboundPromptInput = {
   taskId: number;
   task: AnalysisTask;
   taskDetail: Parameters<typeof promptRenderingService.renderTemplate>[1];
@@ -83,7 +84,19 @@ export async function renderOutboundPrompt(input: {
   modelType: string;
   mlPrediction: MlPredictionForOutbound | null;
   ruleResult: RuleResultForOutbound;
-}): Promise<RenderedOutboundPrompt | { ok: false; errorMessage: string }> {
+};
+
+export async function renderOutboundPrompt(input: RenderOutboundPromptInput): Promise<RenderedOutboundPrompt | { ok: false; errorMessage: string }> {
+  // 两类知识库文档均为本机专属，云端不做检索（包括标题、引用与节选）。
+  const ragBlocks = input.isLocalProvider === true ? await fetchRagBlocks(input.task, input.taskDetail) : undefined;
+  currentModelCallSignal(input.taskId)?.throwIfAborted();
+  return renderOutboundPromptWithRag(input, ragBlocks);
+}
+
+export function renderOutboundPromptWithRag(
+  input: RenderOutboundPromptInput,
+  ragBlocks: Awaited<ReturnType<typeof fetchRagBlocks>>,
+): RenderedOutboundPrompt | { ok: false; errorMessage: string } {
   const { taskId, task, taskDetail, isLocalProvider, activeTemplateId, activeVersion, modelType, mlPrediction } = input;
   const contextPackage = input.contextPackage as any;
   const firstRuleResult = input.ruleResult;
@@ -104,9 +117,6 @@ export async function renderOutboundPrompt(input: {
       transform: (fieldCode: string, rawValue: number): number | null =>
         desensitizationPipeline.desensitizeBoundValue(taskId, fieldCode, rawValue),
     };
-    // G9 知识包 RAG：预取本厂资料/行业参考双块（fail-open，失败不阻断主流程）
-    const ragBlocks = await fetchRagBlocks(task, taskDetail);
-
     try {
       // V6.4 P2-B：第 4 参数此前恒为 undefined，导致 `security_context.desensitized`
       // 在云端恒为 false —— 我们向模型汇报"这份数据没脱敏"，而它其实脱过，模型可能
@@ -115,7 +125,7 @@ export async function renderOutboundPrompt(input: {
       renderedPrompt = promptRenderingService.renderTemplate(
         activeVersion, taskDetail, modelType,
         isLocalProvider ? undefined : (desensitizedPackage as unknown as Record<string, unknown>),
-        boundCtx, ragBlocks,
+        boundCtx, isLocalProvider === true ? ragBlocks : undefined,
       );
     } catch (err) {
       return { ok: false as const, errorMessage: `模板渲染失败: ${err}` };
@@ -239,19 +249,10 @@ export function buildOutboundContext(input: {
       ? (desensitizedPackage as unknown as Record<string, unknown>)
       : (outboundEnvelope as EnvelopeResult).payload;
 
-    // T5：彻底移除真实字段名（仅云端路径；本地路径真实字段名是激活知识库的关键）
-    // #16：在字段名脱敏之外，再剥离结构性标识符（设备位号 node_code / 设备·物料·区域·工段
-    // 真实名称 / plant_code / node_id）——这些此前裸露在六层包结构中随包出境，是"位号未脱敏"
-    // 的根因，也是金丝雀对合规外发误拦的来源。一致性抽象别名（UNIT_n/区域n…）保留拓扑可读性。
+    // T5：云端先剔除 C 类字段和供应链身份，再由同一任务的身份清单统一替换其余标识。
     let strippedPackage = isLocalProvider
       ? prunedPackage
-      : stripStructuralIdentifiers(stripRealFieldNames(prunedPackage));
-
-    // C1：字段码、结构标识和自由文本使用同一套任务级匿名映射。
-    // 在 C5 分类与证据引用生成前完成投影，确保直连/CDP 的全部下游结构一致。
-    if (!isLocalProvider) {
-      strippedPackage = projectOutboundIdentityPayload(taskId, strippedPackage);
-    }
+      : stripStructuralIdentifiers(taskId, stripRealFieldNames(prunedPackage));
 
     // V6.2 C5：M8 信封之后再过一次最终语义白名单。该层不重新查库拼装上下文，
     // 只删除原始 historian 点、血缘/路径/结构身份，并把已登记 evidence ref
@@ -318,7 +319,7 @@ export function buildOutboundContext(input: {
 
     // GD-2 Stage 1: 本地路径构建证据块（含真实字段名和预测绝对值；不出网）
     let _localEvidenceBlock = '';
-    if (isLocalProvider) {
+    if (isLocalProvider === true) {
       try {
         const { buildLocalContextPack } = require('../local-context-builder') as typeof import('../local-context-builder');
         const _rawMats = (taskDetail.raw_materials || []) as Parameters<typeof buildLocalContextPack>[2];
@@ -371,7 +372,8 @@ export function assembleOutboundMessages(input: {
   c5ResponseInstruction: string;
 }): AssembledOutboundMessages {
   const { taskId, task, taskDetail, isLocalProvider, renderedPrompt, contextJson, analysisHints, mlBlock, resampleBlock } = input;
-  const _localEvidenceBlock = input.localEvidenceBlock;
+  // 独立调用组装器时也不允许将本机证据（含规程节选）带到外发消息。
+  const _localEvidenceBlock = isLocalProvider === true ? input.localEvidenceBlock : '';
   const apiSystemPrefix = input.systemPrefix;
   const _c5ResponseInstruction = input.c5ResponseInstruction;
 

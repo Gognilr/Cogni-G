@@ -17,11 +17,11 @@ import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { licenseService } from '../../services/license-service';
 import { ipcOk, ipcErr, IPC_ERROR_CODES } from '../ipc-result';
 import { mqEnqueue, mqGetStatus } from '../model-queue';
-import { resolveLocalOnlyLock } from '../../services/routing-lock';
+import { resolveLocalOnlyLock, requiresLoopbackOnly, isLiteralLoopback } from '../../services/routing-lock';
+import { getDatabase } from '../database';
 import { extendOutboundPreviewApproval, pendingOutboundPreviewTask, resolveOutboundPreviewApproval, setOutboundPreviewWindowProvider } from '../outbound-preview-approval';
 import { parseIpcInput } from '../ipc-policy';
 import { z } from 'zod';
-import { getDatabase } from '../database';
 import { taskStateMachine } from '../../services/task-state-machine';
 import { TaskStatus } from '../../shared/enums';
 
@@ -38,7 +38,8 @@ export function registerModelHandlers(ctx: IpcContext): void {
     if (!p) return p;
     const rec = p as Record<string, unknown>;
     const { api_key, ...safe } = rec;
-    return { ...safe, api_key_configured: !!(api_key && String(api_key).trim().length > 4) };
+    return { ...safe, api_key_configured: !!(api_key && String(api_key).trim().length > 4),
+      local_loopback: rec.provider_type === 'local' && isLiteralLoopback(rec.endpoint_url) };
   };
 
   ipcMain.handle('model:resolveOutboundPreview', (event, previewId: unknown, approvedHash: unknown) => {
@@ -72,18 +73,12 @@ export function registerModelHandlers(ctx: IpcContext): void {
   // V6.8 S1-4：延长 C2 完整外发预览的确认窗口（+10 分钟，累计 ≤ 60 分钟）。只认主窗口；
   // 与 resolve 同样校验登录与任务访问权。延长不等于批准——批准仍只能由 resolveOutboundPreview 带指纹完成。
   // V6.8 S1-2（通道在 model.ts：audit.ts 的 handler 数已锁基线，且这条读的正是外发预览确认历史）：该任务所在工艺是否已有过「人工确认的完整外发」（审计 OUTBOUND_PREVIEW_CONFIRMED 关联任务的工艺）。
-  // 「开始分析」据此决定要不要先弹脱敏策略预览：从没确认过的工艺一律先弹；查不到（含审计已归档）也按「没确认过」处理。
+  // 「开始分析」据此决定要不要先弹脱敏策略预览，已归档的确认记录同样生效。
   ipcMain.handle('desensitization:outboundHistory', (_event, taskId: unknown) => {
     const parsed = parseIpcInput(z.number().int().positive(), taskId);
     if (!parsed.ok) return parsed.result;
     ctx.assertEntityAccess('task', parsed.data, 'execute');
-    const row = getDatabase().prepare(`
-      SELECT 1 AS hit FROM audit_logs a
-      JOIN analysis_tasks t ON t.id = a.action_target_id
-      WHERE a.action_code = 'OUTBOUND_PREVIEW_CONFIRMED' AND a.action_target_type = 'analysis_task'
-        AND t.process_code IS NOT NULL AND t.process_code = (SELECT process_code FROM analysis_tasks WHERE id = ?)
-      LIMIT 1`).get(parsed.data) as { hit: number } | undefined;
-    return ipcOk({ confirmed_before: !!row });
+    return ipcOk({ confirmed_before: auditRepository.hasConfirmedOutboundForTaskProcess(parsed.data) });
   });
 
   ipcMain.handle('model:extendOutboundPreview', (event, previewId: unknown) => {
@@ -112,11 +107,6 @@ export function registerModelHandlers(ctx: IpcContext): void {
     return maskProvider(externalModelCallService.getConfig());
   });
 
-  // V5.7 N1：此前整包回传 ModelCallConfig（含内存态 api_key 明文）且无 admin 门，
-  // 任何已登录渲染进程可读走云端密钥。与 provider 列表同口径剥离。
-  ipcMain.handle('model:getConfig', () => {
-    return maskProvider(externalModelCallService.getConfig());
-  });
 
   ipcMain.handle('model:callExternalModel', async (event, taskId: number, _operatorName: string, capabilityToken?: string) => {
     const operatorName = actorName();
@@ -164,7 +154,14 @@ export function registerModelHandlers(ctx: IpcContext): void {
       return ipcErr('IPC_RATE_LIMIT_EXCEEDED', '调用过于频繁，请稍后再试（每分钟最多 30 次）');
     }
     // 仅本地锁（沙箱 / 任务锁定）：显式选了云端模型就在改任务状态之前拒绝；服务层另有同判据的兜底。
-    const _localOnlyLock = resolveLocalOnlyLock(taskRepository.getTaskById(taskId));
+    const queuedTask = taskRepository.getTaskById(taskId);
+    const _localOnlyLock = resolveLocalOnlyLock(queuedTask);
+    if (queuedTask?.forced_routing_policy === 'local_only' && requiresLoopbackOnly(getDatabase(), taskId)) {
+      const bound = _pids.length === 1 ? modelConfigService.getProvider(_pids[0]) : null;
+      if (!bound?.enabled || bound.provider_type !== 'local' || !isLiteralLoopback(bound.endpoint_url)) {
+        return ipcErr('ROUTING_LOCAL_ONLY', '无可外发字段，只能选择已启用的本机回环模型');
+      }
+    }
     for (const id of _pids) {
       const provider = modelConfigService.getProvider(id);
       if (_localOnlyLock && provider && provider.provider_type !== 'local') {
@@ -174,7 +171,7 @@ export function registerModelHandlers(ctx: IpcContext): void {
         return ipcErr('PROVIDER_ONLINE_UNAVAILABLE', '所选模型在线不可用，请检查启用状态和凭据');
       }
     }
-    return mqEnqueue(taskId, operatorName, _pids.length ? _pids : undefined);
+    return mqEnqueue(taskId, operatorName, _pids.length ? _pids : undefined, true);
   });
   ipcMain.handle('model:queueStatus', () => mqGetStatus());
 
@@ -182,9 +179,6 @@ export function registerModelHandlers(ctx: IpcContext): void {
     return (modelConfigService.listProviders() as unknown as Array<unknown>).map(maskProvider);
   });
 
-  ipcMain.handle('model:getProvider', (_event, id: string) => {
-    return maskProvider(modelConfigService.getProvider(id) as unknown);
-  });
 
   ipcMain.handle('model:saveProvider', (_event, config: any) => {
     // I3 残余：Provider 端点/密钥写入=egress 重定向/凭据面，admin-only。
@@ -246,9 +240,6 @@ export function registerModelHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('model:getActiveConfig', () => {
-    return modelConfigService.getActiveProviderConfig();
-  });
 
   ipcMain.handle('model:resetProviders', () => {
     try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
@@ -304,6 +295,8 @@ export function registerModelHandlers(ctx: IpcContext): void {
       auditRepository.writeAuditLog({ action_code: 'IPC_RATE_LIMIT_HIT', action_target_type: 'analysis_task', action_target_id: taskId, operator_name: '未知', detail_json: JSON.stringify({ op: 'cdp:export' }) });
       return { ok: false, errorCode: 'IPC_RATE_LIMIT_EXCEEDED', error: '调用过于频繁，请稍后再试（每分钟最多 30 次）' };
     }
+    const lock = resolveLocalOnlyLock(taskRepository.getTaskById(taskId));
+    if (lock) return ipcErr('ROUTING_LOCAL_ONLY', lock.message);
     try {
       const task = taskRepository.getTaskById(taskId);
       const safeCode = task
@@ -322,7 +315,7 @@ export function registerModelHandlers(ctx: IpcContext): void {
       if(taskRepository.getTaskById(taskId)?.task_status!==TaskStatus.READY_FOR_REVIEW || !taskStateMachine.transition(taskId,TaskStatus.AWAITING_OFFLINE_RESULT,operator))
         throw new Error('任务状态不允许离线导出，请刷新后重试');
       try {
-        const result = await cdpExportService.exportTaskToPath(taskId, filePath, options || {}, operator);
+        const result = await cdpExportService.exportTaskToPath(taskId, filePath, options || {}, operator, true);
         return { ok: true, filePath: result.filePath, fileHash: result.fileHash };
       } catch(error) {
         taskStateMachine.transition(taskId,TaskStatus.READY_FOR_REVIEW,operator);
@@ -333,16 +326,7 @@ export function registerModelHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('cdp:import', (_event, filePath: string) => {
-    ctx.requireAuth();
-    ctx.assertSafeFilePath(filePath);
-    return cdpExportService.importTask(filePath);
-  });
 
-  ipcMain.handle('cdp:verify', (_event, filePath: string) => {
-    ctx.assertSafeFilePath(filePath);
-    return cdpExportService.verifyFile(filePath);
-  });
 
   ipcMain.handle('cdp:listExports', (_event, taskId: number) => {
     ctx.assertEntityAccess('task', taskId, 'read');

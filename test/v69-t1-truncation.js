@@ -19,6 +19,12 @@ app.whenReady().then(async()=>{
     const first=await executeHttpAttempt(endpoint,{'Content-Type':'application/json'},body,1000);
     const parsed=v2ProtocolAdapter.parseResponsePayload(JSON.parse(first.responseText).choices[0].message.content);
     await check('T1_SALVAGED_RESULT_EXPLICIT_MARKER',()=>{assert.equal(parsed.truncated,true);assert.equal(parsed.salvaged_count,1);});
+    await check('Q214_NON_JSON_OR_ERROR_RESULT_REFUSED', () => {
+      for (const body of ['Inference failed: insufficient quota', '{"error":"quota"}', '{}']) {
+        assert.equal(v2ProtocolAdapter.parseResponsePayload(body), null);
+      }
+      assert.ok(v2ProtocolAdapter.parseResponsePayload('{"result_summary":"合成诊断","diagnostic_findings":[{"finding":"合成观察"}]}'));
+    });
     const audit=require('../dist/repositories/audit-repository').auditRepository;
     // Execute the actual service persistence callback, with real SQLite audit sealing.
     // This is the permitted service-segment gate; it does not claim full callExternalModel coverage.
@@ -41,6 +47,11 @@ app.whenReady().then(async()=>{
     win=new BrowserWindow({show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false}});
     await win.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(html));
     await check('T1_DECISION_DOM_PARTIAL_WARNING',async()=>{const text=await win.webContents.executeJavaScript("document.querySelector('[role=alert]')?.textContent || ''");assert.match(text,/只收到 1 条完整建议/);assert.match(text,/重新分析/);});
+    await check('Q216_ARCHIVED_AUDIT_AND_LATER_SUCCESS_KEEP_PARTIAL_WARNING', () => {
+      const snapshots = [{ completion_json: '{"truncated":false}' }, { completion_json: '{"truncated":true,"salvaged_count":2}' }];
+      assert.match(ctx.renderPartialCompletionWarning([], 1, [{ completion_truncated: 0 }, { completion_truncated: 1 }], snapshots), /只收到 1 条完整建议/);
+      assert.match(ctx.renderPartialCompletionWarning([], 1, [], snapshots), /只收到 2 条完整建议/);
+    });
     await retryTruncatedCompletion({attempt:first,reasoning:true,body,maxTokens:32,allowed:()=>true,execute:b=>executeHttpAttempt(endpoint,{'Content-Type':'application/json'},b,1000)});
     await check('T1_REASONING_SINGLE_RETRY_HIGHER_BUDGET',()=>{assert.equal(requests.length,2);assert.ok(requests[1].max_tokens>requests[0].max_tokens);});
   }finally{if(win)win.destroy();await new Promise(resolve=>server.close(resolve));database.closeDatabase();}

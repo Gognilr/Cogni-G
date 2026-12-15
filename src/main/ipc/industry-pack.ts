@@ -14,6 +14,8 @@ import { ipcMain, dialog, app } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { createHash } from 'crypto';
+import { BUNDLED_PACK_DIGESTS } from '../../services/bundled-pack-digests';
 import { IpcContext } from '../ipc-context';
 import { getDatabase } from '../database';
 import { capabilityManager } from '../ipc-capabilities';
@@ -21,7 +23,7 @@ import { auditRepository } from '../../repositories/audit-repository';
 import { licenseService } from '../../services/license-service';
 import { ipcOk, ipcErr } from '../ipc-result';
 import {
-  exportPack, exportDemoPack, importPack, serializePack, parsePackFile,
+  exportPack, importPack, serializePack, parsePackFile,
   processExists, cloneWithProcessPrefix,
   type ConflictStrategy, type PackPayload, type IndustryPack,
 } from '../../services/industry-pack-service';
@@ -39,6 +41,15 @@ function bundledPacksDir(): string {
   if (app.isPackaged) return path.join(process.resourcesPath, 'industry-packs');
   // dist/main/ipc/industry-pack.js → 上溯 3 级到仓库根
   return path.join(__dirname, '..', '..', '..', 'resources', 'industry-packs');
+}
+
+/** Only the installed directory and the compiled catalog can establish factory origin. */
+export function readVerifiedBundledPack(name: string) {
+  if (!Object.prototype.hasOwnProperty.call(BUNDLED_PACK_DIGESTS, name)) throw new Error('未登记的出厂行业包');
+  const file = parsePackFile(fs.readFileSync(path.join(bundledPacksDir(), name), 'utf-8'));
+  const digest = createHash('sha256').update(JSON.stringify({ manifest: file.manifest, payload: file.payload }), 'utf8').digest('hex');
+  if (digest !== BUNDLED_PACK_DIGESTS[name]) throw new Error('出厂行业包与受信任清单不一致');
+  return file;
 }
 
 /** 统计 payload 各段条目数（供导入预览展示）*/
@@ -145,33 +156,6 @@ export function registerIndustryPackHandlers(ctx: IpcContext): void {
     }
   });
 
-  // ── O6：导出针状焦演示工艺包为 .cgpack（管理员）──────────────────────────────
-  // 含 D2 economics/scaleup 段、结构性排除价格账套（红线）。供分发/首启向导「载入演示工艺包」的源。
-  ipcMain.handle('pack:exportDemoPack', async () => {
-    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
-    try {
-      const db = getDatabase();
-      const pack = exportDemoPack(db);
-      const text = serializePack(pack);
-      const { canceled, filePath } = await dialog.showSaveDialog({
-        title: '导出针状焦演示工艺包（不含价格，可分发）',
-        defaultPath: path.join(os.homedir(), 'Desktop', 'needle-coke-demo.cgpack'),
-        filters: [{ name: 'CogniGraph 行业包', extensions: ['cgpack', 'json'] }],
-      });
-      if (canceled || !filePath) return ipcOk({ canceled: true });
-      fs.writeFileSync(filePath, text, 'utf-8');
-      auditRepository.writeAuditLog({
-        action_code: 'INDUSTRY_PACK_EXPORTED',
-        action_target_type: 'industry_pack',
-        action_target_id: 0,
-        operator_name: operator(),
-        detail_json: JSON.stringify({ pack_id: pack.manifest.pack_id, demo: true, sections: countSections(pack.payload) }),
-      });
-      return ipcOk({ filePath, manifest: pack.manifest, sections: countSections(pack.payload) });
-    } catch (e) {
-      return ipcErr('EXPORT_FAILED', (e as Error).message);
-    }
-  });
 
   // ── 选择 .cgpack 文件并预览（管理员，读操作，不写库）─────────────────────────
   ipcMain.handle('pack:selectAndPreview', async () => {
@@ -223,6 +207,7 @@ export function registerIndustryPackHandlers(ctx: IpcContext): void {
         strategy,
         onlyIfEmpty: false,
         packId: pack.manifest.pack_id,
+        mappingSource: 'external',
         markBuiltin: false, // 用户导入的包不标记为内置（不享受删除保护）
       });
       if (!result.ok) return ipcErr('IMPORT_FAILED', result.error || '导入失败');
@@ -279,9 +264,10 @@ export function registerIndustryPackHandlers(ctx: IpcContext): void {
       return ipcErr('INVALID_PARAM', '非法的预制包文件名');
     }
     const full = path.join(bundledPacksDir(), fileName);
+    if (!Object.prototype.hasOwnProperty.call(BUNDLED_PACK_DIGESTS, fileName)) return ipcErr('IMPORT_FAILED', '未登记的出厂行业包');
     if (!fs.existsSync(full)) return ipcErr('NOT_FOUND', '预制工艺包不存在');
     let file;
-    try { file = parsePackFile(fs.readFileSync(full, 'utf-8')); } catch (e) { return ipcErr('IMPORT_FAILED', (e as Error).message); }
+    try { file = readVerifiedBundledPack(fileName); } catch (e) { return ipcErr('IMPORT_FAILED', (e as Error).message); }
     // #22 已授权工艺包维度
     try { licenseService.requirePack(file.manifest.process_code); }
     catch (e) { return ipcErr('PACK_NOT_AUTHORIZED', (e as Error).message); }
@@ -301,6 +287,7 @@ export function registerIndustryPackHandlers(ctx: IpcContext): void {
         strategy,
         onlyIfEmpty: false,
         packId: pack.manifest.pack_id,
+        mappingSource: 'verified-bundled',
         markBuiltin: false,
       });
       if (!result.ok) return ipcErr('IMPORT_FAILED', result.error || '导入失败');

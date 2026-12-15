@@ -67,6 +67,18 @@ try {
   assert.match(parsed.log.sha256, /^[0-9a-f]{64}$/);
   verify(['--evidence', goodEvidence, '--layer', 'fixture', '--commit', parsed.git_commit]);
 
+  const npmEvidence = path.join(temp, 'npm-version.json');
+  const npmExecutable = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const npmProbe = runNode([runner, '--layer', 'fixture', '--output', npmEvidence, '--', npmExecutable, '--version']);
+  assert.strictEqual(npmProbe.status, 0, npmProbe.stderr);
+  assert.match(fs.readFileSync(path.join(temp, 'npm-version.log'), 'utf8'), /^\d+\.\d+\.\d+/);
+
+  const missingEvidence = path.join(temp, 'missing-command.json');
+  const missing = runNode([runner, '--layer', 'fixture', '--output', missingEvidence, '--', path.join(temp, 'not-a-command')]);
+  assert.strictEqual(missing.status, 1, missing.stderr);
+  const spawnFailure = JSON.parse(fs.readFileSync(missingEvidence, 'utf8'));
+  assert.match(spawnFailure.result.spawn_error, /ENOENT/);
+
   const badEvidence = path.join(temp, 'bad.json');
   const bad = runNode([runner, '--layer', 'fixture', '--output', badEvidence, '--', process.execPath, '-e', 'process.stderr.write("failed\\n");process.exit(7)']);
   assert.strictEqual(bad.status, 7, '失败 exit code 必须原样透传');

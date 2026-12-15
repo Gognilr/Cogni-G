@@ -296,6 +296,7 @@ async function main() {
 
     await test('⑤ 离线包导出（CDP）与直连同源：导出文件里同样带 scaleup_context、起始级标识与原值零出现', async () => {
       const { cdpExportService } = require(dist('services', 'cdp-export-service'));
+      require('./helpers/outbound-preview-fixture').installOutboundPreviewFixture(require(dist('main', 'outbound-preview-approval')));
       const file = path.join(dir, 'two-process.cdp');
       await cdpExportService.exportTaskToPath(taskId, file, {}, 'S42 操作员');
       const text = fs.readFileSync(file).toString('utf8');

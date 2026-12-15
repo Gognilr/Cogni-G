@@ -78,26 +78,25 @@
   function ensureQuantityDictLoaded() {
     if (_dictReady && _dictCache) return Promise.resolve(_dictCache);
     if (_loadingPromise) return _loadingPromise;
-    _loadingPromise = Promise.resolve().then(function () {
-      if (!window.api || !window.api.dict || typeof window.api.dict.listFields !== 'function') {
-        _dictCache = _dictCache || {};
+    var pending = Promise.resolve().then(async function () {
+      if (_loadingPromise !== pending) return ensureQuantityDictLoaded();
+      var available = window.api && window.api.dict && typeof window.api.dict.listFields === 'function';
+      var res = null;
+      try { if (available) res = await window.api.dict.listFields(); } catch (_) { /* 下次预热可重试 */ }
+      if (_loadingPromise !== pending) return ensureQuantityDictLoaded();
+      var fields = Array.isArray(res) ? res : (res && res.ok ? res.data : null);
+      if (Array.isArray(fields)) {
+        primeQuantityDict(fields);
+      } else {
+        // 本次展示允许兜底，但不能把一次 IPC 失败当成已取得空字典。
+        _loadingPromise = null;
         _dictReady = true;
-        _notify('unavailable');
-        return _dictCache;
+        _notify(available ? 'load-failed' : 'unavailable');
       }
-      return window.api.dict.listFields().then(function (res) {
-        if (res && res.ok && Array.isArray(res.data)) primeQuantityDict(res.data);
-        else _dictCache = _dictCache || {};
-        if (!_dictReady) { _dictReady = true; _notify('loaded-empty'); }
-        return _dictCache;
-      }).catch(function () {
-        _dictCache = _dictCache || {};
-        _dictReady = true;
-        _notify('load-failed');
-        return _dictCache;
-      });
+      return _dictCache || {};
     });
-    return _loadingPromise;
+    _loadingPromise = pending;
+    return pending;
   }
 
   /**

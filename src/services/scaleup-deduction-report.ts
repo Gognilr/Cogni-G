@@ -41,11 +41,13 @@ export interface DeductionPriorEntry { field_code: string; field_name: string; u
 
 export interface DeductionReport {
   task_id: number;
+  project_id: number;
+  morris: import('./scaleup-deduction-morris').DeductionMorrisView | null;
   task_name: string;
   task_status: string;
   from_label: string;
   to_label: string;
-  scale_ratio: number;
+  scale_ratio: number | null;
   extrapolation_exceeded: boolean;
   unmapped_count: number;
   created_at: string;
@@ -56,24 +58,27 @@ export interface DeductionReport {
     entries: DeductionPriorEntry[];
   };
   rows: DeductionReportRow[];
-  counts: { total: number; hit: number; miss: number; pending: number };
+  counts: { total: number; hit: number; miss: number; pending: number; no_range?: number };
   feedback: { time: string | null; summary: string | null; note: string | null; deviation_reason: string | null } | null;
   /** 给使用者看的披露语（本地写死）。 */
   disclosures: string[];
 }
 
 function finite(v: unknown): number | null {
-  const n = typeof v === 'number' ? v : parseFloat(String(v));
+  if (typeof v !== 'number' && (typeof v !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(v.trim()))) return null;
+  const n = typeof v === 'number' ? v : parseFloat(v);
   return Number.isFinite(n) ? n : null;
 }
 
 export function judgeVerdict(min: number | null, max: number | null, actual: number | null): { verdict: DeductionVerdict; deviation: number | null } {
-  if (min === null || max === null) return { verdict: 'no_range', deviation: null };
-  if (actual === null) return { verdict: 'no_actual', deviation: null };
-  const lo = Math.min(min, max);
-  const hi = Math.max(min, max);
-  if (actual < lo) return { verdict: 'below', deviation: lo - actual };
-  if (actual > hi) return { verdict: 'above', deviation: actual - hi };
+  if ((min === null && max === null) || (min !== null && !Number.isFinite(min)) || (max !== null && !Number.isFinite(max))) {
+    return { verdict: 'no_range', deviation: null };
+  }
+  if (actual === null || !Number.isFinite(actual)) return { verdict: 'no_actual', deviation: null };
+  const lo = min !== null && max !== null ? Math.min(min, max) : min;
+  const hi = min !== null && max !== null ? Math.max(min, max) : max;
+  if (lo !== null && actual < lo) return { verdict: 'below', deviation: lo - actual };
+  if (hi !== null && actual > hi) return { verdict: 'above', deviation: actual - hi };
   return { verdict: 'hit', deviation: 0 };
 }
 
@@ -141,8 +146,11 @@ export function getDeductionReport(taskId: number): DeductionReport | null {
   }
 
   const rows: DeductionReportRow[] = recs.map(rec => {
-    const min = finite(rec.suggested_range_min);
-    const max = finite(rec.suggested_range_max);
+    const a = finite(rec.suggested_range_min), b = finite(rec.suggested_range_max);
+    // 损坏端点不能偷换成合法的单边区间。
+    const invalid = (a === null && rec.suggested_range_min != null) || (b === null && rec.suggested_range_max != null);
+    const min = invalid ? null : a !== null && b !== null ? Math.min(a, b) : a;
+    const max = invalid ? null : a !== null && b !== null ? Math.max(a, b) : b;
     const actual = Object.prototype.hasOwnProperty.call(actuals, String(rec.action_target_code)) ? finite(actuals[String(rec.action_target_code)]) : null;
     const { verdict, deviation } = judgeVerdict(min, max, actual);
     return {
@@ -162,8 +170,18 @@ export function getDeductionReport(taskId: number): DeductionReport | null {
   });
   const hit = rows.filter(r => r.verdict === 'hit').length;
   const miss = rows.filter(r => r.verdict === 'above' || r.verdict === 'below').length;
+  const missingRange = rows.filter(r => r.verdict === 'no_range').length;
+  const ratio = finite(dossier.scale_ratio);
   const exceeded = Number(dossier.extrapolation_exceeded) === 1;
   const prior = priorSummary(dossier);
+  let morris: DeductionReport['morris'] = null;
+  const stored = parsePrior(dossier.ml_prior_json);
+  if (stored?.morris_run_id && prior.status === 'available' && typeof dossier.ml_prior_json === 'string') {
+    try {
+      const { readDeductionMorris } = require('./scaleup-deduction-morris') as typeof import('./scaleup-deduction-morris');
+      morris = readDeductionMorris(taskId, dossier.ml_prior_json);
+    } catch { /* 历史报告缺筛查依赖时仍可回看，绝不补算 */ }
+  }
   const disclosures: string[] = [];
   if (exceeded) disclosures.push('放大倍数超出可靠外推范围，所有建议区间只能作为中试方案的起点，必须以中试实测为准。');
   if (Number(dossier.unmapped_count) > 0) disclosures.push(`有 ${Number(dossier.unmapped_count)} 个起始规模字段没有已确认的对应关系，未参与本次推演。`);
@@ -172,17 +190,19 @@ export function getDeductionReport(taskId: number): DeductionReport | null {
 
   return {
     task_id: taskId,
+    project_id: Number(dossier.project_id),
+    morris,
     task_name: task.task_name,
     task_status: task.task_status,
     from_label: LEVEL_LABEL[String(dossier.from_level)] || String(dossier.from_level),
     to_label: LEVEL_LABEL[String(dossier.to_level)] || String(dossier.to_level),
-    scale_ratio: Number(dossier.scale_ratio),
+    scale_ratio: ratio !== null && ratio > 0 ? ratio : null,
     extrapolation_exceeded: exceeded,
     unmapped_count: Number(dossier.unmapped_count) || 0,
     created_at: String(dossier.created_at || ''),
     prior,
     rows,
-    counts: { total: rows.length, hit, miss, pending: rows.length - hit - miss },
+    counts: { total: rows.length, hit, miss, pending: rows.length - hit - miss - missingRange, ...(missingRange ? { no_range: missingRange } : {}) },
     feedback: fb ? {
       time: fb.feedback_time == null ? null : String(fb.feedback_time),
       summary: fb.actual_result_summary == null ? null : String(fb.actual_result_summary),
@@ -212,6 +232,11 @@ function num(v: number | null): string {
   return v === null ? '—' : String(Number(v.toPrecision(6)));
 }
 
+function rangeText(r: DeductionReportRow): string {
+  if (r.range_min === null) return r.range_max === null ? '—' : '≤ ' + num(r.range_max);
+  return r.range_max === null ? '≥ ' + num(r.range_min) : num(r.range_min) + ' ~ ' + num(r.range_max);
+}
+
 const VERDICT_TEXT: Record<DeductionVerdict, string> = {
   hit: '命中区间', above: '高于区间', below: '低于区间', no_actual: '待实测', no_range: '无区间',
 };
@@ -224,12 +249,24 @@ export interface DeductionReportDocument {
 }
 
 /** 可导出的报告（沿用放大可行性报告的 HTML 外观，由既有 report:exportPdf / report:exportDoc 写文件）。 */
-export function buildDeductionReport(taskId: number): DeductionReportDocument {
+export function buildDeductionReport(taskId: number, expectedRunId?: string | null): DeductionReportDocument {
   const report = getDeductionReport(taskId);
   if (!report) throw new Error('该任务不是放大推演任务');
+  if (expectedRunId !== undefined && expectedRunId !== (report.morris?.run_id ?? null)) {
+    throw new Error('推演敏感度证据已变更，请刷新报告后重试');
+  }
   const title = '放大推演报告';
+  const screening = report.morris;
+  const morrisHtml = screening
+    ? '<h2>参数敏感度 · Morris</h2><p>起始级模型的敏感度仅供筛查，不是目标装置的预测。</p>'
+      + '<p>模型版本：' + esc(screening.model_version) + ' · ' + esc(screening.run_id) + '</p>'
+      + '<table><thead><tr><th>目标</th><th>参数</th><th>μ*</th><th>σ</th></tr></thead><tbody>'
+      + screening.targets.map(t => t.effects.map(e => '<tr><td>' + esc(t.name) + '</td><td>' + esc(e.name)
+        + '</td><td>' + esc(num(e.mu_star)) + '</td><td>' + esc(num(e.sigma)) + '</td></tr>').join('')).join('')
+      + '</tbody></table>'
+    : '<p>本次无可用的模型敏感度证据</p>';
   const rowsHtml = report.rows.length
-    ? report.rows.map(r => `<tr><td>${esc(r.target_name)}</td><td>${esc(num(r.range_min))} ~ ${esc(num(r.range_max))}${r.unit ? ' ' + esc(r.unit) : ''}</td>`
+    ? report.rows.map(r => `<tr><td>${esc(r.target_name)}</td><td>${esc(rangeText(r))}${r.unit ? ' ' + esc(r.unit) : ''}</td>`
       + `<td>${esc(r.actual_value === null ? '—' : num(r.actual_value))}${r.actual_value !== null && r.unit ? ' ' + esc(r.unit) : ''}</td>`
       + `<td>${esc(VERDICT_TEXT[r.verdict])}${r.deviation ? '（偏离 ' + esc(num(r.deviation)) + '）' : ''}</td></tr>`).join('')
     : '<tr><td colspan="4">本任务还没有建议条目</td></tr>';
@@ -249,9 +286,10 @@ body{font-family:SimSun,"Segoe UI",sans-serif;color:#1a2332;line-height:1.55;pad
 </tbody></table>
 <h2>建议区间与中试实测</h2>
 <table><thead><tr><th>参数</th><th>建议区间</th><th>中试实测</th><th>对比</th></tr></thead><tbody>${rowsHtml}</tbody></table>
-<p>命中 ${esc(report.counts.hit)} 项，偏离 ${esc(report.counts.miss)} 项，待实测 ${esc(report.counts.pending)} 项。</p>
+<p>命中 ${esc(report.counts.hit)} 项，偏离 ${esc(report.counts.miss)} 项，待实测 ${esc(report.counts.pending)} 项，无区间 ${esc(report.counts.no_range ?? 0)} 项。</p>
 <h2>模型先验</h2>
 <p>${esc(report.prior.disclosure)}</p>${priorHtml}
+${morrisHtml}
 <h2>说明与局限</h2>
 <ul>${report.disclosures.map(d => `<li>${esc(d)}</li>`).join('')}</ul>
 <div class="report-disclaimer">本报告基于模型推演生成，不替代财务核算与工程评估</div>

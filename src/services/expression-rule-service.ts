@@ -9,7 +9,7 @@
  *   - 除 JSON.parse + 递归结构/类型校验外，**无任何动态执行**（无 eval/Function/new Function）。
  *   - 未知字段 → 本条规则整体跳过并产出 loud warning（既不判违规也不静默）。
  *   - 除零 → 同样跳过 + warning。
- *   - == 用 1e-9 容差；其余比较严格。
+ *   - == 的绝对下限为 1e-9，大数使用机器精度尺度；不是工艺公差。
  *
  * AST 形态（Fable 定稿，严格遵守）：
  *   ExprNode =
@@ -174,7 +174,7 @@ export interface SaveExpressionRuleInput {
 
 function toView(row: ExpressionRuleRow): ExpressionRuleView {
   let expr: ExprNode | null = null;
-  try { expr = JSON.parse(row.expr_json) as ExprNode; } catch { expr = null; }
+  try { const parsed:unknown=JSON.parse(row.expr_json); expr=validateExprAst(parsed).ok ? parsed as ExprNode : null; } catch { expr = null; }
   return {
     ...row,
     expr,
@@ -182,6 +182,38 @@ function toView(row: ExpressionRuleRow): ExpressionRuleView {
   };
 }
 
+type Interval={lo:number;hi:number};
+type RuleIntervals={ranges?:ReadonlyMap<string,Interval>;unprovenFields?:ReadonlySet<string>};
+
+// A conservative enclosure for a small, auditable affine subset. No endpoint sampling can prove a nonlinear predicate.
+function proveBox(ast:ExprNode,ranges:ReadonlyMap<string,Interval>,values:Record<string,number>):boolean|null {
+  const interval=(n:ExprNode):Interval|null=>{
+    if(n.t==='const')return Number.isFinite(n.v)?{lo:n.v,hi:n.v}:null;
+    if(n.t==='field'){
+      const i=ranges.get(n.code);if(i)return i;
+      const v=values[n.code];return Number.isFinite(v)?{lo:v,hi:v}:null;
+    }
+    if(n.t!=='bin'||(n.op!=='+'&&n.op!=='-'))return null;
+    const x=interval(n.l),y=interval(n.r);if(!x||!y)return null;
+    const lo=n.op==='+'?x.lo+y.lo:x.lo-y.hi, hi=n.op==='+'?x.hi+y.hi:x.hi-y.lo;
+    return Number.isFinite(lo)&&Number.isFinite(hi)?{lo,hi}:null;
+  };
+  if(ast.t!=='bin')return null;
+  const x=interval(ast.l),y=interval(ast.r);if(!x||!y)return null;
+  switch(ast.op){
+    case '>':return x.lo>y.hi?true:x.hi<=y.lo?false:null;
+    case '>=':return x.lo>=y.hi?true:x.hi<y.lo?false:null;
+    case '<':return x.hi<y.lo?true:x.lo>=y.hi?false:null;
+    case '<=':return x.hi<=y.lo?true:x.lo>y.hi?false:null;
+    default:return null;
+  }
+}
+
+function fieldsInScope(fields:string[],scope:string|null):boolean {
+  if(!fields.length)return true;
+  const db=getDatabase(),stmt=db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=? AND (process_code IS NULL OR process_code=?)');
+  return fields.every(code=>Boolean(stmt.get(code,scope)));
+}
 export class ExpressionRuleService {
   validate = validateExprAst;
   evaluate = evaluateExprAst;
@@ -216,6 +248,10 @@ export class ExpressionRuleService {
     const exprJson = JSON.stringify(input.expr);
 
     const db = getDatabase();
+    if(processCode!==null && !db.prepare('SELECT 1 FROM process_defs WHERE process_code=?').get(processCode))
+      throw Object.assign(new Error('所选工艺不存在'),{errorCode:'EXPR_SCOPE_UNKNOWN'});
+    if(!fieldsInScope(collectFields(input.expr),processCode))
+      throw Object.assign(new Error('表达式引用了未登记或不属于所选作用域的字段；全局规则仅可引用公共字段'),{errorCode:'EXPR_FIELD_SCOPE'});
     if (input.id) {
       db.prepare(
         `UPDATE expression_rules
@@ -243,50 +279,48 @@ export class ExpressionRuleService {
 
   /**
    * 按给定数值上下文评估所有生效的表达式规则。
-   * @param valuesMap field_code → 数值（调用方已叠加预测值/建议中点）
+   * @param valuesMap 当前任务及预测的可证点值；建议区间由 options 单独传递，不替换为中点。
    * @param processCode 任务所属工艺；生效规则 = 全局(process_code NULL) + 同工艺
    * @returns 违规数组（含 severity、人语描述、参与字段实际值快照）+ loud warnings
    */
-  checkExpressionRules(valuesMap: Record<string, number>, processCode: string | null): ExpressionCheckResult {
-    const out: ExpressionCheckResult = { violations: [], warnings: [], evaluated: 0, skipped: 0 };
-    let rows: ExpressionRuleRow[];
-    try {
-      const db = getDatabase();
-      rows = db.prepare(
-        `SELECT * FROM expression_rules
-          WHERE enabled = 1 AND (process_code IS NULL OR process_code = ?)`
-      ).all(processCode) as ExpressionRuleRow[];
-    } catch {
-      return out; // 无表/异常 → 无违规（与既有规则引擎 fail-safe 一致）
-    }
-
-    for (const row of rows) {
-      let ast: ExprNode;
-      try {
-        ast = JSON.parse(row.expr_json) as ExprNode;
-      } catch {
-        out.warnings.push(`[表达式规则] 规则「${row.name}」(#${row.id}) 的 expr_json 解析失败，已跳过`);
-        continue;
-      }
-      const fields = collectFields(ast);
-      const nameMap = loadFieldNames(fields);
-      // 参与字段实际值快照（仅取上下文中存在的）
-      const snapshot: Record<string, number> = {};
-      for (const f of fields) if (valuesMap[f] !== undefined) snapshot[f] = valuesMap[f];
-
-      let result: boolean;
-      try {
-        result = evaluateExprAst(ast, valuesMap);
-      } catch (e) {
-        out.skipped += 1;
-        if (e instanceof ExprEvalSkip) {
-          out.warnings.push(`[表达式规则·跳过] 规则「${row.name}」(#${row.id}) ${e.reason}，本条规则整体跳过（不判违规）`);
-        } else {
-          out.warnings.push(`[表达式规则·跳过] 规则「${row.name}」(#${row.id}) 求值异常：${(e as Error).message}，已跳过`);
-        }
-        continue;
-      }
-
+  checkExpressionRules(valuesMap:Record<string,number>,processCode:string|null,options:RuleIntervals={}):ExpressionCheckResult {
+    const out:ExpressionCheckResult={violations:[],warnings:[],evaluated:0,skipped:0,unresolved:[]};
+    // A DB error is not equivalent to having no configured rules. Propagate to the fail-closed caller.
+    const rows=getDatabase().prepare('SELECT * FROM expression_rules WHERE enabled=1 AND (process_code IS NULL OR process_code=?)')
+      .all(processCode) as ExpressionRuleRow[];
+    for(const row of rows){
+      const skip=(fields:string[],reason:string,missingBaseline=false)=>{
+        out.skipped++;
+        out.unresolved.push({rule_id:row.id,rule_name:row.name,severity:row.severity==='soft'?'soft':'hard',fields,reason,missingBaseline});
+        out.warnings.push(`[表达式规则·未判定] 规则「${row.name}」：${reason}`);
+      };
+      let ast:ExprNode;
+      try{ast=JSON.parse(row.expr_json) as ExprNode;if(!validateExprAst(ast).ok)throw Error('invalid');}
+      catch{skip([],'规则内容无效');continue;}
+      const fields=collectFields(ast);
+      if(!fieldsInScope(fields,row.process_code)){skip([],'字段缺少有效的作用域归属');continue;}
+      if(fields.some(f=>options.unprovenFields?.has(f))){skip(fields,'候选数值或坐标系未经证实');continue;}
+      const nameMap=loadFieldNames(fields),snapshot:Record<string,number>=Object.create(null);
+      for(const f of fields)if(Number.isFinite(valuesMap[f]))snapshot[f]=valuesMap[f];
+      const varied=fields.filter(f=>options.ranges?.has(f));
+      let result:boolean;
+      try{
+        if(varied.length && options.ranges){
+          const proof=proveBox(ast,options.ranges,valuesMap);
+          if(proof===true){out.evaluated++;continue;}
+          // A concrete counterexample defeats a range. Passing samples do not prove it.
+          // Try a bounded set of endpoint witnesses; never enumerate an unbounded Cartesian product.
+          let witness:Record<string,number>|null=null;
+          const attempts=varied.length<=4 ? 2**varied.length : 2;
+          for(let n=0;n<attempts;n++){
+            const point:Record<string,number>={...snapshot};
+            varied.forEach((f,i)=>{const v=options.ranges!.get(f)!;point[f]=(varied.length<=4 ? (n>>i)&1 : n) ? v.hi : v.lo;});
+            if(!evaluateExprAst(ast,point)){witness=point;break;}
+          }
+          if(!witness){skip(fields,'当前表达式无法证明整个建议区间满足约束');continue;}
+          Object.assign(snapshot,witness);result=false;
+        }else result=evaluateExprAst(ast,valuesMap);
+      }catch(error){skip(fields,error instanceof ExprEvalSkip?error.reason:'求值失败',error instanceof ExprEvalSkip&&error.code==='MISSING_VALUE');continue;}
       out.evaluated += 1;
       if (result) continue; // 约束成立 → 通过
       // 求值为 false → 违规
@@ -318,6 +352,7 @@ export interface ExpressionRuleViolation {
 }
 
 export interface ExpressionCheckResult {
+  unresolved:Array<{rule_id:number;rule_name:string;severity:'hard'|'soft';fields:string[];reason:string;missingBaseline:boolean}>;
   violations: ExpressionRuleViolation[];
   warnings: string[];
   /** V6.8 S4-2b：真正求出结论（通过或违规）的规则个数。 */

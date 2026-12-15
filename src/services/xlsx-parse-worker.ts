@@ -2,10 +2,12 @@
 import { parentPort, workerData } from 'worker_threads';
 import * as XLSX from 'xlsx';
 import type { CellValue } from './file-adapters/types';
-import type { SafeXlsxSheet } from './safe-xlsx-ingestion-service';
+import type { SafeXlsxSheet, WorkerReply } from './safe-xlsx-ingestion-service';
+import { REVIEW_BUDGET } from './workbook-review-limits';
 
 interface Input {
   buffer: ArrayBuffer;
+  review?: 'sheets' | 'detail';
   selection:
     | { kind: 'first' }
     | { kind: 'index'; index: number }
@@ -85,18 +87,121 @@ function rangeHint(sheet: XLSX.WorkSheet): { rows: number; columns: number; rang
   return { rows, columns, range };
 }
 
+/** 明细表只读核对，不执行公式、不丢弃错误值、不隐式改变参与计算的区域。 */
+function readDetail(sheet: XLSX.WorkSheet, name: string, limits: Input['limits']): SafeXlsxSheet {
+  const hint = rangeHint(sheet);
+  const range = hint.range;
+  const ref = sheet['!ref'] || '';
+  if (!range || XLSX.utils.encode_range(range) !== ref) {
+    throw new WorkerBudgetError('REVIEW_RANGE', '工作表坐标无效');
+  }
+  if (!range || hint.rows < 2 || hint.columns < 1 || range.s.r < 0 || range.s.c < 0 ||
+      range.e.r > 1048575 || range.e.c > 16383) {
+    throw new WorkerBudgetError('REVIEW_RANGE', '请选择包含表头和明细的矩形表');
+  }
+  if (hint.rows > limits.maxRows || hint.columns > limits.maxColumns ||
+      hint.rows * hint.columns > limits.maxCells) {
+    throw new WorkerBudgetError('REVIEW_SIZE', '工作表超过核对上限，请缩小明细范围');
+  }
+  if (sheet['!autofilter'] || sheet['!merges']?.length ||
+      sheet['!rows']?.some(row => !!row?.hidden) || sheet['!cols']?.some(col => !!col?.hidden)) {
+    throw new WorkerBudgetError('REVIEW_VISIBILITY', '工作表含筛选、合并或隐藏行列，请另选未隐藏的明细表');
+  }
+  const rows: CellValue[][] = [];
+  const rowNumbers: number[] = [];
+  const percentCells: string[] = [];
+  const budget = { strings: 0 };
+  // 对照工作表实际单元格与声明范围，避免尾行遗漏。
+  for (const key of Object.keys(sheet)) {
+    if (key.startsWith('!')) continue;
+    const pos = XLSX.utils.decode_cell(key);
+    if (pos.r < range.s.r || pos.r > range.e.r || pos.c < range.s.c || pos.c > range.e.c) {
+      throw new WorkerBudgetError('REVIEW_RANGE', '发现超出声明范围的单元格');
+    }
+  }
+  for (let r = range.s.r; r <= range.e.r; r++) {
+    const row: CellValue[] = [];
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const key = XLSX.utils.encode_cell({ r, c });
+      const cell = sheet[key] as XLSX.CellObject | undefined;
+      if (cell?.f != null || cell?.F != null || cell?.t === 'e') {
+        throw new WorkerBudgetError('REVIEW_UNVERIFIED_CELL', key + ' 含公式或错误值，请使用已核实的值');
+      }
+      if (cell?.t === 'n' && typeof cell.z === 'string' && cell.z.includes('%')) {
+        if (!/^0(?:\.0+)?%$/.test(cell.z)) {
+          throw new WorkerBudgetError('REVIEW_FORMAT', key + ' 含无法核定的百分数格式');
+        }
+        percentCells.push(key);
+      }
+      // Only the temporary review path: SheetJS 0.20.3 represents an Excel
+      // calendar serial with those same wall-clock fields in its UTC components.
+      // Reading local getters here would shift the displayed date on each host.
+      let reviewValue: unknown = cell?.v;
+      if (cell?.t === 'd') {
+        if (!(reviewValue instanceof Date) || !Number.isFinite(reviewValue.getTime())) {
+          throw new WorkerBudgetError('REVIEW_DATE', key + ' 的日期无法核实');
+        }
+        reviewValue = reviewValue.toISOString().replace(/(?:\.000)?Z$/, '');
+      } else if (cell?.t === 'n' && typeof cell.z === 'string' && XLSX.SSF.is_date(cell.z)) {
+        // Example: serial 60 in a 1900 workbook is a non-existent leap day.
+        throw new WorkerBudgetError('REVIEW_DATE', key + ' 的日期无法核实');
+      }
+      row.push(normalizeCell(reviewValue, limits, budget));
+    }
+    if (row.some(v => v !== null && (typeof v !== 'string' || !!v.trim()))) {
+      rows.push(row);
+      rowNumbers.push(r + 1);
+    }
+  }
+  if (rows.length < 2) throw new WorkerBudgetError('REVIEW_RANGE', '没有足够的明细行');
+  return { name, rows, rowNumbers, totalRowsHint: hint.rows, totalColumnsHint: hint.columns,
+    truncated: false, review: { firstColumn: range.s.c, percentCells } };
+}
+
 async function run(input: Input): Promise<SafeXlsxSheet[]> {
   let book: XLSX.WorkBook;
   try {
     book = XLSX.read(Buffer.from(input.buffer), {
       type: 'buffer',
       cellDates: true,
-      dense: true,
-      sheetRows: input.limits.maxRows,
-      WTF: false,
+      dense: !input.review,
+      // 清单阶段只读工作簿元数据，不解析任何工作表；明细按未过滤的物理索引读取。
+      // 保留原始单元格并在 Worker 内逐项核对坐标，不以截断的预览代替完整数据。
+      sheetRows: input.review ? 0 : input.limits.maxRows,
+      ...(input.review ? {
+        sheets: input.review === 'detail' && input.selection.kind === 'index' ? input.selection.index : [],
+        cellStyles: true, cellNF: true, cellFormula: true, sheetStubs: true,
+      } : {}),
+      WTF: !!input.review,
     });
   } catch {
     throw new WorkerBudgetError('XLSX_PARSE_FAILED', 'Excel 工作簿解析失败');
+  }
+  if (input.review) {
+    if (!book.SheetNames.length || book.SheetNames.length > 256 ||
+        new Set(book.SheetNames).size !== book.SheetNames.length ||
+        book.SheetNames.some(name => !name.trim() || name.length > 256)) {
+      throw new WorkerBudgetError('REVIEW_SHEETS', '无法完整核对工作表清单');
+    }
+    const info = book.Workbook?.Sheets;
+    if (!info || info.length !== book.SheetNames.length ||
+        book.SheetNames.some((name, i) => !info[i] || info[i].name !== name ||
+          ![0, 1, 2].includes(info[i].Hidden ?? -1))) {
+      throw new WorkerBudgetError('REVIEW_SHEETS', '工作表可见性无法确认');
+    }
+    reviewSheetIndexes = book.SheetNames.map((_, i) => i).filter(i => info[i].Hidden === 0);
+    const visible = reviewSheetIndexes.map(i => book.SheetNames[i]);
+    if (!visible.length) throw new WorkerBudgetError('REVIEW_SHEETS', '没有可核对的可见工作表');
+    allSheetNames = visible;
+    if (input.review === 'sheets') return [];
+    if (input.selection.kind !== 'index' || !Number.isInteger(input.selection.index) ||
+        !reviewSheetIndexes.includes(input.selection.index)) {
+      throw new WorkerBudgetError('REVIEW_SHEETS', '请指定一张可见工作表');
+    }
+    const name = book.SheetNames[input.selection.index];
+    const sheet = book.Sheets[name];
+    if (!sheet) throw new WorkerBudgetError('REVIEW_SHEETS', '找不到所选的工作表');
+    return [readDetail(sheet, name, input.limits)];
   }
   const names = selectedSheetNames(book, input.selection);
   // V6.9 F6：把工作簿里全部工作表名带回去，界面据此让人选（只回名字，不读其它表的内容）
@@ -157,9 +262,22 @@ async function run(input: Input): Promise<SafeXlsxSheet[]> {
 }
 
 let allSheetNames: string[] = [];
+let reviewSheetIndexes: number[] | undefined;
 
-void run(workerData as Input).then(
-  sheets => parentPort?.postMessage({ ok: true, sheets, sheetNames: allSheetNames }),
+// 独立受限宿主每次仅接一帧，复用原始解析/物理定位，不在宿主之外再开 Worker。
+export async function readReviewBuffer(
+  bytes: Buffer, review: 'sheets' | 'detail', index: number | null,
+): Promise<WorkerReply> {
+  const sheets = await run({
+    buffer: Uint8Array.from(bytes).buffer, review,
+    selection: index === null ? { kind: 'first' } : { kind: 'index', index },
+    limits: REVIEW_BUDGET,
+  });
+  return { ok: true, sheets, sheetNames: allSheetNames, reviewSheetIndexes };
+}
+
+if (parentPort) void run(workerData as Input).then(
+  sheets => parentPort?.postMessage({ ok: true, sheets, sheetNames: allSheetNames, reviewSheetIndexes }),
   error => parentPort?.postMessage({
     ok: false,
     errorCode: (error as WorkerBudgetError).errorCode || 'XLSX_PARSE_FAILED',

@@ -208,7 +208,7 @@ function formatParts(y: number, m: number, d: number, h: number, min: number, se
   return `${String(y).padStart(4, '0')}-${p(m)}-${p(d)}T${p(h)}:${p(min)}:${p(sec)}`;
 }
 
-function formatLocalIso(d: Date): string {
+export function formatLocalIso(d: Date): string {
   return formatParts(d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds());
 }
 
@@ -388,7 +388,7 @@ export function inferLayout(parsed: ParsedFile): TableLayout {
   if (threeCol) {
     const tagLike = data.every(r => {
       const v = r[1];
-      return typeof v === 'string' && v.trim() !== '' && isNaN(parseFloat(v));
+      return typeof v === 'string' && v.trim() !== '' && parseStrictFiniteNumber(v) === null;
     });
     if (tagLike) return 'long';
   }

@@ -55,8 +55,14 @@ function migrateV86NodeCodeUnique(db: Database.Database): void {
     }
   }
 
-  // ① 清理**完全重复**的失活行：同工艺同位号同名同类型，且没有任何边引用它。
-  //    只删能证明"删了不丢任何信息"的那些行；有边引用的一律保留（宁可留脏也不断血缘）。
+  // ① 只有无边、无周期引用的重复失活行才可清理。v78 补表的旧库没有实体外键，
+  //    不能指望 DELETE 失败来保护周期；同名设备也不能代替原节点承接历史记录。
+  const hasCycles = db.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_cycles' COLLATE NOCASE"
+  ).get();
+  const protectCycles = hasCycles
+    ? 'AND NOT EXISTS (SELECT 1 FROM operation_cycles c WHERE c.node_id = n.node_id)'
+    : '';
   const duplicates = db.prepare(`
     SELECT n.node_id
       FROM cp_graph_nodes n
@@ -72,11 +78,12 @@ function migrateV86NodeCodeUnique(db: Database.Database): void {
        AND n.node_type = d.node_type AND n.display_name = d.display_name
      WHERE n.is_active = 0 AND n.node_id <> d.keep_id
        AND NOT EXISTS (SELECT 1 FROM cp_graph_edges e WHERE e.from_node = n.node_id OR e.to_node = n.node_id)
+       ${protectCycles}
   `).all(NODE_UNIQUE_NULL_SENTINEL, NODE_UNIQUE_NULL_SENTINEL, NODE_UNIQUE_NULL_SENTINEL) as Array<{ node_id: string }>;
   if (duplicates.length) {
     const del = db.prepare('DELETE FROM cp_graph_nodes WHERE node_id = ?');
     for (const row of duplicates) del.run(row.node_id);
-    log.info(`${CONTEXT} 已清理 ${duplicates.length} 个完全重复且无边引用的失活节点`);
+    log.info(`${CONTEXT} 已清理 ${duplicates.length} 个完全重复且无边或周期引用的失活节点`);
   }
 
   // ② 建唯一索引前先确认活跃行没有冲突。有冲突就响亮失败——静默把冲突行改掉

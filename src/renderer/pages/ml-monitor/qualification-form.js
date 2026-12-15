@@ -6,7 +6,7 @@
  * 服务端的判据其实只有两样，都是「选」不是「填」：
  *   - 数据门：证据索引必须等于该模型训练收据的数据集哈希 → 系统自动带上，只读展示；
  *   - 五个验证门：证据索引必须命中该模型已登记的同类验证记录（dataset_snapshot_id）
- *     → 每门一个下拉，从已登记记录里选，默认最新一条通过的。
+ *     → 每门一个下拉，从已登记记录里选，仅列各快照当前记录，默认最新一条通过的。
  * 通过与否一律由服务端按库里事实现算；门槛只认「预声明门槛」冻结的配置。
  * 单机不设第二人（R13）：训练者本人登记的验证记录照样计入，界面如实标「本人复核」。
  * 依赖主文件的全局：_mlModelRow、mlRefreshModelGovernance、withCapability 等。
@@ -27,19 +27,47 @@ function _mlQualRunLabel(run, trainerUserId) {
     (self ? '（' + t('本人复核') + '）' : '');
 }
 
+// 复用验证记录页的读取契约。空清单可以如实评估缺项；读取失败绝不等同于空清单。
+// 同一类型和快照只认服务端标记的当前记录，更正前的通过记录仅留在历史表。
+async function _mlQualRead(modelId) {
+  var list = await _mlReadValidationList(modelId);
+  if (!list || !list.current()) return;
+  var seen = new Set();
+  var runs = list.rows.filter(function(r) { return r.current_for_snapshot; });
+  function key(r) { return JSON.stringify([r.validation_type, r.dataset_snapshot_id]); }
+  if (runs.some(function(r) {
+    var ref = r.dataset_snapshot_id;
+    if (!_ML_QUAL_GATES.some(function(g) { return g.type === r.validation_type; }) ||
+        typeof ref !== 'string' || !ref.trim() || ref.trim() !== ref || ref.length > 500 || seen.has(key(r))) return true;
+    seen.add(key(r));
+    return false;
+  }) || list.rows.some(function(r) { return !seen.has(key(r)); })) {
+    showToast(t('读取验证记录失败'), 'error');
+    return;
+  }
+  return { runs:runs, current:list.current };
+}
+
 window.mlStartQualification = async function(modelId) {
-  var row = _mlModelRow(modelId);
-  var sha = row && row.dataset_sha256 ? String(row.dataset_sha256) : '';
-  var runs = [];
-  var runsError = null;
-  try {
-    var lr = await window.api.modelValidation.list(parseInt(modelId, 10));
-    if (lr && lr.ok !== false) runs = Array.isArray(lr.data) ? lr.data : [];
-    else runsError = gwApiErr(lr, t('读取验证记录失败'));
-  } catch (e) { runsError = String((e && e.message) || e); }
-  var trainerUserId = row ? row.trainer_user_id : null;
+  var view = _mlDecisionView;
+  if (!view || _capOpenModal() || view.pending.has(modelId)) return;
+  var record = view.records.get(modelId);
+  if (!record) return;
+  var row = record.row, source = record.source;
+  function current() {
+    return _mlDecisionView === view && view.current() && _mlLifecycleAdmin() &&
+      currentPage === 'page-ml-monitor' && mlMonitorTab === 'governance' && _mlModelRow(modelId) === row &&
+      Object.keys(source).every(function(k) { return source[k] === row[k]; });
+  }
+  if (!current()) return;
+  var listing = await _mlQualRead(modelId);
+  if (!listing || !listing.current() || !current()) return;
+  var sha = typeof row.dataset_sha256 === 'string' ? row.dataset_sha256 : '';
+  var trainerUserId = row.trainer_user_id;
+  var choices = {};
   var gateFields = _ML_QUAL_GATES.map(function (g) {
-    var ofType = runs.filter(function (r) { return r.validation_type === g.type && r.dataset_snapshot_id; });
+    var ofType = listing.runs.filter(function (r) { return r.validation_type === g.type; });
+    choices[g.key] = ofType;
     if (!ofType.length) {
       return gwField({ label: g.label,
         control: '<div style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + escapeHtml(t('尚未登记这一类验证记录，本门将判为未通过。请先用「登记验证记录」把验证结果登记进来。')) + '</div>' });
@@ -52,7 +80,6 @@ window.mlStartQualification = async function(modelId) {
   }).join('');
   var body = '<p style="line-height:1.6;color:var(--text-secondary)">' +
       escapeHtml(t('资格评估按已登记的证据判定：数据门核对训练数据集，五个验证门各选一条已登记的验证记录。门槛以「预声明门槛」冻结的配置为准。未通过或缺少证据时模型保持「证据待完成」，不会被标为合格。')) + '</p>' +
-    (runsError ? '<p style="color:var(--danger);font-size:calc(12px * var(--font-scale))">' + escapeHtml(runsError) + '</p>' : '') +
     gwField({ label: '数据门（训练数据集）',
       control: sha
         ? '<span class="mono">' + escapeHtml(sha.slice(0, 16)) + '…</span>'
@@ -62,21 +89,73 @@ window.mlStartQualification = async function(modelId) {
   showModal(t('发起模型资格评估'), body,
     '<button class="btn btn-outline" ' + gwAction('ml.closeModal') + '>' + t('取消') + '</button>' +
     '<button class="btn btn-primary" ' + gwAction('ml.submitQualification', modelId) + '>' + t('提交资格评估') + '</button>');
-  window._mlQualDraft = { modelId: modelId, sha: sha };
+  var dialog = _capOpenModal();
+  if (dialog) dialog._mlQualDraft = { modelId:modelId, sha:sha, choices:choices, current:current, view:view };
 };
 
 window.mlSubmitQualification = async function(modelId) {
-  var draft = window._mlQualDraft || {};
-  if (String(draft.modelId) !== String(modelId)) return;
-  var input = { data_gate: { evidence_reference: draft.sha || '' } };
-  _ML_QUAL_GATES.forEach(function (g) {
-    var sel = document.getElementById('mlQual_' + g.key);
-    input[g.key] = { evidence_reference: sel && sel.value ? String(sel.value) : '' };
-  });
-  var res = await withCapability('model.qualification.assess', t('资格评估会写入正式证据账并影响正式建议准入，请二次验证'), function(token) {
-    return window.api.modelQualification.assess(Object.assign({}, input, { modelId: parseInt(modelId, 10), capabilityToken: token }));
-  });
-  if (!res) return;
-  if (!res.ok) { showToast(gwApiErr(res, t('资格评估失败')), 'error'); return; }
-  closeModal(); showToast(t('模型资格评估已记录'), 'success'); mlRefreshModelGovernance();
+  var dialog = _capOpenModal(), draft = dialog && dialog._mlQualDraft;
+  if (!draft || draft.modelId !== modelId || !draft.current() || draft.view.pending.has(modelId)) return;
+  var input = { data_gate: { evidence_reference: draft.sha } };
+  var selected = {};
+  var changed = t('原记录已变化，或不属于本次验证。请重新核对。');
+  if (!_ML_QUAL_GATES.every(function(g) {
+    var sel = dialog.querySelector('#mlQual_' + g.key);
+    var options = draft.choices[g.key];
+    var chosen = options.find(function(r) { return sel && r.dataset_snapshot_id === sel.value; });
+    if (options.length ? !chosen : !!sel) return false;
+    selected[g.key] = chosen;
+    input[g.key] = { evidence_reference:chosen ? chosen.dataset_snapshot_id : '' };
+    return true;
+  })) { showToast(changed, 'warning'); return; }
+
+  var controls = dialog.querySelectorAll('select,[data-action="ml.submitQualification"]');
+  controls.forEach(function(el) { el.disabled = true; });
+  draft.view.pending.add(modelId);
+  var sent = false, version = _capModalVersion;
+  var unknown = t('未确认保存结果，请重新打开核对后再操作。');
+  function stillHere() {
+    return draft.current() && version === _capModalVersion && _capOpenModal() === dialog;
+  }
+  try {
+    var res = await withCapability('model.qualification.assess', t('资格评估会写入正式证据账并影响正式建议准入，请二次验证'), async function(token) {
+      // 二次验证可能替换表单并在发令牌前关闭。免密路径则保留原表单。
+      sent = false;
+      if (!stillHere() && !(draft.current() && _capModalVersion === version + 1 && !_capOpenModal())) return null;
+      version = _capModalVersion;
+      dialog = _capOpenModal();
+      // 评估入参仅传快照，提交前重新确认该快照没有被追加更正。
+      var fresh = await _mlQualRead(modelId);
+      if (!fresh || !fresh.current() || !stillHere()) return null;
+      if (!_ML_QUAL_GATES.every(function(g) {
+        var before = selected[g.key];
+        var now = fresh.runs.filter(function(r) { return r.validation_type === g.type; });
+        return before ? now.some(function(r) {
+          return r.id === before.id && r.dataset_snapshot_id === before.dataset_snapshot_id && r.pass === before.pass;
+        }) : !now.length;
+      })) { showToast(changed, 'warning'); return null; }
+      sent = true;
+      return window.api.modelQualification.assess(Object.assign({}, input, { modelId:modelId, capabilityToken:token }));
+    });
+    if (!stillHere() || !sent) return;
+    if (res && res.ok === false) { showToast(gwApiErr(res, t('资格评估失败')), 'error'); return; }
+    var receipt = res && res.data;
+    if (!res || res.ok !== true || !receipt || receipt.model_registry_id !== modelId ||
+        typeof receipt.id !== 'string' || !receipt.id.trim() ||
+        ['DEVELOPMENT','VALIDATED','QUALIFIED'].indexOf(receipt.qualification_status) === -1) {
+      showToast(unknown, 'warning');
+    } else { showToast(t('模型资格评估已记录'), 'success'); }
+    if (dialog) closeModal();
+    mlRefreshModelGovernance();
+  } catch (_) {
+    if (!stillHere()) return;
+    showToast(sent ? unknown : t('资格评估失败'), 'warning');
+    if (sent) {
+      if (dialog) closeModal();
+      mlRefreshModelGovernance();
+    }
+  } finally {
+    draft.view.pending.delete(modelId);
+    controls.forEach(function(el) { el.disabled = false; });
+  }
 };

@@ -12,7 +12,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { generate } from '../data-factory/generate';
 import { getDatabase } from '../../main/database';
-import { assertDemoSeedAllowed } from '../../services/runtime-mode-service';
+import { assertDemoSeedAllowed, getActiveMode } from '../../services/runtime-mode-service';
 import { historianImportService } from '../../services/historian-import-service';
 import type { FieldWindowStats, SteadyWindow } from '../../services/historian-import-service';
 import { createProcessHistorianReader } from '../../services/authorized-historian-reader';
@@ -30,6 +30,7 @@ import { settingsRepository } from '../../repositories/settings-repository';
 import { MappingRevisionRepository } from '../../repositories/mapping-revision-repository';
 import { DistillationCorpusRepository, distillationCorpusRepository } from '../../repositories/distillation-corpus-repository';
 import { closedLoopService } from '../../services/closed-loop-service';
+import { experienceDraftService } from '../../services/experience-draft-service';
 import { recommendationDecisionWorkflowService } from '../../services/recommendation-decision-workflow-service';
 import { productionEvidenceGateService } from '../../services/production-evidence-gate-service';
 import { autopublishEvidenceSnapshot } from '../../services/evidence-snapshot-autopublish';
@@ -221,6 +222,7 @@ interface ScenarioJson {
   dataset_id?: string;
   dataset_version?: string;
   seed?: number;
+  calendar?: { sample_interval_min?: number; [key: string]: unknown };
   epoch?: string;
   span_days?: number;
   pack?: string;
@@ -406,11 +408,18 @@ function directionFromCurrentValue(current: number, mid: number): ActionDirectio
  */
 function resolveOrBackfillTaskCurrentValue(
   db: ReturnType<typeof getDatabase>, taskId: number, fieldCode: string,
-  batch: BatchRef, windowStart: string, windowEnd: string,
+  batch: BatchRef, windowStart: string, windowEnd: string, shortDemo = false,
 ): CurrentValue | null {
   const direct = resolveAuthoritativeCurrentValue(db, taskId, fieldCode);
-  if (direct) return direct;
+  if (direct) {
+    if (shortDemo) throw new Error('短包要求新任务的原始合成窗口，不沿用现存任务值');
+    return direct;
+  }
   const points = readSeedHistorianPoints(db, { fieldCode, start: windowStart, end: windowEnd });
+  if (shortDemo && points.some(point => !point.sources.length ||
+      point.sources.some(source => source.receiptId !== batch.importBatchId))) {
+    throw new Error('短包控制量包含未归属本次回执的读数');
+  }
   const stat = points.reduce((sum, point) => ({
     n: sum.n + 1, mean: sum.mean + point.value, mean_sq: sum.mean_sq + point.value * point.value,
   }), { n: 0, mean: 0, mean_sq: 0 });
@@ -423,7 +432,8 @@ function resolveOrBackfillTaskCurrentValue(
   };
   historianImportService.fillTaskFromWindowStats(
     taskId, { [fieldCode]: { mean, std: Math.sqrt(variance), slope: 0, n: stat.n } }, win,
-    { productionBatchId: batch.id, upstreamImportBatchIds: [batch.importBatchId], performedBy: DEMO_ACTOR },
+    { productionBatchId: batch.id, upstreamImportBatchIds: [batch.importBatchId], performedBy: DEMO_ACTOR,
+      ...(shortDemo ? { upstreamImportBatchIdsByField: { [fieldCode]: [batch.importBatchId] } } : {}) },
   );
   return resolveAuthoritativeCurrentValue(db, taskId, fieldCode);
 }
@@ -507,6 +517,29 @@ function precisionForMagnitude(magnitude: number): number {
   if (magnitude >= 10) return 1;
   if (magnitude >= 1) return 2;
   return 3;
+}
+
+// 短包也走同一决策服务；在生成建议之前取真实量程、原步限及硬边界的交集。
+// 从不扩大字典范围、修改测量值或裁剪已批准的结果。无法产生有效建议就停止。
+function shortDemoEnvelope(db: ReturnType<typeof getDatabase>, code: string, current: CurrentValue,
+  original: SuggestionEnvelope): SuggestionEnvelope {
+  const field = db.prepare(`SELECT max_step_change,safe_range_min,safe_range_max,unit FROM field_dictionary
+    WHERE field_code=? AND process_code=?`).get(code, PROCESS_CODE) as
+    { max_step_change: number|null; safe_range_min: number|null; safe_range_max: number|null; unit: string|null }|undefined;
+  const hard = db.prepare('SELECT min_value,max_value,unit FROM industrial_limits WHERE enabled=1 AND param_code=?')
+    .get(code) as { min_value: number|null; max_value: number|null; unit: string|null }|undefined;
+  const step = field?.max_step_change;
+  if (!field || step == null || !Number.isFinite(step) || step < 0 || !Number.isFinite(current.value)
+      || field.unit !== current.unit || field.unit !== original.unit || (hard && hard.unit !== field.unit)) {
+    throw new Error('合成建议缺少同单位控制量或步限：' + code);
+  }
+  // 向内留出一次浮点运算误差，避免恰在步限上时减法越界。
+  const span = Math.max(0, step - 2 * Number.EPSILON * (Math.abs(current.value) + step));
+  const min = Math.max(original.rangeMin, current.value - span, field.safe_range_min ?? -Infinity, hard?.min_value ?? -Infinity);
+  const max = Math.min(original.rangeMax, current.value + span, field.safe_range_max ?? Infinity, hard?.max_value ?? Infinity);
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) throw new Error('合成建议无可行区间：' + code);
+  return { unit: original.unit, rangeMin: min, rangeMax: max,
+    executionAt(j: number) { return min + (max - min) * ((j % 5) + 1) / 6; } };
 }
 
 function resolveSuggestionEnvelope(code: string): SuggestionEnvelope {
@@ -606,6 +639,15 @@ function materializeScenario(inputPath: string, spanDays: number, seed: number):
   const scenario = { ...source };
   scenario.seed = seed;
   scenario.span_days = spanDays;
+  // The built-in 30-minute demo produced only four points per 2 h window.
+  // Materialize denser synthetic input; leave the source data and real detector untouched.
+  const bundledNeedleCoke = [
+    path.resolve(process.cwd(), 'src', 'tools', 'data-factory', 'scenarios', 'needle-coke-3y.json'),
+    path.resolve(__dirname, '..', 'data-factory', 'scenarios', 'needle-coke-3y.json'),
+  ];
+  if (source.calendar?.sample_interval_min === 30 && bundledNeedleCoke.includes(path.resolve(inputPath))) {
+    scenario.calendar = { ...source.calendar, sample_interval_min: 15 };
+  }
   // V6.5 合成时序保留煅烧温度的小数分辨率，避免把真实量化缺陷带入
   // H1 质量门；旧 data-factory 场景文件本身不改，旧数据集哈希不受影响。
   scenario.field_precision = { ...(source.field_precision || {}), calcination_temp: 0.5 };
@@ -915,6 +957,9 @@ export class SeedFactoryService {
     ] as Array<[string, string, number, number, string]>) {
       insertLimit.run(code, name, min, max, unit, PACK_ID);
     }
+  }
+
+  private ensureSeedControlFields(): void {
     // R23：MV 维必须来自字段语义权威表。
     //
     // R30 修正：此前只把 `h101_outlet_temp` 标成 MV，注释写的是"其余过程字段保留存量角色，
@@ -949,6 +994,10 @@ export class SeedFactoryService {
         can_ml_input: 1, can_econ_input: 0, max_step_change: stepChange,
       });
     }
+  }
+
+  private ensureSeedLagCycleAndModel(): void {
+    const db = getDatabase();
     const lagPairs: Array<[string, string]> = [
       ['prod_needle_coke_cte', 'h101_outlet_temp'],
       ['prod_needle_coke_sulfur', 'calcination_temp'],
@@ -1221,10 +1270,17 @@ export class SeedFactoryService {
     markRows(db, 'prediction_observations', 'task_id IN (SELECT task_id FROM execution_feedbacks WHERE feedback_user=?)', DEMO_ACTOR);
     for (const field of TARGET_FIELDS) markRows(db, 'pred_bias_state', 'field_code=?', field);
 
-    // 经验必须先由闭环服务生成草稿，再由其转换方法落库；不直接拼装 expert_experiences。
+    // 演示包只确认本次生成并标记的合成任务。用正式台账存草稿、收确认回执、写审计；
+    // 不直接创建经验，不确认普通任务、旧正式数据或已忽略的草稿。
+    const syntheticTask = db.prepare('SELECT 1 FROM analysis_tasks WHERE id=? AND pack_id=? AND data_origin=?');
     for (const row of feedbackTasks.slice(0, 36)) {
-      const drafts = closedLoopService.generateExperienceDrafts(row.task_id);
-      for (const draft of drafts) closedLoopService.convertDraftToExperience(draft, DEMO_ACTOR);
+      if (!syntheticTask.get(row.task_id, PACK_ID, DATA_ORIGIN)) continue;
+      for (const draft of experienceDraftService.persistForTask(row.task_id)) {
+        const receipt = experienceDraftService.confirm(draft.draft_id, DEMO_ACTOR);
+        if (!Number.isSafeInteger(receipt.experience_id) || receipt.experience_id <= 0) {
+          throw new Error('合成演示草稿未返回确认回执');
+        }
+      }
     }
     markRows(db, 'expert_experiences', 'owner_expert_name=?', DEMO_ACTOR);
 
@@ -1798,7 +1854,7 @@ export class SeedFactoryService {
    *
    * 为什么是**独立一遍**而不是在建议插入的那一刻做：专家经验由
    * `ensureClosedLoopArtifacts()` 在整条任务链跑完之后才成批生成
-   * （`generateExperienceDrafts` → `convertDraftToExperience`），案例复盘也依赖
+   * （`persistForTask` → `confirm`），案例复盘也依赖
    * `completeReview()`。若在插入时装配，检索到的经验库几乎是空的——实测 902 条建议里
    * 只有 1 条能引到经验，等于把"机制无数据"从一列挪到另一列。
    *
@@ -1845,7 +1901,7 @@ export class SeedFactoryService {
     if (snapshots.length === 0) return 0;
     const targetCode = 'h101_outlet_temp';
     const envelope = resolveSuggestionEnvelope(targetCode);
-    // 显式绑住信封：本方法排在 `ensureBaseInfo()` 之后，而那里会给字典写 normal_range，
+    // 显式绑住信封：本方法排在 `ensureSeedControlFields()` 之后，而那里会给字典写 normal_range，
     // 于是 `resolveSuggestionEnvelope()` 的"字典优先"分支与任务链里用的实测分布分支
     // 可能给出**两条不同的建议区间**（当前实现靠进程内缓存恰好一致）。这条断言把这个
     // 隐式耦合变成显式约束：待决策建议的区间必须与语料里同目标的既有建议一致，
@@ -2052,11 +2108,10 @@ export class SeedFactoryService {
       // 训练准入看到的都是"已处理/待处理"的最终状态，而不是事后补一笔。
       const resolvedQualityEvents = this.resolveSeedQualityEvents(users);
       const chain = this.createTaskChain(batches, plan, users);
-      this.ensureBaseInfo(users);
       markRows(db, 'historian_tag_mappings', 'tag_name IN (?,?,?,?,?,?,?,?)',
         'TIC-1101', 'TIC-2201', 'PIC-1301', 'TIC-1401',
         'LAB-NC-CTE', 'LAB-NC-S', 'LAB-NC-TD', 'LAB-NC-LC');
-      // 备注前缀 09-14 起改成人读的 DEMO_NOTE（见 ensureBaseInfo），这里按实际写入的备注认领；
+      // 备注前缀 09-14 起改成人读的 DEMO_NOTE（见 ensureSeedLagCycleAndModel），这里按实际写入的备注认领；
       // 旧的 `${MARKER}%` 匹配从那天起恒为 0 行，时滞配置因此没有包归属（Z1 修复六·完整语料链照出）
       markRows(db, 'quality_lag_configs', 'note=?', `${DEMO_NOTE}：S9 质量滞后策略`);
       markRows(db, 'operation_cycles', 'created_by=?', DEMO_ACTOR);
@@ -2070,7 +2125,7 @@ export class SeedFactoryService {
       const recommendationsWithEvidence = this.attachSeedRecommendationEvidence();
       if (isEconomicsEnabled()) this.ensureEconomicTimeline(batches, chain.taskIds, users.adminId);
       // R23 的 v2 发布收据依赖三年语料中的经济血缘与跨窗事实；S2 的短样本
-      // 只验证 seed entry/closed loop，不应把不具备这些前提的任务送入 C1 发布入口。
+      // 仅经 C1 冻结合成输入并验证闭环，不进入三年包的模型/经济发布和动作包流程。
       let actionPackages = 0;
       if (batches.length >= 1000) {
         this.publishSeedEvidenceSnapshots(modelId, users.adminId);
@@ -2578,6 +2633,11 @@ export class SeedFactoryService {
     const actors = seedOperators(users);
     const startMs = Date.parse('2023-09-01T00:00:00Z');
     const taskIds: number[] = [];
+    // 短包先登记现有控制量，再从同窗实测构造建议。只允许本工厂的开发演示；
+    // 长包保持原建链、基础语义、控制量、滞后与周期配置的先后顺序。
+    const shortDemo = plan.marker === MARKER && plan.halfDaySlices < 1000 && batches.length < 1000
+      && getActiveMode(db) === 'DEVELOPMENT';
+    if (shortDemo) this.ensureSeedControlFields();
     const feedbackSlots = new Map<number, number>();
     for (let feedbackIndex = 0; feedbackIndex < plan.expectedFeedbacks; feedbackIndex++) {
       const slot = Math.min(plan.expectedTasks - 1,
@@ -2630,7 +2690,8 @@ export class SeedFactoryService {
       markRows(db, 'analysis_tasks', 'id=?', task.id);
       taskIds.push(task.id);
       const feedbackIndex = feedbackSlots.get(i);
-      if (feedbackIndex !== undefined) this.createFeedbackForTask(task.id, batch, feedbackIndex, decisionActor);
+      if (feedbackIndex !== undefined) this.createFeedbackForTask(task.id, batch, feedbackIndex, decisionActor,
+        shortDemo ? users.adminId : undefined);
       // 前 300 个任务必须先经过 completeReview()，闭环服务完成 A/B/C 分类后，
       // 再把合成任务铺到 LIFECYCLE_STATES 定义的稳定态全谱（R37 后为 11 态，
       // 不含瞬时态 calling_model），避免以直接 UPDATE 伪造反馈闭环。
@@ -2639,10 +2700,14 @@ export class SeedFactoryService {
         db.prepare('UPDATE analysis_tasks SET task_status=?,updated_at=? WHERE id=?').run(finalState, createdAt, task.id);
       }
     }
+    this.ensureBaseInfo(users);
+    if (!shortDemo) this.ensureSeedControlFields();
+    this.ensureSeedLagCycleAndModel();
     return { taskIds };
   }
 
-  private createFeedbackForTask(taskId: number, batch: BatchRef, index: number, decisionActor: SeedActor): void {
+  private createFeedbackForTask(taskId: number, batch: BatchRef, index: number, decisionActor: SeedActor,
+    shortPublisherId?: number): void {
     const db = getDatabase();
     // A/B/C 各 100 条，但按时间交错铺开；否则把 A（无驳回证据）集中在时间轴
     // 开头，会让 DAG 的有效事件从约第 100 个反馈才开始，凭空丢掉首段跨度。
@@ -2651,7 +2716,7 @@ export class SeedFactoryService {
     const rejected = group === 'A' ? 0 : (group === 'B' ? 1 : 4);
     const suggestionTarget = suggestionTargetForFeedback(index);
     // R27：单位/量程/执行值必须跟着这条建议的目标字段走，不能沿用温度的硬编码值。
-    const envelope = resolveSuggestionEnvelope(suggestionTarget.code);
+    const original = resolveSuggestionEnvelope(suggestionTarget.code);
     const now = new Date().toISOString();
     const eventTime = batch.start || batch.end || now;
     const feedbackTime = batch.end || now;
@@ -2659,14 +2724,38 @@ export class SeedFactoryService {
     // R34（种子侧落地）：方向与三列冻结值都由「提出时刻的权威当前值」决定，
     // 取值/落表口径见 resolveOrBackfillTaskCurrentValue 的注释。查不到就直接抛错，
     // 不生成三列全空、方向凭字段硬编码的建议。
-    const mid = (envelope.rangeMin + envelope.rangeMax) / 2;
+    const publisher = shortPublisherId == null ? undefined : userRepository.findById(shortPublisherId);
+    if (shortPublisherId != null) {
+      assertDemoSeedAllowed('seed-factory:short-input', db);
+      const mode = getActiveMode(db);
+      const scope = db.prepare(`SELECT 1 FROM analysis_tasks t
+        JOIN production_batches b ON b.id=t.production_batch_id AND b.process_code=t.process_code
+        JOIN batch_process_windows w ON w.batch_id=b.id AND w.process_code=b.process_code
+        JOIN steady_state_windows s ON s.window_id=w.steady_state_window_id AND s.process_code=w.process_code
+        JOIN historian_import_batches h ON h.batch_id=s.batch_id
+        WHERE t.id=? AND t.task_source=? AND t.runtime_mode='DEVELOPMENT' AND t.process_code=?
+          AND t.pack_id=? AND t.data_origin=? AND b.pack_id=t.pack_id AND b.data_origin=t.data_origin
+          AND b.id=? AND b.source_system=? AND b.status='confirmed'
+          AND b.start_time=w.window_start AND b.end_time=w.window_end AND w.window_start=? AND w.window_end=?
+          AND s.window_id=? AND s.status='confirmed' AND s.win_start=w.window_start AND s.win_end=w.window_end
+          AND h.batch_id=? AND h.source_declared_by=? AND h.pack_id=t.pack_id AND h.data_origin=t.data_origin`)
+        .get(taskId, TaskSource.SYSTEM_DEMO_SEED, PROCESS_CODE, PACK_ID, DATA_ORIGIN,
+          batch.id, MARKER, observationStart, feedbackTime, batch.windowId, batch.importBatchId, MARKER);
+      if (mode !== 'DEVELOPMENT' || !scope || !publisher || publisher.username !== SEED_DEMO_USERNAME
+          || publisher.is_active !== 1 || publisher.role !== 'admin' || publisher.account_kind !== 'human') {
+        throw new Error('仅允许已确认的隔离短包回执及原演示账号');
+      }
+      persistTaskEvidenceWindow(db, taskId, observationStart, feedbackTime, 'batch_process_window');
+    }
     const resolvedCurrent = resolveOrBackfillTaskCurrentValue(
-      db, taskId, suggestionTarget.code, batch, observationStart, feedbackTime,
+      db, taskId, suggestionTarget.code, batch, observationStart, feedbackTime, shortPublisherId != null,
     );
     if (!resolvedCurrent) {
       throw new Error(`R34 任务 ${taskId} 的建议目标 ${suggestionTarget.code} 在观测窗 `
         + `${observationStart}~${feedbackTime} 内没有权威当前值可解析，拒绝生成三列全空的建议`);
     }
+    const envelope = publisher ? shortDemoEnvelope(db, suggestionTarget.code, resolvedCurrent, original) : original;
+    const mid = (envelope.rangeMin + envelope.rangeMax) / 2;
     const direction = directionFromCurrentValue(resolvedCurrent.value, mid);
     const insertRec = db.prepare(`INSERT INTO recommendations
       (task_id,recommendation_code,recommendation_type,goal_type,goal_text,action_target_type,action_target_code,
@@ -2720,11 +2809,22 @@ export class SeedFactoryService {
       const capped = Number.isFinite(reviewDeadlineMs) ? Math.min(candidate, reviewDeadlineMs) : candidate;
       return iso(Math.max(proposedMs + 60_000, capped));
     };
+    if (publisher) {
+      // 只冻结当次已导入的批次输入；不传模型/资格/判定，由 C1 复核批次授权及来源。
+      // 不借用旧任务或三年包后置的经济/模型证据；短包不发布可执行动作包。
+      const snapshot = autopublishEvidenceSnapshot(db, {
+        task_id: taskId, batch_id: batch.id, process_code: PROCESS_CODE,
+        window_start: observationStart, window_end: feedbackTime,
+        actor_user_id: publisher.id, actor_name: publisher.display_name, actor_role: publisher.role,
+        consumer_refs: { source: 'short_demo_input', pack_id: PACK_ID, receipt_id: batch.importBatchId },
+      });
+      markRows(db, 'production_evidence_snapshots', 'id=? AND task_id=?', snapshot.snapshot_id, taskId);
+    }
     for (const [step, decision] of decisions.entries()) {
       recommendationDecisionWorkflowService.decide({
         recommendation_id: decision.id,
         expert_decision_status: decision.rejected ? 'rejected' : 'accepted',
-        final_execution_value: decision.executionValue,
+        final_execution_value: decision.rejected ? null : decision.executionValue,
         expert_feedback_note: decision.rejected ? '合成演示驳回' : '合成演示采纳',
         rejection_tags_json: decision.tags,
         decision_at: decisionAtFor(step),

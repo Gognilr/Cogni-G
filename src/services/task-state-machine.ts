@@ -61,6 +61,9 @@ export class TaskStateMachine {
       const task = taskRepository.getTaskById(taskId);
       if (!task) return false;
       if (!this.canTransition(task.task_status, toStatus)) return false;
+      if (toStatus === TaskStatus.AWAITING_OFFLINE_RESULT && task.forced_routing_policy === 'local_only') {
+        throw new Error('ROUTING_LOCAL_ONLY：仅本地任务不能转为离线导出');
+      }
       taskName = task.task_name || task.task_code || taskName;
 
       // 高优先级2.7：转到 ready_for_review 时做数据完整性校验
@@ -234,6 +237,11 @@ export class TaskStateMachine {
     if (!notify) return;
 
     try {
+      // 在事务提交确认之后读取，不依赖 UI 缓存。缺行沿用开启；坏值、读失败均不通知。
+      const preference = getDatabase().prepare(
+        "SELECT setting_value FROM app_settings WHERE setting_key = 'desktop_notifications'"
+      ).get() as { setting_value: string } | undefined;
+      if (preference && preference.setting_value !== '1') return;
       if (Notification.isSupported()) {
         new Notification({
           title: notify.title,
@@ -287,7 +295,15 @@ export class TaskStateMachine {
       const hasProcess = (detail.device_areas || []).length > 0 &&
         (detail.process_metric_values || []).filter((v: { actual_value: number | null }) => v.actual_value != null).length > 0;
       const hasStage = (detail.stage_result_values || []).filter((v: { current_value_number: number | null }) => v.current_value_number != null).length > 0;
-      const hasProduct = (detail.product_result_values || []).filter((v: { target_value_number: number | null }) => v.target_value_number != null).length > 0;
+      const products: {
+        target_value_number: number | null;
+        current_value_number: number | null;
+        actual_value_number: number | null;
+      }[] = detail.product_result_values || [];
+      const hasProductTarget = products.some((v) => v.target_value_number != null);
+      // 编辑器把本轮观察保存在 current，文件交接也可带独立的 actual 实测列；目标值不是证据。
+      const hasProductObservation = products.some((v) =>
+        Number.isFinite(v.current_value_number) || Number.isFinite(v.actual_value_number));
       // 工艺反推等任务 process_metric_values 可能为空；同时检查原料检验指标外发标记，
       // 确保 source 节点的 is_external_send 也能满足"至少一个字段允许外发"的通用校验
       const hasExternalSend = (detail.process_metric_values || []).some((v: { is_external_send: number }) => v.is_external_send === 1) ||
@@ -297,18 +313,18 @@ export class TaskStateMachine {
         case 'target_achievement':
           if (!hasRaw) errors.push('原料条件未录入');
           if (!hasProcess) errors.push('工艺参数未录入');
-          if (!hasProduct) errors.push('成品质量目标值未录入');
+          if (!hasProductTarget) errors.push('成品质量目标值未录入');
           break;
         case 'current_optimization':
           if (!hasProcess) errors.push('工艺参数未录入（必填，需含实际值）');
           break;
         case 'raw_material_reverse':
           if (!hasProcess) errors.push('工艺参数未录入（固定工艺条件）');
-          if (!hasProduct) errors.push('目标产品质量未录入');
+          if (!hasProductTarget) errors.push('目标产品质量未录入');
           break;
         case 'process_reverse':
           if (!hasRaw) errors.push('原料条件未录入（固定原料）');
-          if (!hasProduct) errors.push('目标产品质量未录入');
+          if (!hasProductTarget) errors.push('目标产品质量未录入');
           break;
         case 'scale_up_deduction': {
           // V6.8 S4-2a：放大推演任务的数值是建任务时由基准任务经已确认映射换算来的；四层里至少要有一个数值，
@@ -323,12 +339,12 @@ export class TaskStateMachine {
         }
         case 'review_diagnosis':
           if (!hasProcess) errors.push('工艺参数未录入（需含实测值）');
-          if (!hasProduct) errors.push('成品质量未录入（需含实测值）');
+          if (!hasProductObservation) errors.push('成品质量未录入（需含实测值）');
           if (!hasStage) errors.push('中间检测结果未录入');
           break;
       }
-      // 通用校验：至少有一个字段允许外发
-      if (!hasExternalSend) {
+      // 只对不可变的任务级本地锁开放零外发入口。队列与传输末端仍须逐次核对回环。
+      if (!hasExternalSend && detail.task?.forced_routing_policy !== 'local_only') {
         errors.push('没有任何字段勾选"允许外发"，将无法获得有效分析结果');
       }
     } catch (err) {

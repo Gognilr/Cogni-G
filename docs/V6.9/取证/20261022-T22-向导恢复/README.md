@@ -4,8 +4,8 @@
 
 实现文件：onboarding-wizard.js、ipc/industry-pack.ts。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t22](green-t22.log)，数字exit0。
-- 回退 [t22](red-t22.log)，数字exit1；必须命中：`T22_REOPEN_IMPORTED_PACK_SELECTS_MOST_RECENT`。
+- 恢复后专项 `green-t22.log`（原始日志未随此快照入库；[退出码回执](green-t22.exit)），数字exit0。
+- 回退 `red-t22.log`（原始日志未随此快照入库；[退出码回执](red-t22.exit)），数字exit1；必须命中：`T22_REOPEN_IMPORTED_PACK_SELECTS_MOST_RECENT`。
 
 
 

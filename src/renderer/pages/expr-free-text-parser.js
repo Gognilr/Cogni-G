@@ -5,7 +5,7 @@
  * 定位：在 E2 结构化条件行编辑器之上，给用户一条“输入一行公式 → 解析为 E1 AST”的
  * 快捷通道。**这不是裸表达式直存**——解析产物必须先过本模块的结构校验，再回填到
  * page-rules-center.js 的结构化条件行编辑器由用户确认后才调用 saveExpressionRule
- * 落库；后端 expression-rule-service.ts 的 validateExprAst 仍是最终兜底。不要因为
+ * 落库；超出条件行表示能力时，仍须核对结构化语义预览并手动确认。后端 validateExprAst 仍是最终兜底。不要因为
  * 看到这里有一个单行文本框就以为违反了 UX 公约③（禁裸 JSON/裸表达式输入框），本模块
  * 的产物从不会被直接保存——删除这个免责声明前请先确认调用方仍遵守这条纪律。
  *
@@ -38,6 +38,7 @@
   var MAX_NODES = 50;
   var MAX_DEPTH = 10;
   var MAX_TOKENS = 200;
+  var MAX_TEXT_LENGTH = 4000;
   var ARITH_OPS = ['+', '-', '*', '/'];
   var CMP_OPS = ['>', '>=', '<', '<=', '==', '!='];
   var LOGIC_OPS = ['and', 'or'];
@@ -63,34 +64,93 @@
 
   // ─── tokenizer ──────────────────────────────────────────────────────────
   var KEYWORDS = { 'and': 'AND', 'or': 'OR', 'not': 'NOT', '且': 'AND', '或': 'OR', '非': 'NOT' };
+  var FN_ALIASES = { '平方根': 'sqrt', '根号': 'sqrt', '绝对值': 'abs', '自然对数': 'ln' };
 
-  function isIdentStart(ch) { return /[A-Za-z_一-龥]/.test(ch); }
-  function isIdentPart(ch) { return /[A-Za-z0-9_一-龥]/.test(ch); }
+  function isIdentStart(ch) { return !!ch && /[A-Za-z_\u3400-\u9fff]/.test(ch); }
+  function isIdentPart(ch) { return !!ch && /[A-Za-z0-9_\u3400-\u9fff]/.test(ch); }
   function isDigit(ch) { return ch >= '0' && ch <= '9'; }
+  function logicChar(ch) { return ch === '且' || ch === '或' || ch === '非'; }
+  function symbol(ch) {
+    if (!ch) return ch;
+    var point = ch.charCodeAt(0);
+    if (point >= 0xff01 && point <= 0xff5e) return String.fromCharCode(point - 0xfee0);
+    return ({'×':'*', '÷':'/', '−':'-'})[ch] || ch;
+  }
 
-  function tokenize(text) {
+  function tokenize(text, fieldOpts) {
+    // Only exact caller-supplied aliases may contain adjacent logical words. Symbols in names
+    // require [exact field name], so a real "A-B" field never silently overrides A minus B.
+    var aliases = Array.from(new Set((fieldOpts || []).flatMap(function(field) {
+      return [field.code, field.name].filter(function(name) {
+        return typeof name === 'string' && isIdentStart(name[0]) &&
+          Array.from(name).every(isIdentPart) && !Object.prototype.hasOwnProperty.call(KEYWORDS, name.toLowerCase()) &&
+          !Object.prototype.hasOwnProperty.call(FN_ARITY, name) && !Object.prototype.hasOwnProperty.call(FN_ALIASES, name) &&
+          name !== '次方' && name !== '次幂';
+      });
+    }))).sort(function(a, b) { return b.length - a.length; });
     var tokens = [];
     var i = 0;
     var n = text.length;
     while (i < n) {
-      var ch = text[i];
+      var ch = symbol(text[i]);
       if (/\s/.test(ch)) { i++; continue; }
+      if (tokens.length >= MAX_TOKENS) {
+        return { ok: false, error: tr('表达式过长（超过 {max} 个符号），请简化或拆分为多条规则', { max: MAX_TOKENS }), pos: i + 1 };
+      }
 
-      if (isDigit(ch) || (ch === '.' && isDigit(text[i + 1]))) {
-        var start = i;
-        while (i < n && isDigit(text[i])) i++;
-        if (text[i] === '.') { i++; while (i < n && isDigit(text[i])) i++; }
-        tokens.push({ type: 'NUMBER', value: parseFloat(text.slice(start, i)), pos: start + 1 });
+      if (ch === '[') {
+        var at = i++, fieldName = '', closed = false;
+        while (i < n) {
+          if (symbol(text[i]) === ']') {
+            if (symbol(text[i + 1]) === ']') { fieldName += text[i]; i += 2; continue; }
+            i++; closed = true; break;
+          }
+          fieldName += text[i++];
+        }
+        if (!closed || !fieldName) return {
+          ok: false, error: tr('第 {pos} 个字符附近需要完整的方括号字段名', { pos: at + 1 }), pos: at + 1
+        };
+        tokens.push({ type: 'FIELD', value: fieldName, pos: at + 1 });
         continue;
       }
 
-      if (isIdentStart(ch)) {
+      if (isDigit(ch) || (ch === '.' && isDigit(symbol(text[i + 1])))) {
+        var start = i, numeral = '';
+        while (i < n && isDigit(symbol(text[i]))) numeral += symbol(text[i++]);
+        if (symbol(text[i]) === '.') {
+          numeral += '.'; i++;
+          while (i < n && isDigit(symbol(text[i]))) numeral += symbol(text[i++]);
+        }
+        if (/^[eE]$/.test(symbol(text[i]))) {
+          var exponent = i + 1;
+          if (symbol(text[exponent]) === '+' || symbol(text[exponent]) === '-') exponent++;
+          if (!isDigit(symbol(text[exponent]))) return {
+            ok: false, error: tr('第 {pos} 个字符附近科学计数法的指数不完整', { pos: i + 1 }), pos: i + 1
+          };
+          while (i < exponent || isDigit(symbol(text[i]))) numeral += symbol(text[i++]);
+        }
+        tokens.push({ type: 'NUMBER', value: Number(numeral), pos: start + 1 });
+        continue;
+      }
+
+      if (isIdentStart(text[i])) {
+        var known = aliases.find(function(name) {
+          if (!text.startsWith(name, i)) return false;
+          var next = text[i + name.length];
+          return !isIdentPart(next) || logicChar(next);
+        });
+        if (known) {
+          tokens.push({ type: 'FIELD', value: known, pos: i + 1 }); i += known.length; continue;
+        }
+        if (logicChar(ch)) {
+          tokens.push({ type: KEYWORDS[ch], pos: i + 1 }); i++; continue;
+        }
         var start2 = i;
         i++;
-        while (i < n && isIdentPart(text[i])) i++;
+        while (i < n && isIdentPart(text[i]) && !logicChar(text[i])) i++;
         var raw = text.slice(start2, i);
         if (raw === '次方' || raw === '次幂') { tokens.push({ type: 'CARET', pos: start2 + 1 }); continue; }
-        var fnAlias = { '平方根': 'sqrt', '根号': 'sqrt', '绝对值': 'abs', '自然对数': 'ln' }[raw];
+        var fnAlias = Object.prototype.hasOwnProperty.call(FN_ALIASES, raw) ? FN_ALIASES[raw] : null;
         if (fnAlias) raw = fnAlias;
         var kw = KEYWORDS[raw] || KEYWORDS[raw.toLowerCase()];
         if (kw) tokens.push({ type: kw, pos: start2 + 1 });
@@ -107,26 +167,29 @@
       if (ch === '^') { tokens.push({ type: 'CARET', pos: i + 1 }); i++; continue; }
       if (ch === ',') { tokens.push({ type: 'COMMA', pos: i + 1 }); i++; continue; }
 
+      if (ch === '≥' || ch === '≤' || ch === '≠') {
+        tokens.push({ type: 'CMP', op: ch === '≥' ? '>=' : ch === '≤' ? '<=' : '!=', pos: i + 1 }); i++; continue;
+      }
       if (ch === '>') {
-        if (text[i + 1] === '=') { tokens.push({ type: 'CMP', op: '>=', pos: i + 1 }); i += 2; }
+        if (symbol(text[i + 1]) === '=') { tokens.push({ type: 'CMP', op: '>=', pos: i + 1 }); i += 2; }
         else { tokens.push({ type: 'CMP', op: '>', pos: i + 1 }); i++; }
         continue;
       }
       if (ch === '<') {
-        if (text[i + 1] === '=') { tokens.push({ type: 'CMP', op: '<=', pos: i + 1 }); i += 2; }
+        if (symbol(text[i + 1]) === '=') { tokens.push({ type: 'CMP', op: '<=', pos: i + 1 }); i += 2; }
         else { tokens.push({ type: 'CMP', op: '<', pos: i + 1 }); i++; }
         continue;
       }
       if (ch === '=') {
-        if (text[i + 1] === '=') { tokens.push({ type: 'CMP', op: '==', pos: i + 1 }); i += 2; continue; }
+        if (symbol(text[i + 1]) === '=') { tokens.push({ type: 'CMP', op: '==', pos: i + 1 }); i += 2; continue; }
         return { ok: false, error: tr('第 {pos} 个字符「=」需写成「==」表示相等比较', { pos: i + 1 }), pos: i + 1 };
       }
       if (ch === '!') {
-        if (text[i + 1] === '=') { tokens.push({ type: 'CMP', op: '!=', pos: i + 1 }); i += 2; continue; }
+        if (symbol(text[i + 1]) === '=') { tokens.push({ type: 'CMP', op: '!=', pos: i + 1 }); i += 2; continue; }
         tokens.push({ type: 'NOT', pos: i + 1 }); i++; continue;
       }
-      if (ch === '&' && text[i + 1] === '&') { tokens.push({ type: 'AND', pos: i + 1 }); i += 2; continue; }
-      if (ch === '|' && text[i + 1] === '|') { tokens.push({ type: 'OR', pos: i + 1 }); i += 2; continue; }
+      if (ch === '&' && symbol(text[i + 1]) === '&') { tokens.push({ type: 'AND', pos: i + 1 }); i += 2; continue; }
+      if (ch === '|' && symbol(text[i + 1]) === '|') { tokens.push({ type: 'OR', pos: i + 1 }); i += 2; continue; }
 
       return { ok: false, error: tr('第 {pos} 个字符「{ch}」不是允许的符号', { pos: i + 1, ch: ch }), pos: i + 1 };
     }
@@ -198,6 +261,7 @@
     function parsePrimary() {
       var tok = peek();
       if (tok.type === 'NUMBER') { advance(); return { t: 'const', v: tok.value }; }
+      if (tok.type === 'FIELD') { advance(); return { t: 'ident', name: tok.value }; }
       if (tok.type === 'IDENT') {
         advance();
         if (peek().type !== 'LPAREN') return { t: 'ident', name: tok.value };
@@ -241,7 +305,7 @@
   // ─── 字段名解析（唯一/多义/零命中三态）──────────────────────────────────
   function matchField(name, fieldOpts) {
     var opts = fieldOpts || [];
-    var seenCodes = {};
+    var seenCodes = Object.create(null);
     var candidates = [];
     for (var i = 0; i < opts.length; i++) {
       var f = opts[i] || {};
@@ -262,10 +326,11 @@
     function walk(node) {
       if (!node) return node;
       if (node.t === 'ident') {
-        if (Object.prototype.hasOwnProperty.call(overrides, node.name)) {
-          return { t: 'field', code: overrides[node.name] };
-        }
         var m = matchField(node.name, fieldOpts);
+        if (m.status === 'ambiguous' && Object.prototype.hasOwnProperty.call(overrides, node.name)) {
+          var selected = m.candidates.find(function(candidate) { return candidate.code === overrides[node.name]; });
+          if (selected) return { t: 'field', code: selected.code };
+        }
         if (m.status === 'unique') return { t: 'field', code: m.code };
         if (m.status === 'ambiguous') {
           if (!ambiguous) ambiguous = { name: node.name, candidates: m.candidates };
@@ -353,7 +418,10 @@
     if (typeof text !== 'string' || !text.trim()) {
       return { ok: false, stage: 'empty', error: tr('请先输入一行公式再解析') };
     }
-    var tk = tokenize(text);
+    if (text.length > MAX_TEXT_LENGTH) {
+      return { ok: false, stage: 'tokenize', error: tr('表达式过长（超过 {max} 个字符），请简化或拆分为多条规则', { max: MAX_TEXT_LENGTH }) };
+    }
+    var tk = tokenize(text, fieldOpts);
     if (!tk.ok) return { ok: false, stage: 'tokenize', error: tk.error, pos: tk.pos };
     // token 总数上限：递归下降的调用深度随 token 数受限，防止超深嵌套（如大量连续
     // 左括号）在 MAX_DEPTH 结构校验之前就在解析阶段爆栈（RangeError 不是 ParseError，

@@ -22,10 +22,13 @@ import {
 import {
   bindingFields,
   canonicalBindingJson,
-  evaluateBinding,
   parseBinding,
   type RuleBinding,
 } from './constraint-rule-binding';
+
+import { readTaskNumericValues } from './task-field-values';
+import { evaluateBindingWithFrozenUnits, freezeBindingUnits, readTaskSourceUnits, type FrozenBindingUnits, type UnitMap } from './constraint-binding-units';
+import { normalizeUnitCode } from './industrial-quantity-service';
 
 type DB = Database.Database;
 type JsonScalar = string | number | boolean | null;
@@ -55,8 +58,8 @@ export interface ConstraintFieldInput {
 export interface ConstraintLimitInput {
   param_code: string;
   param_name?: string | null;
-  min_value: number;
-  max_value: number;
+  min_value: number | null;
+  max_value: number | null;
   unit?: string | null;
   enabled?: number | boolean | null;
 }
@@ -149,6 +152,8 @@ export interface ConstraintCompilerInput {
   reconciliation_models?: ConstraintBalanceInput[];
   cycle?: ConstraintCycleInput | null;
   current_values?: Record<string, number>;
+  current_units?: UnitMap;
+  proposed_units?: UnitMap;
   required_fields?: string[];
   require_balance?: boolean;
   require_cycle_mode?: boolean;
@@ -159,6 +164,8 @@ export interface CandidateEvaluation {
   passed: boolean;
   reasons: string[];
   checked_constraint_ids: string[];
+  warnings?: string[];
+  undetermined_constraint_ids?: string[];
   constraint_set_sha256: string;
 }
 
@@ -336,10 +343,8 @@ function readTaskContext(db: DB, taskId: number | null | undefined, processCode:
     }
   }
   if (tableExists(db, 'task_process_metric_values')) {
-    const rows = db.prepare(
-      'SELECT field_code, actual_value FROM task_process_metric_values WHERE task_id = ? AND actual_value IS NOT NULL'
-    ).all(taskId) as Array<{ field_code: string; actual_value: number }>;
-    out.current_values = Object.fromEntries(rows.filter(row => finite(row.actual_value)).map(row => [row.field_code, row.actual_value]));
+    out.current_values = readTaskNumericValues(taskId, db);
+    out.current_units = readTaskSourceUnits(taskId, db);
   }
   if (asText(task.process_code) && asText(task.process_code) !== processCode) {
     throw new ConstraintCompilerError('PROCESS_SCOPE_MISMATCH', `任务 ${taskId} 不属于工艺 ${processCode}`);
@@ -361,6 +366,7 @@ function readSources(db: DB, input: ConstraintCompilerInput): ConstraintCompiler
   const out: ConstraintCompilerInput = { ...input };
   const task = readTaskContext(db, input.task_id, processCode);
   out.current_values = input.current_values ?? task.current_values ?? {};
+  out.current_units = input.current_units ?? (input.current_values === undefined ? task.current_units : {}) ?? {};
   out.cycle = input.cycle ?? task.cycle ?? null;
 
   if (!input.fields && tableExists(db, 'field_dictionary')) {
@@ -423,7 +429,7 @@ function readSources(db: DB, input: ConstraintCompilerInput): ConstraintCompiler
   return out;
 }
 
-function extractPhysicalBounds(value: unknown, fieldCodes: Set<string>, out: Array<{ fieldCode: string; lower: number; upper: number; path: string }>, path = ''): void {
+function extractPhysicalBounds(value: unknown, fieldCodes: Set<string>, out: Array<{ fieldCode: string; lower: number | null; upper: number | null; path: string }>, path = ''): void {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
   const object = value as Record<string, unknown>;
   for (const [key, child] of Object.entries(object)) {
@@ -432,7 +438,7 @@ function extractPhysicalBounds(value: unknown, fieldCodes: Set<string>, out: Arr
       const range = child as Record<string, unknown>;
       const lower = range.lower ?? range.min ?? range.safe_range_min;
       const upper = range.upper ?? range.max ?? range.safe_range_max;
-      if (finite(lower) && finite(upper)) out.push({ fieldCode: key, lower, upper, path: nextPath });
+      if (lower != null || upper != null) out.push({fieldCode:key,lower:lower==null?null:finite(lower)?lower:NaN,upper:upper==null?null:finite(upper)?upper:NaN,path:nextPath});
     }
     extractPhysicalBounds(child, fieldCodes, out, nextPath);
   }
@@ -602,7 +608,8 @@ export class ConstraintCompilerService {
   } = {}, db?: DB): ConstraintSet {
     const normalized = processCode.trim();
     if (!normalized) throw new ConstraintCompilerError('PROCESS_CODE_REQUIRED', 'process_code 不能为空');
-    return this.compile(readSources(db ?? getDatabase(), {
+    const sourceDb = db ?? getDatabase();
+    return this.compile(readSources(sourceDb, {
       process_code: normalized,
       operation: options.operation,
       task_id: options.taskId ?? null,
@@ -611,10 +618,10 @@ export class ConstraintCompilerService {
       require_balance: options.requireBalance,
       require_cycle_mode: options.requireCycleMode,
       ood_evidence: options.oodEvidence,
-    }));
+    }), sourceDb);
   }
 
-  compile(input: ConstraintCompilerInput): ConstraintSet {
+  compile(input: ConstraintCompilerInput, db?: DB): ConstraintSet {
     const processCode = input.process_code.trim();
     if (!processCode) throw new ConstraintCompilerError('PROCESS_CODE_REQUIRED', 'process_code 不能为空');
     const operation = input.operation ?? 'INSPECT';
@@ -626,49 +633,51 @@ export class ConstraintCompilerService {
     const constraints: CompiledConstraint[] = [];
     const adapters = emptyAdapters();
     const fieldMap = new Map(fields.map(field => [field.field_code, field]));
-    const limitMap = new Map<string, ConstraintLimitInput>();
-
+    const nativeUnits: UnitMap = Object.fromEntries(fields.map(f=>[f.field_code,asText(f.unit)]));
+    type PartialBound = { lower: number | null; upper: number | null; unit: string | null; ids: string[] };
+    const bounds = new Map<string, PartialBound>();
+    const present = (v: unknown) => v !== null && v !== undefined;
+    const invalid = (lo: unknown, hi: unknown) => (present(lo) && !finite(lo)) || (present(hi) && !finite(hi))
+      || (finite(lo) && finite(hi) && lo >= hi);
+    const op = (lo: number|null, hi:number|null) => lo!==null && hi!==null ? 'between' : lo!==null ? 'min' : 'max';
+    const addBound = (code: string, item: CompiledConstraint) => {
+      const prior = bounds.get(code);
+      const lower = prior?.lower == null ? item.lower : item.lower===null ? prior.lower : Math.max(prior.lower,item.lower);
+      const upper = prior?.upper == null ? item.upper : item.upper===null ? prior.upper : Math.min(prior.upper,item.upper);
+      if (lower!==null && upper!==null && lower >= upper) failures.push(`CONSTRAINT_CONFLICT:${code}`);
+      else bounds.set(code,{lower,upper,unit:item.unit ?? prior?.unit ?? null,ids:[...(prior?.ids??[]),item.constraint_id]});
+    };
     for (const limit of limits) {
-      const limitSource = source('industrial_limits', limit.param_code);
-      const valid = finite(limit.min_value) && finite(limit.max_value) && limit.min_value < limit.max_value;
-      if (!valid) {
-        failures.push(`INDUSTRIAL_LIMIT_INVALID:${limit.param_code}`);
-        constraints.push(makeConstraint({ kind: 'INDUSTRIAL_LIMIT', processCode, fields: [limit.param_code], source: limitSource, operator: 'between', hard: true, status: 'BLOCKED', lower: null, upper: null, unit: asText(limit.unit), reason: '工业极值必须是有限且 min < max' }));
+      const code=limit.param_code, src=source('industrial_limits',code);
+      const lo=finite(limit.min_value)?limit.min_value:null, hi=finite(limit.max_value)?limit.max_value:null;
+      if ((!present(limit.min_value) && !present(limit.max_value)) || invalid(limit.min_value,limit.max_value)) {
+        failures.push(`INDUSTRIAL_LIMIT_INVALID:${code}`);
+        constraints.push(makeConstraint({kind:'INDUSTRIAL_LIMIT',processCode,fields:[code],source:src,operator:'between',hard:true,status:'BLOCKED',reason:'工业极值没有有效边界'}));
         continue;
       }
-      limitMap.set(limit.param_code, limit);
-      constraints.push(makeConstraint({ kind: 'INDUSTRIAL_LIMIT', processCode, fields: [limit.param_code], source: limitSource, operator: 'between', lower: limit.min_value, upper: limit.max_value, unit: asText(limit.unit), metadata: { param_name: asText(limit.param_name) } }));
-    }
-
-    const bounds = new Map<string, { lower: number; upper: number; unit: string | null; ids: string[] }>();
-    for (const field of fields) {
-      const explicitMv = hasExplicitMv(field);
-      const fieldSource = source('field_dictionary', field.field_code);
-      const min = field.safe_range_min;
-      const max = field.safe_range_max;
-      const hasAnySafe = min !== null && min !== undefined || max !== null && max !== undefined;
-      let lower = finite(min) ? min : null;
-      let upper = finite(max) ? max : null;
-      if (hasAnySafe && (lower === null || upper === null || lower >= upper)) {
-        failures.push(`FIELD_SAFE_RANGE_INVALID:${field.field_code}`);
-        constraints.push(makeConstraint({ kind: 'FIELD_SAFE_RANGE', processCode, fields: [field.field_code], source: fieldSource, operator: 'between', hard: asText(field.constraint_type)?.toLowerCase() !== 'soft', status: 'BLOCKED', unit: asText(field.unit), dimension: asText(field.dimension), reason: '字段安全范围缺失或上下界无效' }));
-      } else if (lower !== null && upper !== null) {
-        const item = makeConstraint({ kind: 'FIELD_SAFE_RANGE', processCode, fields: [field.field_code], source: fieldSource, operator: 'between', hard: asText(field.constraint_type)?.toLowerCase() !== 'soft', lower, upper, unit: asText(field.unit), dimension: asText(field.dimension) });
-        constraints.push(item);
-        bounds.set(field.field_code, { lower, upper, unit: asText(field.unit), ids: [item.constraint_id] });
+      const native=asText(fieldMap.get(code)?.unit), lu=asText(limit.unit);
+      if (native && lu && normalizeUnitCode(native)!==normalizeUnitCode(lu)) {
+        failures.push(`INDUSTRIAL_LIMIT_UNIT_MISMATCH:${code}`);
+        constraints.push(makeConstraint({kind:'INDUSTRIAL_LIMIT',processCode,fields:[code],source:src,operator:op(lo,hi),hard:true,status:'BLOCKED',unit:lu,reason:'工业极值与候选单位不同，不可直接比较'}));
+        continue;
       }
-      const limit = limitMap.get(field.field_code);
-      if (limit) {
-        const nextLower = Math.max(lower ?? -Infinity, limit.min_value);
-        const nextUpper = Math.min(upper ?? Infinity, limit.max_value);
-        const limitItem = constraints.find(item => item.kind === 'INDUSTRIAL_LIMIT' && item.scope.field_codes.includes(field.field_code));
-        if (nextLower >= nextUpper) {
-          failures.push(`CONSTRAINT_CONFLICT:${field.field_code}`);
-          constraints.push(makeConstraint({ kind: 'INDUSTRIAL_LIMIT', processCode, fields: [field.field_code], source: source('industrial_limits', field.field_code), operator: 'between', hard: true, status: 'BLOCKED', lower: limit.min_value, upper: limit.max_value, unit: asText(limit.unit), reason: '工业极值与字段安全范围没有非空交集' }));
-        } else {
-          const existing = bounds.get(field.field_code);
-          bounds.set(field.field_code, { lower: nextLower, upper: nextUpper, unit: asText(field.unit) ?? asText(limit.unit), ids: [...(existing?.ids ?? []), ...(limitItem ? [limitItem.constraint_id] : [])] });
-        }
+      const item=makeConstraint({kind:'INDUSTRIAL_LIMIT',processCode,fields:[code],source:src,operator:op(lo,hi),lower:lo,upper:hi,unit:lu,metadata:{param_name:asText(limit.param_name)}});
+      constraints.push(item);
+      if (fieldMap.has(code)) addBound(code,item);
+    }
+    for (const field of fields) {
+      const fieldSource = source('field_dictionary', field.field_code);
+      const min=field.safe_range_min, max=field.safe_range_max;
+      const lo=finite(min)?min:null, hi=finite(max)?max:null;
+      // W3-3: legacy/default is SOFT; only an explicit hard bound blocks a point.
+      const hard = asText(field.constraint_type)?.toLowerCase()==='hard';
+      if (present(min)||present(max)) {
+        const bad=invalid(min,max);
+        const item=makeConstraint({kind:'FIELD_SAFE_RANGE',processCode,fields:[field.field_code],source:fieldSource,operator:op(lo,hi),
+          hard,status:bad?'BLOCKED':'READY',lower:lo,upper:hi,unit:asText(field.unit),dimension:asText(field.dimension),reason:bad?'安全范围无效':null});
+        constraints.push(item);
+        if (bad) (hard?failures:warnings).push(`FIELD_SAFE_RANGE_INVALID:${field.field_code}`);
+        else addBound(field.field_code,item);
       }
       if (finite(field.max_step_change) && field.max_step_change >= 0) {
         constraints.push(makeConstraint({ kind: 'STEP_LIMIT', processCode, fields: [field.field_code], source: fieldSource, operator: 'delta_abs_max', upper: field.max_step_change, unit: asText(field.unit), dimension: asText(field.dimension), metadata: { max_step_change: field.max_step_change } }));
@@ -679,7 +688,9 @@ export class ConstraintCompilerService {
         constraints.push(makeConstraint({ kind: 'MONOTONICITY', processCode, fields: [field.field_code], source: fieldSource, operator: 'monotonic', hard: true, status: 'BLOCKED', reason: 'monotonic_json 不是合法的 {field: 1|-1} 映射' }));
       } else if (monotonic) {
         for (const [target, direction] of Object.entries(monotonic)) {
-          constraints.push(makeConstraint({ kind: 'MONOTONICITY', processCode, fields: [field.field_code, target], source: fieldSource, operator: 'monotonic', hard: true, metadata: { source_field: field.field_code, target_field: target, direction } }));
+          constraints.push(makeConstraint({ kind: 'MONOTONICITY', processCode, fields: [field.field_code, target], source: fieldSource, operator: 'monotonic', hard: true, metadata: { source_field: field.field_code, target_field: target, direction,
+            source_baseline_unit:input.current_units?.[field.field_code]??null, target_baseline_unit:input.current_units?.[target]??null,
+            source_candidate_unit:input.proposed_units?.[field.field_code]??nativeUnits[field.field_code]??null,target_prediction_unit:nativeUnits[target]??null } }));
         }
       }
     }
@@ -706,15 +717,8 @@ export class ConstraintCompilerService {
         const dimensionless = isDeclaredDimensionless(field);
         if (!asText(field.unit) && !dimensionless) failures.push(`UNIT_MISSING:${fieldCode}`);
         if (!asText(field.dimension) && !dimensionless) failures.push(`DIMENSION_MISSING:${fieldCode}`);
-        if (!bounds.has(fieldCode)) failures.push(`BOUNDS_MISSING:${fieldCode}`);
+        // Search bounds are checked after intersecting all sources.
       }
-    }
-    for (const [fieldCode, bound] of bounds) {
-      const pair: [number, number] = [bound.lower, bound.upper];
-      adapters.what_if.bounds[fieldCode] = pair;
-      adapters.what_if.limits.push({ field_code: fieldCode, min: bound.lower, max: bound.upper, unit: bound.unit });
-      adapters.reverse_inference.feature_bounds[fieldCode] = pair;
-      adapters.gpbo.bounds[fieldCode] = pair;
     }
     adapters.reverse_inference.mv_whitelist = mvWhitelist.slice();
     adapters.gpbo.max_step_change = Object.fromEntries(constraints.filter(item => item.kind === 'STEP_LIMIT' && item.upper !== null).flatMap(item => item.scope.field_codes.map(fieldCode => [fieldCode, item.upper as number])));
@@ -755,7 +759,7 @@ export class ConstraintCompilerService {
         }
         if (cls.kind === 'structured') {
           // H18：结构化绑定——收入约束集（不当取值边界、不并入 bounds）；判定走 evaluateBinding（evaluateCandidate 与第二道规则共用）。
-          constraints.push(makeConstraint({ kind, processCode, fields: cls.fields, source: ruleSource, operator: 'expression', hard: ruleHard, expression: null, metadata: { ...baseMetadata, binding_form: cls.binding.form, binding_json: canonicalBindingJson(cls.binding) } }));
+          constraints.push(makeConstraint({ kind, processCode, fields: cls.fields, source: ruleSource, operator: 'expression', hard: ruleHard, expression: null, metadata: { ...baseMetadata, binding_form: cls.binding.form, binding_json: canonicalBindingJson(cls.binding), binding_unit_plan_json: JSON.stringify(freezeBindingUnits(cls.binding, { currentUnits: input.current_units ?? {}, proposedUnits: input.proposed_units ?? nativeUnits, nativeUnits }, db)) } }));
           continue;
         }
         if (cls.kind === 'uncompilable') {
@@ -768,12 +772,7 @@ export class ConstraintCompilerService {
         for (const fieldCode of cls.fields) {
           const item = makeConstraint({ kind, processCode, fields: [fieldCode], source: ruleSource, operator: ruleOperator, hard: ruleHard, lower, upper, unit: asText(fieldMap.get(fieldCode)?.unit), metadata: baseMetadata });
           constraints.push(item);
-          const current = bounds.get(fieldCode);
-          if (!ruleHard || !current) continue;
-          const nextLower = Math.max(current.lower, lower ?? -Infinity);
-          const nextUpper = Math.min(current.upper, upper ?? Infinity);
-          if (nextLower >= nextUpper) failures.push(`CONSTRAINT_CONFLICT:${fieldCode}`);
-          else bounds.set(fieldCode, { ...current, lower: nextLower, upper: nextUpper, ids: [...current.ids, item.constraint_id] });
+          if (ruleHard) addBound(fieldCode,item);
         }
       }
     }
@@ -801,23 +800,18 @@ export class ConstraintCompilerService {
         constraints.push(makeConstraint({ kind: 'EQUIPMENT_WORKSPACE', processCode, fields: node.linked_field_code ? [node.linked_field_code] : [], nodeId: node.node_id, source: source('cp_graph_nodes', node.node_id), operator: 'between', hard: true, status: 'BLOCKED', reason: '设备工作区 JSON 不可解析' }));
         continue;
       }
-      const ranges: Array<{ fieldCode: string; lower: number; upper: number; path: string }> = [];
+      const ranges: Array<{ fieldCode: string; lower: number | null; upper: number | null; path: string }> = [];
       if (node.linked_field_code && parsed && typeof parsed === 'object') {
         const object = parsed as Record<string, unknown>;
         const lower = object.lower ?? object.min ?? object.safe_range_min;
         const upper = object.upper ?? object.max ?? object.safe_range_max;
-        if (finite(lower) && finite(upper)) ranges.push({ fieldCode: node.linked_field_code, lower, upper, path: node.linked_field_code });
+        if (lower != null || upper != null) ranges.push({fieldCode:node.linked_field_code,lower:lower==null?null:finite(lower)?lower:NaN,upper:upper==null?null:finite(upper)?upper:NaN,path:node.linked_field_code});
       }
       extractPhysicalBounds(parsed, fieldCodes, ranges);
       for (const range of ranges) {
-        const item = makeConstraint({ kind: 'EQUIPMENT_WORKSPACE', processCode, fields: [range.fieldCode], nodeId: node.node_id, source: source('cp_graph_nodes', node.node_id), operator: 'between', lower: range.lower, upper: range.upper, metadata: { path: range.path, equipment_class: asText(node.equipment_class) } });
-        constraints.push(item);
-        const current = bounds.get(range.fieldCode);
-        if (current && Math.max(current.lower, range.lower) >= Math.min(current.upper, range.upper)) {
-          failures.push(`CONSTRAINT_CONFLICT:${range.fieldCode}`);
-        } else if (current) {
-          bounds.set(range.fieldCode, { ...current, lower: Math.max(current.lower, range.lower), upper: Math.min(current.upper, range.upper), ids: [...current.ids, item.constraint_id] });
-        }
+        if (invalid(range.lower,range.upper)) { failures.push(`EQUIPMENT_WORKSPACE_INVALID:${node.node_id}`); continue; }
+        const item = makeConstraint({kind:'EQUIPMENT_WORKSPACE',processCode,fields:[range.fieldCode],nodeId:node.node_id,source:source('cp_graph_nodes',node.node_id),operator:op(range.lower,range.upper),lower:range.lower,upper:range.upper,unit:asText(fieldMap.get(range.fieldCode)?.unit),metadata:{path:range.path,equipment_class:asText(node.equipment_class)}});
+        constraints.push(item); addBound(range.fieldCode,item);
       }
     }
     adapters.strategy_point.physical_constraints = constraints.filter(item => ['EQUIPMENT_WORKSPACE', 'INTERLOCK', 'MASS_BALANCE', 'ENERGY_BALANCE', 'MECHANISM_DOMAIN'].includes(item.kind)).map(item => ({ constraint_id: item.constraint_id, kind: item.kind, fields: item.scope.field_codes, hard: item.hard }));
@@ -851,11 +845,10 @@ export class ConstraintCompilerService {
     }
 
     for (const [fieldCode, bound] of bounds) {
-      const current = adapters.what_if.bounds[fieldCode];
-      if (current) {
-        current[0] = bound.lower;
-        current[1] = bound.upper;
-      }
+      if (bound.lower!==null && bound.upper!==null) adapters.what_if.bounds[fieldCode]=[bound.lower,bound.upper];
+    }
+    if (OPTIMIZER_OPERATIONS.has(operation)) for (const code of mvWhitelist) {
+      if (!adapters.what_if.bounds[code]) failures.push(`BOUNDS_MISSING:${code}`);
     }
     adapters.what_if.limits = Object.entries(adapters.what_if.bounds).sort(([a], [b]) => a.localeCompare(b)).map(([field_code, pair]) => ({ field_code, min: pair[0], max: pair[1], unit: asText(fieldMap.get(field_code)?.unit) }));
     adapters.reverse_inference.feature_bounds = Object.fromEntries(Object.entries(adapters.what_if.bounds).sort(([a], [b]) => a.localeCompare(b)));
@@ -884,26 +877,37 @@ export class ConstraintCompilerService {
     return withConstraintSetHash(base);
   }
 
-  evaluateCandidate(set: ConstraintSet, candidate: Record<string, number>, options: { currentValues?: Record<string, number> } = {}): CandidateEvaluation {
-    const reasons = set.status === 'BLOCKED' ? set.failure_codes.slice() : [];
+  evaluateCandidate(set: ConstraintSet, candidate: Record<string, number>, options: { currentValues?: Record<string, number>; currentUnits?: UnitMap; predictedValues?: Record<string,number> } = {}): CandidateEvaluation {
+    // A one-sided box is insufficient to generate points, but can check a supplied point.
+    const supplied = Object.keys(candidate);
+    const reasons = set.status === 'BLOCKED' ? set.failure_codes.filter(reason => {
+      if (!reason.startsWith('BOUNDS_MISSING:') || !supplied.length) return true;
+      const code=reason.slice('BOUNDS_MISSING:'.length);
+      return !set.constraints.some(c=>c.status==='READY' && c.scope.field_codes.includes(code) && ['min','max','between'].includes(c.operator)
+        && (finite(c.lower)||finite(c.upper)));
+    }) : [];
+    const warnings: string[] = [], undetermined = new Set<string>();
     const checked = new Set<string>();
     const baselineValues: Record<string, number> = { ...set.current_values, ...(options.currentValues ?? {}) };
     const values: Record<string, number> = { ...baselineValues, ...candidate };
     const candidateFields = Object.keys(candidate).sort();
-    if (set.status === 'BLOCKED') return { passed: false, reasons, checked_constraint_ids: [], constraint_set_sha256: set.content_sha256 };
+    if (reasons.length) return { passed: false, reasons, checked_constraint_ids: [], constraint_set_sha256: set.content_sha256 };
     for (const fieldCode of candidateFields) {
       const value = candidate[fieldCode];
       if (!finite(value)) reasons.push(`NON_FINITE_CANDIDATE:${fieldCode}`);
       if (!set.mv_whitelist.includes(fieldCode)) reasons.push(`NON_MV_FIELD:${fieldCode}`);
-      const bound = set.adapters.what_if.bounds[fieldCode];
-      if (!bound) reasons.push(`BOUNDS_MISSING:${fieldCode}`);
-      else {
-        if (value < bound[0] || value > bound[1]) reasons.push(`OUT_OF_BOUNDS:${fieldCode}`);
-        for (const item of set.constraints.filter(row => row.scope.field_codes.includes(fieldCode) && ['FIELD_SAFE_RANGE', 'INDUSTRIAL_LIMIT', 'EQUIPMENT_WORKSPACE'].includes(row.kind))) checked.add(item.constraint_id);
+      const pointBounds=set.constraints.filter(c=>c.status==='READY' && ['between','min','max'].includes(c.operator)
+        && c.scope.field_codes.includes(fieldCode) && (finite(c.lower)||finite(c.upper)));
+      if (!pointBounds.length) reasons.push(`BOUNDS_MISSING:${fieldCode}`);
+      for (const b of pointBounds) {
+        checked.add(b.constraint_id);
+        if ((b.lower!==null && value<b.lower) || (b.upper!==null && value>b.upper)) {
+          (b.hard?reasons:warnings).push(`${b.hard?'OUT_OF_BOUNDS':'SOFT_OUT_OF_BOUNDS'}:${fieldCode}`);
+        }
       }
     }
     for (const item of set.constraints) {
-      if (!item.hard || item.status === 'BLOCKED') continue;
+      if (item.status === 'BLOCKED' || (!item.hard && typeof item.metadata.binding_form !== 'string')) continue;
       if (item.kind === 'STEP_LIMIT') {
         const fieldCode = item.scope.field_codes[0];
         const baseline = baselineValues[fieldCode];
@@ -923,28 +927,51 @@ export class ConstraintCompilerService {
       } else if (typeof item.metadata.binding_form === 'string' && typeof item.metadata.binding_json === 'string') {
         // V6.8 H18：规则的结构化绑定（禁调 / 聚合量上下限 / 偏差限）。候选值当作点值建议，当前值取基线；与第二道规则共用 evaluateBinding。
         const parsedBinding = parseBinding(item.metadata.binding_form, item.metadata.binding_json);
-        if (!parsedBinding.ok) { reasons.push(`STRUCTURED_RULE_INVALID:${item.constraint_id}`); continue; }
+        if (!parsedBinding.ok) { (item.hard?reasons:warnings).push(`STRUCTURED_RULE_INVALID:${item.constraint_id}`); continue; }
         const proposed: Record<string, { lo: number; hi: number }> = {};
         for (const [fieldCode, value] of Object.entries(candidate)) if (finite(value)) proposed[fieldCode] = { lo: value, hi: value };
-        const outcome = evaluateBinding(parsedBinding.binding, { current: baselineValues, proposed });
+        const raw = parseJson(item.metadata.binding_unit_plan_json);
+        const frozen = (raw && typeof raw==='object' && !Array.isArray(raw) ? raw : {}) as FrozenBindingUnits;
+        // An externally replaced baseline is not the frozen observation. Accept its
+        // coordinate only when the caller explicitly supplies the same measured unit.
+        for (const code of Object.keys(options.currentValues ?? {})) {
+          if (frozen[code]?.current && normalizeUnitCode(options.currentUnits?.[code])!==normalizeUnitCode(frozen[code].current?.from)) {
+            frozen[code] = {...frozen[code],current:null};
+          }
+        }
+        const outcome = evaluateBindingWithFrozenUnits(parsedBinding.binding, { current: baselineValues, proposed }, frozen);
         if (outcome.state === 'not_applicable') continue;
         checked.add(item.constraint_id);
-        if (outcome.state === 'violated') reasons.push(`STRUCTURED_RULE_VIOLATION:${item.constraint_id}`);
-        else if (outcome.state === 'undetermined') reasons.push(`STRUCTURED_RULE_VALUES_MISSING:${item.constraint_id}`);
+        if (outcome.state === 'violated') (item.hard?reasons:warnings).push(`STRUCTURED_RULE_VIOLATION:${item.constraint_id}`);
+        else if (outcome.state === 'undetermined') { checked.delete(item.constraint_id); undetermined.add(item.constraint_id); (item.hard?reasons:warnings).push(`STRUCTURED_RULE_VALUES_MISSING:${item.constraint_id}`); }
       } else if (item.kind === 'MONOTONICITY') {
+        const sourceField = item.metadata.source_field, targetField = item.metadata.target_field;
+        if (typeof sourceField!=='string' || typeof targetField!=='string' || !Object.prototype.hasOwnProperty.call(candidate,sourceField)) continue;
+        const s0=baselineValues[sourceField], s1=candidate[sourceField], t0=baselineValues[targetField], t1=options.predictedValues?.[targetField];
+        // Compare signs within each field, never absolute values of different quantities.
+        // An unchanged source imposes no change direction. A missing prediction is
+        // explicitly undetermined; baseline fallback or a proposed target is not a prediction.
+        const coord = (key:string) => typeof item.metadata[key]==='string' ? normalizeUnitCode(String(item.metadata[key])) : '';
+        const sourceUnit=Object.prototype.hasOwnProperty.call(options.currentValues??{},sourceField)
+          ? normalizeUnitCode(options.currentUnits?.[sourceField]) : coord('source_baseline_unit');
+        const targetUnit=Object.prototype.hasOwnProperty.call(options.currentValues??{},targetField)
+          ? normalizeUnitCode(options.currentUnits?.[targetField]) : coord('target_baseline_unit');
+        const sameSource=!!sourceUnit && sourceUnit===coord('source_candidate_unit');
+        const sameTarget=!!targetUnit && targetUnit===coord('target_prediction_unit');
+        if (sameSource && finite(s0)&&finite(s1)&&s0===s1) continue;
+        if (!sameSource||!sameTarget||!finite(s0)||!finite(s1)||!finite(t0)||!finite(t1)) {
+          undetermined.add(item.constraint_id); warnings.push(`MONOTONIC_EVIDENCE_MISSING:${item.constraint_id}`); continue;
+        }
         checked.add(item.constraint_id);
-        const sourceField = item.metadata.source_field;
-        const targetField = item.metadata.target_field;
-        const direction = item.metadata.direction;
-        if (typeof sourceField !== 'string' || typeof targetField !== 'string' || !finite(values[sourceField]) || !finite(values[targetField])) reasons.push(`MONOTONIC_VALUES_MISSING:${item.constraint_id}`);
-        else if (direction === 1 && values[sourceField] < values[targetField]) reasons.push(`MONOTONICITY_VIOLATION:${item.constraint_id}`);
-        else if (direction === -1 && values[sourceField] > values[targetField]) reasons.push(`MONOTONICITY_VIOLATION:${item.constraint_id}`);
+        const sourceDir=s1>s0?1:-1, targetDir=t1>t0?1:t1<t0?-1:0;
+        if (targetDir && sourceDir*targetDir!==item.metadata.direction) reasons.push(`MONOTONICITY_VIOLATION:${item.constraint_id}`);
       }
     }
-    return { passed: reasons.length === 0, reasons: [...new Set(reasons)].sort(), checked_constraint_ids: [...checked].sort(), constraint_set_sha256: set.content_sha256 };
+    return { passed: reasons.length === 0, warnings:[...new Set(warnings)].sort(), undetermined_constraint_ids:[...undetermined].sort(), reasons: [...new Set(reasons)].sort(), checked_constraint_ids: [...checked].sort(), constraint_set_sha256: set.content_sha256 };
   }
 
   toOptimizerPayload(set: ConstraintSet): Record<string, unknown> {
+    const missing=set.mv_whitelist.filter(code=>!set.adapters.gpbo.bounds[code]).map(code=>`BOUNDS_MISSING:${code}`);
     return {
       bounds: set.adapters.gpbo.bounds,
       feature_bounds: set.adapters.reverse_inference.feature_bounds,
@@ -954,8 +981,8 @@ export class ConstraintCompilerService {
       mv_whitelist: set.mv_whitelist,
       current_values: set.current_values,
       constraint_set_sha256: set.content_sha256,
-      constraint_status: set.status,
-      constraint_failures: set.failure_codes,
+      constraint_status: missing.length ? 'BLOCKED' : set.status,
+      constraint_failures: [...new Set([...set.failure_codes,...missing])].sort(),
     };
   }
 }

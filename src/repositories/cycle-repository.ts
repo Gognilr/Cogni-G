@@ -13,6 +13,9 @@
  * 周期类型白名单见 services/equipment-health.ts（CYCLE_TYPES / isValidCycleType）。
  */
 import { getDatabase } from '../main/database';
+import type { CurrentUser } from '../main/ipc-context';
+import { assertHistorianProcessScope } from '../services/historian-receipt-access';
+import { EntityAccessError } from '../shared/entity-access-error';
 import { isValidCycleType, getRunLengthDays } from '../services/equipment-health';
 import { equipmentHealthService } from '../services/equipment-health-service';
 import type { EquipmentHealthAssessment } from '../shared/contracts/equipment-health';
@@ -29,6 +32,17 @@ export interface OperationCycle {
   created_by: string | null;
   created_at: string;
 }
+
+type TaskCycleChoice = Pick<OperationCycle, 'cycle_id' | 'node_id' | 'cycle_type' | 'cycle_no' | 'started_at'> & {
+  node_code: string | null;
+  node_name: string;
+};
+
+const TASK_CYCLE_CHOICES = `SELECT c.cycle_id,c.node_id,c.cycle_type,c.cycle_no,c.started_at,
+    n.node_code,n.display_name AS node_name
+  FROM operation_cycles c JOIN cp_graph_nodes n ON n.node_id=c.node_id
+  JOIN process_defs p ON p.process_code=n.process_code
+  WHERE n.process_code=? AND n.is_active=1 AND c.ended_at IS NULL`;
 
 export interface StartCycleParams {
   node_id: string;
@@ -58,6 +72,24 @@ class CycleRepository {
     return getDatabase()
       .prepare('SELECT * FROM operation_cycles WHERE ended_at IS NULL ORDER BY started_at DESC')
       .all() as OperationCycle[];
+  }
+
+  assertTaskCycleScope(actor: CurrentUser, processCode: string): void {
+    // 校验当前账号仍然有效，不能因保留了旧管理员会话而跨工艺关联。
+    const db = getDatabase();
+    const active = db.prepare('SELECT 1 FROM users WHERE id=? AND username=? AND role=? AND is_active=1')
+      .get(actor.id, actor.username, actor.role);
+    if (!active || !processCode.trim()) throw new EntityAccessError('ENTITY_ACCESS_DENIED', '无法核实当前工艺权限');
+    assertHistorianProcessScope(db, actor, processCode);
+  }
+
+  listTaskCycleChoices(processCode: string): TaskCycleChoice[] {
+    return getDatabase().prepare(TASK_CYCLE_CHOICES + ' ORDER BY c.started_at DESC,c.cycle_id DESC')
+      .all(processCode) as TaskCycleChoice[];
+  }
+
+  isTaskCycleSelectable(processCode: string, cycleId: number): boolean {
+    return !!getDatabase().prepare(TASK_CYCLE_CHOICES + ' AND c.cycle_id=?').get(processCode, cycleId);
   }
 
   getCycle(cycleId: number): OperationCycle | null {

@@ -138,10 +138,18 @@ async function runPresentationSafetyRegression({
 
     await t('V59-UX02-2 放大演示规模基准只写现行契约并兼容旧 L 键', async () => {
       const seed = read('src/main/db-seeds-demo.ts');
-      const svc = read('src/services/scaleup-service.ts');
       assert(/volume_m3:\s*0\.005/.test(seed) && /batch_size_kg:\s*2/.test(seed), '演示三级档案未使用现行规模基准键');
       assert(!/\{\s*reactor_volume_l:\s*5/.test(seed), '演示种子仍在写 reactor_volume_l 旧键');
-      assert(/legacyLiters\s*\/\s*1000/.test(svc), '历史 reactor_volume_l 未做 L→m³ 读取兼容');
+      const { scaleBasis, compareScaleBases } = require(path.join(R,'dist/services/scaleup-service'));
+      const liters = JSON.stringify({reactor_volume_l:5});
+      assertEq(scaleBasis(liters),0.005,'历史 L 键应换算为 m³');
+      assertEq(scaleBasis('{"reactor_volume_l":5,"volume_m3":0.005}'),0.005,'一致的双键应兼容');
+      for (const bad of ['{"reactor_volume_l":5,"volume_m3":5}','{"reactor_volume_l":0}','{"reactor_volume_l":"5L"}']) {
+        assertEq(scaleBasis(bad),null,'冲突或不合法的规模基准不得采信');
+      }
+      assertEq(compareScaleBases(liters,'{"volume_m3":0.05}','小试','中试').ratio,10,'同维度换算后才能求倍数');
+      const mixed = compareScaleBases(liters,'{"throughput_tph":20}','小试','中试');
+      assert(mixed.ratio===null && mixed.incompatible,'容积与处理量不得跨量纲求比');
     });
 
     await t('V59-UX02-3 导入数据去向、经济演示回跳与培训工艺后果说明在位', async () => {

@@ -65,8 +65,9 @@ app.whenReady().then(async () => {
     assert(/_inflightImports\.delete/.test(historianSrc), 'Q1：在途标记必须在 finally 清理');
 
     const batchLineageSrc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'batch-lineage.ts'), 'utf8');
-    assert(/already_confirmed/.test(batchLineageSrc), 'Q1：确认 IPC 必须有幂等回放');
-    assert(/locked_at/.test(batchLineageSrc), 'Q1：幂等回放必须查 locked_at');
+    const confirmHandler = batchLineageSrc.split("ipcMain.handle('batchLineage:confirm'")[1]?.split('ipcMain.handle(')[0] || '';
+    assert(/already_confirmed/.test(confirmHandler), 'Q1：确认 IPC 必须有幂等回放');
+    assert(/locked_at/.test(confirmHandler), 'Q1：幂等回放必须查 locked_at');
 
     const pipelineSrc = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'data-gateway', 'pipeline-shell.js'), 'utf8');
     assert(/_nextIncompleteStep\(\)/.test(pipelineSrc), 'Q1：步骤恢复必须调用 _nextIncompleteStep');

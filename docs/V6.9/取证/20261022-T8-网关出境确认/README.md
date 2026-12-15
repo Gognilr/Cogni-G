@@ -4,9 +4,9 @@
 
 实现文件：CdpGateway/src/main/outbound-confirmation.ts、main/index.ts、preload.ts、renderer/app.js/index.html。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t8](green-t8.log)，数字exit0。
-- 恢复后专项 [t6-t15-t16-t18-t19](green-t6-t15-t16-t18-t19.log)，数字exit0。
-- 回退 [t8](red-t8.log)，数字exit1；必须命中：`T8_UNCONFIRMED_ZERO_HTTP_REQUESTS`。
+- 恢复后专项 `green-t8.log`（原始日志未随此快照入库；[退出码回执](green-t8.exit)），数字exit0。
+- 恢复后专项 `green-t6-t15-t16-t18-t19.log`（原始日志未随此快照入库；[退出码回执](green-t6-t15-t16-t18-t19.exit)），数字exit0。
+- 回退 `red-t8.log`（原始日志未随此快照入库；[退出码回执](red-t8.exit)），数字exit1；必须命中：`T8_UNCONFIRMED_ZERO_HTTP_REQUESTS`。
 
 
 

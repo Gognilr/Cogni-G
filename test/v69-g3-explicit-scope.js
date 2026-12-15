@@ -27,7 +27,7 @@ if (repositoryMutation) {
     module._compile(compiledSource, filename);
   };
 }
-const dir = fs.mkdtempSync('E:/CogniG-scratch/v69-g3-explicit-scope-');
+const dir = fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g3-explicit-scope-'));
 const dbPath = path.join(dir, 'scope.db');
 const dist = (...parts) => path.join(root, 'dist', ...parts);
 const ipcSource = fs.readFileSync(path.join(root, 'src/main/ipc/rule.ts'), 'utf8');

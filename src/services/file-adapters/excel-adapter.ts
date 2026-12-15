@@ -6,11 +6,12 @@
  *     不再依赖 ML 服务 openpyxl，导入链路彻底离线可用（ml_server 离线也能导 xlsx）。
  *  ② cellDates 打开，日期单元格取 Date 对象，避免 Excel 序列号被当成数字。
  *  ③ 交接模板包/化验导出有「标题行 + 登记行 + 说明行」前缀，故表头行需自动定位
- *     （detectHeaderRow），CSV/JSON 不需要。
+ *     （locateHeaderRow），与 CSV 共用同一个表头判定。
  */
 
 import * as path from 'path';
 import { safeXlsxIngestionService } from '../safe-xlsx-ingestion-service';
+import { locateHeaderRow } from './read-recipe';
 import {
   FileAdapterError,
   type CellValue,
@@ -28,7 +29,6 @@ import {
 import {
   buildHeaderMeta,
   computeImportedQuality,
-  detectHeaderRow,
   extractTimeRangeOf,
   mapTableFields,
   normalizeTimestamp,
@@ -64,7 +64,7 @@ export class ExcelFileAdapter implements FileAdapter {
     const truncated = selected.truncated;
     const sheetName = selected.name;
 
-    const headerRowIndex = detectHeaderRow(rows);
+    const headerRowIndex = locateHeaderRow(rows);
     const { header, dataRowCount } = buildHeaderMeta(rows, headerRowIndex);
     return {
       kind: this.kind,

@@ -30,11 +30,12 @@ export function registerLlmExtractHandlers(ctx: IpcContext): void {
       if (text.length > 20000) {
         return ipcErr('TEXT_TOO_LONG', '文本超过 20000 字符上限，请缩短后重试');
       }
-      if (typeof taskId !== 'number' || !Number.isFinite(taskId)) {
+      if (typeof taskId !== 'number' || !Number.isSafeInteger(taskId) || taskId <= 0) {
         return ipcErr('INVALID_TASK_ID', 'taskId 无效');
       }
       ctx.assertEntityAccess('task', taskId, 'execute');
 
+      const requestUser = ctx.currentUser();
       let result: Awaited<ReturnType<typeof extractFromText>>;
       try {
         result = await extractFromText({ text, taskId, allowCloud });
@@ -51,6 +52,10 @@ export function registerLlmExtractHandlers(ctx: IpcContext): void {
         }
         return ipcErr('EXTRACT_FAILED', `抽取失败: ${err?.message ?? String(e)}`);
       }
+
+      // 模型等候期间可能已退出、切号或撤销任务。旧回包不得交给新会话。
+      if (ctx.currentUser() !== requestUser) return ipcErr('UNAUTHORIZED', '会话已切换，请重新核对');
+      ctx.assertEntityAccess('task', taskId, 'execute');
 
       // 审计：仅记录元数据，绝不含原始文本内容
       try {

@@ -150,6 +150,7 @@ export class DecisionPipelineOrchestrator {
       LEFT JOIN production_evidence_snapshots s ON s.id=m.evidence_snapshot_id
       WHERE m.id=?`).get(manifestId) as Record<string, unknown> | undefined;
     if (!row) throw new DecisionPipelineError('MANIFEST_NOT_FOUND', `运行清单 ${manifestId} 不存在`);
+    if (row.algorithm_version === 'decision-local-four.v1') throw new DecisionPipelineError('READ_ONLY_MANIFEST', '本机对照仅供参考');
     if (!Number.isSafeInteger(row.task_id) || !row.process_code || !row.evidence_snapshot_id) {
       throw new DecisionPipelineError('MANIFEST_SCOPE_INCOMPLETE', '运行清单缺少 task/process/evidence 作用域');
     }
@@ -193,7 +194,13 @@ export class DecisionPipelineOrchestrator {
    * 归档一发生，同一 manifest + 幂等键就会被判为全新请求——`SUPERSEDE_REQUIRED` 保护
    * 与历史 run 读取一起失效。审计行照旧写、照旧可归档，状态另存一份不参与归档的台账。
    */
-  private rows(runId?: string): Array<{ action_code: string; detail_json: string | null; created_at: string }> {
+  private rows(runId?: string, manifestId?: number): Array<{ action_code: string; detail_json: string | null; created_at: string }> {
+    if (manifestId !== undefined) {
+      // v83: idx_pipeline_run_events_manifest(manifest_id,action_code,id).
+      return this.db().prepare(`SELECT action_code,detail_json,created_at FROM decision_pipeline_run_events
+        WHERE manifest_id=? AND action_code='DECISION_PIPELINE_STARTED' ORDER BY id ASC`).all(manifestId) as
+        Array<{ action_code: string; detail_json: string | null; created_at: string }>;
+    }
     const params: unknown[] = [...PIPELINE_ACTIONS];
     let where = `action_code IN (${PIPELINE_ACTIONS.map(() => '?').join(',')})`;
     if (runId) { where += ' AND run_id=?'; params.push(runId); }
@@ -228,7 +235,7 @@ export class DecisionPipelineOrchestrator {
   }
 
   private findByIdempotency(manifestId: number, key: string): DecisionPipelineState | null {
-    for (const row of this.rows()) {
+    for (const row of this.rows(undefined, manifestId)) {
       const detail = parseDetail(row.detail_json);
       if (row.action_code === 'DECISION_PIPELINE_STARTED' && detail?.manifest_id === manifestId && detail.idempotency_key === key) return this.get(detail.run_id);
     }
@@ -333,7 +340,7 @@ export class DecisionPipelineOrchestrator {
   }
 
   private latestForManifest(manifestId: number): DecisionPipelineState | null {
-    const starts = this.rows().map(row => parseDetail(row.detail_json)).filter((detail): detail is PipelineAuditDetail => !!detail && detail.manifest_id === manifestId && !!detail.run_id);
+    const starts = this.rows(undefined, manifestId).map(row => parseDetail(row.detail_json)).filter((detail): detail is PipelineAuditDetail => !!detail && detail.manifest_id === manifestId && !!detail.run_id);
     const ids = [...new Set(starts.map(item => item.run_id))];
     return ids.length ? this.get(ids[ids.length - 1]) : null;
   }

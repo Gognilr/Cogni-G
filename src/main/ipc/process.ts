@@ -1,9 +1,11 @@
 import { ipcMain } from 'electron';
-import { IpcContext } from '../ipc-context';
+import { createHash } from 'crypto';
+import { productionBatchAccessService } from '../../services/production-batch-access-service';
+import { auditRepository } from '../../repositories/audit-repository';
+import type { DataQualityFlag } from '../../shared/types';
+import { assertPositiveInt, IpcContext } from '../ipc-context';
 import { processRepository } from '../../repositories/process-repository';
 import { dbReadWorkerService, resolveWorkerDatabasePath } from '../db-read-worker-service';
-import { auditRepository } from '../../repositories/audit-repository';
-import { settingsRepository } from '../../repositories/settings-repository';
 import { getDatabase } from '../../main/database';
 import { propLookupFromCorrelationsOnly } from '../../services/prop-correlation-service';
 import { mlBridgeService } from '../../services/ml-bridge-service';
@@ -13,6 +15,18 @@ import { assertTaskValuesWritable } from '../../shared/scaleup-deduction-exclusi
 import { z } from 'zod';
 import { parseIpcInput } from '../ipc-policy';
 import { ipcErr, ipcOk } from '../ipc-result';
+import { EntityAccessError } from '../../shared/entity-access-error';
+
+type TaskSubRecordTable = 'task_raw_materials' | 'task_device_areas' |
+  'task_raw_material_metric_values' | 'task_process_metric_values' |
+  'task_stage_result_values' | 'task_product_result_values';
+
+function assertTaskRecordId(id: unknown, name: string): asserts id is number {
+  if (!Number.isSafeInteger(id) || Number(id) <= 0) {
+    throw Object.assign(new Error(`${name} 必须是正整数`), { errorCode: 'INVALID_PARAM' });
+  }
+  assertPositiveInt(id, name);
+}
 
 export function registerProcessHandlers(ctx: IpcContext): void {
 
@@ -27,14 +41,18 @@ export function registerProcessHandlers(ctx: IpcContext): void {
     updateTaskValueWithManualLineage(table, entityType, id, data as Record<string, unknown>, ctx.actor(), update);
   };
 
-  // P0-#1 收口：按"子记录 id"（非 taskId）操作的 handler——反查其所属 task_id 做归属校验，
-  // 防 operator 凭他人任务的子记录 id 改/删数据。table 为固定字面量（非用户输入），SQL 安全。
-  // 子记录不存在/无 task_id 时放行（下游自然 no-op，不泄露存在性）。
-  const assertOwnsSubRecord = (table: string, id: unknown): void => {
-    if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) return;
-    const row = getDatabase().prepare(`SELECT task_id FROM ${table} WHERE id = ?`).get(id) as { task_id?: number } | undefined;
-    if (!row || row.task_id == null) return;
-    ctx.assertTaskAccess(row.task_id);
+  // S02：父任务归属由主进程反查。创建明细时，请求的任务必须与库内父记录一致。
+  const assertOwnsSubRecord = (
+    table: TaskSubRecordTable, id: unknown, action: 'write' | 'delete', expectedTaskId?: number,
+  ): void => {
+    assertTaskRecordId(id, 'id');
+    ctx.requireAuth();
+    const row = getDatabase().prepare(`SELECT task_id FROM ${table} WHERE id = ?`).get(id) as { task_id: number } | undefined;
+    if (!row || !Number.isSafeInteger(row.task_id) || row.task_id <= 0
+      || (expectedTaskId !== undefined && row.task_id !== expectedTaskId)) {
+      throw new EntityAccessError('ENTITY_NOT_FOUND', '目标记录不存在');
+    }
+    ctx.assertEntityAccess('task', row.task_id, action);
   };
 
   // V6.8 RV2 补：「从历史库取时序」由服务端取样本、写值并挂血缘（连到样本所属导入回执的
@@ -60,146 +78,123 @@ export function registerProcessHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('process:saveRawMaterial', (_event, taskId: number, material: any) => {
-    ctx.assertTaskAccess(taskId); // P0：operator 仅可写自己的任务数据
+    assertTaskRecordId(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'write');
     return processRepository.saveTaskRawMaterial(taskId, material);
   });
 
   ipcMain.handle('process:saveRawMaterialMetrics', (_event, taskId: number, rawMaterialId: number, metrics: any[]) => {
-    ctx.assertTaskAccess(taskId); // P0
+    assertTaskRecordId(taskId, 'taskId');
+    assertOwnsSubRecord('task_raw_materials', rawMaterialId, 'write', taskId);
     processRepository.saveTaskRawMaterialMetrics(taskId, rawMaterialId, metrics);
     return true;
   });
 
-  ipcMain.handle('process:saveDeviceAreas', (_event, taskId: number, areas: any[]) => {
-    ctx.assertTaskAccess(taskId); // P0
-    processRepository.saveTaskDeviceAreas(taskId, areas);
-    return true;
-  });
 
-  ipcMain.handle('process:saveProcessStages', (_event, taskId: number, deviceAreaId: number, stages: any[]) => {
-    ctx.assertTaskAccess(taskId); // P0
-    processRepository.saveTaskProcessStages(taskId, deviceAreaId, stages);
-    return true;
-  });
 
-  ipcMain.handle('process:saveProcessUnits', (_event, taskId: number, stageId: number, units: any[]) => {
-    ctx.assertTaskAccess(taskId); // P0
-    processRepository.saveTaskProcessUnits(taskId, stageId, units);
-    return true;
-  });
 
-  ipcMain.handle('process:saveMetricValues', (_event, taskId: number, stageId: number, unitId: number, metrics: any[]) => {
-    ctx.assertPositiveInt(taskId, 'taskId');
-    ctx.assertTaskAccess(taskId); // P0
-    ctx.assertPositiveInt(stageId, 'stageId');
-    ctx.assertPositiveInt(unitId, 'unitId');
-    if (!Array.isArray(metrics)) throw new Error('metrics 必须是数组');
-    processRepository.saveTaskProcessMetricValues(taskId, stageId, unitId, metrics);
-    return true;
-  });
 
-  ipcMain.handle('process:saveStageResultValues', (_event, taskId: number, stageId: number, results: any[]) => {
-    ctx.assertTaskAccess(taskId); // P0
-    processRepository.saveTaskStageResultValues(taskId, stageId, results);
-    return true;
-  });
 
-  ipcMain.handle('process:saveProductResultValues', (_event, taskId: number, products: any[]) => {
-    ctx.assertTaskAccess(taskId); // P0
-    processRepository.saveTaskProductResultValues(taskId, products);
-    return true;
-  });
 
-  // 2026-07-19 清理：process:saveTaskDataAtomic 已删除（渲染层三年零调用，且语义劣于
-  // process:importSubgraph 的幂等事务路径）。理由详见 process-repository.ts 同日注释。
 
-  // Phase 5 clean-cut：四层模板 IPC handler 已删除
-  // (process:listDeviceAreaTemplates / createDeviceAreaTemplate / list/createProcessStageTemplate /
-  //  list/createProcessUnitTemplate / list/createMetricDefinition / list/createStageResultDefinition /
-  //  list/create/delete/updateProductMetricDefinition / listAllProcessMetricDefinitions /
-  //  update*Template / updateMetricDefinition / updateStageResultDefinition)
-  // 对应 preload.ts 条目同步清理。
 
-  // 标准字段模板库（standard_field_templates，未删，工艺图谱属性栏快速填充用）
-  ipcMain.handle('process:listFieldTemplates', () => {
-    return processRepository.listFieldTemplates();
-  });
 
-  // 字段保存后查询脱敏规则命中状态（供前端弹出命中提示；命中检查失败不阻塞主流程）
-  ipcMain.handle('process:checkFieldDesensitization', (_event, params: {
-    category?: string; field_code?: string; standard_field_type?: string | null; sensitivity_level?: string | null;
-  }) => {
-    try {
-      const activeIdStr = settingsRepository.get('active_strategy_template_id');
-      if (!activeIdStr || activeIdStr.trim() === '') {
-        return { templateActive: false };
+
+
+  // Only a correction of this user's own new manual flag. No historical or source-less
+  // row is made removable by matching a field name or by a renderer-supplied flag.
+  type FlagSession = ReturnType<IpcContext['currentUser']>;
+  const manualFlags = new WeakMap<FlagSession, Map<number, { database: ReturnType<typeof getDatabase>; fingerprint: string }>>();
+  const flagSchema = z.object({
+    field_code: z.string().min(1).max(200).refine(code => code.trim() === code),
+    quality_type: z.enum(['sensor_drift','missing','outlier','calibration_error','other']),
+    quality_note: z.string().max(2000).nullable().optional(),
+    affected_duration_minutes: z.number().finite().nonnegative().nullable().optional(),
+  }).strict();
+
+  function assertFlagAccess(taskId: number, action: 'read' | 'write' | 'delete') {
+    assertTaskRecordId(taskId, 'taskId');
+    ctx.requireAuth();
+    const user = ctx.currentUser();
+    const db = getDatabase();
+    if (!db.prepare("SELECT 1 FROM users WHERE id=? AND role=? AND username=? AND is_active=1 AND account_kind='human'")
+      .get(user.id, user.role, user.username)) throw new Error('当前账号不可用');
+    ctx.assertEntityAccess('task', taskId, action);
+    if (action !== 'read') {
+      assertTaskValuesWritable(db, taskId);
+      if (!db.prepare("SELECT 1 FROM analysis_tasks WHERE id=? AND pack_id IS NULL AND COALESCE(task_source,'') <> 'system_demo_seed' " +
+        "AND data_origin IN ('LEGACY_EXISTING','REAL_PRODUCTION','IMPORTED','TEST_MANUAL')").get(taskId)) {
+        throw new Error('此任务不支持修改人工标记');
       }
-      const templates = auditRepository.listStrategyTemplates() as Array<{ id: number; template_name: string }>;
-      const tpl = templates.find(t => String(t.id) === String(activeIdStr));
-      if (!tpl) return { templateActive: false };
-
-      const fieldCode = params?.field_code ?? '';
-      const category = params?.category ?? '';
-      const rules = auditRepository.listDesensitizationRules() as Array<{
-        rule_code: string; target_field_code: string; target_field_category: string; strategy_type: string; enabled?: boolean | number;
-      }>;
-      const matched = rules.find(r =>
-        r.target_field_code === fieldCode &&
-        (!r.target_field_category || !category || r.target_field_category === category)
-      );
-      return {
-        templateActive: true,
-        templateName: tpl.template_name,
-        rule: matched ? { rule_code: matched.rule_code, strategy_type: matched.strategy_type } : null,
-        matchLevel: matched ? '字段级精确匹配' : null,
-      };
-    } catch {
-      return { templateActive: false };
     }
-  });
+    return user;
+  }
 
-  ipcMain.handle('process:saveEvent', (_event, taskId: number, event: any) => {
-    ctx.assertTaskAccess(taskId); // P0
-    return processRepository.saveProcessEvent(taskId, event);
-  });
+  const fingerprint = (row: DataQualityFlag) => createHash('sha256').update(JSON.stringify([
+    row.task_id, row.id, row.field_code, row.quality_type, row.quality_note, row.affected_duration_minutes,
+  ])).digest('hex');
+  function canRemoveFlag(user: FlagSession, row: DataQualityFlag) {
+    const entry = manualFlags.get(user)?.get(row.id);
+    return !!entry && entry.database === getDatabase() && entry.fingerprint === fingerprint(row) &&
+      processRepository.hasQualityFlagField(row.task_id, row.field_code);
+  }
+  function auditFlag(action_code: string, row: DataQualityFlag) {
+    const actor = ctx.actor();
+    auditRepository.writeAuditLog({
+      action_code, action_target_type: 'task_data_quality_flag', action_target_id: row.id,
+      operator_name: actor.name, detail_json: JSON.stringify({
+        actor_id: actor.userId, task_id: row.task_id, flag_id: row.id, digest: fingerprint(row),
+      }),
+    }, getDatabase());
+  }
 
-  ipcMain.handle('process:listEvents', (_event, taskId: number) => {
-    ctx.assertTaskAccess(taskId); // P0
-    return processRepository.listProcessEvents(taskId);
-  });
-
-  ipcMain.handle('process:deleteEvent', (_event, id: number) => {
-    assertOwnsSubRecord('task_process_events', id); // P0-#1
-    processRepository.deleteProcessEvent(id);
-    return true;
-  });
-
-  ipcMain.handle('process:saveDataQualityFlag', (_event, taskId: number, flag: any) => {
-    ctx.assertTaskAccess(taskId); // P0
-    return processRepository.saveDataQualityFlag(taskId, flag);
+  ipcMain.handle('process:saveDataQualityFlag', (_event, taskId: number, raw: unknown) => {
+    const parsed = parseIpcInput(flagSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    const { user, row } = getDatabase().transaction(() => {
+      const user = assertFlagAccess(taskId, 'write');
+      if (!processRepository.hasQualityFlagField(taskId, parsed.data.field_code)) {
+        throw new Error('该字段不属于当前任务');
+      }
+      const row = processRepository.saveDataQualityFlag(taskId, parsed.data);
+      auditFlag('TASK_MANUAL_FLAG_ADDED', row);
+      return { user, row };
+    }).immediate();
+    const owned = manualFlags.get(user) ?? new Map<number, { database: ReturnType<typeof getDatabase>; fingerprint: string }>();
+    if (owned.size >= 512) owned.delete(owned.keys().next().value!);
+    owned.set(row.id, { database: getDatabase(), fingerprint: fingerprint(row) });
+    manualFlags.set(user, owned);
+    return row;
   });
 
   ipcMain.handle('process:listDataQualityFlags', (_event, taskId: number) => {
-    ctx.assertTaskAccess(taskId); // P0
-    return processRepository.listDataQualityFlags(taskId);
+    const user = assertFlagAccess(taskId, 'read');
+    let editable = false;
+    try { assertFlagAccess(taskId, 'delete'); editable = true; } catch { /* read-only */ }
+    return processRepository.listDataQualityFlags(taskId)
+      .map(row => ({ ...row, can_remove: editable && canRemoveFlag(user, row) }));
   });
 
-  ipcMain.handle('process:listLagConfigs', () => {
-    return processRepository.listLagConfigs();
-  });
-
-  ipcMain.handle('process:saveLagConfig', (_event, config: any) => {
-    return processRepository.saveLagConfig(config);
-  });
-
-  ipcMain.handle('process:updateLagConfig', (_event, id: number, data: any) => {
-    processRepository.updateLagConfig(id, data);
-    return true;
-  });
-
-  ipcMain.handle('process:deleteLagConfig', (_event, id: number) => {
-    processRepository.deleteLagConfig(id);
-    return true;
+  ipcMain.handle('process:deleteDataQualityFlag', (_event, raw: unknown) => {
+    const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+    const parsed = parseIpcInput(z.object({ task_id: id, flag_id: id }).strict(), raw);
+    if (!parsed.ok) return parsed.result;
+    const { task_id, flag_id } = parsed.data;
+    try {
+      const owner = getDatabase().transaction(() => {
+        const user = assertFlagAccess(task_id, 'delete');
+        const row = getDatabase().prepare('SELECT * FROM task_data_quality_flags WHERE id=? AND task_id=?')
+          .get(flag_id, task_id) as DataQualityFlag | undefined;
+        if (!row || !canRemoveFlag(user, row)) throw new Error('标记不可撤销');
+        processRepository.removeManualFlag(task_id, flag_id);
+        auditFlag('TASK_MANUAL_FLAG_RETRACTED', row);
+        return user;
+      }).immediate();
+      manualFlags.get(owner)?.delete(flag_id);
+      return ipcOk({ task_id, flag_id, deleted: true });
+    } catch {
+      return ipcErr('QUALITY_FLAG_NOT_RETRACTED', '未撤销标记。请核对任务、标记和当前权限后重试。');
+    }
   });
 
   ipcMain.handle('process:getHistoricalParamStats', (_event, fieldCode: string) => {
@@ -208,33 +203,33 @@ export function registerProcessHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('process:deleteRawMaterialMetricValue', (_event, id: number) => {
-    assertOwnsSubRecord('task_raw_material_metric_values', id); // P0-#1
+    assertOwnsSubRecord('task_raw_material_metric_values', id, 'delete');
     processRepository.deleteTaskRawMaterialMetricValue(id);
     return true;
   });
 
   ipcMain.handle('process:deleteProductResultValue', (_event, id: number) => {
-    assertOwnsSubRecord('task_product_result_values', id); // P0-#1
+    assertOwnsSubRecord('task_product_result_values', id, 'delete');
     processRepository.deleteTaskProductResultValue(id);
     return true;
   });
 
   ipcMain.handle('process:deleteRawMaterial', (_event, id: number) => {
-    assertOwnsSubRecord('task_raw_materials', id); // P0-#1
+    assertOwnsSubRecord('task_raw_materials', id, 'delete');
     processRepository.deleteTaskRawMaterial(id);
     return true;
   });
 
   ipcMain.handle('process:deleteDeviceArea', (_event, id: number) => {
-    assertOwnsSubRecord('task_device_areas', id); // P0-#1
+    assertOwnsSubRecord('task_device_areas', id, 'delete');
     processRepository.deleteTaskDeviceArea(id);
     return true;
   });
 
   // #14②：区级删除（原料 / 中间产物 / 产品质量）——按 taskId 清空对应区块数据
   ipcMain.handle('process:clearTaskSection', (_event, taskId: number, section: string) => {
-    ctx.assertPositiveInt(taskId, 'taskId');
-    ctx.assertTaskAccess(taskId); // P0：operator 仅可清自己的任务
+    assertTaskRecordId(taskId, 'taskId');
+    ctx.assertEntityAccess('task', taskId, 'delete');
     if (section !== 'raw' && section !== 'stage' && section !== 'product') {
       throw new Error(`未知区块: ${section}`);
     }
@@ -243,14 +238,14 @@ export function registerProcessHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('process:updateRawMaterialMetricValue', (_event, id: number, data: any) => {
-    assertOwnsSubRecord('task_raw_material_metric_values', id); // P0-#1
+    assertOwnsSubRecord('task_raw_material_metric_values', id, 'write');
     updateValueWithManualLineage('task_raw_material_metric_values', 'task_raw_material_metric_value', id, data,
       () => processRepository.updateTaskRawMaterialMetricValue(id, data));
     return true;
   });
 
   ipcMain.handle('process:updateMetricValue', (_event, id: number, data: any) => {
-    assertOwnsSubRecord('task_process_metric_values', id); // P0-#1
+    assertOwnsSubRecord('task_process_metric_values', id, 'write');
     updateValueWithManualLineage('task_process_metric_values', 'task_process_metric_value', id, data,
       () => processRepository.updateTaskProcessMetricValue(id, data));
     return true;
@@ -262,15 +257,18 @@ export function registerProcessHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('process:createRawMaterialCatalog', (_event, data: any) => {
+    ctx.requireAdmin(); // Q-186：原料目录是全局字典，写入须管理员
     return processRepository.createRawMaterialCatalog(data);
   });
 
   ipcMain.handle('process:updateRawMaterialCatalog', (_event, id: number, data: any) => {
+    ctx.requireAdmin();
     processRepository.updateRawMaterialCatalog(id, data);
     return true;
   });
 
   ipcMain.handle('process:deleteRawMaterialCatalog', (_event, id: number) => {
+    ctx.requireAdmin();
     processRepository.deleteRawMaterialCatalog(id);
     return true;
   });
@@ -281,28 +279,26 @@ export function registerProcessHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('process:createCatalogMetric', (_event, data: any) => {
+    ctx.requireAdmin();
     return processRepository.createCatalogMetric(data);
   });
 
   ipcMain.handle('process:deleteCatalogMetric', (_event, id: number) => {
+    ctx.requireAdmin();
     processRepository.deleteCatalogMetric(id);
     return true;
   });
 
-  // F10②：更新原料目录字段定义（启用/禁用等）
-  ipcMain.handle('process:updateCatalogMetric', (_event, id: number, data: any) => {
-    return processRepository.updateCatalogMetric(id, data);
-  });
 
   ipcMain.handle('process:updateStageResultValue', (_event, id: number, data: any) => {
-    assertOwnsSubRecord('task_stage_result_values', id); // P0-#1
+    assertOwnsSubRecord('task_stage_result_values', id, 'write');
     updateValueWithManualLineage('task_stage_result_values', 'task_stage_result_value', id, data,
       () => processRepository.updateTaskStageResultValue(id, data));
     return true;
   });
 
   ipcMain.handle('process:updateProductMetricValue', (_event, id: number, data: any) => {
-    assertOwnsSubRecord('task_product_result_values', id); // P0-#1
+    assertOwnsSubRecord('task_product_result_values', id, 'write');
     updateValueWithManualLineage('task_product_result_values', 'task_product_result_value', id, data,
       () => processRepository.updateTaskProductResultValue(id, data));
     return true;
@@ -332,10 +328,13 @@ export function registerProcessHandlers(ctx: IpcContext): void {
       ? allNodes.filter(n => nodeIds.includes(n.node_id))
       : allNodes;
     if (selected.length === 0) return { success: false, error: '未选择任何节点' };
+    if (nodeIds.length && (selected.length !== nodeIds.length || new Set(nodeIds).size !== nodeIds.length)) {
+      return { success: false, error: '所选节点已变更或重复，请刷新后重新选择' };
+    }
 
     // B4：1 任务 = 1 工艺。校验所选节点同属一个工艺——收集去重后的非空 process_code，
     // 若出现 2 个及以上不同工艺 → 阻断式报错（跨工艺子图禁止导入同一任务，杜绝串味）。
-    // 全为 NULL（未分类）或仅 1 个工艺（可含 NULL 节点）允许，任务工艺落定为该工艺（或 NULL）。
+    // 可混合未分类节点；仅未分类时不改变任务的已有工艺。
     const distinctProcesses = Array.from(
       new Set(selected.map(n => n.process_code).filter((p): p is string => !!p))
     );
@@ -417,9 +416,25 @@ export function registerProcessHandlers(ctx: IpcContext): void {
       }
     } catch { /* 字典表缺失时静默回退 */ }
 
-    db.transaction(() => {
-      // B4：落定任务所属工艺（供领域提示词块 / CBR / Few-Shot 按工艺隔离）。
-      db.prepare('UPDATE analysis_tasks SET process_code = ? WHERE id = ?').run(taskProcessCode, taskId);
+    return db.transaction(() => {
+      // B4/Q191：在插入明细的同一事务内检查已有工艺。允许首次绑定、
+      // 同工艺追加和未分类节点；不能擦除原工艺，或替有周期/批次但
+      // 原工艺缺失的旧任务猜归属。即使所有明细已存在也须检查。
+      assertTaskValuesWritable(db, taskId);
+      // A visible node or writable task is not a grant to import from its process.
+      // Scope checks trim codes. Reject non-canonical IDs instead of authorizing a
+      // different key than the one about to be written. Null stays unclassified.
+      if (taskProcessCode !== null) {
+        if (typeof taskProcessCode !== 'string' || taskProcessCode.trim() !== taskProcessCode) {
+          throw new EntityAccessError('ENTITY_ACCESS_DENIED', '无法核实所选工艺范围，请刷新后重试');
+        }
+        productionBatchAccessService.assertProcessScope(ctx.currentUser(), taskProcessCode);
+      }
+      const bound = db.prepare(`UPDATE analysis_tasks SET process_code = COALESCE(?, process_code)
+        WHERE id = ? AND (? IS NULL OR process_code = ? OR
+          ((process_code IS NULL OR process_code = '') AND cycle_id IS NULL AND production_batch_id IS NULL))`)
+        .run(taskProcessCode, taskId, taskProcessCode, taskProcessCode);
+      if (bound.changes !== 1) return { success: false, error: '所选工艺与任务原有绑定不符，请核对任务工艺后重新选择' };
 
       // ── 设备 + sample 节点：area → stage → unit/result ──────────────
       for (const [, area] of areaMap) {
@@ -526,81 +541,89 @@ export function registerProcessHandlers(ctx: IpcContext): void {
         }
         if (added === 0 && nodeMetrics.length > 0) counts.skipped_nodes++;
       }
-    })();
-
-    return { success: true, counts };
+      return { success: true, counts };
+    }).immediate();
   });
 
-  // P6-9：MAD 罕见值拦截 + 数字换位检测（只提示不阻断）
-  ipcMain.handle('process:valueSanityCheck', async (_event, params: { field_code: string; value: number }) => {
-    const { field_code, value } = params || {};
-    if (!field_code || typeof value !== 'number' || !isFinite(value)) {
-      return { ok: false, error: 'INVALID_PARAMS' };
-    }
+  // Q137: an editor check is about a specific actual cell, never the global field pool.
+  const sanityRequest=z.object({
+    task_id:z.number().int().positive().safe(), row_id:z.number().int().positive().safe(),
+    field_code:z.string().min(1).max(256).refine(v=>v===v.trim()),
+    unit:z.string().min(1).max(128).refine(v=>v===v.trim()), value:z.number().finite(),
+  }).strict();
+  type ActualScope = NonNullable<ReturnType<typeof processRepository.taskActualScope>>;
+  function phaseReference(scope:ActualScope) {
+    const db=getDatabase();
+    const fd=db.prepare(`SELECT fluid,phase_hint,standard_field_type,unit,process_code
+      FROM field_dictionary WHERE field_code=?`).get(scope.field) as {
+        fluid?:string; phase_hint?:string; standard_field_type?:string; unit?:string; process_code?:string;
+      } | undefined;
+    if (!fd || fd.process_code!==scope.process || fd.unit!==scope.unit) return null;
+    if (fd.phase_hint!=='liquid') return false;
+    if (!fd.standard_field_type) return null;
+    if (!fd.standard_field_type.toLowerCase().includes('temp')) return false;
+    if (!fd.fluid || !['°C','℃'].includes(scope.unit)) return null;
+    // The existing estimate is only meaningful for one matching same-node MPa
+    // reference. Never substitute a pressure from another process or a default.
+    const refs=db.prepare(`SELECT b.field_code,b.unit,b.safe_range_min AS lo,b.safe_range_max AS hi
+      FROM cp_graph_nodes n JOIN cp_graph_node_metrics m ON m.node_id=n.node_id
+      JOIN cp_graph_node_metrics p ON p.node_id=n.node_id AND p.field_code<>m.field_code
+      JOIN field_dictionary b ON b.field_code=p.field_code AND b.process_code=n.process_code
+      WHERE m.field_code=? AND n.process_code=? AND n.parent_area_code=? AND n.parent_stage_code=?
+        AND n.is_active=1 AND n.node_code=? AND b.fluid=? AND b.standard_field_type LIKE '%press%'
+      LIMIT 2`).all(scope.field,scope.process,scope.area,scope.stage,scope.equipment,fd.fluid) as
+      Array<{field_code:string;unit:string;lo:number;hi:number}>;
+    const r=refs[0];
+    if (refs.length!==1 || r.unit!=='MPa' || !Number.isFinite(r.lo) || !Number.isFinite(r.hi) ||
+        r.lo<=0 || r.lo>r.hi) return null;
+    return {fluid:fd.fluid,field:r.field_code,lo:r.lo,hi:r.hi,pressure:r.lo+(r.hi-r.lo)/2};
+  }
+  async function checkPhase(scope:ActualScope,value:number,authorize:()=>ActualScope|null) {
+    const unavailable={phaseWarning:null,phaseState:'unavailable'};
     try {
-      const sanityResult = processRepository.valueSanityCheck(field_code, value);
+      const ref=phaseReference(scope);
+      if (ref===false) return {phaseWarning:null,phaseState:'not_applicable'};
+      if (!ref) return unavailable;
+      const sample=await mlBridgeService.propLookup(ref.fluid,value,ref.pressure).catch(()=>null);
+      const checked=authorize();
+      if (!checked || JSON.stringify(checked)!==JSON.stringify(scope) ||
+          JSON.stringify(phaseReference(checked))!==JSON.stringify(ref)) return unavailable;
+      const tsat=sample?.ok===true && !!sample.source && sample.source!=='none' && Number.isFinite(sample.tsat)
+        ? sample.tsat : propLookupFromCorrelationsOnly(ref.fluid,value,ref.pressure).tsat;
+      if (typeof tsat!=='number' || !Number.isFinite(tsat)) return unavailable;
+      if (value<=tsat) return {phaseWarning:null,phaseState:'checked'};
+      return {phaseState:'warning',phaseWarning:{result:'phase_implausible',tsat,
+        message:`当前温度 ${value.toFixed(1)}°C 超过估算饱和温度 ${tsat.toFixed(1)}°C，请按实际工况复核`}};
+    } catch { return unavailable; }
+  }
 
-      // G6：相态合理性检查（phase_hint='liquid' 且 T > Tsat → 警告）
-      const phaseWarning = await (async () => {
-        try {
-          const db = getDatabase();
-          const fd = db.prepare(
-            `SELECT fluid, phase_hint, standard_field_type FROM field_dictionary WHERE field_code = ? LIMIT 1`
-          ).get(field_code) as { fluid?: string; phase_hint?: string; standard_field_type?: string } | undefined;
-
-          if (!fd || fd.phase_hint !== 'liquid' || !fd.fluid) return null;
-
-          // 确认是温度字段（standard_field_type 含 'temp' 或 'temperature'）
-          const sft = (fd.standard_field_type || '').toLowerCase();
-          if (!sft.includes('temp')) return null;
-
-          // 找同节点绑定的压力字段值（最近任务数据，仅用于估算）
-          // 简化：先尝试从 field_dictionary 找同流体压力字段的安全区间中点作为 P
-          const pressureField = db.prepare(
-            `SELECT fd2.field_code, fd2.safe_range_min, fd2.safe_range_max
-             FROM field_dictionary fd1
-             JOIN cp_graph_node_metrics m1 ON m1.field_code = fd1.field_code
-             JOIN cp_graph_node_metrics m2 ON m2.node_id = m1.node_id AND m2.field_code != fd1.field_code
-             JOIN field_dictionary fd2 ON fd2.field_code = m2.field_code
-             WHERE fd1.field_code = ?
-               AND fd2.fluid = ?
-               AND (fd2.standard_field_type LIKE '%pressure%' OR fd2.standard_field_type LIKE '%press%')
-             LIMIT 1`
-          ).get(field_code, fd.fluid) as { field_code: string; safe_range_min?: number; safe_range_max?: number } | undefined;
-
-          // 估算压力：同节点压力字段安全区间中点，否则默认 0.1 MPa（大气压）
-          let P_MPa = 0.1;
-          if (pressureField?.safe_range_min != null && pressureField?.safe_range_max != null) {
-            P_MPa = (pressureField.safe_range_min + pressureField.safe_range_max) / 2;
-          }
-
-          // 查饱和温度
-          let tsat: number | null | undefined;
-          const mlResult = await mlBridgeService.propLookup(fd.fluid, value, P_MPa).catch(() => null);
-          if (mlResult && mlResult.ok && mlResult.source !== 'none' && mlResult.tsat != null) {
-            tsat = mlResult.tsat;
-          } else {
-            const corrResult = propLookupFromCorrelationsOnly(fd.fluid, value, P_MPa);
-            tsat = corrResult.tsat;
-          }
-
-          if (tsat == null || !isFinite(tsat)) return null;
-          if (value > tsat) {
-            return {
-              result: 'phase_implausible',
-              tsat,
-              message: `当前温度 ${value.toFixed(1)}°C 超过饱和温度 ${tsat.toFixed(1)}°C，请检查相态设定（流体：${fd.fluid}）`,
-            };
-          }
-          return null;
-        } catch {
-          return null; // 物性查询失败不阻断
-        }
+  ipcMain.handle('process:valueSanityCheck', async (_event, raw:unknown) => {
+    const parsed=sanityRequest.safeParse(raw);
+    if (!parsed.success) return {ok:false,error:'INVALID_PARAMS'};
+    const scope=parsed.data;
+    const {task_id,row_id,field_code,unit,value}=scope;
+    try {
+      ctx.requireAuth();
+      const user=ctx.currentUser();
+      const db=getDatabase();
+      function authorize() {
+        if (ctx.currentUser()!==user || getDatabase()!==db || !Number.isSafeInteger(user.id) || user.id<=0 ||
+            !db.prepare("SELECT 1 FROM users WHERE id=? AND role=? AND username=? AND is_active=1 AND account_kind='human'")
+              .get(user.id,user.role,user.username)) throw new Error('UNAVAILABLE');
+        ctx.assertEntityAccess('task',task_id,'read');
+        return processRepository.taskActualScope(task_id,row_id,field_code,unit);
+      }
+      const initial=authorize();
+      if (!initial) return {ok:true,data:{scope,level:'not_evaluated',reason:'SCOPE_UNAVAILABLE',detail:null,
+        phaseState:'unavailable',phaseWarning:null}};
+      const phase=await checkPhase(initial,value,authorize);
+      return db.transaction(()=>{
+        const current=authorize();
+        if (!current || JSON.stringify(initial)!==JSON.stringify(current)) return {ok:false,error:'SCOPE_CHANGED'};
+        // Fetch no historical measurements until the last authorization check.
+        const result=processRepository.taskActualSanity(current,user.id,value);
+        return {ok:true,data:{scope,...result,...phase}};
       })();
-
-      return { ok: true, data: { ...sanityResult, phaseWarning } };
-    } catch (e) {
-      return { ok: false, error: String(e) };
-    }
+    } catch { return {ok:false,error:'SANITY_UNAVAILABLE'}; }
   });
 }

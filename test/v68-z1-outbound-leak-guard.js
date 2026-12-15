@@ -24,11 +24,17 @@ let failed = 0;
 let total = 0;
 function test(name, run) {
   total++;
-  try { run(); console.log('  ✓ ' + name); }
+  try {
+    const pending = run();
+    if (pending && typeof pending.then === 'function') return pending.then(() => console.log('  ✓ ' + name), error => {
+      failed++; console.error('  ✗ ' + name + '\n    ' + (error && error.stack || error));
+    });
+    console.log('  ✓ ' + name);
+  }
   catch (error) { failed++; console.error('  ✗ ' + name + '\n    ' + (error && error.stack || error)); }
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v68-z1g-'));
   try {
     app.setPath('userData', userData);
@@ -213,9 +219,12 @@ app.whenReady().then(() => {
     });
 
     test('⑱ C2 预览的本地原文是解密后的明文（源码锁定）', () => {
-      const src = fs.readFileSync(path.join(root, 'dist', 'services', 'external-model-call-service.js'), 'utf8');
-      const fn = src.slice(src.indexOf('function outboundFieldMappings('), src.indexOf('function wasOutboundPreviewConfirmed('));
-      assert(/local_value:[^\n]*decryptFieldValue\(row\.original_value\)/.test(fn), 'outboundFieldMappings 仍直接展示加密的 original_value');
+      const { outboundFieldMappings } = require('../dist/services/outbound/preview-context');
+      const stored = db.prepare(`SELECT original_value FROM task_field_mappings WHERE task_id=? AND original_field_code=?
+        AND strategy_type != 'FIELD_ALIAS' ORDER BY id DESC LIMIT 1`).get(taskId, flow);
+      assert.match(stored.original_value, /^(?:enc:|aes:v1:)/);
+      assert(outboundFieldMappings(taskId).some(row => row.field_code === flow
+        && row.local_value === desensitizationPipeline.decryptFieldValue(stored.original_value)));
     });
 
     test('⑲ 完整外发预览不可被遮罩点击/Esc 关闭（源码锁定）', () => {
@@ -253,12 +262,12 @@ app.whenReady().then(() => {
         '登录恢复仍可能落进没有任务的全屏编辑页');
     });
 
-    test('㉗ 采纳/部分采纳时填写的决策备注随决策一起发到主进程（渲染层行为）', () => {
+    await test('㉗ 采纳/部分采纳时填写的决策备注随决策一起发到主进程（渲染层行为）', async () => {
       const vm = require('vm');
       const src = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-decision-center.js'), 'utf8');
       const cut = (start, end) => src.slice(src.indexOf(start), src.indexOf(end, src.indexOf(start)));
       const code = cut('async function _doDecideRec(', '// ── 建议采纳/驳回决策 ──') +
-        cut('window.confirmPartialInline = async function', '// B10:') +
+        cut('function _approvalInputAllowed(', '// B10:') +
         cut('window.confirmDecideRec = async function', '// P6-11');
       const calls = [];
       const els = {
@@ -273,15 +282,18 @@ app.whenReady().then(() => {
       };
       vm.createContext(ctx);
       vm.runInContext(code + '\n;window.__do = _doDecideRec;', ctx);
-      ctx.window.confirmDecideRec();
-      ctx.window.confirmPartialInline(7);
+      await ctx.window.confirmDecideRec();
+      await ctx.window.confirmPartialInline(7);
       assert.strictEqual(calls.length, 2);
       assert.strictEqual(calls[0].expert_feedback_note, '维持现状，重点监视', '采纳弹窗的备注没有发出去');
       assert.strictEqual(calls[1].expert_feedback_note, '与 ROT 合并执行', '部分采纳的备注没有发出去');
       assert.strictEqual(calls[1].final_execution_value, 506);
       els.decideNote.value = '   ';
-      ctx.window.confirmDecideRec();
+      await ctx.window.confirmDecideRec();
       assert.strictEqual(calls[2].expert_feedback_note, null, '空白备注应落 null');
+      els['partial-val-7'].value='506xyz';
+      await ctx.window.confirmPartialInline(7);
+      assert.strictEqual(calls.length,3,'非法输入不得提交');
     });
 
     test('经济下线态培训评分：不含经济/能耗维，权重在安全与质量上归一（渲染层同口径不显示）', () => {
@@ -289,7 +301,13 @@ app.whenReady().then(() => {
       if (econOn) return; // 打开态由 verify:econ 覆盖
       const { trainingService } = require(path.join(root, 'dist', 'services', 'training-service'));
       const action = { at: 'x', overrides: {}, result: { deltaProfit: null, deltaEnergyCost: null, deltaYield: { a: 0 }, oodFlag: false, confidence: 0.9, warnings: [], ruleConsequences: [] } };
-      const score = trainingService.scoreActions([action]);
+      assert.throws(() => trainingService.scoreActions([action]), /请先完成有效推演再评分/);
+      const simulate = result => trainingService.scoreActions([{ ...action, overrides: { synthetic_temperature: 506 }, result: { ...action.result, ...result } }]);
+      assert.strictEqual(simulate({ qualityProgress: 1 }).total, null, '未完成规则校核时不评分');
+      assert.strictEqual(simulate({ rulesDeterminate: true }).total, null, '缺质量进展时不评分');
+      const score = simulate({ rulesDeterminate: true, qualityProgress: 1 });
+      assert.strictEqual(score.safety, 100);
+      assert.strictEqual(score.quality, 100);
       assert.strictEqual(score.economy, null, '下线态经济维仍在计分');
       assert.strictEqual(score.energy, null, '下线态能耗成本维仍在计分');
       assert.strictEqual(score.weights.economy, 0);
@@ -326,14 +344,11 @@ app.whenReady().then(() => {
       db.prepare(`INSERT INTO field_dictionary (field_code, field_name, data_type, field_category) VALUES (?,?,'number','process')`)
         .run(`${fixture}_regen_dense_temp`, fieldName);
       const out = scrubOutboundText(taskId, `风险：${fieldName}偏高；另需检查${equip}本体。`);
-      assert(out.includes(fieldName), `字段名被劈开：${out}`);
-      assert(!out.replace(fieldName, '').includes(equip), `独立出现的设备名仍须替换：${out}`);
-      assert(/单元\d+本体/.test(out), `独立设备名应换成单元代号：${out}`);
-      // 第二处：结构标识剥离的整包兜底同样替换设备名（装机外发预览实测「单元7密相温度」出自这里）
-      const { stripStructuralIdentifiers } = require(path.join(root, 'dist', 'services', 'outbound', 'outbound-scrub'));
-      const pkgOut = stripStructuralIdentifiers({ layer6_constraint_boundary: [{ field_code: 'x', field_name: fieldName }], note: `检查${equip}本体` });
-      assert.strictEqual(pkgOut.layer6_constraint_boundary[0].field_name, fieldName, `整包兜底把字段名劈开了：${JSON.stringify(pkgOut)}`);
-      assert(!pkgOut.note.includes(equip) && /单元\d+本体/.test(pkgOut.note), `整包兜底仍须替换独立设备名：${pkgOut.note}`);
+      assert.match(out, /FIELD_[A-F0-9]{20}偏高/);
+      assert.match(out, /单元_[A-F0-9]{20}本体/);
+      assert.ok(!out.includes(equip), `出境正文残留设备名称：${out}`);
+      const pkgOut = projection.projectOutboundIdentityPayload(taskId, { field_name: fieldName, note: `检查${equip}本体` });
+      assert.ok(out.includes(pkgOut.field_name) && out.includes(pkgOut.note), '结构化和文本使用同一字段与设备代号');
     });
 
     test('㉞ 模型在自由文本里原样引用的脱敏数值，回到本地换回真值（歧义与短数字不动）', () => {
@@ -355,7 +370,7 @@ app.whenReady().then(() => {
       assert(out.risk_notes.includes('ROT 505.2'), '原值直传不参与');
       assert.strictEqual(out.value, 114.8746, '结构化数值由管线还原负责，本步只动字符串');
       const proc = fs.readFileSync(path.join(root, 'src', 'services', 'outbound', 'outbound-completion-processor.ts'), 'utf8');
-      assert(/restoreEchoedDesensitizedValues\(taskId, \{ \.\.\.filteredPayload, recommendations: \[\] \}\)/.test(proc), '建议外的精确回显必须保留，且不得跨字段改写建议端点');
+      assert(/restoreEchoedDesensitizedValues\(taskId, \{ \.\.\.filteredPayload, recommendations: \[\] \}, restorationSnapshot\?\.fieldMappings\)/.test(proc), '建议外的精确回显必须保留，且不得跨字段改写建议端点');
       assert(/finalPayload = restoreRecommendationNarrativeCoordinates\(taskId,/.test(proc), '建议说明须接入本条字段的坐标整理');
       assert(proc.indexOf('const filteredPayload') > proc.indexOf('const secondRuleResult') && proc.indexOf('finalPayload = restoreRecommendationNarrativeCoordinates') > proc.indexOf('filterHardViolations(restoredResult'), '说明整理必须位于还原与硬违规过滤之后');
     });

@@ -32,13 +32,13 @@ const HealthEvidenceSchema = z.object({
   observed_at: z.string().trim().min(1).max(64),
   cumulative_throughput: z.number().finite().nonnegative().nullable().optional(),
   throughput_unit: z.string().trim().max(128).nullable().optional(),
-  severe_exposure: z.record(z.number().finite()).optional(),
+  severe_exposure: z.record(z.string(), z.number().finite()).optional(),
   startup_count: z.number().int().nonnegative().optional(),
   switch_count: z.number().int().nonnegative().optional(),
   regeneration_count: z.number().int().nonnegative().optional(),
   maintenance_quality: z.enum(MAINTENANCE_QUALITY_STATUSES).optional(),
-  performance_decay: z.record(z.unknown()).optional(),
-  uncertainty: z.record(z.unknown()).optional(),
+  performance_decay: z.record(z.string(), z.unknown()).optional(),
+  uncertainty: z.record(z.string(), z.unknown()).optional(),
   source: z.string().trim().min(1).max(256),
   source_record_id: z.string().trim().max(256).nullable().optional(),
   created_by: z.string().trim().max(256).nullable().optional(),
@@ -81,11 +81,19 @@ export function registerCycleHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('cycle:listInProgress', async () => {
+  ipcMain.handle('cycle:listInProgress', async (_event, processCode?: unknown) => {
     try {
+      if (processCode !== undefined) {
+        const parsed = parseIpcInput(z.string().trim().min(1).max(128), processCode);
+        if (!parsed.ok) return parsed.result;
+        return getDatabase().transaction(() => {
+          cycleRepository.assertTaskCycleScope(ctx.currentUser(), parsed.data);
+          return ipcOk(cycleRepository.listTaskCycleChoices(parsed.data));
+        })();
+      }
       return ipcOk(cycleRepository.listInProgress());
     } catch (e) {
-      return ipcErr('QUERY_FAILED', (e as Error).message);
+      return ipcErr((e as { errorCode?: string }).errorCode || 'QUERY_FAILED', (e as Error).message);
     }
   });
 
@@ -110,17 +118,6 @@ export function registerCycleHandlers(ctx: IpcContext): void {
     }
   });
 
-  // G2t：周期不再只是起止时间记录；按其节点工艺的日历派生生产日、班次、检修和相对轴。
-  ipcMain.handle('cycle:getTimeCoordinate', async (_e, cycleId: number, at?: string) => {
-    const parsedCycleId = parseIpcInput(z.number().int().positive(), cycleId); if (!parsedCycleId.ok) return parsedCycleId.result;
-    const parsedAt = parseIpcInput(z.string().trim().min(1).max(64).optional(), at); if (!parsedAt.ok) return parsedAt.result;
-    try {
-      const coordinate = cycleRepository.getTimeCoordinate(parsedCycleId.data, parsedAt.data);
-      return coordinate ? ipcOk(coordinate) : ipcErr('NOT_FOUND', '周期不存在');
-    } catch (e) {
-      return ipcErr('COORDINATE_FAILED', (e as Error).message);
-    }
-  });
 
   // ── 写操作（graph.edit token）─────────────────────────────────────────────
 
@@ -173,22 +170,6 @@ export function registerCycleHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('cycle:update', async (_e, cycleId: number, params: {
-    cycle_type?: string; started_at?: string; ended_at?: string | null; notes?: string | null;
-  }, capabilityToken?: string) => {
-    const authErr = requireEdit(capabilityToken);
-    if (authErr) return authErr;
-    if (typeof cycleId !== 'number') return ipcErr('INVALID_PARAM', 'cycleId 必须是数字');
-    if (params?.cycle_type !== undefined && !validCycleTypeCodes().has(params.cycle_type)) {
-      return ipcErr('INVALID_PARAM', `非法周期类型：${params.cycle_type}`);
-    }
-    try {
-      const ok = cycleRepository.updateCycle(cycleId, params || {});
-      return ok ? ipcOk(true) : ipcErr('NOT_FOUND', '周期不存在或无可更新字段');
-    } catch (e) {
-      return ipcErr('UPDATE_FAILED', (e as Error).message);
-    }
-  });
 
   ipcMain.handle('cycle:delete', async (_e, cycleId: number, capabilityToken?: string) => {
     const authErr = requireEdit(capabilityToken);

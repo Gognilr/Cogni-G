@@ -1,4 +1,5 @@
 import { getDatabase } from '../main/database';
+import { auditRepository } from '../repositories/audit-repository';
 
 export interface ComplianceStats {
   period: { from: string; to: string };
@@ -84,25 +85,8 @@ export class ComplianceReportService {
       restoreFields = Number(row?.fields || 0);
     }
 
-    let highRiskTotal = 0;
-    const byOp: Record<string, number> = {};
-    if (hasTable('audit_logs')) {
-      const rows = db.prepare(`
-        SELECT action_code, COUNT(*) AS n
-          FROM audit_logs
-         WHERE created_at >= ? AND created_at <= ?
-           AND (action_code LIKE 'capability_%'
-                OR action_code IN ('GRAPH_NODE_ADDED','GRAPH_NODE_DELETED','GRAPH_EDGE_ADDED','GRAPH_EDGE_DELETED',
-                                   'HISTORIAN_IMPORT','HISTORIAN_DELETE','INDUSTRY_PACK_IMPORTED',
-                                   'CONSTRAINT_RULE_DELETED','DESEN_RULE_DELETED','DATABASE_BACKUP_RESTORED',
-                                   'DATABASE_CLEARED','OFFLINE_CDP_EXPORTED'))
-         GROUP BY action_code
-      `).all(from, to) as { action_code: string; n: number }[];
-      for (const r of rows) {
-        byOp[r.action_code] = Number(r.n || 0);
-        highRiskTotal += Number(r.n || 0);
-      }
-    }
+    const byOp = hasTable('audit_logs') ? auditRepository.countHighRiskAuditActions(from, to) : {};
+    const highRiskTotal = Object.values(byOp).reduce((sum, count) => sum + count, 0);
 
     const seedCount = this.canarySeedCount();
     return {
@@ -146,7 +130,8 @@ export class ComplianceReportService {
       <tbody><tr><td class="num">${stats.restore.operations}</td><td class="num">${stats.restore.fields}</td></tr></tbody></table>
       <h2>${L('高危操作', 'High-risk operations')}</h2><table><thead><tr><th>${L('操作码', 'Operation code')}</th><th>${L('次数', 'Count')}</th></tr></thead><tbody>${opRows}</tbody></table>
       <h2>${L('金丝雀状态', 'Canary status')}</h2><table><thead><tr><th>${L('机制状态', 'Mechanism')}</th><th>${L('种子规模', 'Seed count')}</th><th>${L('检出统计', 'Detection statistics')}</th></tr></thead>
-      <tbody><tr><td>${stats.canary.mechanism === 'active' ? L('启用', 'Active') : L('未启用', 'Inactive')}</td><td class="num">${stats.canary.seedCount}</td><td>${stats.canary.detections === null ? L('机制启用（无检出统计）', 'Active (no detection statistics)') : stats.canary.detections}</td></tr></tbody></table>
+      <tbody><tr><td>${stats.canary.mechanism === 'active' ? L('启用', 'Active') : L('未启用', 'Inactive')}</td><td class="num">${stats.canary.seedCount}</td><td>${stats.canary.mechanism !== 'active' ? L('未启用（不适用）', 'Inactive (not applicable)') :
+        stats.canary.detections === null ? L('无检出统计', 'No detection statistics') : stats.canary.detections}</td></tr></tbody></table>
       <p class="note">${L('本报告由系统审计数据自动生成，供内部保密合规使用。', 'This report is generated from system audit data for internal confidentiality and compliance use.')}</p>
       </body></html>`;
   }

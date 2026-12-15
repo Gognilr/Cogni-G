@@ -1,6 +1,6 @@
 import { ipcMain, dialog } from 'electron';
 import { IpcContext } from '../ipc-context';
-import { graphRepository, FieldHasHistoricalReadingsError } from '../../repositories/graph-repository';
+import { graphRepository, FieldHasHistoricalReadingsError, validateFieldDictionaryRanges } from '../../repositories/graph-repository';
 import type { AddNodeParams, UpdateNodeParams, AddEdgeParams, UpdateEdgeParams } from '../../repositories/graph-repository';
 import { auditRepository } from '../../repositories/audit-repository';
 import { ipcOk, ipcErr, type IpcResult } from '../ipc-result';
@@ -30,7 +30,7 @@ import { artifactVersionService, computeGraphRevisionContent } from '../../servi
 import { graphVersionMocService } from '../../services/graph-version-moc-service';
 import { contentSha256 } from '../../shared/contracts/canonical-hash';
 import { registerGraphCatalogHandlers } from './graph-catalog';
-import { graphBoundaryEditService, BoundaryEditError } from '../../services/graph-boundary-edit-service';
+import { graphBoundaryEditService, BoundaryEditError, validateEdgeDesign, hasEdgeDesignChange } from '../../services/graph-boundary-edit-service';
 
 const constraintCompilerInputSchema = z.object({
   process_code: z.string().trim().min(1).max(128),
@@ -123,11 +123,6 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('graph:getNode', (_event, nodeId: string) => {
-    if (!nodeId) return ipcErr('INVALID_PARAM', 'nodeId 不能为空');
-    const node = graphRepository.getNode(nodeId);
-    return node ? ipcOk(node) : ipcErr('NOT_FOUND', `节点 ${nodeId} 不存在`);
-  });
 
   ipcMain.handle('graph:updateNode', (_event, nodeId: string, params: UpdateNodeParams, capabilityToken?: string) => {
     // 【修复】写操作需要鉴权
@@ -206,6 +201,25 @@ export function registerGraphHandlers(ctx: IpcContext): void {
         return ipcErr('INVALID_PORT', `目标端口 "${params.toPort}" 不属于该节点类目的可用端口`);
       }
     }
+    // Q-150：同一对节点、同一方向、同一类型只允许一条边——重复边上的流量会被守恒求和计两次
+    if (graphRepository.findActiveEdge(params.fromNode, params.toNode, params.edgeType ?? 'material')) {
+      return ipcErr('DUPLICATE_EDGE', '这两个节点之间已经有一条同方向、同类型的连线，不能重复连接；要改流量或端口请编辑已有连线');
+    }
+    // Q-150：建线时带的流量 / 单位 / 介质 / 设计参数与「编辑设计参数」走同一套服务端校验（不能为负、有流量必有字典内单位、与绑定流量字段单位一致）
+    try {
+      if (hasEdgeDesignChange(params as UpdateEdgeParams)) {
+        const blankRow = {
+          edge_id: '', from_node: params.fromNode, to_node: params.toNode, medium: null, flow_quantity: null, flow_unit: null,
+          design_pressure: null, design_temperature: null, design_params_json: null,
+          linked_flow_field_code: params.linkedFlowFieldCode ?? null, is_active: 1,
+        } as unknown as Parameters<typeof validateEdgeDesign>[1];
+        const norm = validateEdgeDesign(getDatabase(), blankRow, params as UpdateEdgeParams);
+        params = { ...params, ...(norm as Partial<AddEdgeParams>) };
+      }
+    } catch (e) {
+      if (e instanceof BoundaryEditError) return ipcErr(e.code, e.message);
+      return ipcErr('DB_ERROR', (e as Error).message);
+    }
     try {
       const edge = graphRepository.addEdge(params);
       auditRepository.writeAuditLog({
@@ -213,7 +227,7 @@ export function registerGraphHandlers(ctx: IpcContext): void {
         action_target_type: 'graph_edge',
         action_target_uuid: edge.edge_id,
         operator_name: '系统',
-        detail_json: JSON.stringify({ edge_id: edge.edge_id, from: params.fromNode, to: params.toNode, type: edge.edge_type, from_port: params.fromPort, to_port: params.toPort }),
+        detail_json: JSON.stringify({ edge_id: edge.edge_id, from: params.fromNode, to: params.toNode, type: edge.edge_type, from_port: params.fromPort, to_port: params.toPort, flow_quantity: edge.flow_quantity ?? null, flow_unit: edge.flow_unit ?? null }),
       });
       return ipcOk(edge);
     } catch (e) {
@@ -221,11 +235,6 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('graph:getEdge', (_event, edgeId: string) => {
-    if (!edgeId) return ipcErr('INVALID_PARAM', 'edgeId 不能为空');
-    const edge = graphRepository.getEdge(edgeId);
-    return edge ? ipcOk(edge) : ipcErr('NOT_FOUND', `边 ${edgeId} 不存在`);
-  });
 
   ipcMain.handle('graph:updateEdge', (_event, edgeId: string, params: UpdateEdgeParams, capabilityToken?: string) => {
     // 【修复】写操作需要鉴权
@@ -239,6 +248,13 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     }
     // P0-A2：端口校验（更新时同样校验）
     const existingEdge = graphRepository.getEdge(edgeId);
+    // Q-150：改类型后不得与同一对节点上的另一条边重复
+    if (existingEdge && params?.edgeType && params.edgeType !== existingEdge.edge_type) {
+      const dup = graphRepository.findActiveEdge(existingEdge.from_node, existingEdge.to_node, params.edgeType);
+      if (dup && dup.edge_id !== edgeId) {
+        return ipcErr('DUPLICATE_EDGE', '这两个节点之间已经有一条同方向、同类型的连线，不能改成重复的类型');
+      }
+    }
     if (existingEdge && params?.fromPort) {
       const fromPorts = graphRepository.getNodePorts(existingEdge.from_node);
       if (fromPorts && !fromPorts.includes(params.fromPort)) {
@@ -284,33 +300,6 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     return ipcOk(graphRepository.listAllEdges());
   });
 
-  // ── 子图查询（GraphRAG 核心 API）──────────────────────────────────────────
-
-  /**
-   * graph:getSubgraph — BFS 双向子图提取
-   * 用于 Phase 5.4 GraphRAG：提取异常节点周围子图，序列化为 YAML 注入 LLM
-   * @param anchorNodeId  异常节点 ID
-   * @param upDepth       上游追溯层数（默认 2）
-   * @param downDepth     下游延伸层数（默认 1）
-   */
-  ipcMain.handle('graph:getSubgraph', (_event, anchorNodeId: string, upDepth?: number, downDepth?: number) => {
-    // LIC-1：GraphRAG 子图推理需要 enterprise 及以上许可证
-    try {
-      const { licenseService: _ls } = require('../../services/license-service') as typeof import('../../services/license-service');
-      _ls.requireFeature('graphrag.inference');
-    } catch (e) {
-      return ipcErr('FEATURE_NOT_LICENSED', (e as Error).message);
-    }
-    if (!anchorNodeId) return ipcErr('INVALID_PARAM', 'anchorNodeId 不能为空');
-    const up   = typeof upDepth   === 'number' ? Math.max(0, Math.min(upDepth,   5)) : 2;
-    const down = typeof downDepth === 'number' ? Math.max(0, Math.min(downDepth, 5)) : 1;
-    try {
-      const subgraph = graphRepository.getSubgraph(anchorNodeId, up, down);
-      return ipcOk(subgraph);
-    } catch (e) {
-      return ipcErr('DB_ERROR', (e as Error).message);
-    }
-  });
 
   // ── 全量列表 + 统计（画布初始化/状态监控用）────────────────────────────
 
@@ -580,10 +569,10 @@ export function registerGraphHandlers(ctx: IpcContext): void {
    * graph:validatePhysics
    * 纯预览模式物理验证（不写审计日志），供工艺图谱页面展示质量守恒 + 液压头结果。
    */
-  ipcMain.handle('graph:validatePhysics', () => {
+  ipcMain.handle('graph:validatePhysics', (_event, processCode?: unknown) => {
     try {
       const { graphRagService } = require('../../services/graph-rag-service') as typeof import('../../services/graph-rag-service');
-      return ipcOk(graphRagService.runValidationPreview());
+      return ipcOk(graphRagService.runValidationPreview(typeof processCode === 'string' ? processCode : null));
     } catch (err) {
       return ipcErr('GRAPH_VALIDATION_FAILED', `物理验证失败: ${err}`);
     }
@@ -717,7 +706,7 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     process_code: z.string().trim().min(1).optional(),
   }).strict();
   const causalAssertionHistorySchema = z.string().trim().min(1).max(512);
-  const causalAssertionInputSchema = z.record(z.unknown());
+  const causalAssertionInputSchema = z.record(z.string(), z.unknown());
   ipcMain.handle('graph:listCausalAssertions', (_event, input: unknown) => {
     const parsed = parseIpcInput(causalAssertionProcessSchema, input ?? {});
     if (!parsed.ok) return parsed.result;
@@ -869,22 +858,6 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('graph:extractSubgraph', (_event, anchorNodeId: string, upDepth = 2, downDepth = 1) => {
-    if (!anchorNodeId || typeof anchorNodeId !== 'string') {
-      return ipcErr('INVALID_PARAM', 'anchorNodeId 不能为空');
-    }
-    try {
-      const { graphRagService } = require('../../services/graph-rag-service') as typeof import('../../services/graph-rag-service');
-      const yaml = graphRagService.extractSubgraph(
-        anchorNodeId,
-        Math.min(Math.max(parseInt(String(upDepth), 10) || 2, 0), 5),
-        Math.min(Math.max(parseInt(String(downDepth), 10) || 1, 0), 5),
-      );
-      return ipcOk({ yaml });
-    } catch (err) {
-      return ipcErr('GRAPH_EXTRACT_FAILED', `子图提取失败: ${err}`);
-    }
-  });
 
   // ═══════════════════════════════════════════════════════════════════════════
   // CogniGraph Builder Phase 0 — 字段字典 + 节点-测点绑定 + 批量坐标
@@ -900,7 +873,23 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     if (!params?.field_code?.trim() || !params?.field_name?.trim()) {
       return ipcErr('INVALID_PARAM', 'field_code 和 field_name 不能为空');
     }
+    // Q-088：区间 / 步长 / 约束类型的上下界关系校验（报错在填写处，而不是在流水线里）
+    const rangeErr = validateFieldDictionaryRanges(params);
+    if (rangeErr) return ipcErr('INVALID_PARAM', rangeErr);
     try {
+      // Q-088：改单位会让历史读数、已建任务数值和规则界限整体错位——已有历史读数的字段必须显式确认
+      if (params.unit !== undefined && !params.confirm_unit_change) {
+        const before = graphRepository.getField(params.field_code);
+        const oldUnit = (before?.unit ?? '') || '';
+        const newUnit = (params.unit ?? '') || '';
+        if (before && oldUnit !== newUnit) {
+          const n = graphRepository.countFieldHistoryReadings(params.field_code);
+          if (n > 0) {
+            return ipcErr('UNIT_CHANGE_NEEDS_CONFIRM',
+              `字段已有 ${n} 条历史读数，单位由「${oldUnit || '未设置'}」改为「${newUnit || '未设置'}」不会换算已有数值，请确认后再改`);
+          }
+        }
+      }
       const entry = graphRepository.upsertField(params);
       // V6.0 E2：字段字典写成功后失效量纲缓存（E1 服务把 unit/standard_field_type 三查合一缓存
       // 在进程内；不失效会导致刚改过的字段仍按旧量纲过经济量纲门）。
@@ -1008,22 +997,5 @@ export function registerGraphHandlers(ctx: IpcContext): void {
     }
   });
 
-  // ── 批量坐标更新 IPC ─────────────────────────────────────────────────────────
-
-  ipcMain.handle('graph:batchUpdatePositions', (_event, updates: import('../../repositories/graph-repository').BatchPositionUpdate[], capabilityToken?: string) => {
-    // 【修复】写操作需要鉴权
-    const authErr = requireGraphEdit(capabilityToken);
-    if (authErr) return authErr;
-
-    if (!Array.isArray(updates) || updates.length === 0) {
-      return ipcErr('INVALID_PARAM', 'updates 不能为空数组');
-    }
-    try {
-      graphRepository.batchUpdatePositions(updates);
-      return ipcOk({ updated: updates.length });
-    } catch (e) {
-      return ipcErr('GRAPH_BATCH_POS_FAILED', (e as Error).message);
-    }
-  });
 
 }

@@ -90,7 +90,7 @@ app.whenReady().then(async () => {
       ok: true, empty: false, responsePayload: {}, restoredJson: {}, secondRuleResult: { passed: true, violations: [] },
       recommendations: [parsedRec()],
     }));
-    const rulePass = () => ({ passed: true, violations: [], summary: '全部通过' });
+    const rulePass = () => ({ passed: true, determinate: true, violations: [], summary: '全部通过' });
     replace(rules, 'checkRestoredRecommendations', rulePass);
     replace(rules, 'evaluateGlobalConstraints', rulePass);
     let verifierCalls = 0;
@@ -139,6 +139,46 @@ app.whenReady().then(async () => {
     restoreLast();
     assert.strictEqual(ruleFailure.errorCode, 'RULE_EXECUTION_FAILED');
     assertZeroBusinessWrites(ruleTask.id);
+
+    // A clean-looking survivors list isn't evidence: a cross-field/global failure persists
+    // when its named field is absent. No recommendation, manifest, snapshot or state change.
+    const crossTask = createOfflineTask();
+    replace(rules, 'evaluateGlobalConstraints', () => ({ passed:false, determinate:true, summary:'fixture cross-field',
+      violations:[{field_code:'missing_target',violation_level:'HARD_VIOLATION'}] }));
+    const crossResult = await receive({},crossTask.id,payload(crossTask),'forged');
+    restoreLast();
+    assert.strictEqual(crossResult.errorCode,'RULE_VIOLATION');
+    assertZeroBusinessWrites(crossTask.id);
+    const driftTask = createOfflineTask(); let reads=0;
+    replace(rules, 'checkRestoredRecommendations', (_id, input) => {
+      assert.strictEqual(input.recommendations[0].unit, 'C', 'the restored row must retain its own unit evidence');
+      return ++reads===1 ? rulePass() : {passed:false,determinate:false,violations:[],summary:'fixture changed'};
+    });
+    const drift = await receive({},driftTask.id,payload(driftTask),'forged');
+    restoreLast();
+    assert.strictEqual(drift.errorCode,'RULE_CHANGED_BEFORE_COMMIT');
+    assertZeroBusinessWrites(driftTask.id);
+    console.log('W41_OFFLINE_ATOMIC: scoped restored units, cross-field rejection, write-time drift rollback');
+
+    // The real graph decoder binds long aliases to this particular exported snapshot,
+    // even when a later live dictionary does not carry the alias (or would disagree).
+    const graphAlias='F_0123456789ABCDEF0123', graphNode='Node_1234ABCD';
+    function offlineGraphContext(task,identities) {
+      const old=JSON.parse(db.prepare('SELECT c5_context_json FROM cdp_export_contexts WHERE task_id=?').get(task.id).c5_context_json);
+      db.prepare('UPDATE cdp_export_contexts SET graph_mode=1,alias_map_json=?,c5_context_json=? WHERE task_id=?').run(
+        JSON.stringify({nodes:[[graphNode,'fixture node']],fields:[],fluids:[]}),
+        JSON.stringify({...old,restoration_version:1,restoration_snapshot:{fieldMappings:[],identities}}),task.id);
+      return payload(task,{raw_completion:JSON.stringify({target_node:graphNode,target_metric:graphAlias,action_type:'HOLD',reasoning_chain:'Synthetic graph restoration fixture for isolated import only.'})});
+    }
+    const snapTask = createOfflineTask(); const identity={alias:graphAlias,canonical:'w4_temp',readable:'W4'};
+    const snapshotAccepted=await receive({},snapTask.id,offlineGraphContext(snapTask,[identity]),'forged');
+    assert.strictEqual(snapshotAccepted.ok,true,JSON.stringify(snapshotAccepted));
+    assert.equal(recRepo.listRecommendationsByTask(snapTask.id)[0].action_target_code,'w4_temp');
+    for (const keys of [[],[identity,{...identity,canonical:'other'}]]) {
+      const unresolved=createOfflineTask();
+      const failed=await receive({},unresolved.id,offlineGraphContext(unresolved,keys),'forged');
+      assert.equal(failed.errorCode,'GRAPH_RESTORATION_FAILED');assertZeroBusinessWrites(unresolved.id);
+    }
 
     // A4：即使 verifier 被桩成“反对”并在调用时抛错，离线接入也只由 Hash 与规则决定。
     // 计数断言保证一旦恢复调用，回归立即失败。

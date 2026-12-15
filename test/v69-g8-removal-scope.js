@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.resolve(__dirname,'..');
 
 if(!process.versions.electron){
-  const scratch='E:/CogniG-scratch/v69-g8-removal-scope-20261018';
+  const scratch=require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g8-removal-scope-20261018');
   fs.mkdirSync(scratch,{recursive:true});
   const dir=fs.mkdtempSync(path.join(scratch,'run-'));
   const env={...process.env,G8_REMOVE_SCOPE_DIR:dir,TEMP:dir,TMP:dir};

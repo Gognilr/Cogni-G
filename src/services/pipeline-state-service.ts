@@ -173,6 +173,10 @@ export class PipelineStateService {
     const unmappedCount = Number(
       (db.prepare('SELECT COUNT(*) AS n FROM historian_unmapped_rows WHERE batch_id = ?').get(batchId) as { n: number }).n
     );
+    // Q-130：给人看的是「几个位号」不是「几行数据」；一个位号一千行不能显示成一千
+    const unmappedTagCount = Number(
+      (db.prepare('SELECT COUNT(DISTINCT tag_name) AS n FROM historian_unmapped_rows WHERE batch_id = ?').get(batchId) as { n: number }).n
+    );
     const mappedCount = db.transaction(() => {
       let count = 0;
       if (!processCode || !db.prepare('SELECT 1 FROM process_defs WHERE process_code=?').get(processCode)) return count;
@@ -194,9 +198,9 @@ export class PipelineStateService {
     return {
       step: 'mapping',
       status,
-      blockedCount: unmappedCount,
+      blockedCount: unmappedTagCount,
       pendingCount: 0,
-      detail: { unmappedRowCount: unmappedCount, mappedSampleCount: mappedCount },
+      detail: { unmappedRowCount: unmappedCount, unmappedTagCount, mappedSampleCount: mappedCount },
     };
   }
 

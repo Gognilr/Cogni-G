@@ -15,21 +15,51 @@ var _ccsSelectedId = null;
 var CCS_HOST_ID = 'auditConfigChangeHost';
 function _ccsHost() { return typeof document !== 'undefined' ? document.getElementById(CCS_HOST_ID) : null; }
 
+// 语言可在页面加载后切换，取值时再翻译；使用明确词条以便字典守卫检查。
+function _ccsLabel(labels, key) {
+  return Object.prototype.hasOwnProperty.call(labels, key) ? labels[key] : t(key || '—');
+}
+
 var CCS_DOMAIN_LABELS = {
-  INDUSTRIAL_LIMIT: '物理极值',
-  FIELD_CLASSIFICATION: '字段分级',
-  RULE: '表达式约束',
-  CONSTRAINT_RULE: '约束规则',
-  ECONOMIC_PRICE_BOOK: '账套价格',
+  get INDUSTRIAL_LIMIT() { return t('物理极值'); },
+  get FIELD_CLASSIFICATION() { return t('字段分级'); },
+  get RULE() { return t('表达式约束'); },
+  get CONSTRAINT_RULE() { return t('约束规则'); },
+  get ECONOMIC_PRICE_BOOK() { return t('账套价格'); },
+  get GRAPH_REVISION() { return t('图谱修订'); },
+  get FIELD_SEMANTIC() { return t('字段语义'); },
+  get MECHANISM_ASSERTION() { return t('机理依据'); },
+  get CAUSAL_ASSERTION() { return t('因果依据'); },
+  get MODEL_QUALIFICATION() { return t('模型资格'); },
 };
 
 // 修改明细里常见列的中文名；未登记的列按原列名显示
 var CCS_FIELD_LABELS = {
-  param_code: '字段编码', param_name: '名称', min_value: '下界', max_value: '上界', unit: '单位', enabled: '启用',
-  field_code: '字段编码', field_category: '字段类目', classification: '分级', external_send_allowed: '允许外发',
-  restore_whitelist: '恢复白名单', notes: '备注', note: '备注', name: '名称', severity: '严重级',
-  process_code: '工艺', expr_json: '表达式', coeff_type: '系数类型', value: '数值', currency: '币种',
-  rule_code: '规则编码', rule_name: '规则名称', description: '说明',
+  get param_code() { return t('字段编码'); },
+  get param_name() { return t('名称'); },
+  get min_value() { return t('下界'); },
+  get max_value() { return t('上界'); },
+  get unit() { return t('单位'); },
+  get enabled() { return t('启用'); },
+  get field_code() { return t('字段编码'); },
+  get field_category() { return t('字段类目'); },
+  get classification() { return t('分级'); },
+  get external_send_allowed() { return t('允许外发'); },
+  get restore_whitelist() { return t('恢复白名单'); },
+  get notes() { return t('备注'); },
+  get note() { return t('备注'); },
+  get name() { return t('名称'); },
+  get severity() { return t('严重级'); },
+  get process_code() { return t('工艺'); },
+  get expr_json() { return t('表达式'); },
+  get coeff_type() { return t('系数类型'); },
+  get value() { return t('数值'); },
+  get currency() { return t('币种'); },
+  get rule_code() { return t('规则编码'); },
+  get rule_name() { return t('规则名称'); },
+  get description() { return t('说明'); },
+  get physical_constraints_json() { return t('物理约束'); },
+  get design_params_json() { return t('设计参数'); },
 };
 
 function _ccsUnwrap(r) { return (r && r.ok && r.data !== undefined) ? r.data : (r && r.ok === undefined ? r : null); }
@@ -42,6 +72,9 @@ function _ccsTime(iso) {
 
 function _ccsCellText(v) {
   if (v === null || v === undefined || v === '') return '—';
+  if (typeof v === 'string' && /^\s*[\[{]/.test(v)) {
+    try { v = JSON.parse(v); } catch (e) { /* 普通文本照常展示 */ }
+  }
   if (typeof v === 'object') {
     // 表达式等结构化值只给摘要，不把原文 JSON 甩给用户
     return t('（结构化内容）');
@@ -91,7 +124,7 @@ function _ccsRow(r) {
     + '<td class="mono">' + escapeHtml(ver) + '</td>'
     + '<td>' + escapeHtml(_ccsTime(r.applied_at || r.created_at)) + '</td>'
     + '<td>' + escapeHtml(r.applied_by || r.requested_by || '—') + '</td>'
-    + '<td>' + escapeHtml(t(CCS_DOMAIN_LABELS[domain] || domain || '—')) + '</td>'
+    + '<td>' + escapeHtml(_ccsLabel(CCS_DOMAIN_LABELS, domain)) + '</td>'
     + '<td>' + escapeHtml(typeof fieldText === 'function' && target ? fieldText(target) : (target || '—')) + '</td>'
     + '<td>' + escapeHtml(t('{n} 项', { n: diffCount })) + '</td>'
     + '<td><button class="btn btn-outline btn-sm" ' + gwAction('ccs.openDetail', r.id) + '>' + t('查看') + '</button></td>'
@@ -112,7 +145,7 @@ async function _ccsRenderDetail(el) {
     (d.items || []).forEach(function (it) {
       if (it.id === bi.item_id) { try { deleted = !!(JSON.parse(it.after_json) || {}).__deleted__; } catch (_) { deleted = false; } }
     });
-    html += '<div class="data-panel"><h4 class="ccs-h4">' + escapeHtml(t(CCS_DOMAIN_LABELS[bi.domain] || bi.domain)) + ' · '
+    html += '<div class="data-panel"><h4 class="ccs-h4">' + escapeHtml(_ccsLabel(CCS_DOMAIN_LABELS, bi.domain)) + ' · '
       + escapeHtml(typeof fieldText === 'function' ? fieldText(bi.target_key) : bi.target_key) + (deleted ? '（' + escapeHtml(t('已删除')) + '）' : '') + '</h4>';
     var diff = Array.isArray(bi.diff) ? bi.diff : [];
     if (!diff.length) {
@@ -120,7 +153,7 @@ async function _ccsRenderDetail(el) {
     } else {
       html += '<table class="data-table ccs-table"><thead><tr><th>' + t('项目') + '</th><th>' + t('改前') + '</th><th>' + t('改后') + '</th></tr></thead><tbody>';
       diff.forEach(function (df) {
-        html += '<tr><td>' + escapeHtml(t(CCS_FIELD_LABELS[df.field] || df.field)) + '</td><td>' + escapeHtml(_ccsCellText(df.before)) + '</td><td>' + escapeHtml(_ccsCellText(df.after)) + '</td></tr>';
+        html += '<tr><td>' + escapeHtml(_ccsLabel(CCS_FIELD_LABELS, df.field)) + '</td><td>' + escapeHtml(_ccsCellText(df.before)) + '</td><td>' + escapeHtml(_ccsCellText(df.after)) + '</td></tr>';
       });
       html += '</tbody></table>';
     }

@@ -12,14 +12,14 @@ permissions:
 jobs:
   release:
     runs-on: windows-2022
-    timeout-minutes: 90
-
+    timeout-minutes: 180
     steps:
-      - name: Set runner-temp paths
+      - name: Initialize job-local ML paths
         shell: pwsh
         run: |
-          "COGNIG_ML_WHEELHOUSE=$env:RUNNER_TEMP\cognig-wheelhouse" >> $env:GITHUB_ENV
-          "COGNIG_ML_STAGING=$env:RUNNER_TEMP\cognig-ml-staging" >> $env:GITHUB_ENV
+          "PYTHONUTF8=1" >> $env:GITHUB_ENV
+          "COGNIG_ML_WHEELHOUSE=$(Join-Path $env:RUNNER_TEMP 'cognig-wheelhouse')" >> $env:GITHUB_ENV
+          "COGNIG_ML_STAGING=$(Join-Path $env:RUNNER_TEMP 'cognig-ml-staging')" >> $env:GITHUB_ENV
 
       - name: Checkout exact commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -74,10 +74,6 @@ jobs:
         shell: pwsh
         run: node scripts/verify-ci-evidence.js --evidence .ci-evidence/release-candidate.json --layer release-candidate --commit "${{ github.sha }}"
 
-      - name: Build manifest-sealed ML artifact
-        shell: pwsh
-        run: npm run ml:artifact -- --python "$env:COGNIG_PYTHON_EXE" --wheelhouse "$env:COGNIG_ML_WHEELHOUSE" --staging "$env:COGNIG_ML_STAGING"
-
       - name: Require real Windows signing secret
         shell: pwsh
         env:
@@ -90,6 +86,10 @@ jobs:
           }
           "CSC_LINK=$env:WINDOWS_CSC_LINK" >> $env:GITHUB_ENV
           "CSC_KEY_PASSWORD=$env:WINDOWS_CSC_KEY_PASSWORD" >> $env:GITHUB_ENV
+
+      - name: Build manifest-sealed ML artifact
+        shell: pwsh
+        run: npm run ml:artifact -- --python "$env:COGNIG_PYTHON_EXE" --wheelhouse "$env:COGNIG_ML_WHEELHOUSE" --staging "$env:COGNIG_ML_STAGING"
 
       - name: Run release-only gates and package verified staging
         shell: pwsh
@@ -119,6 +119,27 @@ jobs:
               }
             }
           }
+          $version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
+          $releaseDir = "release\$version-$($env:GITHUB_SHA.Substring(0, 12))"
+          $mlTargets = @(
+            "$env:COGNIG_ML_STAGING\ml_server\ml_server.exe"
+            "$releaseDir\win-unpacked\resources\cognig-ml-release\ml_server\ml_server.exe"
+          )
+          foreach ($mlExe in $mlTargets) {
+            if (-not (Test-Path -LiteralPath $mlExe)) {
+              Write-Error "No-Go: 未找到待验签的 ML 侧车二进制 $mlExe"
+              exit 1
+            }
+            $mlSig = Get-AuthenticodeSignature -LiteralPath $mlExe
+            if ($mlSig.Status -ne "Valid") {
+              Write-Error "No-Go: ML 侧车未签名或签名无效 $mlExe status=$($mlSig.Status)"
+              exit 1
+            }
+          }
+          if ((Get-FileHash -LiteralPath $mlTargets[0]).Hash -ne (Get-FileHash -LiteralPath $mlTargets[1]).Hash) {
+            Write-Error "No-Go: 安装包中的 ML 侧车与签名封签的 staging 不一致。"
+            exit 1
+          }
 
       - name: Hash signed release artifacts
         shell: pwsh
@@ -130,6 +151,7 @@ jobs:
         with:
           name: cognig-release-evidence-${{ github.sha }}
           if-no-files-found: warn
+          include-hidden-files: true
           path: .ci-evidence/**
 
       - name: Upload signed client, gateway and evidence

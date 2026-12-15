@@ -11,6 +11,24 @@ import { IpcContext } from '../ipc-context';
 import { capabilityManager } from '../ipc-capabilities';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { eventRepository } from '../../repositories/event-repository';
+import { getDatabase } from '../database';
+import { assertTaskValuesWritable } from '../../shared/scaleup-deduction-exclusion';
+import { buildLocalTextRecognitionPreview } from '../../services/llm-extract-service';
+import { z } from 'zod';
+
+const recognizedEvent = z.object({
+  task_id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  event_type: z.string().max(48),
+  started_at: z.string().max(24),
+  ended_at: z.string().max(24).nullable(),
+  description: z.string().trim().min(1).max(1000),
+  process_code: z.string().min(1).max(256),
+  affected_node_ids_json: z.string().min(1).max(4096),
+  reviewed_recognition: z.object({
+    source_line: z.string().min(1).max(1000).refine(line => !/[\r\n]/.test(line)),
+    node_names: z.array(z.string().trim().min(1).max(128)).min(1).max(16),
+  }).strict(),
+}).strict();
 
 export function registerEventHandlers(ctx: IpcContext): void {
 
@@ -71,6 +89,42 @@ export function registerEventHandlers(ctx: IpcContext): void {
     if (!p.started_at || typeof p.started_at !== 'string') return ipcErr('INVALID_PARAM', 'started_at 不能为空');
 
     const cu = (() => { try { return ctx.currentUser(); } catch { return null; } })();
+    // 人工确认的抽取结果仍是未核实的手工记录。临时原文仅用于本次复核，不入表、不入审计。
+    if ('reviewed_recognition' in p) {
+      const parsed = recognizedEvent.safeParse(p);
+      if (!parsed.success || !cu) return ipcErr('INVALID_PARAM', '请重新核对事件原文、时间与节点');
+      const input = parsed.data;
+      const db = getDatabase();
+      try {
+        return db.transaction(() => {
+          assertTaskValuesWritable(db, input.task_id);
+          const preview = buildLocalTextRecognitionPreview(JSON.stringify({ events: [{
+            event_type: input.event_type, started_at: input.started_at,
+            ended_at: input.ended_at ?? undefined, description: input.description,
+            affected_node_names: input.reviewed_recognition.node_names,
+          }] }), input.reviewed_recognition.source_line, input.task_id);
+          const item = preview.events[0];
+          if (!item?.can_apply || item.process_code !== input.process_code ||
+              JSON.stringify(item.node_matches.map(node => node.match?.node_id)) !== input.affected_node_ids_json) {
+            return ipcErr('EVENT_SCOPE_CHANGED', '请重新核对事件原文、时间与节点');
+          }
+          // 既有事件不自动覆盖，也不把重试计成另一条；同一时间同类的歧义交人工核对。
+          if (db.prepare("SELECT 1 FROM process_events WHERE task_id=? AND event_type=? AND substr(replace(started_at,'T',' '),1,19)=? LIMIT 1")
+            .get(input.task_id, input.event_type, input.started_at.replace('T', ' '))) {
+            return ipcErr('EVENT_ALREADY_RECORDED', '本任务同一时间已有同类事件，请核对后再录入');
+          }
+          const row = eventRepository.create({
+            task_id: input.task_id, process_code: item.process_code, event_type: item.event_type,
+            severity: 'info', started_at: input.started_at, ended_at: input.ended_at,
+            description: input.description, affected_node_ids_json: input.affected_node_ids_json,
+            source: 'manual', confirmation_status: 'UNCONFIRMED', created_by: cu.display_name,
+          });
+          return ipcOk(row);
+        }).immediate();
+      } catch {
+        return ipcErr('EVENT_NOT_RECORDED', '事件未保存，请刷新并核对任务状态');
+      }
+    }
     const jsonText = (value: unknown): string | null => {
       if (value == null) return null;
       if (typeof value === 'string') return value;

@@ -34,18 +34,38 @@
 
   /** 把血缘记录数组按 id 建索引，供变换步骤解析 from/to 展示标签用。 */
   function mapRecordsById(records) {
-    var map = {};
+    var map = Object.create(null);
     (records || []).forEach(function (r) { if (r && r.id != null) map[String(r.id)] = r; });
     return map;
   }
 
-  /** 记录的一句话标签：字段编码 + 时间戳 + 版本（无字段编码时退化为 entityType/entityId）。 */
+  // 只为系统写入的 UTC 元数据补时区。采样墙钟未声明时区时按原值展示，不猜测。
+  function evidenceLocalTime(value, utcMetadata) {
+    var raw = value == null ? '' : String(value).trim();
+    if (!raw) return '';
+    function label(key) { return typeof window !== 'undefined' && typeof window.t === 'function' ? window.t(key) : key; }
+    var m = /^(\d{4}-\d{2}-\d{2})[ T]([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i.exec(raw);
+    if (!m) return raw + ' (' + label('时间无效或格式未知') + ')';
+    var day = new Date(m[1] + 'T00:00:00Z');
+    if (!Number.isFinite(day.getTime()) || day.toISOString().slice(0, 10) !== m[1]) return raw + ' (' + label('时间无效或格式未知') + ')';
+    if (!m[6] && !utcMetadata) return raw + ' (' + label('时区未标明') + ')';
+    var date = new Date(raw.replace(' ', 'T') + (m[6] ? '' : 'Z'));
+    if (!Number.isFinite(date.getTime())) return raw + ' (' + label('时间无效或格式未知') + ')';
+    function two(n) { return String(n).padStart(2, '0'); }
+    var offset = -date.getTimezoneOffset();
+    var zone = 'UTC' + (offset < 0 ? '-' : '+') + two(Math.floor(Math.abs(offset) / 60)) + ':' + two(Math.abs(offset) % 60);
+    var local = date.getFullYear() + '-' + two(date.getMonth() + 1) + '-' + two(date.getDate()) +
+      ' ' + two(date.getHours()) + ':' + two(date.getMinutes()) + (m[4] ? ':' + two(date.getSeconds()) : '') + (m[5] || '');
+    return local + ' (' + label('本地时间') + ' ' + zone + ')';
+  }
+
+  /** 字段编码和采样时间。 */
   function recordLabel(rec) {
     if (!rec) return null;
     var parts = [];
     if (rec.fieldCode) parts.push(rec.fieldCode);
     else parts.push(rec.entityType + ':' + rec.entityId);
-    if (rec.timestamp) parts.push(rec.timestamp);
+    if (rec.timestamp) parts.push(evidenceLocalTime(rec.timestamp));
     return parts.join(' · ');
   }
 
@@ -110,9 +130,18 @@
     var allRecordsForLabels = [target].concat(ancestors, descendants);
     var recordsById = mapRecordsById(allRecordsForLabels);
 
+    var seen = new Set();
     var transformationSteps = []
       .concat((traceBack && traceBack.transformations) || [])
       .concat((traceForward && traceForward.transformations) || [])
+      .filter(function (tr) {
+        if (!tr || typeof tr !== 'object') return false;
+        // 主进程按输入边签发字符串 ID；无 ID 或畸形身份不能证明是同一次变换。
+        if (typeof tr.id !== 'string' || !tr.id || tr.id.trim() !== tr.id) return true;
+        if (seen.has(tr.id)) return false;
+        seen.add(tr.id);
+        return true;
+      })
       .map(function (tr) { return describeTransformation(tr, recordsById); });
 
     return {
@@ -131,6 +160,7 @@
   return {
     mapRecordsById: mapRecordsById,
     recordLabel: recordLabel,
+    evidenceLocalTime: evidenceLocalTime,
     flattenParameters: flattenParameters,
     describeTransformation: describeTransformation,
     dedupeConsumers: dedupeConsumers,
@@ -189,7 +219,7 @@
         verificationStatus: target.verificationStatus, qualityGrade: target.qualityGrade,
       }) + '</div>' +
       _kvRow(_t('当前值'), '<span class="mono-num">' + _esc(valueText) + '</span>') +
-      _kvRow(_t('数据时间'), target.timestamp ? _esc(target.timestamp) : null) +
+      _kvRow(_t('数据时间'), target.timestamp ? _esc(Model.evidenceLocalTime(target.timestamp)) : null) +
       _kvRow(_t('批次'), target.batchId ? _esc(target.batchId) : null) +
       _kvRow(_t('粒度'), target.granularity ? _esc(target.granularity === 'AGGREGATE' ? _t('聚合级（同批次同字段合计 {n} 点）', { n: target.pointCount }) : _t('逐值级')) : null) +
     '</div>';
@@ -232,9 +262,9 @@
     if (manualUnverified) {
       var enteredBy = target.sourceDeclaredBy || target.verifiedBy;
       var enteredAt = target.sourceDeclaredAt || target.verifiedAt;
-      rows += _kvRow(_t('录入人/时间'), (enteredBy || enteredAt) ? _esc([enteredBy, enteredAt].filter(Boolean).join(' · ')) : null);
+      rows += _kvRow(_t('录入人/时间'), (enteredBy || enteredAt) ? _esc([enteredBy, Model.evidenceLocalTime(enteredAt)].filter(Boolean).join(' · ')) : null);
     } else {
-      rows += _kvRow(_t('申报人/时间'), (target.sourceDeclaredBy || target.sourceDeclaredAt) ? _esc([target.sourceDeclaredBy, target.sourceDeclaredAt].filter(Boolean).join(' · ')) : null);
+      rows += _kvRow(_t('申报人/时间'), (target.sourceDeclaredBy || target.sourceDeclaredAt) ? _esc([target.sourceDeclaredBy, Model.evidenceLocalTime(target.sourceDeclaredAt)].filter(Boolean).join(' · ')) : null);
     }
     if (target.sourceLocator) {
       var locator = null;
@@ -248,7 +278,7 @@
           window_id: _t('时间窗'), window_start: _t('窗起点'), window_end: _t('窗终点'),
         };
         Object.keys(locatorLabels).forEach(function (key) {
-          if (locator[key] != null && locator[key] !== '') rows += _kvRow(locatorLabels[key], _esc(String(locator[key])));
+          if (locator[key] != null && locator[key] !== '') rows += _kvRow(locatorLabels[key], _esc(key === 'window_start' || key === 'window_end' ? Model.evidenceLocalTime(locator[key]) : String(locator[key])));
         });
         if (locator.unit_conversion && typeof locator.unit_conversion === 'object') {
           var conversion = locator.unit_conversion;
@@ -262,7 +292,7 @@
         rows += _kvRow(_t('文件位置'), _esc(String(target.sourceLocator)));
       }
     }
-    if (!manualUnverified) rows += _kvRow(_t('核验人/时间'), (target.verifiedBy || target.verifiedAt) ? _esc([target.verifiedBy, target.verifiedAt].filter(Boolean).join(' · ')) : null);
+    if (!manualUnverified) rows += _kvRow(_t('核验人/时间'), (target.verifiedBy || target.verifiedAt) ? _esc([target.verifiedBy, Model.evidenceLocalTime(target.verifiedAt)].filter(Boolean).join(' · ')) : null);
     rows += _kvRow(_t('核验说明'), target.verificationNote ? _esc(target.verificationNote) : null);
 
     var rootsHtml = '';
@@ -278,6 +308,21 @@
       '<div class="data-panel" style="padding:6px 10px">' + rows + '</div>' + rootsHtml;
   }
 
+  function _transformLabel(raw) {
+    var code = typeof raw === 'string' ? raw.trim() : '';
+    switch (code.toLowerCase()) {
+      case 'unit_convert': return _t('单位换算');
+      case 'aggregate': return _t('数据聚合');
+      case 'reconcile': return _t('数据协调');
+      case 'manual_correction': return _t('人工更正');
+      case 'model_predict': return _t('模型预测');
+      case 'mapping_correction': return _t('字段映射更正');
+      case 'window_aggregate': return _t('时间窗聚合');
+      case 'historian_nearest_sample': return _t('历史最近采样');
+      default: return _t('未登记变换') + (code ? ' (' + code + ')' : '');
+    }
+  }
+
   function _renderTransformSection(model) {
     if (!model.transformationSteps.length) {
       return _sectionTitle('shuffle', '变换链') +
@@ -291,11 +336,11 @@
         : '';
       return '<div class="data-panel" style="padding:8px 10px;margin-bottom:6px">' +
         '<div style="font-size:calc(12px * var(--font-scale));font-weight:600;color:var(--text-primary)">' +
-          '#' + (idx + 1) + ' ' + _esc(step.transformationType) +
+          '#' + (idx + 1) + ' ' + _esc(_transformLabel(step.transformationType)) +
         '</div>' +
         _kvRow(_t('输入 → 输出'), _esc(step.fromLabel) + ' → ' + _esc(step.toLabel)) +
         _kvRow(_t('公式'), step.formulaId ? _esc(step.formulaId) : null) +
-        _kvRow(_t('操作人/时间'), (step.performedBy || step.performedAt) ? _esc([step.performedBy, step.performedAt].filter(Boolean).join(' · ')) : null) +
+        _kvRow(_t('操作人/时间'), (step.performedBy || step.performedAt) ? _esc([step.performedBy, Model.evidenceLocalTime(step.performedAt, true)].filter(Boolean).join(' · ')) : null) +
         paramsHtml +
       '</div>';
     }).join('');
@@ -318,7 +363,7 @@
         '<td>' + _esc(typeLabel) + '</td>' +
         '<td class="mono text-xs">' + _esc(c.consumerId) + '</td>' +
         '<td>' + _esc(c.purpose || '—') + '</td>' +
-        '<td class="text-xs">' + _esc(c.createdAt || '—') + '</td>' +
+        '<td class="text-xs">' + _esc(Model.evidenceLocalTime(c.createdAt, true) || '—') + '</td>' +
       '</tr>';
     }).join('');
     return _sectionTitle('link', '被谁消费') +
@@ -336,9 +381,25 @@
       : '<div class="gw-card">' + _esc(_t('暂无血缘记录')) + '</div>';
   }
 
+  var pendingDrawer = null;
   /** 打开证据抽屉：拉取血缘 → 装配 → 渲染。entityType/entityId 见文件头接入点约定。 */
   async function open(opts) {
     opts = opts || {};
+    var actor = typeof currentUserInfo === 'undefined' ? null : currentUserInfo;
+    var page = typeof currentPage === 'undefined' ? null : currentPage;
+    var ticket = {};
+    if (pendingDrawer && pendingDrawer.close) pendingDrawer.close();
+    pendingDrawer = ticket;
+    function current() {
+      if (ticket !== pendingDrawer) return false;
+      if (actor !== (typeof currentUserInfo === 'undefined' ? null : currentUserInfo) ||
+          page !== (typeof currentPage === 'undefined' ? null : currentPage) ||
+          (handle && handle.el && handle.el.isConnected === false)) {
+        if (ticket.close) ticket.close();
+        return false;
+      }
+      return true;
+    }
     var entityType = String(opts.entityType || '');
     var entityId = String(opts.entityId == null ? '' : opts.entityId);
     var fieldCode = opts.fieldCode || null;
@@ -349,7 +410,9 @@
 
     // Z1 ㊹：数值格式化依赖字段字典；未预热时 formatQuantity 返回占位「…」且不会重绘
     if (typeof window.ensureQuantityDictLoaded === 'function') { try { await window.ensureQuantityDictLoaded(); } catch (_) { /* 兜底位数生效 */ } }
+    if (!current()) return;
     var handle = window.gwDrawer({
+      onClose: function () { if (pendingDrawer === ticket) pendingDrawer = null; },
       title: _t('数据来源与血缘'),
       subtitle: subtitleParts.join(' · '),
       icon: 'link',
@@ -357,7 +420,9 @@
       body: '<div class="gw-card" style="padding:20px;text-align:center;color:var(--text-muted)">' + _esc(_t('加载中…')) + '</div>',
     });
 
+    ticket.close = handle.close;
     function setBody(html) {
+      if (!current()) return;
       var bodyEl = handle.el && handle.el.querySelector('.gw-drawer-body');
       if (bodyEl) bodyEl.innerHTML = html;
     }
@@ -369,14 +434,23 @@
 
     try {
       var rowsRes = await window.api.provenance.ofEntity(entityType, entityId);
-      var rows = (rowsRes && rowsRes.ok) ? (rowsRes.data || []) : [];
+      if (!current()) return;
+      if (!rowsRes || !rowsRes.ok || !Array.isArray(rowsRes.data)) throw new Error(_t('读取失败'));
+      var rows = rowsRes.data;
       if (!rows.length) { setBody(_renderEmptyState(fieldCode, fieldName)); return; }
 
       var targetId = rows[rows.length - 1].id;
+      function checkedTrace(res) {
+        if (!res || !res.ok || !res.data || !res.data.target || res.data.target.id !== targetId ||
+            !Array.isArray(res.data.transformations)) throw new Error(_t('读取失败'));
+        return res.data;
+      }
       var tbRes = await window.api.provenance.traceBack(targetId);
+      if (!current()) return;
+      var traceBack = checkedTrace(tbRes);
       var tfRes = await window.api.provenance.traceForward(targetId);
-      var traceBack = (tbRes && tbRes.ok) ? tbRes.data : null;
-      var traceForward = (tfRes && tfRes.ok) ? tfRes.data : null;
+      if (!current()) return;
+      var traceForward = checkedTrace(tfRes);
 
       var model = Model.buildEvidenceModel(rows, traceBack, traceForward);
       if (model.empty) { setBody(_renderEmptyState(fieldCode, fieldName)); return; }
@@ -389,7 +463,7 @@
         _renderConsumersSection(model)
       );
     } catch (e) {
-      setBody('<div class="gw-card" style="color:var(--danger)">' + _esc(_t('血缘加载失败：') + (e && e.message ? e.message : String(e))) + '</div>');
+      setBody('<div class="gw-card" role="alert" style="color:var(--danger)">' + _esc(_t('血缘加载失败：') + _t('请稍后重试')) + '</div>');
     }
   }
 

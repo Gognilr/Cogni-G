@@ -115,10 +115,17 @@ async function runAction(win, pageId, action) {
         return;
       }
       await el.selectOption(op.select[1], { timeout: 4000 }).catch(async (e) => fail(win, 'action-select', `${action.desc} → ${e.message}`));
+    } else if (op.expectVisible) {
+      try {
+        await win.locator(op.expectVisible).first().waitFor({ state: 'visible', timeout: 4000 });
+      } catch (e) {
+        await fail(win, 'action-effect-missing', action.desc + ' → 点击后未显示 ' + op.expectVisible);
+        return;
+      }
     } else if (op.expectGone) {
       // { expectGone: 'css选择器' } —— 断言元素**已从 DOM 消失**（超时仍在 = 失败）。
       //
-      // ⚠ 这是唯一能抓「按钮点得到但点了没反应」的 op。click/select 只验证元素存在且可点，
+      // ⚠ 这能抓「按钮点得到但点了没反应」的 op。click/select 只验证元素存在且可点，
       // 不验证处理器是否真的跑了——P1-4 事件委托迁移后的抽屉死按钮 bug（showDrawer 无差别
       // stopPropagation 截断 gwAction 的 document 委托，「创建专家经验」向导与提示词
       // 「新建版本/版本对比」抽屉全部点不动）正是因此长期未被冒烟发现：内联=0、action

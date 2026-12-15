@@ -1,14 +1,21 @@
 import { ipcMain } from 'electron';
 import { z } from 'zod';
-import type { IpcContext } from '../ipc-context';
+import { getCurrentUser, setCurrentUser, type IpcContext } from '../ipc-context';
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { ipcErr, ipcOk } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
-import { securityProfileForAuthorization } from '../ipc-capabilities';
-import { settingsControlService } from '../../services/settings-control-service';
+import { capabilityManager, securityProfileForAuthorization } from '../ipc-capabilities';
+import { mlEngineOrchestrator } from '../../services/ml-engine-orchestrator';
+import { mlBridgeService } from '../../services/ml-bridge-service';
+import { settingsControlService, SecurityProfileChangeError } from '../../services/settings-control-service';
 import { protectedSettingsSecretService, type ProtectedSettingSecretName } from '../../services/protected-settings-secret-service';
 
 export const SETTINGS_CONTROL_CAPABILITY_OP = 'settings.control.admin';
+
+const securityProfile = z.enum(['single_user', 'controlled']);
+const securityProfileSchema = z.object({
+  expectedProfile: securityProfile, profile: securityProfile, capabilityToken: z.string().min(1).max(128),
+}).strict();
 
 const preferenceReadSchema = z.object({ key: z.string().min(1).max(128) }).strict();
 const preferenceWriteSchema = preferenceReadSchema.extend({ value: z.string().max(65_536) }).strict();
@@ -84,6 +91,44 @@ export function registerSettingsControlHandlers(ctx: IpcContext): void {
     if (!parsed.ok) return parsed;
     try { ctx.requireAuth(); return ipcOk(settingsControlService.getBackupPolicy(ctx.actor())); }
     catch (error) { return invalid(error); }
+  });
+
+  ipcMain.handle('settingsControl:setSecurityProfile', async (_event, input: unknown) => {
+    const parsed = parseIpcInput(securityProfileSchema, input);
+    if (!parsed.ok) return parsed.result;
+    try { ctx.requireAuth(); ctx.requireAdmin(); }
+    catch { return ipcErr('UNAUTHORIZED', '请先以管理员身份登录'); }
+    const session = ctx.currentUser();
+    const { expectedProfile, profile, capabilityToken } = parsed.data;
+    try {
+      const capError = consumeCapabilityOrErr(capabilityToken, 'settings.securityProfile.switch', {
+        targetType: 'system', targetId: 0, operatorName: ctx.actor().name,
+      });
+      if (capError) return capError;
+      return await mlBridgeService.withManualLifecycle(async () => {
+        // 与手动启停互斥；从查忙、写库到回收会话不跨任何 await，不发训练或侧车请求。
+        if (ctx.getIsQuitting() || getCurrentUser() !== session || mlEngineOrchestrator.busyForSecurityProfileChange()) {
+          return ipcErr('PROFILE_BUSY', '系统正忙，请稍后重试');
+        }
+        const changed = settingsControlService.setSecurityProfile(ctx.actor(), expectedProfile, profile);
+        capabilityManager.clearAll();
+        // 二验通过的管理员以新会话继续。旧登录对象退役同时撤掉临时核对表及在途读表。
+        setCurrentUser({ ...session });
+        if (profile === 'controlled') mlEngineOrchestrator.stop();
+        else {
+          const { getMlStatus, restoreMlOrchestrator } = require('../bootstrap') as typeof import('../bootstrap');
+          const ml = getMlStatus();
+          if (ml.running && !ml.userStopped && !restoreMlOrchestrator()) {
+            return ipcOk({ profile, engineRestoreFailed: true }, changed.auditId);
+          }
+        }
+        return ipcOk({ profile }, changed.auditId);
+      });
+    } catch (error) {
+      if (error instanceof SecurityProfileChangeError) return ipcErr(error.errorCode, error.message);
+      if ((error as { code?: string })?.code === 'ML_LIFECYCLE_BUSY') return ipcErr('PROFILE_BUSY', '系统正忙，请稍后重试');
+      return ipcErr('PROFILE_UNCONFIRMED', '无法确认档位变更，请重新核对');
+    }
   });
 
   ipcMain.handle('settingsControl:setBackupPolicy', (_event, input: unknown) => {

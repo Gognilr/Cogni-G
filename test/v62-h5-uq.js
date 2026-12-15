@@ -91,14 +91,21 @@ async function main() {
     child.stderr.on('data', chunk => process.stderr.write(`[H5 ML] ${chunk}`));
     const health = await waitReady(child, url);
     assert.strictEqual(health.ml_available, true);
+    // A fresh synthetic process starts at revision 1. Both writes must acknowledge it.
+    const config = { process_code: 'H5UQ', config_revision: 1 };
+    function checkAck(route, result) {
+      assert.strictEqual(result?.ok, true, `${route}: ${result?.code || result?.error || 'missing ACK'}`);
+      assert.strictEqual(result.process_code, config.process_code, `${route}: wrong process`);
+      assert.strictEqual(result.config_revision, config.config_revision, `${route}: wrong revision`);
+    }
     const schema = await post(url, '/set_schema', {
-      process_code: 'H5UQ', feature_cols: ['h5_temp', 'h5_press', 'h5_flow'],
+      ...config, feature_cols: ['h5_temp', 'h5_press', 'h5_flow'],
       label_cols: ['h5_out'], model_type: 'xgboost', hyperparam_search: false,
       validation_mode: 'random_kfold', validation_folds: 4,
     });
-    assert.strictEqual(schema.ok, true);
-    const trained = await post(url, '/train', { process_code: 'H5UQ', samples: samples(), replace_pool: true });
-    assert.notStrictEqual(trained.ok, false);
+    checkAck('/set_schema', schema);
+    const trained = await post(url, '/train', { ...config, samples: samples(), replace_pool: true });
+    checkAck('/train', trained);
     await waitTrained(url);
 
     const inDomain = await post(url, '/predict', context({ h5_temp: 120, h5_press: 300, h5_flow: 100 }));

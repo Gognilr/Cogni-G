@@ -11,6 +11,7 @@ import { persistTaskEvidenceWindow } from './task-evidence-window';
 import { publishTaskFileEvidenceSnapshot } from './task-file-evidence-snapshot-service';
 import { isLimsLabReceipt, selectLabValues, writeLabValuesToTask } from './lims-lab-handoff';
 import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
+import { assertTaskInputsWritable } from '../shared/task-input-lifecycle';
 import {
   trendForCard,
   type EvidenceWindowMode, type EvidenceWindowSelection,
@@ -277,6 +278,7 @@ export const taskImportHandoffService = {
         if (existing.process_code !== processCode) fail('B5_PROCESS_MISMATCH', '任务工艺与导入回执工艺不一致');
         if (existing.production_batch_id) fail('B5_BATCH_TASK_IMPORT_FORBIDDEN', '已绑定生产批次的任务不能补入未核验文件');
         if (existing.task_status !== 'draft') fail('B5_TASK_NOT_DRAFT', '只能向草稿任务补入文件来源数据，避免改写已分析或已决策任务');
+        assertTaskInputsWritable(db, Number(existing.id));
         const collisions = aggregate ? taskHasAnyField(db, Number(existing.id), Object.keys(aggregate.stats)) : [];
         if (collisions.length > 0) {
           // V6.8 Z1 ㉔：拒绝本身是对的（补入会整套新建结构，放行就重复）；但必须给出正确出路。

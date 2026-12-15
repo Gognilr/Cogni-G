@@ -41,18 +41,33 @@ app.whenReady().then(() => {
     db.prepare(`INSERT INTO configuration_change_items
       (id,change_set_id,configuration_domain,target_key,after_json,created_at)
       VALUES ('g4-old-item','g4-old-set','RULE','90001','{}',?)`).run(NOW);
-    // 当前头已进入 v74；先摘 C1 的列/触发器，再验证 v72 的反向脚本。
-    db.transaction(() => db.exec(migrations.V75_REVERSE_SQL + migrations.V74_REVERSE_SQL))();
-    db.transaction(() => db.exec(migrations.V72_REVERSE_SQL))();
-    assert(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='governance_acl_grants'").get());
-    assert.strictEqual(db.prepare("SELECT configuration_domain FROM configuration_change_items WHERE id='g4-old-item'").get().configuration_domain, 'RULE');
-    db.transaction(() => migrations.migrateV72ForTest(db))();
-    assert.strictEqual(db.prepare("SELECT target_key FROM configuration_change_items WHERE id='g4-old-item'").get().target_key, '90001');
-    assert(db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_governance_revocation_terminal'").get());
-    assert.strictEqual(db.pragma('foreign_key_check').length, 0);
-    ok('TC62-GOV-001 fresh/reverse/re-migrate v72 preserves FK integrity');
-    // 重迁 v72 会把 v106（R13）撤除的模型职责分离触发器建回来；按真实升级顺序补放 v106，后续用例面对的才是现行库
-    db.transaction(() => migrations.migrateV106ForTest(db))();
+    // 旧版反向脚本会删除 v125/127/128 触发器依赖的列。只在保存点内拆除依赖，
+    // 原反迁/重放矩阵结束后恢复当前库，再运行后续业务断言。
+    const evidenceTriggers = () => db.prepare(`SELECT name,sql FROM sqlite_master
+      WHERE type='trigger' AND name GLOB 'trg_w51_*' ORDER BY name`).all();
+    const headTriggers = evidenceTriggers();
+    assert(headTriggers.some(row => row.name === 'trg_w51_apply_impact'));
+    assert(headTriggers.some(row => row.name === 'trg_w51_delta_field_dictionary_delete'));
+    db.exec('SAVEPOINT historical_migration');
+    try {
+      db.exec(migrations.V131_REVERSE_SQL + '\n' + migrations.V130_REVERSE_SQL + '\n' + migrations.V129_REVERSE_SQL + '\n' + migrations.V128_REVERSE_SQL + '\n' + migrations.V127_REVERSE_SQL + '\n' + migrations.V125_REVERSE_SQL);
+      db.transaction(() => db.exec(migrations.V75_REVERSE_SQL + migrations.V74_REVERSE_SQL))();
+      db.transaction(() => db.exec(migrations.V72_REVERSE_SQL))();
+      assert(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='governance_acl_grants'").get());
+      assert.strictEqual(db.prepare("SELECT configuration_domain FROM configuration_change_items WHERE id='g4-old-item'").get().configuration_domain, 'RULE');
+      db.transaction(() => migrations.migrateV72ForTest(db))();
+      assert.strictEqual(db.prepare("SELECT target_key FROM configuration_change_items WHERE id='g4-old-item'").get().target_key, '90001');
+      assert(db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_governance_revocation_terminal'").get());
+      assert.strictEqual(db.pragma('foreign_key_check').length, 0);
+      ok('TC62-GOV-001 fresh/reverse/re-migrate v72 preserves FK integrity');
+      // 重迁 v72 会把 v106（R13）撤除的模型职责分离触发器建回来；按真实升级顺序补放 v106，后续用例面对的才是现行库
+      db.transaction(() => migrations.migrateV106ForTest(db))();
+    } finally {
+      db.exec('ROLLBACK TO historical_migration; RELEASE historical_migration');
+    }
+    assert.strictEqual(db.pragma('user_version', { simple: true }), migrations.LATEST_MIGRATION_VERSION);
+    assert.deepStrictEqual(evidenceTriggers(), headTriggers);
+    assert.deepStrictEqual(db.pragma('foreign_key_check'), []);
 
     const addUser = (username, role = 'operator') => Number(db.prepare(`INSERT INTO users
       (username,display_name,password_hash,role,is_active,created_at) VALUES (?,?,?,?,1,?)`)

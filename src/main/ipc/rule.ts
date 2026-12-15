@@ -7,7 +7,7 @@ import { z, type ZodType } from 'zod';
 import { IpcContext } from '../ipc-context';
 import { ruleRepository } from '../../repositories/rule-repository';
 import { recommendationRepository } from '../../repositories/recommendation-repository';
-import { mlBridgeService } from '../../services/ml-bridge-service';
+import { readRejectionReasons } from '../../shared/contracts/rejection-reasons';
 import { ruleEngineService } from '../../services/rule-engine-service';
 import { expressionRuleService } from '../../services/expression-rule-service';
 import { closedLoopService } from '../../services/closed-loop-service';
@@ -45,13 +45,13 @@ const RecommendationActionPackageSchema = z.object({
   direction: z.enum(ACTION_DIRECTIONS).optional(),
   step_limit: z.number().finite().positive().nullable().optional(),
   max_rate: z.number().finite().positive().nullable().optional(),
-  steps: z.array(z.record(z.unknown())).min(1).max(64),
+  steps: z.array(z.record(z.string(), z.unknown())).min(1).max(64),
   observation: z.object({
     duration_minutes: z.number().finite().positive(),
     monitor_field_codes: z.array(z.string().trim().min(1).max(128)).min(1).max(128),
   }).strict(),
-  stop_conditions: z.array(z.record(z.unknown())).min(1).max(64),
-  rollback_conditions: z.array(z.record(z.unknown())).min(1).max(64),
+  stop_conditions: z.array(z.record(z.string(), z.unknown())).min(1).max(64),
+  rollback_conditions: z.array(z.record(z.string(), z.unknown())).min(1).max(64),
   prerequisites: z.object({
     interlocks: z.array(z.string().trim().min(1).max(256)).max(64),
     permits: z.array(z.string().trim().min(1).max(256)).max(64),
@@ -74,7 +74,10 @@ export function registerRuleHandlers(ctx: IpcContext): void {
   const positiveRuleIdSchema = z.object({ ruleId: z.number().int().positive() }).strict();
   const positiveExperienceIdSchema = z.object({ expId: z.number().int().positive() }).strict();
   const positiveCaseIdSchema = z.object({ caseId: z.number().int().positive() }).strict();
-  const importPreviewIdSchema = z.object({ previewId: z.string().uuid() }).strict();
+  const importPreviewIdSchema = z.object({
+    previewId: z.guid(),
+    skipRows: z.array(z.number().int().min(2).max(1_001)).max(1_000).optional(),
+  }).strict();
   const actorName = (): string => {
     const user = ctx.currentUser();
     return user.display_name || user.username;
@@ -381,13 +384,14 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     _event,
     previewId: string,
     capabilityToken?: string,
+    skipRows?: number[],
   ) => {
     const auth = authorizeConstraintMutation(
-      'rule:importConstraintRules', importPreviewIdSchema, { previewId }, capabilityToken,
+      'rule:importConstraintRules', importPreviewIdSchema, { previewId, skipRows }, capabilityToken,
     );
     if (!auth.ok) return auth.result;
     try {
-      return ipcOk(constraintRuleGovernanceService.commitPreview(auth.data.previewId, ctx.actor()));
+      return ipcOk(constraintRuleGovernanceService.commitPreview(auth.data.previewId, ctx.actor(), auth.data.skipRows));
     } catch (error) {
       return governanceFailure(error, 'RULE_IMPORT_FAILED');
     }
@@ -556,6 +560,10 @@ export function registerRuleHandlers(ctx: IpcContext): void {
 
   ipcMain.handle('rule:createCaseReviewFromTask', (_event, taskId: number) => {
     ctx.assertPositiveInt(taskId, 'taskId');
+    if (!Number.isSafeInteger(taskId) || taskId <= 0) throw new Error('无效任务编号');
+    const user = ctx.currentUser();
+    if (!getDatabase().prepare("SELECT 1 FROM users WHERE id=? AND role=? AND username=? AND is_active=1 AND account_kind='human'")
+      .get(user.id, user.role, user.username)) throw new Error('当前账号不可用');
     ctx.assertEntityAccess('task', taskId, 'write');
     return closedLoopService.createCaseReviewFromTask(taskId);
   });
@@ -739,6 +747,15 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     return safe;
   };
 
+  // 单条和批量都只处理本次实际提交成功的驳回。目录原因不是因果字段对，不更新因果边。
+  function scheduleRejectionDrafts(ids: number[]): void {
+    if (!ids.length) return;
+    Promise.resolve().then(() => {
+      try { recommendationDecisionWorkflowService.sedimentRejectionDrafts(20, ids); }
+      catch (e) { log.warn(`[P5-3] 驳回沉淀检查失败（忽略）: ${e}`); }
+    });
+  }
+
   ipcMain.handle('recommendation:decide', async (_event, firstArg: any, secondArg?: any) => {
     if (firstArg === null || firstArg === undefined) throw new Error('recommendation:decide 缺少参数');
     // 兼容两种调用方式：
@@ -758,61 +775,21 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     ctx.assertPositiveInt(recommendation_id, 'recommendation_id');
     ctx.assertEntityAccess('recommendation', recommendation_id, 'write');
     const user = ctx.currentUser();
-    const workflowResult = recommendationDecisionWorkflowService.decide({ recommendation_id, ...(stripInternalDecisionFields(rest) as any) }, {
+    const workflowResult = recommendationDecisionWorkflowService.decide({ ...(stripInternalDecisionFields(rest) as any), recommendation_id }, {
       userId: user.id, name: user.display_name || user.username, role: user.role,
     });
     const decideResult = Object.assign(workflowResult.recommendation, {
       idempotent: workflowResult.idempotent, idempotency_key: workflowResult.idempotencyKey,
     });
 
-    // DR-8：驳回路径 → 解析 rejection_tags_json，异步触发 BBN CPT 增量更新
-    // 仅当 expert_decision_status === 'rejected' 且有 rejection_tags 时触发
-    const status = (rest.expert_decision_status ?? (rest as any).status) as string | undefined;
-    if (status === 'rejected' && !workflowResult.idempotent) {
-      const tagsRaw = rest.rejection_tags_json as string | undefined;
-      if (tagsRaw) {
-        try {
-          const tags: Array<{ parent?: string; child?: string; label?: string; category?: string; field_code?: string }> = JSON.parse(tagsRaw);
-          // 每条标签 = {label: 子项, category: 大类}；以 category→label 构建 BBN 边
-          for (const tag of tags) {
-            const parent = tag.parent ?? tag.category ?? '';
-            const child  = tag.child  ?? tag.label    ?? '';
-            const fieldCode = typeof tag.field_code === 'string' && tag.field_code.trim() ? tag.field_code.trim() : null;
-            if (parent && child) {
-              // 异步触发，不阻塞主 decide 响应
-              mlBridgeService.updateBbn(parent, child, 'expert_rejection').then(async mlResult => {
-                if (mlResult.ok && mlResult.new_p_value !== undefined) {
-                  const db = getDatabase();
-                  db.prepare(`
-                    INSERT INTO causal_edges (parent, child, p_value, sample_count, edge_type, field_code, updated_at)
-                    VALUES (?, ?, ?, ?, 'inferred', ?, datetime('now'))
-                    ON CONFLICT(parent, child) DO UPDATE SET
-                      p_value      = excluded.p_value,
-                      sample_count = excluded.sample_count,
-                      field_code   = COALESCE(excluded.field_code, causal_edges.field_code),
-                      updated_at   = excluded.updated_at
-                  `).run(parent, child, mlResult.new_p_value, mlResult.new_sample_count ?? 1, fieldCode);
-                }
-              }).catch(err => {
-                log.warn(`[BBN] 异步 CPT 更新失败（忽略）: ${err}`);
-              });
-            }
-          }
-        } catch (parseErr) {
-          log.warn(`[BBN] rejection_tags_json 解析失败（忽略）: ${parseErr}`);
-        }
-      }
-    }
+    // 专家选择的是原因目录（至多关联一个字段），不是经核准的因果字段对。
+    // 仅按已落库的证据区分目录与旧记录；不得把调用方的 parent/child 或驳回次数写成 CPT。
+    if (workflowResult.recommendation.expert_decision_status === 'rejected' && !workflowResult.idempotent) {
+      const row = workflowResult.recommendation as { rejection_tags_json?: string | null };
+      const { reasons } = readRejectionReasons(row.rejection_tags_json);
+      log.debug(`[BBN] 驳回原因仅作决策记录；目录项 ${reasons.length}，未生成因果边`);
 
-    // P5-3 驳回沉淀：每次驳回后异步检查是否需生成草稿规则（不阻塞主响应）
-    if (status === 'rejected' && !workflowResult.idempotent) {
-      Promise.resolve().then(() => {
-        try {
-          recommendationDecisionWorkflowService.sedimentRejectionDrafts(20);
-        } catch (e) {
-          log.warn(`[P5-3] 驳回沉淀检查失败（忽略）: ${e}`);
-        }
-      });
+      scheduleRejectionDrafts([recommendation_id]);
     }
 
     return decideResult;
@@ -830,9 +807,12 @@ export function registerRuleHandlers(ctx: IpcContext): void {
       ...stripInternalDecisionFields(input),
       recommendation_id: input.recommendation_id,
     })) as typeof inputs;
-    return ipcOk(recommendationDecisionWorkflowService.decideBatch(safeInputs, {
+    const batch = recommendationDecisionWorkflowService.decideBatch(safeInputs, {
       userId: user.id, name: user.display_name || user.username, role: user.role,
-    }));
+    });
+    scheduleRejectionDrafts(batch.results.filter((item, i) => item.ok && !item.idempotent &&
+      safeInputs[i].expert_decision_status === 'rejected').map(item => item.recommendation_id));
+    return ipcOk(batch);
   });
 
   const submitExecutionFeedback = (params: any) => {
@@ -863,6 +843,8 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     const submitted = executionFeedbackWorkflowService.submit(params, {
       userId: user.id, name: user.display_name || user.username, role: user.role,
     });
+    // 重提只返回已登记的回执；不会再触发一次后台处理。
+    if (submitted.idempotent) return submitted;
     // V6.8 S3-c：反馈保存成功后让数据引擎排一轮（只排队不等待；失败不影响反馈本身）。
     try {
       const row = getDatabase().prepare('SELECT process_code FROM analysis_tasks WHERE id=?').get(params.task_id) as { process_code?: string | null } | undefined;
@@ -908,25 +890,27 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     return closedLoopService.completeReview(taskId, actorName());
   });
 
-  ipcMain.handle('loop:convertDraftToExperience', (_event, draft: any, _ownerName: string) => {
-    ctx.assertPositiveInt(draft?.source_task_id, 'source_task_id');
-    ctx.assertEntityAccess('task', draft.source_task_id, 'read');
-    return closedLoopService.convertDraftToExperience(draft, actorName());
-  });
+  // 复盘仅可确认持久化且仍待办的草稿，不接受渲染层自报的来源任务与完整正文。
 
   // V6.8 H14：待确认经验草稿（驾驶舱待办第五类与决策页「沉淀为专家经验」卡读同一份数据）。
   // 确认一次即入经验库；忽略后不再出现。操作者一律取主进程会话，不信渲染进程传入的名字。
-  const draftIdSchema = z.object({ draft_id: z.number().int().positive() }).strict();
+  const draftIdSchema = z.object({ draft_id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER) }).strict();
   const draftError = (error: unknown) => {
     const err = error as { code?: string; errorCode?: string; message?: string };
     if (error instanceof ExperienceDraftError) return ipcErr(error.errorCode, error.message);
     return ipcErr(err.code || err.errorCode || 'EXPERIENCE_DRAFT_FAILED', err.message || '经验草稿操作失败');
   };
   ipcMain.handle('experienceDraft:list', (_event, raw?: unknown) => {
-    const parsed = parseIpcInput(z.object({}).strict().optional(), raw);
+    const parsed = parseIpcInput(z.object({ task_id: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional() }).strict().optional(), raw);
     if (!parsed.ok) return parsed.result;
     try {
       ctx.requireAuth();
+      const taskId = parsed.data?.task_id;
+      if (taskId !== undefined) {
+        ctx.assertEntityAccess('task', taskId, 'read');
+        const items = experienceDraftService.listPendingForTask(taskId);
+        return ipcOk({ count: items.length, items });
+      }
       const items = experienceDraftService.listPending().filter(item => {
         try { ctx.assertEntityAccess('task', item.source_task_id, 'read'); return true; } catch { return false; }
       });

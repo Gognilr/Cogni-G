@@ -9,7 +9,7 @@ function test(name,fn){count++;try{fn();console.log('PASS '+name);}catch(e){fail
 app.whenReady().then(()=>{
   let db;
   try{
-    const folder=fs.mkdtempSync('E:/CogniG-scratch/def6-guards-');app.setPath('userData',folder);
+    const folder=fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/def6-guards-'));app.setPath('userData',folder);
     const database=require(path.join(root,'dist/main/database'));database.initDatabase(path.join(folder,'guards.db'));db=database.getDatabase();
     const {auditRepository}=require(path.join(root,'dist/repositories/audit-repository'));
     const {processOutboundCompletion}=require(path.join(root,'dist/services/outbound/outbound-completion-processor'));
@@ -37,21 +37,52 @@ app.whenReady().then(()=>{
       assert(out.ok,JSON.stringify(out));assert.strictEqual(JSON.stringify(input),frozen);
       return {out,r:out.recommendations[0],id,code};
     }
-    test('G01_SCOPED_RANGE',()=>{const {r}=run();assert(r.constraint_notes.includes('[45,47]℃'));assert(r.model_reasoning_summary.includes('45~47℃'));});
+    // W4-1: legacy affine mappings do not attest a post-inverse unit. The
+    // structured inverse survives, but an explicit narrative unit is unproven.
+    const pending='[待本地证据复核]';
+    const unitBound={strategy:'P1_DEVIATION',params:{target_value:25,target_unit:'℃'},echoSent:'76'};
+    function assertUnbound(r,lo,hi) {
+      assert.strictEqual(r.unit,null);
+      assert.deepStrictEqual([r.suggested_range_min,r.suggested_range_max],[lo,hi]);
+      assert.strictEqual(r.constraint_notes,'建议区间为['+pending+','+pending+']℃');
+      assert(r.model_reasoning_summary.endsWith('建议上调至'+pending+'~'+pending+'℃'));
+    }
+    test('G01_SCOPED_RANGE',()=>{
+      assertUnbound(run().r,45,47);
+      const {r}=run(unitBound);
+      assert.strictEqual(r.unit,'℃');
+      assert.deepStrictEqual([r.suggested_range_min,r.suggested_range_max],[50,51]);
+      assert(r.constraint_notes.includes('[50,51]℃'));
+      assert(r.model_reasoning_summary.includes('50~51℃'));
+    });
     test('G02_DERIVED_PENDING',()=>{const {r,out}=run({risk:'步长0.0098~0.0298℃，占量程5.9%~18.1%，低于20%量程安全限'});assert(!r.risk_notes.includes('0.0098'));assert(r.risk_notes.includes('[待本地证据复核]'));assert(out.restoredJson.output_policy.fabricated_value_flags.some(f=>f.path.includes('risk_notes')));});
     test('G03_NO_CURRENT_ENDPOINT_GUESS',()=>{const {r}=run({text:'当前值100℃，建议区间为[100,104]℃'});assert(!r.constraint_notes.includes('当前值45'));assert(r.constraint_notes.includes('当前值[待本地证据复核]'));});
-    test('G04_FOREIGN_ECHO_CANNOT_CORRUPT_RANGE',()=>{const {r}=run({foreign:true});assert(r.constraint_notes.includes('[45,47]'));assert(!r.constraint_notes.includes('999'));});
+    test('G04_FOREIGN_ECHO_CANNOT_CORRUPT_RANGE',()=>{
+      assertUnbound(run({foreign:true}).r,45,47);
+      const {r}=run({...unitBound,foreign:true});
+      assert(r.constraint_notes.includes('[50,51]℃'));assert(!r.constraint_notes.includes('999'));
+    });
     test('G05_UNIT_MISMATCH_PENDING',()=>{const {r}=run({text:'建议区间为[100,104]%'});assert(!r.constraint_notes.includes('[45,47]%'));assert(!r.constraint_notes.includes('[100,104]%'));});
     test('G06_WRONG_FIELD_PENDING',()=>{const {r}=run({text:'其他字段建议区间为[100,104]℃'});assert(!r.constraint_notes.includes('[45,47]'));assert(r.constraint_notes.includes('[待本地证据复核]'));});
-    test('G07_NEGATIVE_SLOPE_ORDER',()=>{const {r}=run({params:{a:-2,b:200,epsilon:0}});assert.strictEqual(r.suggested_range_min,48);assert.strictEqual(r.suggested_range_max,50);assert(r.constraint_notes.includes('[48,50]'));});
+    test('G07_NEGATIVE_SLOPE_ORDER',()=>{assertUnbound(run({params:{a:-2,b:200,epsilon:0}}).r,48,50);});
     test('G08_LABEL_ONLY_NO_INVERSE',()=>{const {r}=run({cls:'B'});if(r){assert.strictEqual(r.suggested_range_min,100);assert(!r.constraint_notes.includes('[45,47]'));assert(r.constraint_notes.includes('[待本地证据复核]'));}});
     test('G09_C_NOT_REVIVED',()=>{const {r}=run({cls:'C'});if(r){assert.strictEqual(r.suggested_range_min,null);assert.strictEqual(r.suggested_range_max,null);assert(!r.constraint_notes.includes('[45,47]'));}});
     test('G10_MISSING_MAPPING_NOT_REVIVED',()=>{const {out}=run({noMapping:true});assert.strictEqual(out.recommendations.length,0);});
     test('G11_HARD_VIOLATION_NOT_REVIVED',()=>{const {out}=run({outside:true});assert.strictEqual(out.recommendations.length,0);});
-    test('G12_CURRENT_ECHO_SCOPED',()=>{const {r}=run({risk:'反应温度当前98℃，需观察结焦风险'});assert(r.risk_notes.includes('当前44℃'));});
+    test('G12_CURRENT_ECHO_SCOPED',()=>{
+      const {r}=run({risk:'反应温度当前98℃，需观察结焦风险'});
+      assert.strictEqual(r.risk_notes,'反应温度当前'+pending+'℃，需观察结焦风险');
+      const verified=run({...unitBound,risk:'反应温度当前76℃，需观察结焦风险'}).r;
+      assert.strictEqual(verified.risk_notes,'反应温度当前44℃，需观察结焦风险');
+    });
     test('G13_IDENTIFIERS_INTACT',()=>{const {r}=run({risk:'ROT2、RULE_20、Node_A104 与定性机理保持'});assert.strictEqual(r.risk_notes,'ROT2、RULE_20、Node_A104 与定性机理保持');});
     test('G14_PASS_VALUES_LOCAL',()=>{const {r}=run({strategy:'P3_PASS',echoSent:'44',echoOriginal:'44'});assert.strictEqual(r.suggested_range_min,100);assert(r.constraint_notes.includes('[100,104]'));});
-    test('G15_AMBIGUOUS_CLAIM_PENDING',()=>{const {r}=run({text:'建议区间为[100,104]℃；步长100℃，安全下限100℃'});assert(r.constraint_notes.includes('[45,47]'));assert(!r.constraint_notes.includes('步长45'));assert(!r.constraint_notes.includes('步长100'));assert(!r.constraint_notes.includes('安全下限100'));});
+    test('G15_AMBIGUOUS_CLAIM_PENDING',()=>{
+      const text='建议区间为[100,104]℃；步长100℃，安全下限100℃';
+      const tail='；步长'+pending+'℃，安全下限'+pending+'℃';
+      assert.strictEqual(run({text}).r.constraint_notes,'建议区间为['+pending+','+pending+']℃'+tail);
+      assert.strictEqual(run({...unitBound,text}).r.constraint_notes,'建议区间为[50,51]℃'+tail);
+    });
     test('G16_NO_FACT_LAYER_WRITE',()=>{const {id,out,code}=run();assert.strictEqual(out.restoredJson.output_policy.fact_layer_write_allowed,false);assert.strictEqual(db.prepare('SELECT actual_value FROM task_process_metric_values WHERE task_id=? AND field_code=?').get(id,code).actual_value,44);});
     // Both real entry points must continue sharing this processor.
     test('G17_ONLINE_OFFLINE_SAME_PROCESSOR',()=>{for(const file of ['src/services/external-model-call-service.ts','src/main/ipc/task.ts']){const content=fs.readFileSync(path.join(root,file),'utf8');assert(content.includes('processOutboundCompletion'),file);}});

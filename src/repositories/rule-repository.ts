@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { getDatabase } from '../main/database';
 import { ConstraintRule, ExpertExperience, CaseReview, type RejectionEvidence } from '../shared/types';
 import { RuleType, TargetScopeType, HitAction, ExperienceType, CaseType } from '../shared/enums';
-import { recommendationRepository } from './recommendation-repository';
+import { parseBinding } from '../services/constraint-rule-binding';
 
 // E-3 安全修复：动态 UPDATE 列名白名单（防 SQL 注入），对齐各表 schema（排除主键 id）
 const RULE_UPDATABLE_COLS: Record<string, Set<string>> = {
@@ -43,36 +43,23 @@ export class RuleRepository {
       "SELECT 1 FROM sqlite_master WHERE type='table' AND name='constraint_rule_rejection_sources'"
     ).get();
     if (!hasSourceTable) return { ...rule, rejection_evidence: null };
-    const source = db.prepare(`
-      SELECT rec.action_target_code, rec.action_direction
-        FROM constraint_rule_rejection_sources s
-        JOIN recommendations rec ON rec.id = s.recommendation_id
-       WHERE s.rule_id = ?
-       ORDER BY s.recommendation_id
-       LIMIT 1
-    `).get(rule.id) as { action_target_code: string; action_direction: string } | undefined;
-    if (!source) return { ...rule, rejection_evidence: null };
-    const current = recommendationRepository.getRejectionEvidence(
-      source.action_target_code,
-      source.action_direction,
-    );
-    if (!current) return { ...rule, rejection_evidence: null };
-    const sourceCounts = db.prepare(`
-      SELECT COUNT(DISTINCT s.recommendation_id) AS source_recommendation_count,
-             COUNT(DISTINCT s.task_id) AS source_task_count
-        FROM constraint_rule_rejection_sources s
-        JOIN recommendations rec ON rec.id = s.recommendation_id
-       WHERE s.rule_id = ?
-         AND rec.action_target_code = ?
-         AND rec.action_direction = ?
-    `).get(rule.id, current.action_target_code, current.action_direction) as {
-      source_recommendation_count: number;
-      source_task_count: number;
-    };
+    const source = this.rejectionSource(rule.id);
+    if (!source || rule.target_scope_code !== source.action_target_code) return { ...rule, rejection_evidence: null };
+    const current = db.prepare(`
+      SELECT rec.action_target_code, rec.action_direction, COUNT(*) AS total_count,
+        SUM(CASE WHEN rec.expert_decision_status='rejected' THEN 1 ELSE 0 END) AS rejected_count
+        FROM recommendations rec JOIN analysis_tasks t ON t.id=rec.task_id
+       WHERE t.process_code=? AND t.task_type<>'scale_up_deduction' AND rec.action_target_type='metric'
+         AND rec.action_target_code=? AND rec.action_direction=?
+       GROUP BY rec.action_target_code,rec.action_direction
+    `).get(source.process_code,source.action_target_code,source.action_direction) as
+      Pick<RejectionEvidence,'action_target_code'|'action_direction'|'total_count'|'rejected_count'> | undefined;
+    if (!current) return { ...rule, rejection_evidence:null };
     const evidence: RejectionEvidence = {
       ...current,
-      source_recommendation_count: Number(sourceCounts?.source_recommendation_count || 0),
-      source_task_count: Number(sourceCounts?.source_task_count || 0),
+      rejection_rate: current.rejected_count/current.total_count,
+      source_recommendation_count: source.source_recommendation_count,
+      source_task_count: source.source_task_count,
     };
     return { ...rule, rejection_evidence: evidence };
   }
@@ -113,6 +100,15 @@ export class RuleRepository {
 
   updateConstraintRule(ruleId: number, data: Partial<ConstraintRule>): ConstraintRule | null {
     const db = getDatabase();
+    const original = db.prepare('SELECT source,rule_code,target_scope_type,target_scope_code FROM constraint_rules WHERE id=?').get(ruleId) as
+      Pick<ConstraintRule,'source'|'rule_code'|'target_scope_type'|'target_scope_code'> | undefined;
+    if (original?.source === 'auto_from_rejection' && (data.enabled ||
+        (data.source !== undefined && data.source !== original.source) ||
+        (data.rule_code !== undefined && data.rule_code !== original.rule_code) ||
+        (data.target_scope_type !== undefined && data.target_scope_type !== original.target_scope_type) ||
+        (data.target_scope_code !== undefined && data.target_scope_code !== original.target_scope_code))) {
+      throw new Error('驳回草稿不能改换来源或直接启用，请核对触发条件后单独确认');
+    }
     const safe = buildSafeRuleUpdate('constraint_rules', data as Record<string, unknown>);
     if (!safe) return this.getConstraintRuleDetail(ruleId);
     safe.values.push(ruleId);
@@ -235,19 +231,26 @@ export class RuleRepository {
     return result.changes > 0;
   }
 
-  createCaseReviewFromTask(taskId: number): CaseReview | null {
+  createCaseReviewFromTask(taskId: number, completing = false): CaseReview | null {
+    if (!Number.isSafeInteger(taskId) || taskId <= 0) return null;
     const db = getDatabase();
-    const task = db.prepare('SELECT * FROM analysis_tasks WHERE id = ?').get(taskId) as Record<string, unknown> | undefined;
-    if (!task) return null;
-    // V6.8 S4-2a（§3.6）：放大推演任务不沉淀案例（案例会被引用为相似案例 / 打包分享，其数值是放大基准不是真实观测）。
-    if (task.task_type === 'scale_up_deduction') return null;
-
-    // W-18 修复：追加时间戳后缀防止 UNIQUE constraint 冲突（同一任务可多次创建复盘）
-    const caseCode = `CASE-${(task.task_code as string).replace('AT-', '')}-${Date.now().toString(36).toUpperCase()}`;
+    // T09：现有三种案例没有“未经核实的结果”类型。只记录完整决策中的分歧，
+    // 不把目标、全采纳或全驳回写成效果。手工入口不重复建档；自动办结另核对完整偏差正文。
     const result = db.prepare(`
       INSERT INTO case_reviews (linked_task_id, case_code, case_name, case_type, golden_flag, result_summary)
-      VALUES (?, ?, ?, ?, 0, ?)
-    `).run(taskId, caseCode, `${task.task_name} 案例`, CaseType.SUCCESS, task.target_summary as string);
+      SELECT t.id, 'CASE-' || replace(t.task_code,'AT-','') || '-' || ?, t.task_name || ' 决策偏差', ?, 0, ?
+      FROM analysis_tasks t WHERE t.id=? AND t.task_type <> 'scale_up_deduction'
+        AND t.task_status IN ('feedback_completed','reviewing','review_completed','archived')
+        AND ((?=1 AND t.task_status='review_completed') OR NOT EXISTS (SELECT 1 FROM case_reviews c WHERE c.linked_task_id=t.id))
+        AND EXISTS (
+          SELECT COUNT(*) FROM recommendations r WHERE r.task_id=t.id
+          HAVING COUNT(*) = SUM(CASE WHEN r.expert_decision_status IN ('accepted','rejected','partially_accepted') THEN 1 ELSE 0 END)
+            AND (SUM(CASE WHEN r.expert_decision_status='partially_accepted' THEN 1 ELSE 0 END)>0
+              OR COUNT(DISTINCT r.expert_decision_status)>1)
+        )
+    `).run(Date.now().toString(36).toUpperCase(), CaseType.DEVIATION,
+      '仅记录决策偏差，不代表实际执行或效果。', taskId, completing ? 1 : 0);
+    if (result.changes !== 1) return null;
     return db.prepare('SELECT * FROM case_reviews WHERE id = ?').get(result.lastInsertRowid) as CaseReview;
   }
 
@@ -297,9 +300,26 @@ export class RuleRepository {
 
   // ── P5-3 驳回沉淀 ────────────────────────────────────────────────────────────
 
-  /** P5-3：指纹 = sha256(action_target_code + '|' + action_direction)，用于去重。 */
-  private _rejectionFingerprint(actionTargetCode: string, actionDirection: string): string {
-    return crypto.createHash('sha256').update(`${actionTargetCode}|${actionDirection}`).digest('hex').slice(0, 16);
+  // 来源表是唯一血缘。旧草稿混合工艺、工艺已失效或来源方向不一致时，不推断一个全局范围。
+  private rejectionSource(ruleId: number) {
+    const groups = getDatabase().prepare(`
+      SELECT t.process_code, rec.action_target_code, rec.action_direction, rec.action_target_type,
+        COUNT(DISTINCT rec.id) AS source_recommendation_count, COUNT(DISTINCT t.id) AS source_task_count
+        FROM constraint_rule_rejection_sources s
+        JOIN recommendations rec ON rec.id=s.recommendation_id AND rec.task_id=s.task_id
+        JOIN analysis_tasks t ON t.id=s.task_id
+       WHERE s.rule_id=? AND rec.expert_decision_status='rejected' AND t.task_type<>'scale_up_deduction'
+       GROUP BY t.process_code, rec.action_target_code, rec.action_direction, rec.action_target_type LIMIT 2
+    `).all(ruleId) as Array<{process_code:string|null;action_target_code:string;action_direction:string;action_target_type:string;
+      source_recommendation_count:number;source_task_count:number}>;
+    const row = groups[0];
+    if (groups.length !== 1 || row.action_target_type !== 'metric' || !row.process_code?.trim()) return null;
+    return { ...row, process_code: row.process_code };
+  }
+
+  private _rejectionFingerprint(actionTargetCode: string, actionDirection: string, processCode?: string): string {
+    const key = processCode ? JSON.stringify([processCode,actionTargetCode,actionDirection]) : `${actionTargetCode}|${actionDirection}`;
+    return crypto.createHash('sha256').update(key).digest('hex').slice(0, 16);
   }
 
   /**
@@ -317,10 +337,12 @@ export class RuleRepository {
     rejection_rate: number;
     source_recommendation_ids?: number[];
     source_task_ids?: number[];
-  }>): number {
+  }>, processCode: string): number {
+    if (!processCode?.trim()) return 0;
     const db = getDatabase();
     let created = 0;
     for (const pat of patterns) {
+      if (!['increase','decrease'].includes(pat.action_direction)) continue;
       const sourceRecommendationIds = [...new Set((pat.source_recommendation_ids || [])
         .filter(id => Number.isInteger(id) && id > 0))];
       const sourceTaskIds = [...new Set((pat.source_task_ids || [])
@@ -328,29 +350,39 @@ export class RuleRepository {
       // 没有来源主键就无法建立可验证的沉淀关系；宁可不生成草稿，也不把一条
       // 只靠统计摘要、删除来源后仍会悬空的规则算作沉淀。
       if (sourceRecommendationIds.length === 0 || sourceTaskIds.length === 0) continue;
-      const fp = this._rejectionFingerprint(pat.action_target_code, pat.action_direction);
+      // 模式只产生待核对的提示，不从历史建议上下界推断安全限值。
+      const counts = db.prepare(`SELECT COUNT(*) AS total, SUM(CASE WHEN r.expert_decision_status='rejected' THEN 1 ELSE 0 END) AS rejected
+        FROM recommendations r JOIN analysis_tasks t ON t.id=r.task_id
+        WHERE t.process_code=? AND t.task_type<>'scale_up_deduction' AND r.action_target_type='metric'
+          AND r.action_target_code=? AND r.action_direction=?`).get(processCode,pat.action_target_code,pat.action_direction) as
+          { total:number; rejected:number };
+      if (counts.total < 3 || counts.rejected/counts.total < 0.6) continue;
+      const fp = this._rejectionFingerprint(pat.action_target_code, pat.action_direction,processCode);
+      const prior = this._rejectionFingerprint(pat.action_target_code,pat.action_direction);
 
       // 已忽略？
-      const ignored = db.prepare('SELECT 1 FROM rejected_rule_fingerprints WHERE fingerprint = ?').get(fp);
+      const ignored = db.prepare('SELECT 1 FROM rejected_rule_fingerprints WHERE fingerprint IN (?, ?)').get(fp,prior);
       if (ignored) continue;
 
       // 已有草稿/激活规则？新草稿的指纹在 rule_code 中只作机器去重，用户描述
       // 保持纯人话；旧版本仍兼容 rule_description 中的 [fp:...] 标记。
       const existing = db.prepare(`
         SELECT 1 FROM constraint_rules
-         WHERE source = 'auto_from_rejection'
-           AND (rule_code GLOB ? OR rule_description LIKE ?)
-      `).get(`AUTO_${fp.slice(0, 8).toUpperCase()}_*`, `%[fp:${fp}]%`);
+         WHERE rule_code GLOB ? OR (source='auto_from_rejection' AND
+             (rule_code GLOB ? OR rule_description LIKE ?) AND EXISTS (
+                SELECT 1 FROM constraint_rule_rejection_sources src JOIN analysis_tasks t ON t.id=src.task_id
+                WHERE src.rule_id=constraint_rules.id AND t.process_code=?))
+      `).get(`AUTO_${fp.toUpperCase()}_*`, `AUTO_${prior.slice(0,8).toUpperCase()}_*`, `%[fp:${prior}]%`, processCode);
       if (existing) continue;
 
       // 生成唯一 rule_code
-      const ruleCode = `AUTO_${fp.slice(0, 8).toUpperCase()}_${Date.now()}`;
+      const ruleCode = `AUTO_${fp.toUpperCase()}_${Date.now()}`;
       const dirLabel = pat.action_direction === 'increase' ? '升高' : pat.action_direction === 'decrease' ? '降低' : pat.action_direction;
       // 描述只写人话。来源主键走 constraint_rule_rejection_sources（v92）——
       // rule_description 是用户可见**且可编辑**的自由文本（规则中心详情面板渲染它、
       // 编辑抽屉把它放进 textarea 再原样存回），血缘挂在那里等于让用户一次手滑就
       // 抹掉一条待办；而且这一组的 rejected 主键可能有几百个，糊进人话里没法看。
-      const desc = `历史驳回沉淀：对字段 ${pat.action_target_code} 的"${dirLabel}"操作建议曾多次被专家驳回，请确认是否激活此约束。`;
+      const desc = `历史驳回沉淀：工艺 ${processCode} 对字段 ${pat.action_target_code} 的"${dirLabel}"操作建议曾多次被专家驳回，请先核对来源和适用条件，补全结构化约束再确认。`;
 
       try {
         // 草稿与来源必须同事务：只落一半就会出现"有草稿但查不到凭什么沉淀"的行。
@@ -358,22 +390,25 @@ export class RuleRepository {
           const inserted = db.prepare(`
             INSERT INTO constraint_rules (rule_code, rule_name, rule_type, target_scope_type, target_scope_code,
               trigger_expression, priority_level, hit_action, rule_description, enabled, source)
-            VALUES (?, ?, 'forbidden_adjustment', 'metric', ?, '', 'medium', 'warn', ?, 0, 'auto_from_rejection')
+            VALUES (?, ?, 'forbidden_adjustment', 'metric', ?, '待人工核对适用条件', 'medium', 'warn', ?, 0, 'auto_from_rejection')
           `).run(ruleCode, `[草稿] ${pat.action_target_code} ${dirLabel}方向历史高驳回`, pat.action_target_code, desc);
           const ruleId = Number(inserted.lastInsertRowid);
           const link = db.prepare(`INSERT OR IGNORE INTO constraint_rule_rejection_sources
             (rule_id, recommendation_id, task_id, created_at) VALUES (?,?,?,?)`);
-          const readRec = db.prepare("SELECT task_id FROM recommendations WHERE id=? AND expert_decision_status='rejected'");
+          const readRec = db.prepare(`SELECT rec.task_id FROM recommendations rec JOIN analysis_tasks t ON t.id=rec.task_id
+            WHERE rec.id=? AND rec.expert_decision_status='rejected' AND t.process_code=?
+              AND t.task_type<>'scale_up_deduction' AND rec.action_target_type='metric'
+              AND rec.action_target_code=? AND rec.action_direction=?`);
           const now = new Date().toISOString();
           let linked = 0;
           for (const recommendationId of sourceRecommendationIds) {
-            const row = readRec.get(recommendationId) as { task_id: number } | undefined;
+            const row = readRec.get(recommendationId,processCode,pat.action_target_code,pat.action_direction) as { task_id: number } | undefined;
             if (!row) continue;
             link.run(ruleId, recommendationId, row.task_id, now);
             linked++;
           }
           // 一条来源都挂不上就不是沉淀，整笔回退——不留没有依据的草稿。
-          if (linked === 0) throw new Error(`草稿 ${ruleCode} 没有任何可验证的驳回来源`);
+          if (linked === 0 || linked !== counts.rejected) throw new Error(`草稿 ${ruleCode} 没有任何可验证的驳回来源`);
         })();
         created++;
       } catch (e) {
@@ -386,6 +421,23 @@ export class RuleRepository {
   /** P5-3：确认草稿规则（将 enabled=0 的草稿激活，source 改为 manual 表明专家已确认）。 */
   confirmDraftRule(ruleId: number): ConstraintRule | null {
     const db = getDatabase();
+    const draft = this.getConstraintRuleDetail(ruleId);
+    if (!draft || draft.source !== 'auto_from_rejection' || draft.enabled) return null;
+    const source = this.rejectionSource(ruleId);
+    // 本表没有 process_code。只能使用确属同一工艺的字段作为可执行作用域，不能把共用字段提升为全局禁调。
+    if (!source || draft.target_scope_code !== source.action_target_code || draft.target_scope_type !== 'metric' ||
+        !db.prepare('SELECT 1 FROM field_dictionary WHERE field_code=? AND process_code=?').get(source.action_target_code,source.process_code)) {
+      throw new Error('没有可核对的单一工艺来源或专属字段，不能启用驳回草稿');
+    }
+    const scopedPrefix = this._rejectionFingerprint(source.action_target_code,source.action_direction,source.process_code);
+    if (/^AUTO_[0-9A-F]{16}_/.test(draft.rule_code) && !draft.rule_code.startsWith(`AUTO_${scopedPrefix.toUpperCase()}_`)) {
+      throw new Error('来源工艺或字段已变化，不能沿用旧的驳回草稿');
+    }
+    const binding = parseBinding(draft.binding_form,draft.binding_json);
+    if (draft.rule_type !== 'forbidden_adjustment' || !binding.ok || binding.binding.form !== 'forbidden' || binding.binding.fields.length !== 1 ||
+        binding.binding.fields[0] !== source.action_target_code || binding.binding.direction !== source.action_direction) {
+      throw new Error('请先编辑草稿，核对并设置同一字段和方向的结构化禁调条件');
+    }
     const result = db.prepare(
       `UPDATE constraint_rules SET enabled = 1, source = 'manual'
        WHERE id = ? AND source = 'auto_from_rejection' AND enabled = 0`
@@ -402,17 +454,10 @@ export class RuleRepository {
 
     // 新草稿的描述不再承担机器元数据职责；优先从血缘里的当前
     // target/direction 重算指纹，旧草稿再回退到历史 [fp:] 标记。
-    const source = db.prepare(`
-      SELECT rec.action_target_code, rec.action_direction
-        FROM constraint_rule_rejection_sources s
-        JOIN recommendations rec ON rec.id = s.recommendation_id
-       WHERE s.rule_id = ?
-       ORDER BY s.recommendation_id
-       LIMIT 1
-    `).get(ruleId) as { action_target_code: string; action_direction: string } | undefined;
+    const source = this.rejectionSource(ruleId);
     const fpMatch = rule.rule_description?.match(/\[fp:([0-9a-f]+)\]/);
     const fingerprint = source
-      ? this._rejectionFingerprint(source.action_target_code, source.action_direction)
+      ? this._rejectionFingerprint(source.action_target_code, source.action_direction,source.process_code)
       : (fpMatch ? fpMatch[1] : null);
     if (fingerprint) {
       db.prepare(`INSERT OR IGNORE INTO rejected_rule_fingerprints (fingerprint) VALUES (?)`).run(fingerprint);

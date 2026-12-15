@@ -85,12 +85,19 @@ async function runMechanismGovernance({
       const svc = mechM2.mechanismCorrelationService;
       const stamp = Date.now(); const ids = []; const fields = ['smm2_a_'+stamp, 'smm2_b_'+stamp, 'smm2_kpa_'+stamp, 'smm2_d_'+stamp, 'smm2_area_'+stamp];
       const fieldAst = (code) => ({ t: 'field', code });
+      const pressureLabels = JSON.stringify({ '$x': '压力(kPa)' });
+      const areaUnit = 'smm2_m2_' + stamp;
+      let areaUnitId;
       try {
-        db.prepare('INSERT INTO field_dictionary (field_code,field_name,standard_field_type) VALUES (?,?,?)').run(fields[0], 'SMM2压力', 'pressure');
-        db.prepare('INSERT INTO field_dictionary (field_code,field_name,standard_field_type) VALUES (?,?,?)').run(fields[1], 'SMM2温度', 'temperature');
-        db.prepare('INSERT INTO field_dictionary (field_code,field_name,standard_field_type) VALUES (?,?,?)').run(fields[2], 'SMM2换算压力', 'pressure');
-        db.prepare('INSERT INTO field_dictionary (field_code,field_name,standard_field_type) VALUES (?,?,?)').run(fields[3], 'SMM2直径', 'length');
-        db.prepare('INSERT INTO field_dictionary (field_code,field_name,standard_field_type) VALUES (?,?,?)').run(fields[4], 'SMM2面积', 'area');
+        // 自定义槽位须显式声明目标单位。面积用独立的已登记同单位夹具，不改内置录入单位。
+        areaUnitId = db.prepare("INSERT INTO units (unit_code,display_label,group_label,dimension,convertible,pack_id) VALUES (?,?,'面积','area',0,?)")
+          .run(areaUnit, 'SMM2 m²', 'smm2_' + stamp).lastInsertRowid;
+        const insertField = db.prepare('INSERT INTO field_dictionary (field_code,field_name,standard_field_type,unit) VALUES (?,?,?,?)');
+        insertField.run(fields[0], 'SMM2压力', 'pressure', 'kpa');
+        insertField.run(fields[1], 'SMM2温度', 'temperature', 'c');
+        insertField.run(fields[2], 'SMM2换算压力', 'pressure', 'kpa');
+        insertField.run(fields[3], 'SMM2直径', 'length', 'm');
+        insertField.run(fields[4], 'SMM2面积', 'area', areaUnit);
 
         await t('SMM2-1 v22 合包产物完整（表与四列）', () => {
           assert(!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mechanism_correlations'").get(), '机理表应存在');
@@ -103,9 +110,9 @@ async function runMechanismGovernance({
           assert(svc.list().some(x => x.id === row.id), '保存后应可列表读取');
           assert(svc.delete(row.id), '删除应成功'); ids.pop();
         });
-        const ratio = svc.save({ name: 'SMM2比值_'+stamp, expr: fieldAst('$x'), binding_json: JSON.stringify({'$x':fields[0]}), criterion_type: 'ratio', deviation_pct: 10, enabled: 1 }); ids.push(ratio.id);
-        const range = svc.save({ name: 'SMM2范围_'+stamp, expr: fieldAst('$x'), binding_json: JSON.stringify({'$x':fields[0]}), criterion_type: 'range', range_lo: 8, range_hi: 12, enabled: 1 }); ids.push(range.id);
-        const bool = svc.save({ name: 'SMM2布尔_'+stamp, expr: {t:'bin',op:'>',l:fieldAst('$x'),r:{t:'const',v:0}}, binding_json: JSON.stringify({'$x':fields[0]}), criterion_type: 'boolean', enabled: 1 }); ids.push(bool.id);
+        const ratio = svc.save({ name: 'SMM2比值_'+stamp, expr: fieldAst('$x'), binding_json: JSON.stringify({'$x':fields[0]}), placeholder_labels_json: pressureLabels, criterion_type: 'ratio', deviation_pct: 10, enabled: 1 }); ids.push(ratio.id);
+        const range = svc.save({ name: 'SMM2范围_'+stamp, expr: fieldAst('$x'), binding_json: JSON.stringify({'$x':fields[0]}), placeholder_labels_json: pressureLabels, criterion_type: 'range', range_lo: 8, range_hi: 12, enabled: 1 }); ids.push(range.id);
+        const bool = svc.save({ name: 'SMM2布尔_'+stamp, expr: {t:'bin',op:'>',l:fieldAst('$x'),r:{t:'const',v:0}}, binding_json: JSON.stringify({'$x':fields[0]}), placeholder_labels_json: pressureLabels, criterion_type: 'boolean', enabled: 1 }); ids.push(bool.id);
         await t('SMM2-3 ratio/range/boolean 三态判定与零基准 skip', () => {
           assert(svc.evaluateCorrelation(ratio, {[fields[0]]:100}, {[fields[0]]:105}).passed === true, 'ratio 应通过');
           assert(svc.evaluateCorrelation(range, {[fields[0]]:5}, {[fields[0]]:10}).passed === true, 'range 应通过');
@@ -113,13 +120,20 @@ async function runMechanismGovernance({
           const zero = svc.evaluateCorrelation(ratio, {[fields[0]]:0}, {[fields[0]]:1}); assert(zero.skipped && /基准值过小/.test(zero.warning), '零基准必须 loud skip');
         });
         await t('SMM2-4 unit_conversions 归一参与求值', () => {
-          const unitRow = svc.save({ name: 'SMM2单位_'+stamp, expr: fieldAst('$x'), binding_json: JSON.stringify({'$x':fields[2]}), criterion_type:'ratio', deviation_pct:1, enabled:1 }); ids.push(unitRow.id);
+          const unitRow = svc.save({ name: 'SMM2单位_'+stamp, expr: fieldAst('$x'), binding_json: JSON.stringify({'$x':fields[2]}), placeholder_labels_json: pressureLabels, criterion_type:'ratio', deviation_pct:1, enabled:1 }); ids.push(unitRow.id);
           const got = svc.evaluateCorrelation(unitRow, {[fields[2]]:{value:100,unit:'kpa'}}, {[fields[2]]:{value:0.1,unit:'mpa'}});
           assert(got.passed === true && Math.abs(got.basis_value-got.target_value)<1e-9, 'kPa 与 MPa 应先归一再比较');
+          assert(Math.abs(got.basis_value-100)<1e-9, '必须按槽位声明的 kPa 输出');
+          const values = { [fields[2]]: 100 };
+          for (const [labels, reason] of [[{}, /未声明目标单位/], [{ '$x': '长度(m)' }, /目标单位与字段量纲不一致/]]) {
+            const rejected = svc.evaluateCorrelation({ ...unitRow, placeholder_labels_json: JSON.stringify(labels) }, values, values);
+            assert(rejected.skipped === true && rejected.passed === null && reason.test(rejected.warning)
+              && rejected.basis_value === undefined && rejected.target_value === undefined, '缺声明或错绑量纲必须拒算，不能返回数值');
+          }
         });
-        await t('SMM2-5 量纲不一致只告警不阻断求值', () => {
-          const row = svc.save({ name:'SMM2量纲_'+stamp, expr:{t:'bin',op:'+',l:fieldAst('$a'),r:fieldAst('$b')}, binding_json:JSON.stringify({'$a':fields[0],'$b':fields[1]}), criterion_type:'range', range_lo:0, range_hi:1000, enabled:1 }); ids.push(row.id);
-          const got = svc.evaluateCorrelation(row, {[fields[0]]:1,[fields[1]]:2}, {[fields[0]]:1,[fields[1]]:2}); assert(got.passed === true && got.warnings.length > 0, '量纲不一致应 warning-only');
+        await t('SMM2-5 槽位分别合法时，表达式两侧量纲不一致只告警不阻断求值', () => {
+          const row = svc.save({ name:'SMM2量纲_'+stamp, expr:{t:'bin',op:'+',l:fieldAst('$a'),r:fieldAst('$b')}, binding_json:JSON.stringify({'$a':fields[0],'$b':fields[1]}), placeholder_labels_json: JSON.stringify({ '$a': '压力(kPa)', '$b': '温度(℃)' }), criterion_type:'range', range_lo:0, range_hi:1000, enabled:1 }); ids.push(row.id);
+          const got = svc.evaluateCorrelation(row, {[fields[0]]:1,[fields[1]]:2}, {[fields[0]]:1,[fields[1]]:2}); assert(got.passed === true && got.warnings.some(w => /两侧量纲不一致/.test(w)), '量纲不一致应 warning-only');
         });
         await t('SMM2-6 M3 种子幂等、默认停用与 reset 不动用户行', () => {
           seedM2.seedBuiltinMechanismCorrelations(db); const before = db.prepare("SELECT COUNT(*) n FROM mechanism_correlations WHERE builtin=1 AND pack_id='builtin'").get().n;
@@ -133,14 +147,16 @@ async function runMechanismGovernance({
             name: 'SMM2雷诺_'+stamp,
             expr: { t: 'bin', op: '-', l: { t: 'fn', name: 'pow', args: [fieldAst('$d'), { t: 'const', v: 2 }] }, r: fieldAst('$area') },
             binding_json: JSON.stringify({ '$d': fields[3], '$area': fields[4] }),
+            placeholder_labels_json: JSON.stringify({ '$d': '直径(m)', '$area': '面积(' + areaUnit + ')' }),
             criterion_type: 'range', range_lo: -1000, range_hi: 1000, enabled: 1,
           }); ids.push(row.id);
           const got = svc.evaluateCorrelation(row, { [fields[3]]: 2, [fields[4]]: 4 }, { [fields[3]]: 2, [fields[4]]: 4 });
-          assert(got.passed === true && got.warnings.length === 0, 'D²（长度指数×2=面积量纲）与面积字段相减不应再误报量纲不一致');
+          assert(got.passed === true && got.basis_value === 0 && got.target_value === 0 && got.warnings.length === 0, 'D²（长度指数×2=面积量纲）与面积字段相减不应再误报量纲不一致');
         });
       } finally {
         for (const id of ids) { try { svc.delete(id); } catch (_) {} }
         for (const code of fields) { try { db.prepare('DELETE FROM field_dictionary WHERE field_code=?').run(code); } catch (_) {} }
+        if (areaUnitId) db.prepare('DELETE FROM units WHERE id=? AND unit_code=?').run(areaUnitId, areaUnit);
       }
     }
   }
@@ -158,8 +174,8 @@ async function runMechanismGovernance({
       const stamp = Date.now(); const field = 'smm4_x_' + stamp; let corrId = null; let projectId = null; let runId = null;
       const ast = { t: 'field', code: '$x' };
       try {
-        db.prepare('INSERT INTO field_dictionary (field_code,field_name,unit) VALUES (?,?,?)').run(field, 'SMM4温度', 'kpa');
-        const corr = mechM4.mechanismCorrelationService.save({ name: 'SMM4关联_' + stamp, expr: ast, binding_json: JSON.stringify({'$x':field}), criterion_type: 'ratio', deviation_pct: 10, severity: 'soft', enabled: 1 });
+        db.prepare('INSERT INTO field_dictionary (field_code,field_name,unit,standard_field_type) VALUES (?,?,?,?)').run(field, 'SMM4压力', 'kpa', 'pressure');
+        const corr = mechM4.mechanismCorrelationService.save({ name: 'SMM4关联_' + stamp, expr: ast, binding_json: JSON.stringify({'$x':field}), placeholder_labels_json: JSON.stringify({ '$x': '压力(kPa)' }), criterion_type: 'ratio', deviation_pct: 10, severity: 'soft', enabled: 1 });
         corrId = corr.id;
         const evaluation = mechM4.mechanismCorrelationService.evaluateCorrelation(corr, { [field]: { value: 100, unit: 'kpa' } }, { [field]: { value: 0.12, unit: 'mpa' } });
         const payload = [{ name: corr.name, ...evaluation, limit_pct: corr.deviation_pct, range_lo: corr.range_lo, range_hi: corr.range_hi }];
@@ -167,10 +183,14 @@ async function runMechanismGovernance({
         await t('SMM4-1 双上下文评估可写入 mechanism_json（带单位归一）', () => {
           assertEq(payload[0].passed, false, '基准 100kPa 与目标 120kPa 的偏差应超出 10%');
           assert(Math.abs(payload[0].target_value / payload[0].basis_value - 1.2) < 1e-9, '双上下文应先单位归一并保持 20% 相对变化');
+          assert(Math.abs(payload[0].basis_value-100)<1e-9 && Math.abs(payload[0].target_value-120)<1e-9, '两个上下文必须统一到 kPa');
           projectId = Number(db.prepare('INSERT INTO scaleup_projects (name) VALUES (?)').run('SMM4项目_' + stamp).lastInsertRowid);
           runId = Number(db.prepare("INSERT INTO scaleup_runs (project_id,from_level,to_level,predict_json,mechanism_json) VALUES (?, 'lab', 'pilot', ?, ?)").run(projectId, JSON.stringify({ [field]: { mean: 120, ci_low: 110, ci_high: 130 } }), JSON.stringify(payload)).lastInsertRowid);
+          assert(Number.isSafeInteger(runId) && runId > 0, '应创建有效的运行记录');
           const stored = JSON.parse(db.prepare('SELECT mechanism_json FROM scaleup_runs WHERE id=?').get(runId).mechanism_json);
           assertEq(stored[0].name, corr.name, '机理结果应随 run 持久化');
+          assertEq(stored[0].passed, false, '超限判定应随 run 持久化');
+          assertEq(stored[0].target_value, evaluation.target_value, '归一后目标值应随 run 持久化');
         });
         await t('SMM4-2 mechanism_json 缺关键键必须被集中断言拦截', () => {
           let threw = false; try { schemaM4.assertScaleupResultJson('mechanism_json', [{ name: '坏行', passed: true }]); } catch (e) { threw = /缺少关键键/.test(e.message); }

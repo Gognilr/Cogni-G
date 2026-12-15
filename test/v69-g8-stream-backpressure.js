@@ -2,7 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {Worker}=require('node:worker_threads');
 const {app}=require('electron');
-const base='E:/CogniG-scratch/v69-g8-stream-backpressure-20261018';
+const base=require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g8-stream-backpressure-20261018');
 fs.mkdirSync(base,{recursive:true});const dir=fs.mkdtempSync(path.join(base,'run-'));
 app.setPath('userData',path.join(dir,'userData'));
 app.whenReady().then(async()=>{let worker,code=1;try{

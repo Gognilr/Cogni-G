@@ -1,8 +1,9 @@
 /** V6.0 G2：表格型 LIMS 本地文件入口（独立于旧的单报告模板 labReport:*）。 */
 import { mlEngineOrchestrator } from '../../services/ml-engine-orchestrator';
-import { dialog, ipcMain } from 'electron';
+import { dialog, ipcMain, type WebContents } from 'electron';
+import { randomUUID } from 'crypto';
 import { z } from 'zod';
-import type { IpcContext } from '../ipc-context';
+import { getSessionEndSignal, type IpcContext } from '../ipc-context';
 import { capabilityManager } from '../ipc-capabilities';
 import { ipcErr, ipcOk } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
@@ -13,104 +14,83 @@ import { ConfirmOperatorMappingsSchema, OperatorMappingConfirmationError } from 
 import { IMPORT_BUDGET } from '../../services/file-adapters/shared';
 import { productionBatchAccessService } from '../../services/production-batch-access-service';
 import { auditRepository } from '../../repositories/audit-repository';
-import { assertSelectedFileAccess, grantSelectedFile } from '../selected-file-access';
+import { assertSelectedFileAccess, grantSelectedFile, isFileSessionCurrent } from '../selected-file-access';
 
-const Mapping = z.object({ field_code: z.string().trim().min(1).max(128), scale: z.number().finite().optional(), offset: z.number().finite().optional() });
 const PickInput = z.undefined();
-const PreviewInput = z.object({
-  file_path: z.string().trim().min(1).max(4096),
-  mappings: z.record(z.string().trim().min(1).max(256), Mapping),
-  process_code: z.string().trim().min(1).max(64).nullable().optional(),
-});
-const ImportInput = PreviewInput.extend({ source_declared_at: z.string().trim().min(1).max(64).nullable().optional(), process_code: z.string().trim().min(1).max(64).nullable().optional(), capabilityToken: z.string().trim().min(1).max(4096).optional() });
 // V6.8 S3-5：化验文件三步导入——渲染层只给「文件 + 工艺」，映射一律由主进程重新解析与生成。
 const OperatorPreviewInput = z.object({
   file_path: z.string().trim().min(1).max(4096),
   process_code: z.string().trim().min(1).max(64),
 }).strict();
 const OperatorImportInput = OperatorPreviewInput.extend({
+  expected_file_sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  preview_nonce: z.string().uuid().optional(),
+  source_timezone: z.enum(['Asia/Shanghai', 'Asia/Tokyo', 'UTC']).optional(),
   source_declared_at: z.string().trim().min(1).max(64).nullable().optional(),
 }).strict();
 const AlignmentInput = z.object({ process_code: z.string().trim().min(1).max(64).nullable().optional(), limit: z.number().int().min(1).max(500).optional() }).optional();
-type PreviewData = {
-  file_path: string;
-  mappings: Record<string, { field_code: string; scale?: number; offset?: number }>;
-  process_code?: string | null;
-};
-type ImportData = PreviewData & { source_declared_at?: string | null; process_code?: string | null; capabilityToken?: string };
 type AlignmentData = { process_code?: string | null; limit?: number } | undefined;
 
 export function registerLimsImportHandlers(ctx: IpcContext): void {
-  const actor = (): string => {
-    const user = ctx.currentUser();
-    return user.display_name || user.username;
+  // 只绑定本窗本会话的最近一次预览，不替代文件授权或写权限；绝不向旧请求补发凭据。
+  type Ticket = {
+    session: AbortSignal; userId: number; processCode: string; filePath: string;
+    nonce: string; sha?: string; claimed: boolean;
   };
-  const requireImportToken = (token?: string) => {
-    try { capabilityManager.verify(token || '', 'historian.import', { reusable: true }); return null; }
-    catch (e) { return ipcErr('CAPABILITY_REQUIRED', (e as Error).message); }
-  };
+  const tickets = new WeakMap<WebContents, Ticket>();
+  const expired = () => Object.assign(new Error('化验预览已失效，请重新选择文件'), { errorCode: 'LIMS_PREVIEW_EXPIRED' });
+  function assertCurrent(sender: WebContents, ticket: Ticket): void {
+    if (tickets.get(sender) !== ticket || sender.isDestroyed() || !isFileSessionCurrent(ticket.session) ||
+        ctx.actor().userId !== ticket.userId) throw expired();
+  }
+  function beginPreview(sender: WebContents, filePath: string, processCode: string): Ticket {
+    const ticket = { session: getSessionEndSignal(), userId: ctx.actor().userId, filePath, processCode,
+      nonce: randomUUID(), claimed: false };
+    tickets.set(sender, ticket);
+    return ticket;
+  }
+  function bindPreview<T extends { fileSha256: string }>(sender: WebContents, ticket: Ticket, preview: T) {
+    assertCurrent(sender, ticket);
+    ticket.sha = preview.fileSha256;
+    return { ...preview, previewNonce: ticket.nonce };
+  }
 
   ipcMain.handle('limsImport:pickFile', async (event, raw: unknown) => {
     const parsed = parseIpcInput(PickInput, raw); if (!parsed.ok) return parsed.result;
-    const result = await dialog.showOpenDialog({
-      title: '选择 LIMS 化验导出文件',
-      filters: [{ name: 'LIMS 导出（Excel / CSV / JSON）', extensions: ['xlsx', 'csv', 'json'] }],
-      properties: ['openFile'],
-    });
+    const session = getSessionEndSignal();
+    tickets.delete(event.sender);
+    let result;
+    try {
+      result = await dialog.showOpenDialog({
+        title: '选择 LIMS 化验导出文件',
+        filters: [{ name: 'LIMS 导出（Excel / CSV / JSON）', extensions: ['xlsx', 'csv', 'json'] }],
+        properties: ['openFile'],
+      });
+    } catch (error) {
+      if (!isFileSessionCurrent(session)) return ipcErr('UNAUTHORIZED', '会话已切换，请重新选择');
+      throw error;
+    }
+    if (!isFileSessionCurrent(session)) return ipcErr('UNAUTHORIZED', '会话已切换，请重新选择');
     if (result.canceled || !result.filePaths.length) return ipcOk(null);
-    grantSelectedFile(event.sender.id, result.filePaths[0]);
+    tickets.delete(event.sender);
+    grantSelectedFile(event.sender.id, result.filePaths[0], session);
     return ipcOk(result.filePaths[0]);
-  });
-
-  ipcMain.handle('limsImport:preview', async (event, raw: unknown) => {
-    const parsed = parseIpcInput(PreviewInput, raw); if (!parsed.ok) return parsed.result;
-    const data = parsed.data as PreviewData;
-    if (Object.keys(data.mappings).length > 1000) return ipcErr('INVALID_PARAM', '单次最多 1000 条化验项目映射');
-    try {
-      const filePath = assertSelectedFileAccess(
-        event.sender.id, data.file_path, ['xlsx', 'csv', 'json'], IMPORT_BUDGET.maxWholeFileBytes,
-      );
-      return ipcOk(await limsImportService.preview(filePath, data.mappings, data.process_code));
-    }
-    catch (e) { return ipcErr('LIMS_PREVIEW_FAILED', (e as Error).message); }
-  });
-
-  ipcMain.handle('limsImport:importFile', async (event, raw: unknown) => {
-    const parsed = parseIpcInput(ImportInput, raw); if (!parsed.ok) return parsed.result;
-    const data = parsed.data as ImportData;
-    if (Object.keys(data.mappings).length > 1000) return ipcErr('INVALID_PARAM', '单次最多 1000 条化验项目映射');
-    const auth = requireImportToken(data.capabilityToken); if (auth) return auth;
-    try {
-      const filePath = assertSelectedFileAccess(
-        event.sender.id, data.file_path, ['xlsx', 'csv', 'json'], IMPORT_BUDGET.maxWholeFileBytes,
-      );
-      const result = await limsImportService.importFile({
-        filePath, mappings: data.mappings, operatorName: actor(),
-        sourceDeclaredAt: data.source_declared_at, processCode: data.process_code,
-      });
-      auditRepository.writeAuditLog({
-        action_code: 'LIMS_FILE_IMPORT', action_target_type: 'historian_batch', action_target_id: result.batchId,
-        operator_name: actor(),
-        detail_json: JSON.stringify({ batch_id: result.batchId, file_sha256: result.fileSha256, inserted: result.inserted, lineage_records: result.lineageRecorded, time_range: result.timeRange, process_code: data.process_code ?? null }),
-      });
-      // V6.8 S3-c：化验导入提交成功后让数据引擎排一轮（只排队不等待）。
-      mlEngineOrchestrator.nudge(data.process_code || '', 'lims_import');
-      return ipcOk(result);
-    } catch (e) {
-      const error = e as Error & { errorCode?: string };
-      return ipcErr(error.errorCode ?? 'LIMS_IMPORT_FAILED', error.message);
-    }
   });
 
   // V6.8 S3-5：化验文件三步导入——第二步预览（逐项决策计划，只读）。
   ipcMain.handle('limsImport:previewOperator', async (event, raw: unknown) => {
     const parsed = parseIpcInput(OperatorPreviewInput, raw); if (!parsed.ok) return parsed.result;
+    const session = getSessionEndSignal();
     try {
       ctx.requireAuth();
       productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);
       const filePath = assertSelectedFileAccess(event.sender.id, parsed.data.file_path, ['xlsx', 'csv', 'json'], IMPORT_BUDGET.maxWholeFileBytes);
-      return ipcOk(await limsOperatorImportService.preview(filePath, parsed.data.process_code));
+      const ticket = beginPreview(event.sender, filePath, parsed.data.process_code);
+      const preview = await limsOperatorImportService.preview(filePath, parsed.data.process_code);
+      if (!isFileSessionCurrent(session)) return ipcErr('UNAUTHORIZED', '会话已切换，请重新选择');
+      return ipcOk(bindPreview(event.sender, ticket, preview));
     } catch (e) {
+      if (!isFileSessionCurrent(session)) return ipcErr('UNAUTHORIZED', '会话已切换，请重新选择');
       return ipcErr((e as { errorCode?: string }).errorCode || 'LIMS_PREVIEW_FAILED', (e as Error).message);
     }
   });
@@ -128,12 +108,13 @@ export function registerLimsImportHandlers(ctx: IpcContext): void {
       productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);
       const filePath = assertSelectedFileAccess(event.sender.id, parsed.data.file_path, ['xlsx', 'csv', 'json'], IMPORT_BUDGET.maxWholeFileBytes);
       const current = ctx.actor();
+      const ticket = beginPreview(event.sender, filePath, parsed.data.process_code);
       const confirmed = await limsOperatorImportService.confirmMappings(
         { ...parsed.data, file_path: filePath },
         { userId: current.userId, operatorName: current.name },
       );
       kickRebindJobs(); // V6.9 I3b：确认发布新版本时同事务排的重算作业（化验回执无原值块，作业如实列为跳过）
-      return ipcOk(confirmed);
+      return ipcOk({ ...confirmed, preview: bindPreview(event.sender, ticket, confirmed.preview) });
     } catch (e) {
       if (e instanceof OperatorMappingConfirmationError) return ipcErr(e.errorCode, e.message);
       return ipcErr((e as { errorCode?: string }).errorCode || 'OPERATOR_MAPPING_CONFIRM_FAILED', (e as Error).message);
@@ -149,8 +130,21 @@ export function registerLimsImportHandlers(ctx: IpcContext): void {
       productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);
       const filePath = assertSelectedFileAccess(event.sender.id, parsed.data.file_path, ['xlsx', 'csv', 'json'], IMPORT_BUDGET.maxWholeFileBytes);
       const current = ctx.actor();
+      const { expected_file_sha256: sha, preview_nonce: nonce, source_timezone: sourceTimezone } = parsed.data;
+      const sender = event.sender;
+      const ticket = tickets.get(sender);
+      let operatorEvidence;
+      if (sha !== undefined || nonce !== undefined || sourceTimezone !== undefined) {
+        if (!ticket || !sha || !nonce || ticket.claimed || ticket.nonce !== nonce || ticket.sha !== sha ||
+            ticket.filePath !== filePath || ticket.processCode !== parsed.data.process_code ||
+            !Number.isSafeInteger(current.userId) || current.userId <= 0) throw expired();
+        assertCurrent(sender, ticket);
+        ticket.claimed = true;
+        operatorEvidence = { expectedFileSha256: sha, sourceTimezone, assertCurrent: () => assertCurrent(sender, ticket) };
+      }
       const result = await limsOperatorImportService.importFile({
         filePath, processCode: parsed.data.process_code, operatorName: current.name, operatorUserId: current.userId,
+        operatorEvidence,
         sourceDeclaredAt: parsed.data.source_declared_at ?? new Date().toISOString(),
       });
       auditRepository.writeAuditLog({

@@ -20,7 +20,7 @@
 import { app } from 'electron';
 import path from 'path';
 import fs from 'fs';
-import { MAIN_DB_FILE_NAME, moveDirectoryContents } from './user-data-layout';
+import { IncompleteDataMove, MAIN_DB_FILE_NAME, moveDirectoryContents } from './user-data-layout';
 
 /** 指针文件名（位于**默认** userData 目录内）。 */
 export const DATA_LOCATION_FILE_NAME = 'data-location.json';
@@ -63,12 +63,20 @@ export function pointerFilePath(defaultDir: string): string {
  */
 export function readPointer(defaultDir: string): DataLocationPointer | null {
   const file = pointerFilePath(defaultDir);
-  if (!fs.existsSync(file)) return null;
+  // pending 是同目录的待提交指针。只有原子替换成功或原位完整回滚才会消失。
+  const pending = file + '.pending';
+  try {
+    fs.lstatSync(pending);
+    throw new DataLocationError(`数据搬迁未完成，已停止开库。请核对迁移记录中的原目录与目标目录：${pending}`);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
 
   let raw: string;
   try {
     raw = fs.readFileSync(file, 'utf-8');
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw new DataLocationError(
       `数据目录配置文件无法读取：${file}（${(error as Error).message}）。`
       + '已中止启动——继续启动会落到默认目录并新建一个空库，你会以为数据丢了。'
@@ -129,6 +137,9 @@ export function applyConfiguredDataDirAtStartup(): DataLocationResult {
 
   const target = path.resolve(pointer.data_dir);
   if (path.resolve(defaultDir) === target) {
+    if (!canReopenDataDir(defaultDir, target)) {
+      throw new DataLocationError(`恢复默认目录后没有可用主库，已阻止创建空库：${target}`);
+    }
     // 指向默认目录本身：等价于未配置，但保留指针（用户可能只是显式写了一遍）。
     return { reason: 'no_pointer', dataDir: defaultDir, defaultDir };
   }
@@ -144,7 +155,7 @@ export function applyConfiguredDataDirAtStartup(): DataLocationResult {
   }
 
   // 判据与 A1-F 同源：主库在不在。配置流程保证"先搬完再写指针"，故此态必为异常。
-  if (!fs.existsSync(path.join(target, MAIN_DB_FILE_NAME))) {
+  if (!canReopenDataDir(defaultDir, target)) {
     throw new DataLocationError(
       `已配置的数据目录存在，但其中没有主库文件：${path.join(target, MAIN_DB_FILE_NAME)}。`
       + '配置流程是「先完成搬迁、搬成功后才写配置」，所以这个状态说明数据目录被清空或只搬了一半。'
@@ -169,6 +180,17 @@ export function applyConfiguredDataDirAtStartup(): DataLocationResult {
   return { reason: 'redirected', dataDir: target, defaultDir };
 }
 
+/** 只允许在指针仍指向原位且原位确有非空库时恢复连接。 */
+export function canReopenDataDir(defaultDir: string, currentDir: string): boolean {
+  try {
+    const configured = readPointer(defaultDir)?.data_dir ?? defaultDir;
+    const stat = fs.statSync(path.join(currentDir, MAIN_DB_FILE_NAME));
+    return path.resolve(configured) === path.resolve(currentDir) && stat.isFile() && stat.size > 0;
+  } catch {
+    return false;
+  }
+}
+
 export interface ChangeDataDirResult {
   movedFrom: string;
   movedTo: string;
@@ -181,16 +203,16 @@ export interface ChangeDataDirResult {
  *
  * 顺序不能反。若先写指针再搬，搬到一半失败就会留下"指针指向新目录、数据还在旧目录"的状态，
  * 下次启动直接撞上 `applyConfiguredDataDirAtStartup` 的中止分支，而用户并不知道数据在哪。
- * 反过来（先搬后写）即使写指针失败，数据在新目录、指针仍指旧处，下次启动仍能正常打开旧目录，
- * 最坏结果只是"这次改动没生效"，可重试。
+ * 先创建未生效的中断标记，最后以同目录 rename 提交；提交失败则按搬迁流水回滚。
  *
  * 调用方负责：管理员鉴权、关闭数据库连接、以及成功后要求重启（进程内已解析的路径不会回溯生效）。
  */
 export function changeDataDir(currentDataDir: string, defaultDir: string, rawTarget: string): ChangeDataDirResult {
-  const target = path.resolve(rawTarget.trim());
-  if (!path.isAbsolute(target)) {
+  const input = rawTarget.trim();
+  if (!path.isAbsolute(input)) {
     throw new DataLocationError('数据目录必须是绝对路径。');
   }
+  const target = path.resolve(input);
   if (path.resolve(currentDataDir) === target) {
     throw new DataLocationError('新数据目录与当前数据目录相同，无需变更。');
   }
@@ -202,6 +224,9 @@ export function changeDataDir(currentDataDir: string, defaultDir: string, rawTar
 
   // 目标所在盘必须已挂载。盘不在时 mkdir 会失败，但报错信息对现场没有指导性。
   const root = path.parse(target).root;
+  if (!path.relative(root, target) || (process.env.USERPROFILE && !path.relative(process.env.USERPROFILE, target))) {
+    throw new DataLocationError('不能将磁盘根目录或用户主目录作为数据目录，请选择专用子目录。');
+  }
   if (root && !fs.existsSync(root)) {
     throw new DataLocationError(`目标盘不存在或未挂载：${root}。请先接好该盘再配置。`);
   }
@@ -213,43 +238,43 @@ export function changeDataDir(currentDataDir: string, defaultDir: string, rawTar
     );
   }
 
-  let skipped: string[];
+  if (!canReopenDataDir(defaultDir, currentDataDir)) {
+    throw new DataLocationError('数据目录与当前主库不一致，或存在未完成的搬迁。已停止操作。');
+  }
+  const file = pointerFilePath(defaultDir);
+  const pending = file + '.pending';
+  const pointer = { data_dir: target, source_dir: currentDataDir, configured_at: new Date().toISOString() };
+  const fd = fs.openSync(pending, 'wx');
   try {
-    fs.mkdirSync(target, { recursive: true });
-    skipped = moveDirectoryContents(currentDataDir, target);
-    if (skipped.length > 0) {
-      throw new DataLocationError(
-        `数据搬迁拒绝：目标目录已存在白名单应用数据：${skipped
-          .map((entry) => path.join(target, entry))
-          .join('、')}。源路径 ${currentDataDir} 保持不变。`,
-      );
+    try {
+      fs.writeFileSync(fd, JSON.stringify(pointer, null, 2), 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const conflicts = moveDirectoryContents(currentDataDir, target, () => {
+      const stat = fs.statSync(path.join(target, MAIN_DB_FILE_NAME));
+      if (!stat.isFile() || !stat.size) throw new Error('新目录未找到非空主库');
+      fs.renameSync(pending, file);
+    });
+    if (conflicts.length) {
+      throw new Error(`目标存在同名应用数据：${conflicts.map(name => path.join(target, name)).join('、')}`);
     }
   } catch (error) {
-    if (error instanceof DataLocationError) throw error;
-    throw new DataLocationError(
-      `数据搬迁失败：${currentDataDir} → ${target}（${(error as Error).message}）。`
-      + '**配置未写入**，下次启动仍使用原数据目录，数据未丢失。请确认目标盘可写、空间充足后重试。',
-    );
+    const reason = (error as Error).message;
+    if (error instanceof IncompleteDataMove) {
+      throw new DataLocationError(`${reason}。回滚未完成，禁止重开。请核对：${pending}`);
+    }
+    // 无迁移、预检拒绝或已完整退回；既有指针在整个失败路径均未被覆盖。
+    try {
+      fs.unlinkSync(pending);
+    } catch (cleanup) {
+      throw new DataLocationError(`${reason}。迁移标记未撤销，禁止重开：${pending}（${(cleanup as Error).message}）`);
+    }
+    throw new DataLocationError(`数据目录未变更：${reason}`);
   }
 
-  // 搬成功了才写指针。原子写：先落临时文件再覆盖，避免半截 JSON 把下次启动卡在损坏分支。
-  const pointer: DataLocationPointer = { data_dir: target, configured_at: new Date().toISOString() };
-  const file = pointerFilePath(defaultDir);
-  const tmp = `${file}.tmp-${process.pid}`;
-  try {
-    fs.mkdirSync(defaultDir, { recursive: true });
-    fs.writeFileSync(tmp, JSON.stringify(pointer, null, 2), { encoding: 'utf-8' });
-    fs.copyFileSync(tmp, file);
-  } catch (error) {
-    throw new DataLocationError(
-      `数据已搬到 ${target}，但配置文件写入失败（${(error as Error).message}）。`
-      + `请手工在 ${file} 写入 {"data_dir":"${target.replace(/\\/g, '\\\\')}"}，或把数据搬回原位置。`,
-    );
-  } finally {
-    try { if (fs.existsSync(tmp)) fs.rmSync(tmp, { force: true }); } catch { /* 不覆盖原错误 */ }
-  }
-
-  return { movedFrom: currentDataDir, movedTo: target, skipped };
+  return { movedFrom: currentDataDir, movedTo: target, skipped: [] };
 }
 
 /**
@@ -270,7 +295,7 @@ export const UNINSTALL_DATA_DIR_HINT_FILE = 'uninstall-data-dir.txt';
 export function writeUninstallDataDirHint(defaultDir: string, dataDir: string): void {
   try {
     fs.mkdirSync(defaultDir, { recursive: true });
-    fs.writeFileSync(path.join(defaultDir, UNINSTALL_DATA_DIR_HINT_FILE), path.resolve(dataDir), { encoding: 'utf-8' });
+    fs.writeFileSync(path.join(defaultDir, UNINSTALL_DATA_DIR_HINT_FILE), '\uFEFF' + path.resolve(dataDir), { encoding: 'utf16le' });
   } catch { /* 卸载体验降级为"只删默认目录"，不影响启动 */ }
 }
 

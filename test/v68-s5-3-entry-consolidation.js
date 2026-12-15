@@ -128,16 +128,18 @@ function mountPalette({ withTaskCenter, tasks, packaged, extraGlobals }) {
     querySelector: () => null,
     querySelectorAll: () => [],
   };
-  const jumps = [];
+  const jumps = [], decisionIds = [];
   const files = (withTaskCenter ? ['src/renderer/pages/page-task-center.js'] : []).concat(['src/renderer/pages/command-palette.js']);
   const r = loadRenderer(files, {
     document,
     pageTitles: { 'page-dashboard': '驾驶舱', 'page-task-center': '分析任务', 'page-design-gallery': '组件画廊' },
+    currentUserInfo: { id: 42, role: 'admin' }, isPageAllowedForCurrentRole: () => true, WeakMap,
     switchPage: (id) => { jumps.push(id); },
     taskListFilter: { keyword: 'x', task_type: 'y', task_status: 'z', task_statuses: ['q'], stageLabel: 's', page: 3, pageSize: 20, total: 0 },
     _feedbackFilter: { keyword: 'x', task_type: 'y', task_status: 'z', process_code: '', page: 3, pageSize: 20, total: 0 },
     window: {
       _feedbackCenterTab: 'active',
+      openDecisionForTask(id) { decisionIds.push(id); jumps.push('page-decision-center'); },
       _appPackaged: packaged,
       isDesignGalleryAvailable: () => packaged === false,
       api: {
@@ -148,7 +150,7 @@ function mountPalette({ withTaskCenter, tasks, packaged, extraGlobals }) {
     },
     ...(extraGlobals || {}),
   });
-  return { r, els, jumps };
+  return { r, els, jumps, decisionIds };
 }
 async function paletteSearch(p, q) {
   await p.r.window.openCommandPalette();
@@ -470,6 +472,7 @@ const FINDINGS = {
           const p = mountPalette({ withTaskCenter });
           p.r.window.cmdkJumpToTask({ id: 5, task_code: 'ZZ-5', task_name: '任务五', task_status: status });
           assert.deepStrictEqual(p.jumps, [page], `${status} 应跳 ${page}，实际 ${JSON.stringify(p.jumps)}`);
+          assert.deepStrictEqual(p.decisionIds, page === 'page-decision-center' ? [5] : []);
           const tf = plain(p.r.context.taskListFilter), ff = plain(p.r.context._feedbackFilter);
           if (extra === 'keyword:task') {
             assert.strictEqual(tf.keyword, 'ZZ-5', `${status}：任务页关键字应设为任务编号`);
@@ -506,6 +509,51 @@ const FINDINGS = {
       assert.deepStrictEqual(landed, ['page-task-center', 'page-decision-center', 'page-feedback-center']);
       assert.ok(/run: function \(\) \{ _jumpToTask\(t2\); \}/.test(cpSrc), '任务项的 run 走 _jumpToTask');
       assert.ok(!/switchPage\('page-task-center'\)/.test(cpSrc), '不得再硬编码分析任务页');
+    });
+
+    await test('⑥ 输入法不跳页，过期搜索不覆盖，新会话不能执行旧命令', async () => {
+      const task = { id: 17, task_code: '工单七', task_status: 'result_generated' };
+      const p = mountPalette({ tasks: [task], packaged: true });
+      p.r.window.openCommandPalette();
+      const input = p.els.cmdkInput, press = input._l.keydown[0];
+      input._l.compositionstart[0]();
+      input.value = '工单';
+      input._l.input[0]({isComposing:true});
+      press(keyEv('Enter'));
+      assert.deepStrictEqual(p.jumps, []);
+      input._l.compositionend[0](); press({...keyEv('Enter'), keyCode:229});
+      await sleep(220);
+      assert.ok(p.els.cmdkList.innerHTML.includes('工单七'));
+      p.r.context.currentUserInfo = { id: 55, role: 'operator' };
+      press(keyEv('Enter'));
+      assert.deepStrictEqual(p.jumps, []);
+      assert.strictEqual(p.els.cmdkList.innerHTML, '');
+      let release;
+      p.r.window.api.task.list = () => new Promise(resolve => { release = resolve; });
+      p.r.window.openCommandPalette();
+      input.value='工单'; input._l.input[0](); await sleep(220);
+      p.r.window.api.task.list = async () => ({tasks:[]});
+      input.value='分析任务'; input._l.input[0](); await sleep(220);
+      release({tasks:[task]}); await sleep(0);
+      assert.ok(p.els.cmdkList.innerHTML.includes('分析任务') && !p.els.cmdkList.innerHTML.includes('工单七'));
+      p.r.context.isPageAllowedForCurrentRole = () => false;
+      press(keyEv('Enter'));
+      assert.deepStrictEqual(p.jumps, []);
+    });
+    await test('⑥ 操作员面板不检索管理员资料，不展示未授权页和已撤入口', async () => {
+      const hidden = ['page-attention-center','page-ml-monitor','page-economics-center','page-settings','page-scaleup-center'];
+      const p = mountPalette({ packaged:true, extraGlobals: {
+        pageTitles: Object.fromEntries(hidden.map(pid=>[pid, '隐藏页'])),
+        isPageAllowedForCurrentRole: pid => !['page-rules-center','page-audit-center','page-settings'].includes(pid)
+      } });
+      let reads = 0;
+      p.r.window.__securityProfile = 'single_user';
+      p.r.window.PAGE_FEATURE_KEYS = {'page-scaleup-center':'scaleup'};
+      p.r.window.featureVisible = () => false;
+      p.r.window.moduleEnabled = () => false;
+      p.r.window.api.rule.listConstraintRules = p.r.window.api.field.listAll = async () => { reads++; return []; };
+      assert.ok(!(await paletteSearch(p, '隐藏页')).includes('隐藏页'));
+      assert.strictEqual(reads,0);
     });
 
     // ⑦ 分组标题样式 ─────────────────────────────────────────────────────────────

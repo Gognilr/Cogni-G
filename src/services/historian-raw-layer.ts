@@ -13,7 +13,7 @@ import * as crypto from 'crypto';
 import type Database from 'better-sqlite3';
 import { ingestObservations, removeReceiptContribution as removeObservationReceiptContribution, pruneEmptyObservationKeys,
   observationKeyToken } from './observation-ingestion-service';
-import type { ObservationKey } from './historian-compact-observation-writer';
+import type { IngestResult, ObservationKey } from './historian-compact-observation-writer';
 import { readLabRawColumns, readLabRawRecords } from './lims-raw-layer';
 
 export const RAW_BLOCK_MAX = 65_536;
@@ -124,7 +124,7 @@ export function readRawReadings(db: Database.Database, batchId: number, tagsNorm
 }
 
 /** 候选只需要列事实与少量样例，不为打开下拉而解码整份历史列。 */
-export function readRawColumnPreview(db: Database.Database, batchId: number, tag: string) {
+export function readRawColumnPreview(db: Database.Database, batchId: number, tag: string, options: { allowMixedUnits?: boolean } = {}) {
   const row = db.prepare(`SELECT raw_tag,declared_unit,description,t0,payload,payload_sha256 FROM historian_raw_blocks
     WHERE batch_id=? AND raw_tag_normalized=? ORDER BY column_index,block_seq LIMIT 1`).get(batchId, normalizeRawTag(tag)) as {
       raw_tag: string; declared_unit: string | null; description: string | null; t0: string; payload: Buffer; payload_sha256: string;
@@ -132,13 +132,14 @@ export function readRawColumnPreview(db: Database.Database, batchId: number, tag
   if (!row) {
     const records = readLabRawRecords(db, batchId).filter(record => record.tagNormalized === normalizeRawTag(tag));
     if (!records.length) throw new Error('该列没有保存原始读数');
-    const units = new Set(records.map(record => record.original.unit));
-    if (units.size > 1) throw new Error('同一化验项目有多个来源单位，不能按一套对应重算');
-    return { raw_tag: records[0].tag, declared_unit: records[0].original.unit, description: null as string | null,
+    const units = [...new Set(records.map(record => record.original.unit))];
+    if (units.length > 1 && !options.allowMixedUnits) throw new Error('同一化验项目有多个来源单位，不能按一套对应重算');
+    return { raw_tag: records[0].tag, declared_unit: units.length > 1 ? null : (units[0] ?? null), description: null as string | null,
+      mixed_units: units.length > 1,
       source_unit: null as null, sample_values: records.slice(0, 8).map(record => record.value) };
   }
   if (crypto.createHash('sha256').update(row.payload).digest('hex') !== row.payload_sha256) throw new Error('原值块指纹不符，不能生成对应候选');
-  return { raw_tag: row.raw_tag, declared_unit: row.declared_unit, description: row.description,
+  return { raw_tag: row.raw_tag, declared_unit: row.declared_unit, description: row.description, mixed_units: false,
     source_unit: null as null, sample_values: decodeRawBlock(row.t0, row.payload).slice(0, 8).map(reading => reading.value) };
 }
 
@@ -182,7 +183,31 @@ export interface DeriveResult {
   conflicts: number;
   rejected: number;
   unmappedStored: number;
+  collapsed: number;
   fields: string[];
+}
+
+class UnorderedRawColumnError extends Error {}
+
+/** 同一位号列在一秒内保留文件末值；不同位号列仍是独立测点。 */
+function* lastReadingPerSecond(readings: Iterable<StoredRawReading>, onCollapsed: () => void): Generator<StoredRawReading> {
+  let last: StoredRawReading | undefined;
+  let direction = 0;
+  for (const reading of readings) {
+    if (last && reading.columnIndex === last.columnIndex) {
+      if (reading.sampledAt === last.sampledAt) {
+        onCollapsed();
+        last = reading;
+        continue;
+      }
+      const order = reading.sampledAt > last.sampledAt ? 1 : -1;
+      if (direction && direction !== order) throw new UnorderedRawColumnError();
+      direction = order;
+    } else direction = 0;
+    if (last) yield last;
+    last = reading;
+  }
+  if (last) yield last;
 }
 
 /** 本回执当前在哪些字段上有贡献（重算时这些字段都要先清掉）。 */
@@ -218,12 +243,13 @@ export function deriveReceiptFields(
 ): DeriveResult {
   // 逐字段只解码绑定到它的位号列，未映射按位号逐列处理：大文件不把整份原值一次读进主进程内存
   let tags = db.prepare('SELECT DISTINCT raw_tag_normalized FROM historian_raw_blocks WHERE batch_id=?').all(batchId) as Array<{ raw_tag_normalized: string }>;
+  const hasRawColumns = tags.length > 0;
   if (!tags.length) tags = readLabRawColumns(db, batchId);
   const boundFields = new Set([...binding.byTag.values()].map(entry => entry.field_code));
   const fields = fieldsScope
     ? [...fieldsScope]
     : [...new Set([...boundFields, ...contributedFields(db, batchId)])];
-  const result: DeriveResult = { created: 0, reused: 0, conflicts: 0, rejected: 0, unmappedStored: 0, fields: fields.sort() };
+  const result: DeriveResult = { created: 0, reused: 0, conflicts: 0, rejected: 0, unmappedStored: 0, collapsed: 0, fields: fields.sort() };
   // Inspect once before deriving any field: newly inserted fields must not turn
   // a fresh receipt into repeated scans of all previously written contributions.
   const hasExistingFacts = !!db.prepare(
@@ -234,17 +260,55 @@ export function deriveReceiptFields(
       ? removeObservationReceiptContribution(db, batchId, [field], { preserveEmpty: true })
       : []);
     const fieldTags = new Set(tags.map(t => t.raw_tag_normalized).filter(tag => binding.byTag.get(tag)?.field_code === field));
-    // Different timestamps are independent keys. For duplicate timestamps the writer
-    // retains every candidate and applies R43, so no whole-column sorting is needed.
-    // Column/file order is preserved for equal-key source evidence and result counts.
-    const rows=(function*(){
-      if(!fieldTags.size)return;
-      for(const reading of iterateRawReadings(db,batchId,fieldTags)){
-        const entry=binding.byTag.get(reading.tagNormalized)!;
-        yield {fieldCode:field,sampledAt:reading.sampledAt,value:reading.value*entry.scale+entry.offset};
+    const readings = () => fieldTags.size ? iterateRawReadings(db, batchId, fieldTags) : [];
+    const ingestOptions = { allowEmptyObservationKeys: new Set([...emptyKeys].map(observationKeyToken)) };
+    const deriveRows = (function* (rawRows: Iterable<StoredRawReading>) {
+      for (const reading of rawRows) {
+        const entry = binding.byTag.get(reading.tagNormalized)!;
+        yield { fieldCode: field, sampledAt: reading.sampledAt, value: reading.value * entry.scale + entry.offset };
       }
-    })();
-    const ingest = ingestObservations(db, batchId, rows, { allowEmptyObservationKeys: new Set([...emptyKeys].map(observationKeyToken)) });
+    });
+    let collapsed = 0;
+    let ingest: IngestResult;
+    try {
+      const rawRows = hasRawColumns ? lastReadingPerSecond(readings(), () => { collapsed++; }) : readings();
+      ingest = db.transaction(() => ingestObservations(db, batchId, deriveRows(rawRows), ingestOptions))();
+    } catch (error) {
+      if (!(error instanceof UnorderedRawColumnError)) throw error;
+      // 乱序列按原值块顺序覆盖同一整秒，用 SQLite 暂存，避免在 JS 中缓存整列。
+      db.exec(`CREATE TEMP TABLE historian_last_readings (
+        col INTEGER NOT NULL, sampled_at TEXT NOT NULL, tag TEXT NOT NULL, value REAL NOT NULL,
+        PRIMARY KEY (col, sampled_at)
+      ) WITHOUT ROWID`);
+      try {
+        const put = db.prepare(`INSERT INTO temp.historian_last_readings VALUES (?,?,?,?)
+          ON CONFLICT(col, sampled_at) DO UPDATE SET value=excluded.value, tag=excluded.tag`);
+        collapsed = 0;
+        for (const reading of readings()) {
+          put.run(reading.columnIndex, reading.sampledAt, reading.tagNormalized, reading.value);
+          collapsed++;
+        }
+        const page = db.prepare(`SELECT col AS columnIndex,sampled_at AS sampledAt,tag AS tagNormalized,value
+          FROM temp.historian_last_readings WHERE (col,sampled_at)>(?,?) ORDER BY col,sampled_at LIMIT 4096`);
+        const latest = (function* () {
+          let col = -1;
+          let time = '';
+          for (;;) {
+            const rows = page.all(col, time) as Array<Omit<StoredRawReading, 'tag'>>;
+            if (!rows.length) return;
+            for (const row of rows) {
+              collapsed--;
+              yield { ...row, tag: row.tagNormalized };
+            }
+            ({ columnIndex: col, sampledAt: time } = rows[rows.length - 1]);
+          }
+        })();
+        ingest = ingestObservations(db, batchId, deriveRows(latest), ingestOptions);
+      } finally {
+        db.exec('DROP TABLE temp.historian_last_readings');
+      }
+    }
+    result.collapsed += collapsed;
     result.created += ingest.created;
     result.reused += ingest.reused;
     result.conflicts += ingest.conflicts;

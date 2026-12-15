@@ -10,10 +10,10 @@
  * 它在本门里直接指向「当前上岗版本」。
  *
  *   ① 训练候选之后，生产模式经 bridge 调各端点：请求上岗版本、回报版本核对通过、结果与候选之前逐值一致
- *   ② 指定候选版本（直连侧车）得到候选结果：与「最近一次训练」入口一致、不同于上岗版本
+ *   ② 指定候选版本（直连侧车）得到候选结果：除主动采样外与「最近一次训练」入口一致、不同于上岗版本
  *   ③ 版本不存在（上岗版本目录被挪走）/ 加载并缓存之后才篡改 → bridge 各方法 MlLoadedModelMismatch，不带任何结果，不回退
  *   ④ 旧侧车（忽略版本参数、不回报 served_training_run_id）→ bridge 拒用，不把别的版本的结果当上岗版本的
- *   ⑤ 旧调用不变：开发模式不带版本、不预检；直连不带版本取最近一次训练；轮询 status / cancel 带版本但不预检
+ *   ⑤ 开发模式主动采样须明确指定版本，其他端点不带版本、不预检；其他端点直连不带版本取最近一次训练；轮询 status / cancel 带版本但不预检
  *   ⑦ 生产模式没有上岗模型 → 各调用面 fail-closed 拒用（与 /predict 同口径）
  */
 const assert = require('assert');
@@ -33,6 +33,36 @@ async function test(name, run) {
   catch (error) { failed++; console.error('  ✗ ' + name + '\n    ' + (error && error.stack || error)); }
 }
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+// H12 正例使用同一任务的明确实测与编译结果；只探索，不假设 EI 的业务方向。
+function samplingFixture(compiler, processCode, current, bounds) {
+  const task_id = 1201;
+  const measured = Object.keys(bounds);
+  const set = compiler.compile({
+    process_code: processCode, task_id, operation: 'GPBO', current_values: current,
+    fields: measured.map(field_code => ({
+      field_code, process_code: processCode, field_category: 'process', quantity_kind: 'DIMENSIONLESS',
+      variable_role: 'MV', constraint_type: 'hard',
+      safe_range_min: bounds[field_code][0], safe_range_max: bounds[field_code][1],
+    })),
+  });
+  const opt = compiler.toOptimizerPayload(set);
+  assert.strictEqual(opt.constraint_status, 'READY');
+  assert.deepStrictEqual(opt.constraint_failures, []);
+  assert.deepStrictEqual(opt.mv_whitelist, measured);
+  assert.deepStrictEqual(opt.bounds, bounds);
+  assert.deepStrictEqual(opt.current_values, current);
+  assert.deepStrictEqual(opt.mechanism_constraints, []);
+  const request = { process_code: processCode, task_id, acquisition: 'explore', top_k: 5, target: 'y', measured, uncertainty: {} };
+  const wire = { process_code: processCode, task_id, acquisition: request.acquisition, top_k: request.top_k,
+    target: request.target, uncertainty: request.uncertainty };
+  return { request, set, wire: {
+    ...wire, bounds: opt.bounds, limits: Object.fromEntries(opt.limits.map(x => [x.field_code, [x.min, x.max]])),
+    max_step_change: opt.max_step_change, mechanism_constraints: opt.mechanism_constraints,
+    current_values: opt.current_values, mv_whitelist: opt.mv_whitelist,
+    constraint_set_sha256: opt.constraint_set_sha256, constraint_status: opt.constraint_status, constraint_failures: opt.constraint_failures,
+  } };
+}
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -94,15 +124,21 @@ app.whenReady().then(async () => {
     const LABEL = 'y';
     const CTX = { raw_material: { x1: 4.2, x2: 6.1 } };
     const BOUNDS = { x1: [1, 6], x2: [3, 8] };
+    const sampling = samplingFixture(require(dist('services', 'constraint-compiler-service')).constraintCompilerService,
+      PC, CTX.raw_material, BOUNDS);
     const pool = (n, a, b, offset, shift) => Array.from({ length: n }, (_, i) => {
       const x1 = 1.0 + shift + (i % 17) * 0.37; const x2 = 3.0 + shift + (i % 11) * 0.51;
       return { x1, x2, [LABEL]: a * x1 + b * x2 + offset + (i % 5) * 0.01 };
     });
     const trainReal = async (runId, { n, a, b, offset = 0, shift = 0 }) => {
-      const schema = await sc('/set_schema', { process_code: PC, feature_cols: ['x1', 'x2'], label_cols: [LABEL], model_type: 'xgboost', hyperparam_search: false });
+      // 两个版本共用同一份合成配置。配置代次与训练版本是独立的身份。
+      const config_revision = 1;
+      const schema = await sc('/set_schema', { process_code: PC, config_revision, feature_cols: ['x1', 'x2'], label_cols: [LABEL], model_type: 'xgboost', hyperparam_search: false });
       assert.strictEqual(schema.status, 200, JSON.stringify(schema));
-      const added = await sc('/train', { process_code: PC, samples: pool(n, a, b, offset, shift), training_run_id: runId, replace_pool: true });
+      assert.ok(schema.body.ok && schema.body.config_revision === config_revision && schema.body.process_code === PC);
+      const added = await sc('/train', { process_code: PC, config_revision, samples: pool(n, a, b, offset, shift), training_run_id: runId, replace_pool: true });
       assert.ok(added.status === 200 && added.body.ok, JSON.stringify(added));
+      assert.strictEqual(added.body.config_revision, config_revision);
       for (;;) {
         const st = await sc('/train_status', { process_code: PC });
         if (st.body.status !== 'training') { assert.notStrictEqual(String(st.body.status).toLowerCase(), 'failed', JSON.stringify(st.body)); break; }
@@ -128,7 +164,7 @@ app.whenReady().then(async () => {
     const surfaces = {
       drift: () => bridge.driftStatus(CTX, PC),
       reverse: () => bridge.reverseInfer({ target_values: { [LABEL]: 10 }, feature_bounds: BOUNDS, process_code: PC }),
-      sampling: () => bridge.suggestSampling({ bounds: BOUNDS, limits: { x1: [0, 20], x2: [0, 20] }, target: LABEL, process_code: PC }),
+      sampling: () => bridge.suggestSampling(sampling.request, sampling.set),
       card: () => bridge.getModelCardEvidence(PC),
       discover: () => bridge.discoverCorrelations(LABEL, ['x1', 'x2'], PC),
     };
@@ -161,13 +197,22 @@ app.whenReady().then(async () => {
       assert.strictEqual(baseline.card.available, true);
     });
 
+    await test('指定上岗版本也不能把历史裸请求当成有任务证据的采样', async () => {
+      const raw = await sc('/suggest_sampling', { process_code: PC, training_run_id: V1, bounds: BOUNDS,
+        limits: { x1: [0, 20], x2: [0, 20] }, target: LABEL });
+      assert.strictEqual(raw.status, 200);
+      assert.strictEqual(raw.body.ok, false);
+      assert.strictEqual(raw.body.code, 'CONSTRAINT_IDENTITY_MISSING');
+      assert.ok(!raw.body.suggestions?.length);
+    });
+
     // ══ 训练候选 V2（特征分布与关系都不同）：「最近一次训练」入口变成 V2 ═══════════════════
     await trainReal(V2, { n: 260, a: -3, b: 4, offset: 50, shift: 2 });
     const direct = (route, run, extra = {}) => sc(route, { process_code: PC, ...(run !== undefined ? { training_run_id: run } : {}), ...extra });
     const directBodies = {
       drift: ['/drift_status', { context: CTX }],
       reverse: ['/reverse_infer', { target_values: { [LABEL]: 10 }, feature_bounds: BOUNDS }],
-      sampling: ['/suggest_sampling', { bounds: BOUNDS, limits: { x1: [0, 20], x2: [0, 20] }, target: LABEL }],
+      sampling: ['/suggest_sampling', sampling.wire],
       card: ['/model_card_evidence', {}],
     };
 
@@ -177,13 +222,24 @@ app.whenReady().then(async () => {
       for (const n of Object.keys(after)) assert.deepStrictEqual(after[n], baseline[n], n + ' 必须与候选之前逐值一致');
     });
 
-    await test('② 指定候选版本（直连）得到候选结果：与「最近一次训练」入口一致，且不同于上岗版本', async () => {
+    await test('② 指定候选版本（直连）得到候选结果：除主动采样外与「最近一次训练」入口一致，且不同于上岗版本', async () => {
       for (const [n, [route, extra]] of Object.entries(directBodies)) {
         const cand = await direct(route, V2, extra); const legacy = await direct(route, undefined, extra); const nullRun = await direct(route, null, extra);
         assert.strictEqual(cand.status, 200, route); assert.strictEqual(cand.body.served_training_run_id, V2);
-        assert.strictEqual(legacy.body.served_training_run_id, V2, route + ' 旧调用取最近一次训练');
-        assert.deepStrictEqual(strip(cand.body), strip(legacy.body), route + ' 候选版本 = 最近一次训练');
-        assert.deepStrictEqual(strip(nullRun.body), strip(legacy.body), route + ' null 等同没给');
+        if (n === 'sampling') {
+          assert.ok(cand.body.ok && cand.body.suggestions?.length);
+          for (const refusal of [legacy, nullRun]) {
+            assert.strictEqual(refusal.status, 200);
+            assert.strictEqual(refusal.body.ok, false);
+            assert.strictEqual(refusal.body.code, 'MODEL_VERSION_UNAVAILABLE');
+            assert.match(refusal.body.error, /版本/);
+            assert.ok(!('suggestions' in refusal.body) && !('served_training_run_id' in refusal.body));
+          }
+        } else {
+          assert.strictEqual(legacy.body.served_training_run_id, V2, route + ' 旧调用取最近一次训练');
+          assert.deepStrictEqual(strip(cand.body), strip(legacy.body), route + ' 候选版本 = 最近一次训练');
+          assert.deepStrictEqual(strip(nullRun.body), strip(legacy.body), route + ' null 等同没给');
+        }
         assert.notDeepStrictEqual(strip(cand.body), strip(baseline[n]), route + ' 候选结果必须不同于上岗版本');
       }
     });
@@ -196,16 +252,29 @@ app.whenReady().then(async () => {
       assert.deepStrictEqual(strip(viaBridge), strip(legacy.body));
     });
 
-    await test('⑤ 旧调用不变：开发模式不带版本、不预检', async () => {
+    await test('⑤ 开发模式主动采样须明确指定版本，其他端点不带版本、不预检', async () => {
       runtime.switchMode('DEVELOPMENT', { name: 'H12 门' });
       try {
-        const { value, calls } = await withSpy(() => runSurfaces());
-        for (const route of Object.values(routeOf)) {
+        const others = Object.keys(surfaces).filter(n => n !== 'sampling');
+        const { value, calls } = await withSpy(async () => {
+          for (const fields of [{}, { training_run_id: null }]) {
+            const denied = await attempt(() => bridge.suggestSampling({ ...sampling.request, ...fields }, sampling.set));
+            assert.ok(denied.error && bridgeModule.isMlLoadedModelMismatch(denied.error));
+            assert.strictEqual(denied.value, null);
+          }
+          return runSurfaces(others);
+        });
+        assert.ok(!calls.some(c => c.route === routeOf.sampling), '未选版本不得发出采样请求');
+        for (const route of others.map(n => routeOf[n])) {
           const call = calls.find(c => c.route === route);
           assert.ok(call && !('training_run_id' in call.payload), route + ' 开发模式不带版本：' + JSON.stringify(call));
         }
         assert.ok(!calls.some(c => c.route === '/model_version_status'), '开发模式不预检');
         assert.strictEqual(value.drift.served_training_run_id, V2, '开发模式取最近一次训练');
+        const explicit = await withSpy(() => bridge.suggestSampling({ ...sampling.request, training_run_id: V1 }, sampling.set));
+        assert.ok(explicit.calls.some(c => c.route === '/model_version_status' && c.payload.training_run_id === V1));
+        assert.ok(explicit.calls.some(c => c.route === routeOf.sampling && c.payload.training_run_id === V1));
+        assert.deepStrictEqual(explicit.value, baseline.sampling, '显式选 V1 不得取最近的 V2');
       } finally { runtime.switchMode('PRODUCTION', { name: 'H12 门' }); }
     });
 

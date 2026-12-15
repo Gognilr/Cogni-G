@@ -10,13 +10,39 @@ var _caseFilterTimer = null;
 var _caseGoldenSort = 'score_desc';
 var _caseGoldenMinScore = '';
 var _caseGoldenBookId = '';
-var _caseV5Token = { trace: null, sop: null };
 var _caseTraceKind = 'production';
 var _caseTraceCode = '';
 var _caseTraceCodes = [];
 var _caseTraceCodesLoading = false;
 var _caseTraceTree = null;
 var _caseSopRows = [];
+var _caseSopBusy = new Set();
+var _caseRenderSeq = 0;
+var _caseSopSeq = 0;
+
+function _caseEconomicsEnabled() {
+  return typeof window.moduleEnabled === 'function' && window.moduleEnabled('economics') === true;
+}
+
+function _caseRetry(message) {
+  return '<div role="alert">' + escapeHtml(message) + ' <button class="gw-btn-outline" ' +
+    gwAction('case.goldenRefresh') + '>' + t('重试') + '</button></div>';
+}
+
+function _caseSopSource(rows) {
+  if (!Array.isArray(rows)) return _caseRetry(t('黄金批次读取失败'));
+  if (!rows.length) return '<p>' + t('请先在反馈结果中心设置黄金批次') + '</p>';
+  var options = rows.map(function(row) {
+    if (!row || !Number.isSafeInteger(row.task_id) || row.task_id < 1 || row.task_type === 'scale_up_deduction') return '';
+    var label = [row.task_code, row.label || row.task_name].filter(Boolean).join(' · ');
+    return '<option value="' + escapeHtml(row.task_id) + '">' + escapeHtml(label || String(row.task_id)) + '</option>';
+  }).join('');
+  if (!options) return _caseRetry(t('黄金批次读取失败'));
+  return '<div class="flex gap-2 mb-2"><select class="gw-select" id="caseSopGoldenSource" aria-label="' +
+    escapeHtml(t('选择黄金批次')) + '"><option value="">' + t('选择黄金批次') + '</option>' + options +
+    '</select><button class="gw-btn" ' + gwAction('case.generateSopFromSelection') + '>' +
+    t('生成 SOP 草稿') + '</button></div>';
+}
 
 function _caseUnwrap(res) {
   if (res && typeof res === 'object' && 'ok' in res) return res.ok ? (res.data != null ? res.data : true) : null;
@@ -131,7 +157,7 @@ function _renderGoldenEconPanel(goldenRows, econBooks) {
         '<td>' +
           (!formalEligible ? '<div role="status" style="font-size:calc(11px * var(--font-scale));color:var(--warning,var(--color-legacy-d97706));margin-bottom:4px">' + escapeHtml(t('经济输入不完整，补齐该任务的经济数据后才能生成 SOP。')) + '</div>' : '') +
           '<button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))"' + (formalEligible ? '' : ' disabled title="' + escapeHtml(t('请先完善经济输入后再以该批次生成 SOP')) + '"') + ' ' + gwAction('case.generateSop', parseInt(String(row.task_id), 10)) + '>' + icon('file-text', { size: 12 }) + ' ' + t('生成 SOP') + '</button>' +
-          (window._sandboxActive && row.task_id ? ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('case.trainingStart', 0, parseInt(String(row.task_id), 10)) + '>' + icon('play', { size: 12 }) + ' ' + t('进入沙盘') + '</button>' : '') +
+          (window._sandboxActive === true && Number.isSafeInteger(row.task_id) && row.task_id > 0 ? ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('case.trainingStart', 0, row.task_id) + '>' + icon('play', { size: 12 }) + ' ' + t('进入沙盘') + '</button>' : '') +
         '</td>' +
       '</tr>';
     });
@@ -145,6 +171,13 @@ function _renderGoldenEconPanel(goldenRows, econBooks) {
 }
 
 async function renderCaseReview() {
+  var seq = ++_caseRenderSeq;
+  var actor = currentUserInfo;
+  var nav = typeof _navSeq === 'number' ? _navSeq : null;
+  function active() {
+    return !!actor && actor === currentUserInfo && seq === _caseRenderSeq &&
+      currentPage === 'page-case-review' && (nav === null || nav === _navSeq);
+  }
   // 动态计算：让内容行填满可视区域
   _casePageSize = window.calcPageSize ? window.calcPageSize(40, 0) : 16;
   var el = getPageContentEl();
@@ -166,13 +199,19 @@ async function renderCaseReview() {
     _tlist.forEach(function(tk) { if (tk.id && tk.process_code) _taskProcessMap[tk.id] = tk.process_code; });
   } catch (e) { /* 任务列表加载失败，工艺列显示 — */ }
 
+  if (!active()) return;
   if (!el.querySelector('.toolbar')) showSkeleton(el, 4);
   var cases = [];
-  try { cases = await window.api.rule.listCaseReviews(); } catch (e) { /* ignore */ }
+  try { cases = _caseUnwrap(await window.api.rule.listCaseReviews()); } catch (e) { cases = null; }
+  if (!active()) return;
+  if (!Array.isArray(cases)) { el.innerHTML = _caseRetry(t('案例读取失败')); return; }
+  var sopSources = null;
+  try { sopSources = _caseUnwrap(await window.api.goldenBatch.list()); } catch (e) { /* 独立重试 */ }
+  if (!active()) return;
   var goldenRows = [];
   var econBooks = [];
   // E2/T2-2：经济模块已下线（默认关）时黄金批次经济面板整块不渲染，不只是空数据态
-  var _econModuleOn = (typeof window.moduleEnabled !== 'function') || window.moduleEnabled('economics');
+  var _econModuleOn = _caseEconomicsEnabled();
   if (_econModuleOn) {
     try {
       var selectedBookId = _caseGoldenBookId ? parseInt(String(_caseGoldenBookId), 10) : undefined;
@@ -181,6 +220,8 @@ async function renderCaseReview() {
     try { econBooks = _caseUnwrap(await window.api.econ.listBooks()) || []; } catch (e) { econBooks = []; }
   }
 
+  if (!active()) return;
+  _caseSopRows = [];
   // 关键字过滤（前端；listCaseReviews 全量加载）
   var filteredCases = _caseKeyword
     ? cases.filter(function(c) {
@@ -197,7 +238,7 @@ async function renderCaseReview() {
   var casesPage = filteredCases.slice(caseOffset, caseOffset + _casePageSize);
   var html = '<div class="page-container flex-col h-full" style="gap:12px">' +
     (_econModuleOn ? _renderGoldenEconPanel(goldenRows, econBooks) : '') +
-    _renderV5CaseToolsPanel() +
+    _renderV5CaseToolsPanel(sopSources) +
     '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
     '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">' +
       '<input id="caseKeywordInput" class="gw-input" style="width:200px" placeholder="' + escapeHtml(t('搜索案例名称/编码…')) + '" value="' + escapeHtml(_caseKeyword) + '" ' +
@@ -223,7 +264,7 @@ async function renderCaseReview() {
         '<td style="white-space:nowrap"><button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('case.viewCaseDetail', c.id) + '>' + t('详情') + '</button>' +
           (!c.golden_flag ? ' <button class="gw-btn" style="padding:4px 10px;font-size:calc(12px * var(--font-scale));background:rgba(245,158,11,0.15);color:var(--color-legacy-fbbf24);border:1px solid rgba(245,158,11,0.3)" ' + gwAction('case.markGolden', c.id) + '>' + t('标为黄金') + '</button>' : ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('case.cancelGolden', c.id) + '>' + t('取消黄金') + '</button>') +
           ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('case.toggleCaseEnabled', c.id, disabled) + '>' + (disabled ? t('启用') : t('停用')) + '</button>' +
-          (window._sandboxActive && c.linked_task_id ? ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('case.trainingStart', parseInt(String(c.id), 10), parseInt(String(c.linked_task_id), 10)) + '>' + icon('play', { size: 12 }) + ' ' + t('进入沙盘') + '</button>' : '') +
+          (window._sandboxActive === true && Number.isSafeInteger(c.id) && c.id > 0 && Number.isSafeInteger(c.linked_task_id) && c.linked_task_id > 0 ? ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale))" ' + gwAction('case.trainingStart', c.id, c.linked_task_id) + '>' + icon('play', { size: 12 }) + ' ' + t('进入沙盘') + '</button>' : '') +
           ' <button class="gw-btn-outline" style="padding:4px 10px;font-size:calc(12px * var(--font-scale));color:var(--danger);border-color:rgba(239,68,68,0.4)" ' + gwAction('case.deleteCaseReview', c.id) + '>' + t('删除') + '</button>' +
         '</td>' +
       '</tr>';
@@ -244,7 +285,7 @@ async function renderCaseReview() {
   _caseLoadTraceCodes();
 }
 
-function _renderV5CaseToolsPanel() {
+function _renderV5CaseToolsPanel(sopSources) {
   return '<div class="gw-card" style="padding:12px;flex:0 0 auto">' +
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">' +
       '<div>' +
@@ -264,7 +305,8 @@ function _renderV5CaseToolsPanel() {
       '</div>' +
       '<div>' +
         '<div style="font-weight:700;margin-bottom:8px">' + t('SOP 文档') + '</div>' +
-        '<div id="caseSopList" style="font-size:calc(12px * var(--font-scale));max-height:220px;overflow:auto">' + _renderSopList() + '</div>' +
+        _caseSopSource(sopSources) +
+        '<div id="caseSopList" style="font-size:calc(12px * var(--font-scale));max-height:220px;overflow:auto">' + t('加载中…') + '</div>' +
       '</div>' +
     '</div>' +
   '</div>';
@@ -334,12 +376,31 @@ function _renderSopList() {
     }).join('') + '</tbody></table>';
 }
 
-async function _caseRequestToken(op, reason) {
-  var key = op === 'trace.edit' ? 'trace' : 'sop';
-  if (_caseV5Token[key]) return _caseV5Token[key];
-  var token = await requestCapabilityToken(op, reason);
-  if (token) _caseV5Token[key] = token;
-  return token;
+// 主进程决定令牌有效期。失效时仅清本次使用的令牌；写操作不自动重放。
+async function _caseWrite(op, reason, adminOnly, invoke, failure) {
+  var actor = currentUserInfo;
+  if (!actor) return null;
+  if (adminOnly && actor.role !== 'admin') {
+    showToast(t('此操作仅限管理员'), 'error');
+    return null;
+  }
+  try {
+    var token = await acquireCapabilityToken(op, reason);
+    if (actor !== currentUserInfo) return null;
+    if (!token) { showToast(t('未完成验证，本次未提交。'), 'info'); return null; }
+    var r = await invoke(token);
+    if (actor !== currentUserInfo) return null;
+    if (r && (r.errorCode === 'CAPABILITY_REQUIRED' || r.errorCode === 'CAPABILITY_EXPIRED')) {
+      if (getCachedCapabilityToken(op) === token) clearCapabilityTokenCache(op);
+      showToast(t('验证已失效，本次未提交。请重新操作并验证。'), 'error');
+      return null;
+    }
+    if (r && r.ok === true) return r;
+    showToast(gwApiErr(r, failure), 'error');
+  } catch (e) {
+    if (actor === currentUserInfo) showToast(gwApiErr(e, failure), 'error');
+  }
+  return null;
 }
 
 window.caseTrace = async function(direction) {
@@ -354,64 +415,96 @@ window.caseTrace = async function(direction) {
 };
 
 window.caseSeedGenealogy = async function() {
-  var token = await _caseRequestToken('trace.edit', t('批次谱系回填会写入批次关系表，请输入密码确认'));
-  if (!token) return;
-  var r = await window.api.trace.seedAll(token);
-  if (!r || !r.ok) { showToast(gwApiErr(r, t('批次边回填失败')), 'error'); return; }
+  var r = await _caseWrite('trace.edit', t('批次谱系回填会写入批次关系表，请输入密码确认'), true, function(token) {
+    return window.api.trace.seedAll(token);
+  }, t('批次边回填失败'));
+  if (!r) return;
   showToast(t('批次边回填完成：新增 {n} 条', { n: r.data.inserted }), 'success');
   _caseLoadTraceCodes();
 };
 
 async function _caseLoadSops() {
-  if (!window.api.sop) return;
-  var r = await window.api.sop.list();
-  _caseSopRows = (r && r.ok && Array.isArray(r.data)) ? r.data : [];
+  var actor = currentUserInfo;
+  var seq = ++_caseSopSeq;
   var el = document.getElementById('caseSopList');
-  if (el) el.innerHTML = _renderSopList();
+  if (!el) return;
+  var r;
+  try { r = await window.api.sop.list(); } catch (e) { r = null; }
+  if (actor !== currentUserInfo || seq !== _caseSopSeq || currentPage !== 'page-case-review' ||
+      el !== document.getElementById('caseSopList')) return;
+  if (!r || r.ok !== true || !Array.isArray(r.data)) {
+    el.innerHTML = _caseRetry(t('SOP 文档读取失败'));
+    return;
+  }
+  _caseSopRows = r.data;
+  el.innerHTML = _renderSopList();
 }
 
 window.caseGenerateSop = async function(taskId) {
+  var actor = currentUserInfo;
+  var seq = _caseRenderSeq;
+  var nav = typeof _navSeq === 'number' ? _navSeq : null;
+  function active() {
+    return actor && currentUserInfo === actor && currentPage === 'page-case-review' && seq === _caseRenderSeq &&
+      (nav === null || nav === _navSeq);
+  }
+  if (!active() || !Number.isSafeInteger(taskId) || taskId < 1 || _caseSopBusy.has(taskId)) return;
+  _caseSopBusy.add(taskId);
   try {
-    var econRes = _caseUnwrap(await window.api.econ.calcTask(parseInt(String(taskId), 10)));
-    if (!econRes || econRes.status !== 'complete') {
-      showToast(t('经济输入不完整，不能以该批次生成 SOP'), 'error');
+    // 经济未启用时连 IPC 都没有注册；服务端也会按自身开关复核，不能只依赖按钮状态。
+    if (_caseEconomicsEnabled()) {
+      var econRes;
+      try { econRes = _caseUnwrap(await window.api.econ.calcTask(taskId)); }
+      catch (e) {
+        if (active()) showToast(t('无法核验该批次的经济输入，已阻止生成 SOP'), 'error');
+        return;
+      }
+      if (!active()) return;
+      if (!econRes || econRes.status !== 'complete') {
+        showToast(t('经济输入不完整，不能以该批次生成 SOP'), 'error');
+        return;
+      }
+    }
+    var r = await _caseWrite('sop.edit', t('生成 SOP 会写入 SOP 文档表，请输入密码确认'), false, function(token) {
+      if (!active()) return { ok: false };
+      return window.api.sop.generate(taskId, token);
+    }, t('SOP 生成失败'));
+    if (!r || !active()) return;
+    if (!r.data || !Number.isSafeInteger(r.data.sopId) || r.data.sopId < 1) {
+      showToast(t('未收到有效的 SOP 草稿编号，请刷新核对'), 'error');
       return;
     }
-  } catch (e) {
-    showToast(t('无法核验该批次的经济输入，已阻止生成 SOP'), 'error');
-    return;
-  }
-  var token = await _caseRequestToken('sop.edit', t('生成 SOP 会写入 SOP 文档表，请输入密码确认'));
-  if (!token) return;
-  var r = await window.api.sop.generate(parseInt(String(taskId), 10), token);
-  if (!r || !r.ok) { showToast(gwApiErr(r, t('SOP 生成失败')), 'error'); return; }
-  showToast(t('SOP 草稿已生成'), 'success');
-  _caseLoadSops();
+    showToast(t('SOP 草稿已生成'), 'success');
+    await _caseLoadSops();
+  } finally { _caseSopBusy.delete(taskId); }
 };
 
 window.caseExportSop = async function(id) {
-  var r = await window.api.sop.reportHtml(parseInt(String(id), 10), (typeof currentLang !== 'undefined' ? currentLang : 'zh'));
-  if (!r || !r.ok) { showToast(gwApiErr(r, t('SOP 报告生成失败')), 'error'); return; }
-  var out = await window.api.report.exportDocRegistered(r.data, 'SOP_' + id, { entity_type: 'sop_document', entity_id: parseInt(String(id), 10), report_type: 'sop_document' }, (typeof currentLang !== 'undefined' ? currentLang : 'zh'));
-  if (out && out.ok === false) showToast(gwApiErr(out, t('导出失败')), 'error');
-  else showToast(t('SOP 已导出'), 'success');
+  try {
+    var r = await window.api.sop.reportHtml(parseInt(String(id), 10), (typeof currentLang !== 'undefined' ? currentLang : 'zh'));
+    if (!r || r.ok !== true) { showToast(gwApiErr(r, t('SOP 报告生成失败')), 'error'); return; }
+    var out = await window.api.report.exportDocRegistered(r.data, 'SOP_' + id, { entity_type: 'sop_document', entity_id: parseInt(String(id), 10), report_type: 'sop_document' }, (typeof currentLang !== 'undefined' ? currentLang : 'zh'));
+    if (out && out.canceled) showToast(t('已取消导出'), 'info');
+    else if (out && out.ok === true) showToast(t('SOP 已导出'), 'success');
+    else showToast(gwApiErr(out, t('导出失败')), 'error');
+  } catch (e) { showToast(gwApiErr(e, t('导出失败')), 'error'); }
 };
 
 window.caseIssueSop = async function(id) {
-  var token = await _caseRequestToken('sop.edit', t('签发 SOP 后不可修改，请输入密码确认'));
-  if (!token) return;
-  var r = await window.api.sop.issue(parseInt(String(id), 10), token);
-  if (!r || !r.ok) { showToast(gwApiErr(r, t('SOP 签发失败')), 'error'); return; }
+  var r = await _caseWrite('sop.edit', t('签发 SOP 后不可修改，请输入密码确认'), true, function(token) {
+    return window.api.sop.issue(parseInt(String(id), 10), token);
+  }, t('SOP 签发失败'));
+  if (!r) return;
   showToast(t('SOP 已签发'), 'success');
   _caseLoadSops();
 };
 
 // R4：已签发 SOP 只读；编辑必须先派生新的草稿修订，绝不原地覆盖签发事实。
 window.caseCreateSopRevision = async function(id) {
-  var token = await _caseRequestToken('sop.edit', t('创建 SOP 修订版本会派生新的草稿，请输入密码确认'));
-  if (!token) return;
-  var r = await window.api.sop.createRevision(parseInt(String(id), 10), token);
-  if (!r || !r.ok) { showToast(gwApiErr(r, t('创建 SOP 修订版本失败')), 'error'); return; }
+  var r = await _caseWrite('sop.edit', t('创建 SOP 修订版本会派生新的草稿，请输入密码确认'), true, function(token) {
+    return window.api.sop.createRevision(parseInt(String(id), 10), token);
+  }, t('创建 SOP 修订版本失败'));
+  if (!r) return;
   showToast(t('已创建 SOP 修订草稿，原签发版本保持只读'), 'success');
   _caseLoadSops();
 };
@@ -478,78 +571,144 @@ function _renderSopEnvelope(content) {
   return '<div style="font-weight:600;font-size:calc(11px * var(--font-scale));margin-bottom:6px">' + t('操作包络带（P10–P90）') + '</div>' + html;
 }
 
-// 候选任务缓存：供「预览确认」步骤展示所选任务信息（避免再发一次请求）
-var _ccTaskCache = [];
+// T09：只在所属弹窗持有预览，不跨用户、页面或重开的弹窗复用。
+var _ccSessions = new WeakMap();
+var _ccSaving = new Set();
+var _ccStatuses = ['feedback_completed', 'reviewing', 'review_completed', 'archived'];
+
+function _ccOpen(body, footer, state) {
+  showModal(t('从任务创建案例复盘'), body, footer);
+  var dialog = document.getElementById('globalModal');
+  _ccSessions.set(dialog, state);
+  return dialog;
+}
+
+function _ccCurrent(dialog) {
+  var state = _ccSessions.get(dialog);
+  return state && currentPage === 'page-case-review' && currentUserInfo === state.actor &&
+    currentUserInfo.id === state.actorId && document.getElementById('globalModal') === dialog &&
+    dialog.open && !dialog.classList.contains('closing') ? state : null;
+}
+
+window['leave_page-case-review'] = function() {
+  var dialog = document.getElementById('globalModal');
+  if (_ccSessions.delete(dialog)) closeModal();
+};
+
+async function _ccTasks(dialog) {
+  var result = await window.api.task.list({ task_statuses: _ccStatuses.slice(), limit: 200, offset: 0 });
+  if (!_ccCurrent(dialog)) return [];
+  var tasks = Array.isArray(result) ? result : result && result.ok !== false && result.tasks;
+  var cases = await window.api.rule.listCaseReviews();
+  if (!Array.isArray(tasks) || !Array.isArray(cases)) throw new Error('Invalid case list');
+  var reviewed = new Set(cases.map(function(c) { return c.linked_task_id; }));
+  return tasks.filter(function(task) {
+    return task && Number.isSafeInteger(task.id) && task.id > 0 && !reviewed.has(task.id) &&
+      _ccStatuses.indexOf(task.task_status) !== -1 && task.task_type !== 'scale_up_deduction';
+  }).map(function(task) {
+    return { id:task.id, code:task.task_code, name:task.task_name, status:task.task_status, type:task.task_type };
+  });
+}
 
 window.showCreateCaseFromTaskModal = async function() {
-  var tasks = [];
+  if (currentPage !== 'page-case-review' || !currentUserInfo) return;
+  var state = { actor:currentUserInfo, actorId:currentUserInfo.id };
+  var dialog = _ccOpen(t('加载中…'), '', state);
+  var cancel = '<button class="btn btn-outline" ' + gwAction('case.closeModal') + '>' + t('取消') + '</button>';
   try {
-    // 问题#4：完成反馈即可复盘——候选任务从「仅复盘完成」放宽到「反馈完成及之后」的全部状态
-    var result = await window.api.task.list({ task_statuses: ['feedback_completed', 'reviewing', 'review_completed', 'archived'], limit: 200, offset: 0 });
-    tasks = result && result.tasks ? result.tasks : (Array.isArray(result) ? result : []);
-  } catch(e) { tasks = []; }
-  // 已复盘任务过滤：已经创建过案例复盘的任务（linked_task_id）从候选中剔除，
-  // 避免对同一任务重复复盘（修复"复盘完成的任务仍可继续复盘"）。
-  try {
-    var existingCases = await window.api.rule.listCaseReviews();
-    var reviewedIds = {};
-    (existingCases || []).forEach(function(c) { if (c.linked_task_id != null) reviewedIds[c.linked_task_id] = true; });
-    tasks = tasks.filter(function(t) { return !reviewedIds[t.id]; });
-  } catch (e) { /* 列举失败时不过滤，保持可用 */ }
-  _ccTaskCache = tasks;
-  var taskOpts = tasks.length === 0
-    ? '<option value="">' + t('暂无可复盘任务（反馈已完成且尚未复盘）') + '</option>'
-    : '<option value="">' + t('请选择任务...') + '</option>' + tasks.map(function(t) {
-        return '<option value="' + t.id + '">[' + escapeHtml(t.task_code) + '] ' + escapeHtml(t.task_name) + '（' + escapeHtml(window.t(taskStatusLabels[t.task_status] || t.task_status)) + '）</option>';
-      }).join('');
-  var body = '<div class="form-group">' +
-    '<label class="form-label">' + t('关联任务（完成反馈即可复盘）') + '</label>' +
-    '<select class="form-select" id="ccTaskId">' + taskOpts + '</select>' +
-  '</div>' +
-  (tasks.length === 0 ? '<p style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);margin-top:8px">' + t('所有已完成反馈的任务均已复盘，或暂无已完成反馈的任务。') + '</p>' : '');
-  // 4.2：创建前增加「预览确认」一步，避免选完即建少了一层互动
-  var footer = '<button class="btn btn-outline" ' + gwAction('case.closeModal') + '>' + t('取消') + '</button>' +
-    '<button class="btn btn-primary" ' + gwAction('case.previewCaseFromTask') + (tasks.length === 0 ? ' disabled' : '') + '>' + t('下一步：预览') + '</button>';
-  showModal(t('从任务创建案例复盘'), body, footer);
-};
-
-// 4.2：第二步——展示将生成的案例复盘概要，确认后再真正创建
-window.previewCaseFromTask = function() {
-  var sel = document.getElementById('ccTaskId');
-  var taskId = sel ? parseInt(sel.value, 10) : 0;
-  if (!taskId) { showToast(t('请选择关联任务'), 'error'); return; }
-  var task = null;
-  for (var i = 0; i < _ccTaskCache.length; i++) { if (_ccTaskCache[i].id === taskId) { task = _ccTaskCache[i]; break; } }
-  if (!task) { showToast(t('未找到该任务，请重新选择'), 'error'); return; }
-  function row(label, value) {
-    return '<div class="detail-item"><div class="label">' + label + '</div><div class="value">' + value + '</div></div>';
+    var tasks = await _ccTasks(dialog);
+    if (!_ccCurrent(dialog)) return;
+    state.tasks = tasks;
+    var options = tasks.map(function(task) {
+      return '<option value="' + task.id + '">[' + escapeHtml(task.code) + '] ' + escapeHtml(task.name) +
+        '（' + escapeHtml(t(taskStatusLabels[task.status] || task.status)) + '）</option>';
+    }).join('');
+    var body = tasks.length ? '<label class="form-label" for="ccTaskId">' + t('请选择关联任务') + '</label>' +
+      '<select class="form-select" id="ccTaskId"><option value="">' + t('请选择任务...') + '</option>' + options + '</select>' :
+      t('暂无可复盘任务（反馈已完成且尚未复盘）');
+    _ccOpen(body, cancel + (tasks.length ? '<button class="btn btn-primary" ' +
+      gwAction('case.previewCaseFromTask') + '>' + t('下一步：预览') + '</button>' : ''), state);
+  } catch (e) {
+    if (_ccCurrent(dialog)) _ccOpen(t('加载失败'), cancel, state);
   }
-  var body = '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:12px">' +
-      t('将基于下列任务创建一条案例复盘，请确认：') + '</div>' +
-    '<div class="detail-grid">' +
-      row(t('任务编码'), escapeHtml(task.task_code)) +
-      row(t('任务名称'), escapeHtml(task.task_name)) +
-      row(t('任务类型'), escapeHtml(window.t(taskTypeLabels[task.task_type] || task.task_type))) +
-      row(t('任务状态'), escapeHtml(window.t(taskStatusLabels[task.task_status] || task.task_status))) +
-      row(t('案例名称'), escapeHtml(task.task_name) + ' ' + t('案例')) +
-      row(t('案例类型'), t('成功案例') + '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">（' + t('可在创建后于详情中调整') + '）</span>') +
-    '</div>' +
-    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:10px;line-height:1.6">' +
-      t('结果摘要将取自任务的目标摘要；创建后可标记黄金案例、补充复盘摘要、或启用/停用/删除。') + '</div>';
-  var footer = '<button class="btn btn-outline" ' + gwAction('case.showCreateCaseFromTaskModal') + '>' + t('← 返回') + '</button>' +
-    '<button class="btn btn-primary" ' + gwAction('case.createCaseFromTask', taskId) + '>' + t('确认创建') + '</button>';
-  showModal(t('确认创建案例复盘'), body, footer);
 };
 
-window.createCaseFromTask = async function(taskId) {
-  taskId = parseInt(taskId, 10);
-  if (!taskId) { showToast(t('请选择关联任务'), 'error'); return; }
+async function _ccCounts(id) {
+  var s = await window.api.loop.generateDeviationSummary(id);
+  if (s === null) return null;
+  var counts = [s.accepted_count, s.partially_accepted_count, s.rejected_count, s.pending_count];
+  if (s.ok === false || !Number.isSafeInteger(s.total_recommendations) ||
+      !counts.every(function(n) { return Number.isSafeInteger(n) && n >= 0; }) ||
+      counts.reduce(function(a,b) { return a+b; }, 0) !== s.total_recommendations) {
+    throw new Error('Invalid deviation summary');
+  }
+  return s.total_recommendations ? counts : null;
+}
+
+window.previewCaseFromTask = async function() {
+  var dialog = document.getElementById('globalModal');
+  var state = _ccCurrent(dialog);
+  if (!state || !state.tasks || state.busy) return;
+  var sel = dialog.querySelector('#ccTaskId');
+  var task = state.tasks.find(function(item) { return sel && String(item.id) === sel.value; });
+  if (!task) { showToast(t('请选择关联任务'), 'error'); return; }
+  state.busy = sel.disabled = true;
   try {
-    await window.api.rule.createCaseReviewFromTask(taskId);
+    var counts = await _ccCounts(task.id);
+    if (!_ccCurrent(dialog) || sel.value !== String(task.id)) return;
+    var eligible = counts && !counts[3] && (counts[1] > 0 || (counts[0] > 0 && counts[2] > 0));
+    var body = '<p>[' + escapeHtml(task.code) + '] ' + escapeHtml(task.name) + '</p>';
+    if (counts) {
+      body += '<div class="detail-grid">' +
+        [t('采纳'), t('部分采纳'), t('驳回'), t('待决')].map(function(label,i) {
+          return '<div class="detail-item"><div class="label">' + label + '</div><div class="value">' + escapeHtml(counts[i]) + '</div></div>';
+        }).join('') + '</div>';
+    }
+    body += '<p>' + t('这里只记录建议的决策差异，不代表已执行或已验证效果。') + '</p>';
+    var footer = '<button class="btn btn-outline" ' + gwAction('case.showCreateCaseFromTaskModal') + '>' + t('← 返回') + '</button>';
+    if (eligible) {
+      footer += '<button class="btn btn-primary" ' + gwAction('case.createCaseFromTask', task.id) + '>' + t('记录决策偏差') + '</button>';
+    } else {
+      body += '<p>' + (!counts ? t('暂无建议，不能记录偏差。') : counts[3] ? t('仍有待决建议，请先完成决策。') :
+        t('全部采纳或全部驳回，不记为偏差案例。')) + '</p>';
+    }
+    _ccOpen(body, footer, { actor:state.actor, actorId:state.actorId, task:eligible ? task : null, counts:counts });
+  } catch (e) {
+    if (_ccCurrent(dialog)) showToast(t('无法核实决策汇总，请重试。'), 'error');
+  } finally {
+    state.busy = sel.disabled = false;
+  }
+};
+
+window.createCaseFromTask = async function(taskId, el) {
+  var dialog = document.getElementById('globalModal');
+  var state = _ccCurrent(dialog);
+  if (!state || !state.task || state.task.id !== taskId || state.busy || _ccSaving.has(taskId) ||
+      (el && !dialog.contains(el))) return;
+  state.busy = true;
+  if (el) el.disabled = true;
+  _ccSaving.add(taskId);
+  try {
+    // 提交前重读展示依据；最终资格与重复创建仍由主进程事务裁决。
+    var tasks = await _ccTasks(dialog);
+    if (!_ccCurrent(dialog)) return;
+    if (!tasks.some(function(task) { return JSON.stringify(task) === JSON.stringify(state.task); })) throw new Error('Task changed');
+    var counts = await _ccCounts(taskId);
+    if (!_ccCurrent(dialog)) return;
+    if (!counts || !counts.every(function(n,i) { return state.counts[i] === n; })) throw new Error('Summary changed');
+    var result = await window.api.rule.createCaseReviewFromTask(taskId);
+    if (!_ccCurrent(dialog)) return;
+    if (!result || result.ok === false || !Number.isSafeInteger(result.id) || result.id <= 0 ||
+        result.linked_task_id !== taskId || result.case_type !== 'deviation' ||
+        (result.golden_flag !== false && result.golden_flag !== 0)) throw new Error('Invalid case receipt');
     closeModal();
-    showToast(t('案例复盘创建成功'), 'success');
+    showToast(t('已记录决策偏差'), 'success');
     renderCaseReview();
-  } catch (e) { showToast(t('创建失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
+  } catch (e) {
+    if (_ccCurrent(dialog)) showToast(t('未确认记录成功，请返回核对任务后重新预览。'), 'error');
+  } finally {
+    _ccSaving.delete(taskId);
+  }
 };
 
 window.viewCaseDetail = async function(caseId) {
@@ -568,7 +727,7 @@ window.viewCaseDetail = async function(caseId) {
     body += '<div class="detail-body-block is-primary"><div class="block-title">' + t('复盘摘要') + '</div><div class="block-content">' + _renderReviewSummary(c.review_summary, c.deviation_summary) + '</div></div>';
     if (c.result_summary) body += window._detailBodyBlock(t('结果摘要'), escapeHtml(c.result_summary));
     if (c.deviation_summary) body += window._detailBodyBlock(t('偏差摘要'), escapeHtml(c.deviation_summary));
-    if (c.linked_task_id && window.api.econ && window.api.econ.equipmentLoss) {
+    if (_caseEconomicsEnabled() && c.linked_task_id && window.api.econ && window.api.econ.equipmentLoss) {
       try {
         var lossRows = _caseUnwrap(await window.api.econ.equipmentLoss(parseInt(String(c.linked_task_id), 10))) || [];
         body += window._detailBodyBlock(t('设备健康经济损失'), _renderCaseEquipmentLoss(lossRows));
@@ -764,9 +923,18 @@ gwRegisterActions({
   'case.goldenSetSort': function (el) { caseGoldenSetSort(el.value); },
   'case.goldenSetMinScore': function (el) { caseGoldenSetMinScore(el.value); },
   'case.goldenRefresh': function () { caseGoldenRefresh(); },
-  'case.generateSop': function (taskId) { caseGenerateSop(taskId); },
+  'case.generateSop': function (taskId) { return caseGenerateSop(taskId); },
+  'case.generateSopFromSelection': function () {
+    var source = document.getElementById('caseSopGoldenSource');
+    var value = source && source.value;
+    if (!value || !/^[1-9][0-9]*$/.test(value)) { showToast(t('选择黄金批次'), 'info'); return; }
+    return caseGenerateSop(parseInt(value, 10));
+  },
   // 原两处内联共用同一全局函数，仅参数不同（0/沙盘入口 vs c.id/行内入口），合并为一个 action
-  'case.trainingStart': function (caseId, taskId) { trainingStartFromCase(caseId, taskId); },
+  'case.trainingStart': function (caseId, taskId, el) {
+    if (currentPage !== 'page-case-review' || !el || !getPageContentEl() || !getPageContentEl().contains(el)) return;
+    return trainingStartFromCase(caseId, taskId);
+  },
   'case.keywordInput': _caseKeywordInputHandler,
   // 原两处内联（工具栏 + 预览返回）共用同一全局函数
   'case.showCreateCaseFromTaskModal': function () { showCreateCaseFromTaskModal(); },
@@ -785,5 +953,5 @@ gwRegisterActions({
   // 原两处内联（关联任务预览取消 + 详情弹窗关闭）共用同一全局函数
   'case.closeModal': function () { closeModal(); },
   'case.previewCaseFromTask': function () { previewCaseFromTask(); },
-  'case.createCaseFromTask': function (taskId) { createCaseFromTask(taskId); }
+  'case.createCaseFromTask': function (taskId, el) { return createCaseFromTask(taskId, el); }
 });

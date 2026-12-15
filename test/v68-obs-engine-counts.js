@@ -2,7 +2,7 @@
 const assert=require('assert'),fs=require('fs'),os=require('os'),path=require('path');
 const {app}=require('electron');const {loadRenderer}=require('./helpers/renderer-vm');
 let failed=0,passed=0;async function test(name,fn){try{await fn();passed++;console.log('PASS '+name);}catch(e){failed++;console.error('FAIL '+name+': '+e.stack);}}
-app.whenReady().then(async()=>{const dir=fs.mkdtempSync('E:/CogniG-scratch/v68-obs6-');let d;try{
+app.whenReady().then(async()=>{const dir=fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/v68-obs6-'));let d;try{
 app.setPath('userData',dir);d=require('../dist/main/database');d.initDatabase(path.join(dir,'counts.db'));const db=d.getDatabase();
 db.prepare("INSERT INTO process_defs(process_code,process_name) VALUES ('obs6','测试工艺')").run();
 db.prepare("INSERT INTO field_dictionary(field_code,field_name,unit,process_code) VALUES ('obs6_label','测试化验','%', 'obs6')").run();

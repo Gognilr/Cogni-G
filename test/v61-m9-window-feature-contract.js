@@ -151,6 +151,7 @@ app.whenReady().then(async () => {
         const BetterSqlite = require('better-sqlite3');
         const d = new BetterSqlite(copyPath);
         // The v68 round-trip runs on a current-schema copy; unwind later empty packages first.
+        require('./domains/migration-reliability').reverseEvidenceFixturePacks(d, mig);
         mig119.reverseV119ForTest(d);
         mig118.reverseV118ForTest(d);
         mig117.reverseV117ForTest(d);
@@ -312,11 +313,39 @@ app.whenReady().then(async () => {
       console.log('TC61-WINFEAT-005 通过：六层包携带 fluctuation_value，预测输入契约闭合');
     }
 
+    // 仅隔离 ML 进程边界；真实配置、准入、收据与审计仍走服务。捕获入池请求不代表训练成功。
+    function capturePool(captured, schemas) {
+      const original = { callMLService: mlBridge.callMLService, trainFromSamples: mlBridge.trainFromSamples,
+        getTrainStatus: mlBridge.getTrainStatus, awaitTrainingOutcome: mlBridge.awaitTrainingOutcome,
+        trainingVersionFor: mlBridge.trainingVersionFor };
+      mlBridge.callMLService = async (route, body) => {
+        assert.strictEqual(route, '/set_schema');
+        assert.strictEqual(body.process_code, 'M9-PC');
+        assert.strictEqual(body.config_revision, db.prepare("SELECT revision FROM ml_training_configs WHERE process_code='M9-PC'").get().revision);
+        assert.deepStrictEqual(body.label_cols, ['M9_SOFT']);
+        assert.ok(body.feature_cols.includes('M9_TEMP__std'));
+        schemas.push(body);
+        return { ok: true, process_code: body.process_code, config_revision: body.config_revision };
+      };
+      mlBridge.trainFromSamples = async (samples, pc, runId, replace, hash, contract) => {
+        assert.strictEqual(pc, 'M9-PC');
+        assert.strictEqual(samples.length, 1);
+        assert.strictEqual(hash, PINNED_HASH_V2);
+        assert.strictEqual(contract.revision, schemas.at(-1).config_revision);
+        captured.push({ samples, pc, runId });
+        return { ok: true, added: samples.length, total: samples.length };
+      };
+      mlBridge.getTrainStatus = async () => ({ status: 'idle', service_state: 'ready' });
+      mlBridge.awaitTrainingOutcome = async () => ({ trained: false, timedOut: false, status: 'idle',
+        message: '合成夹具仅捕获样本，未训练', metrics: {}, modelLoaded: false, sampleCount: 1 });
+      mlBridge.trainingVersionFor = async () => assert.fail('未训练，不应读取训练工件');
+      return () => Object.assign(mlBridge, original);
+    }
+
     // ── TC61-WINFEAT-006：稳态窗入池样本键契约（ML 边界捕获桩） ─────────────
     {
-      const captured = [];
-      const orig = mlBridge.trainFromSamples;
-      mlBridge.trainFromSamples = async (samples, pc) => { captured.push({ samples, pc }); return { ok: true, total: samples.length }; };
+      const captured = [], schemas = [];
+      const restore = capturePool(captured, schemas);
       try {
         // 时间范围刻意错开 007 的化验命中窗——两个已确认同窗同工艺会让配对因歧义（2 命中）拒绝，
         // 那正是 M2 防错批的既有纪律，夹具不能自己踩上去。
@@ -326,8 +355,65 @@ app.whenReady().then(async () => {
         const winId2 = db.prepare('SELECT window_id FROM steady_state_windows ORDER BY window_id DESC LIMIT 1').get().window_id;
         const res = await histSvc.confirmWindows([winId2], 'ml_pool', { operatorName: 'M9测试' });
         assert.strictEqual(res.confirmed, 1, '006: ml_pool 确认必须成功');
+        assert.strictEqual(res.mlTotal, 0);
+        assert.match(res.warning || '', /没有产品质量标签.*未进入训练池/);
+        assert.strictEqual(db.prepare('SELECT status FROM steady_state_windows WHERE window_id=?').get(winId2).status, 'confirmed');
+        assert.deepStrictEqual([schemas.length, captured.length], [0, 0]);
+        for (const table of ['model_training_candidates', 'ml_training_configs', 'model_training_runs']) {
+          assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM ' + table + ' WHERE process_code=?').get('M9-PC').n, 0);
+        }
+
+        // 正对照：独立时段、同一工艺，实走原始回执→规范观测→H1，不借用 field_series 等级。
+        const times = [0, 1, 2, 3].map(h => localNaive(nowMs - 6 * DAY + h * 3600000));
+        const symmetric = (m, s) => [m - s, m + s, m + s, m - s];
+        const values = { M9_TEMP: symmetric(MEAN_TEMP, STD_TEMP), M9_PRES: symmetric(MEAN_PRES, STD_PRES),
+          M9_SOFT: [78.4, 78.5, 78.6, 78.7] };
+        const fields = Object.keys(values);
+        const receipt = writeImportReceipt({
+          fileName: 'm9-labelled.json', fileSha256: require('node:crypto').createHash('sha256').update(JSON.stringify({ times, values })).digest('hex'),
+          rowCount: times.length, timeFrom: times[0], timeTo: times[3], status: 'imported', importedBy: 'M9测试',
+          processCode: 'M9-PC', sourceDeclaredBy: 'M9测试', sourceDeclaredAt: ts,
+        }, db);
+        db.transaction(() => {
+          fields.forEach((tag, columnIndex) => writeRawColumn(db, receipt, { tag, columnIndex },
+            times.map((sampledAt, i) => ({ sampledAt, value: values[tag][i] }))));
+          deriveReceiptFields(db, receipt, {
+            byTag: new Map(fields.map(field_code => [field_code, { field_code, scale: 1, offset: 0 }])), ignored: new Set(),
+          });
+          db.prepare("INSERT INTO historian_receipt_bindings(batch_id,reason,created_at) VALUES (?,'IMPORT',?)").run(receipt, ts);
+        })();
+        histSvc.runImportQualityAssessment(receipt, 'M9测试');
+        const ids = fields.map(code => receipt + '#' + code).sort();
+        for (const id of ids) {
+          assert.deepStrictEqual(db.prepare("SELECT grade,gate_status FROM data_quality_assessments WHERE entity_type='import_receipt_field' AND entity_id=?").get(id),
+            { grade: 'A', gate_status: 'PASS' }, '006: ' + id + ' 必须通过正式质量门');
+        }
+        const stats = JSON.parse(statsJson);
+        for (const code of ['M9_TEMP', 'M9_PRES']) {
+          stats[code].n = times.length;
+          stats[code].slope = 0;
+          const variance = values[code].reduce((v, x) => v + (x - stats[code].mean) ** 2, 0) / times.length;
+          assert.ok(Math.abs(Math.sqrt(variance) - stats[code].std) < 1e-9);
+        }
+        const written = db.prepare(`INSERT INTO steady_state_windows(batch_id,win_start,win_end,stats_json,status,process_code,data_origin)
+          SELECT batch_id,?,?,?,'candidate',process_code,data_origin FROM historian_import_batches
+          WHERE batch_id=? AND process_code='M9-PC'`).run(times[0], times[3], JSON.stringify(stats), receipt);
+        assert.strictEqual(written.changes, 1);
+        const labelledId = Number(written.lastInsertRowid);
+        const labelled = await histSvc.confirmWindows([labelledId], 'ml_pool', {
+          operatorName: 'M9测试', labels: { [labelledId]: { M9_SOFT: values.M9_SOFT[2] } },
+        });
+        assert.deepStrictEqual([labelled.confirmed, labelled.mlTotal, labelled.training_shortfalls.length], [1, 1, 1]);
+        assert.strictEqual(schemas.length, 1);
+        assert.strictEqual(captured[0].samples[0]._steady_state_window_id, labelledId);
+        assert.strictEqual(captured[0].samples[0].M9_SOFT, values.M9_SOFT[2]);
+        const row = db.prepare(`SELECT r.status,c.dataset_snapshot_json FROM model_training_runs r
+          JOIN model_training_candidates c ON c.id=r.candidate_id WHERE r.process_code='M9-PC' AND r.training_run_id=?`).get(captured[0].runId);
+        assert.strictEqual(row.status, 'failed', '006: 捕获样本不能登记为训练成功');
+        assert.deepStrictEqual(JSON.parse(row.dataset_snapshot_json).entities.map(ref => [ref.entityType, ref.entityId]).sort(),
+          ids.map(id => ['import_receipt_field', id]));
       } finally {
-        mlBridge.trainFromSamples = orig;
+        restore();
       }
       assert.strictEqual(captured.length, 1, '006: 单工艺样本必须只进一个工艺池');
       assert.strictEqual(captured[0].pc, 'M9-PC', '006: 样本必须路由到本工艺池');
@@ -361,16 +447,17 @@ app.whenReady().then(async () => {
         ingestObservations(db, impId, [{ fieldCode: 'M9_SOFT', sampledAt: labelAt, value: 78.5 }]);
       })();
 
-      const captured = [];
-      const orig = mlBridge.trainFromSamples;
-      mlBridge.trainFromSamples = async (samples, pc) => { captured.push({ samples, pc }); return { ok: true, total: samples.length }; };
+      const captured = [], schemas = [];
+      const restore = capturePool(captured, schemas);
       let pairRes;
       try {
         pairRes = await histSvc.pairLabelsWithFeatures({ commit: true });
       } finally {
-        mlBridge.trainFromSamples = orig;
+        restore();
       }
       assert.strictEqual(pairRes.committed, 1, '007: 一条化验值必须配成一条样本');
+      assert.deepStrictEqual([schemas.length, captured.length, pairRes.training_runs.length], [1, 1, 1]);
+      assert.strictEqual(pairRes.training_runs[0].trained, false);
       const sample = captured[0].samples[0];
       // V6.7 J30：本用例原来断言"配对样本基础键 = 窗 mean"——那正是缺陷本身：
       // 同一个窗内的每条化验值都会拿到**同一个**特征向量，模型只能学出常数。

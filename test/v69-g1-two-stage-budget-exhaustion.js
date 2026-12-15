@@ -9,7 +9,7 @@ const { buildWorld, dist } = require('./helpers/s4-deduction-world');
 
 let failed = 0;
 app.whenReady().then(async () => {
-  const scratch = fs.mkdtempSync('E:/CogniG-scratch/v69-g1-budget-');
+  const scratch = fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g1-budget-'));
   let database;
   let transport;
   let originalExecute;

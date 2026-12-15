@@ -1,3 +1,4 @@
+import { readRejectionReasons } from '../shared/contracts/rejection-reasons';
 import { TaskDetail } from '../shared/types';
 import { TaskType } from '../shared/enums';
 import { promptTemplateRepository } from '../repositories/prompt-template-repository';
@@ -131,8 +132,7 @@ export class PromptRenderingService {
     // 才是可断言的不变量，两处持久化也随之名副其实。
     // 本地路径不清洗——数据不出本机，保留真实名才能激活本机化工知识库（与
     // scrubMessagesForOutbound 的 isLocalProvider 分支同判据：boundCtx 非空即云端）。
-    // 幂等：别名编号按 node_code 排序确定，与消息层重复执行不会产生第二套代号。
-    // 不触碰 field_code（位号含短横、字段码是蛇形，无子串交集），restore() 回填链路不受影响。
+    // 任务级伪名与消息层共享，重复清洗保持同一代号。回包按同一词表还原字段与设备。
     const cloud = !!boundCtx;
     const systemText = cloud ? scrubOutboundText(taskDetail.task.id, systemTextRaw) : systemTextRaw;
     const userText = cloud ? scrubOutboundText(taskDetail.task.id, userTextRaw) : userTextRaw;
@@ -216,16 +216,7 @@ export class PromptRenderingService {
         const rejectedRecs = recommendationRepository.getRejectedRecommendationsForTasks(similarTaskIds, 10);
         if (rejectedRecs.length > 0) {
           rejectionHistoryText = rejectedRecs.slice(0, 3).map((r, i) => {
-            let tagsStr = '—';
-            try {
-              const tagArr = JSON.parse(r.rejection_tags_json || '[]');
-              if (Array.isArray(tagArr)) {
-                // 兼容两种格式：字符串数组 ["material.quality"] 或对象数组 [{id, label}]
-                tagsStr = tagArr.map((t: unknown) =>
-                  typeof t === 'string' ? t : (t as { label?: string; id?: string }).label || (t as { id?: string }).id || ''
-                ).filter(Boolean).join('、') || '—';
-              }
-            } catch { /* skip */ }
+            const tagsStr = readRejectionReasons(r.rejection_tags_json).promptText || '—';
             const lines: string[] = [
               `[${i + 1}] 任务「${r.task_name}」（${r.task_code}）`,
               `    操作目标：${r.action_target_name || '—'}（${r.goal_text || '—'}）`,
@@ -314,6 +305,8 @@ export class PromptRenderingService {
     // 图谱注入路径不变，见 external-model-call-service 的 _graphSystemPrompt。
     // 同时移除的还有 `input_context`：六层数据在 userContent 里已作为独立 JSON 附加
     // （见 COMMON_DATA_PROMPT 的说明段），模板再引一份等于同一份数据外发两遍、白占 C5 预算。
+    // 两类文档都是本机资料。即便调用方夹带命中，只要有任一云端脱敏标记就不读取。
+    const omitLocalDocs = !!boundCtx || !!desensitizedContext;
     return {
       task: JSON.stringify({
         task_code: task.task_code,
@@ -337,9 +330,9 @@ export class PromptRenderingService {
       // 等于给模型塞另一套量纲的数字，还白占 C5 预算（超限时被删的是真实数据，不是这些块）。
       few_shot_examples: boundCtx ? '' : this._buildFewShotBlock(task.task_type, task.id),
       // G9：本厂资料证据区块（plant_doc 类文档 RAG 检索结果）
-      plant_doc_evidence: ragBlocks?.plant_docs ?? '（暂无本厂资料知识库文档，或 RAG 服务未就绪）',
+      plant_doc_evidence: omitLocalDocs ? '' : (ragBlocks?.plant_docs ?? '（暂无本厂资料知识库文档，或 RAG 服务未就绪）'),
       // G9：行业参考知识区块（industry_ref 类文档 RAG 检索结果）
-      industry_ref_knowledge: ragBlocks?.industry_refs ?? '（暂无行业参考文献，或 RAG 服务未就绪）',
+      industry_ref_knowledge: omitLocalDocs ? '' : (ragBlocks?.industry_refs ?? '（暂无行业参考文献，或 RAG 服务未就绪）'),
     };
   }
 

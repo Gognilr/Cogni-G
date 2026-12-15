@@ -26,7 +26,7 @@ export interface AttentionQueryResult {
   offset: number;
 }
 
-interface AttentionQueryParams { limit?: unknown; offset?: unknown; severity?: unknown; showMuted?: unknown; }
+interface AttentionQueryParams { limit?: unknown; offset?: unknown; severity?: unknown; showMuted?: unknown; outstandingOnly?: unknown; }
 
 interface CandidateRow {
   id: number;
@@ -73,7 +73,7 @@ const CANDIDATE_CTE = `
   )`;
 
 function normalizeParams(rawParams?: unknown): {
-  limit: number; offset: number; severity: AttentionSeverity | ''; showMuted: boolean;
+  limit: number; offset: number; severity: AttentionSeverity | ''; showMuted: boolean; outstandingOnly: boolean;
 } {
   const params = rawParams && typeof rawParams === 'object' ? rawParams as AttentionQueryParams : {};
   const requestedLimit = parseInt(String(params.limit == null ? 20 : params.limit), 10);
@@ -85,6 +85,7 @@ function normalizeParams(rawParams?: unknown): {
     severity: severityValue === 'critical' || severityValue === 'high' || severityValue === 'medium'
       ? severityValue : '',
     showMuted: params.showMuted === true,
+    outstandingOnly: params.outstandingOnly === true,
   };
 }
 
@@ -96,12 +97,13 @@ export function queryAttentionOutstanding(
 ): AttentionQueryResult {
   const normalized = normalizeParams(rawParams);
   const adminScope = actor.role === 'admin' ? 1 : 0;
-  const filterArgs = [adminScope, actor.id, normalized.severity, normalized.severity, normalized.showMuted ? 1 : 0];
+  const filterArgs = [adminScope, actor.id, normalized.severity, normalized.severity, normalized.showMuted ? 1 : 0, normalized.outstandingOnly ? 1 : 0];
 
   const countRow = db.prepare(`${CANDIDATE_CTE}
     SELECT COUNT(*) AS total FROM candidates
      WHERE (? = '' OR severity = ?)
        AND (? = 1 OR ack_state != 'muted')
+       AND (? = 0 OR ack_state != 'acknowledged')
   `).get(...filterArgs) as { total: number };
 
   const counts = db.prepare(`${CANDIDATE_CTE}
@@ -120,6 +122,7 @@ export function queryAttentionOutstanding(
       FROM candidates
      WHERE (? = '' OR severity = ?)
        AND (? = 1 OR ack_state != 'muted')
+       AND (? = 0 OR ack_state != 'acknowledged')
   ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 ELSE 2 END,
            created_at DESC, id DESC
      LIMIT ? OFFSET ?

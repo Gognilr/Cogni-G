@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'..');
-if(!process.versions.electron){const dir=fs.mkdtempSync('E:/CogniG-scratch/v69-g8-cursor-plan-');const env={...process.env,G8_PLAN_DIR:dir};delete env.NODE_ENV;delete env.ELECTRON_RUN_AS_NODE;let code=1;try{const r=require('node:child_process').spawnSync(require('electron'),['--no-sandbox',__filename],{env,cwd:root,stdio:'inherit',windowsHide:true});if(r.error)throw r.error;code=r.status??1;}finally{fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200});}process.exit(code);}else{
+if(!process.versions.electron){const dir=fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g8-cursor-plan-'));const env={...process.env,G8_PLAN_DIR:dir};delete env.NODE_ENV;delete env.ELECTRON_RUN_AS_NODE;let code=1;try{const r=require('node:child_process').spawnSync(require('electron'),['--no-sandbox',__filename],{env,cwd:root,stdio:'inherit',windowsHide:true});if(r.error)throw r.error;code=r.status??1;}finally{fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200});}process.exit(code);}else{
 const {app}=require('electron'),dir=process.env.G8_PLAN_DIR;app.setPath('userData',path.join(dir,'userData'));
 app.whenReady().then(()=>{let database,code=1;try{
 process.env.COGNIG_RUNTIME_MODE='PRODUCTION';database=require(path.join(root,'dist/main/database'));const db=database.initDatabase(path.join(dir,'gate.db'));

@@ -3,10 +3,10 @@
 覆盖（每条都有变异反例，见 docs/V6.8/取证/运行产物/H12-20261009/）：
   ① 训练候选之后，/drift_status、/reverse_infer、/reverse_infer_submit|status|cancel、/suggest_sampling、
      /model_card_evidence 按上岗版本的结果与候选之前逐值一致（回应带 served_training_run_id = 上岗版本）
-  ② 指定候选版本得到候选结果：与「最近一次训练」（此刻就是候选）逐值一致，且不同于上岗版本的结果
+  ② 指定候选版本得到候选结果：除主动采样外与「最近一次训练」（此刻就是候选）逐值一致，且不同于上岗版本的结果
   ③ /discover_correlations 拟合工艺数据池（不含权重）：带版本只做同一套加载与信任校验并回报服务版本，拟合数据不变
   ④ 版本不存在 / 版本号非法 / 加载并缓存之后才被篡改 → HTTP 409 ML_VERSION_UNAVAILABLE + 原因码，每个端点都不回退
-  ⑤ 旧调用（不带 / null）：取最近一次训练，结果与候选版本一致，不触发版本加载
+  ⑤ 旧调用（不带 / null）：主动采样明确拒绝；其余端点取最近一次训练且不触发版本加载
   ⑥ 反算任务状态按版本隔离：对上岗版本提交的任务，不带版本轮询看不到
 """
 import json
@@ -29,6 +29,18 @@ os.environ['ML_AUTH_TOKEN'] = ''
 PC = 'h12_endpoints'
 CTX = {'raw_material': {'x1': 4.2, 'x2': 6.1}}
 BOUNDS = {'x1': [1.0, 6.0], 'x2': [3.0, 8.0]}
+
+
+def _sampling_fixture():
+    # 与 JS 同一编译输入，工艺为 h12_endpoints。摘要取实际编译器的输出，不是授权凭证。
+    # 使用探索策略，不默认 EI 方向；单任务的当前实测与 CTX 保持一致。
+    return {
+        'process_code': PC, 'task_id': 1201, 'acquisition': 'explore', 'top_k': 5, 'target': 'y',
+        'uncertainty': {}, 'bounds': BOUNDS, 'limits': BOUNDS, 'max_step_change': {},
+        'mechanism_constraints': [], 'current_values': CTX['raw_material'], 'mv_whitelist': ['x1', 'x2'],
+        'constraint_set_sha256': 'a42d3af15c41d102d09835abacd46fb6d0683b7ff9139e812b06fef85a502974',
+        'constraint_status': 'READY', 'constraint_failures': [],
+    }
 
 
 def _pool(n, a, b, offset=0.0, shift=0.0):
@@ -72,7 +84,7 @@ def main():
         return {
             '/drift_status': {**base, 'context': CTX},
             '/reverse_infer': {**base, 'target_values': {'y': 10.0}, 'feature_bounds': BOUNDS},
-            '/suggest_sampling': {**base, 'bounds': BOUNDS, 'limits': {'x1': [0.0, 20.0], 'x2': [0.0, 20.0]}, 'target': 'y'},
+            '/suggest_sampling': {**_sampling_fixture(), **extra},
             '/model_card_evidence': base,
         }
 
@@ -96,6 +108,11 @@ def main():
     assert base_v1['/suggest_sampling'].get('ok') is True and base_v1['/suggest_sampling'].get('suggestions'), base_v1['/suggest_sampling']
     assert base_v1['/model_card_evidence'].get('available') is True, base_v1['/model_card_evidence']
     assert base_v1['/drift_status'].get('ok') is True
+    # 将原裸形状保留为反例；版本本身有效，也不能越过单任务约束。
+    st, bare = post('/suggest_sampling', {'process_code': PC, 'training_run_id': 'run-v1',
+                                         'bounds': BOUNDS, 'limits': {'x1': [0, 20], 'x2': [0, 20]}, 'target': 'y'})
+    assert st == 200 and bare.get('ok') is False and bare.get('code') == 'CONSTRAINT_IDENTITY_MISSING', bare
+    assert not bare.get('suggestions'), bare
     st, discover_v1_pool = post('/discover_correlations', {'process_code': PC, 'target': 'y', 'inputs': ['x1', 'x2']})
     assert st == 200 and discover_v1_pool.get('ok') is True, discover_v1_pool
     # 反算任务：对 V1 提交，并按 V1 轮询到完成
@@ -119,12 +136,19 @@ def main():
     after_v1 = run_all('run-v1')
     assert after_v1 == base_v1, '训练候选之后，按上岗版本的各端点结果必须与训练前逐值一致'
 
-    # ② 按候选版本：候选结果 == 最近一次训练入口；且不同于上岗版本
+    # ② 按候选版本：除主动采样外，候选结果 == 最近一次训练入口；且不同于上岗版本
     cand = run_all('run-v2')
     legacy = run_all(False)            # 不带版本键
     legacy_null = run_all(None)        # training_run_id: null
     for path in cand:
         assert cand[path].get('served_training_run_id') == 'run-v2', path
+        if path == '/suggest_sampling':
+            assert cand[path].get('ok') is True and cand[path].get('suggestions'), cand[path]
+            for refusal in (legacy[path], legacy_null[path]):
+                assert refusal.get('ok') is False and refusal.get('code') == 'MODEL_VERSION_UNAVAILABLE', refusal
+                assert '版本' in refusal.get('error', '')
+                assert 'served_training_run_id' not in refusal and 'suggestions' not in refusal
+            continue
         assert legacy[path].get('served_training_run_id') == 'run-v2', (path, '旧调用取最近一次训练')
         assert legacy_null[path].get('served_training_run_id') == 'run-v2', (path, 'null 等同没给')
         assert strip(cand[path]) == strip(legacy[path]) == strip(legacy_null[path]), (path, '候选版本结果 = 最近一次训练入口')

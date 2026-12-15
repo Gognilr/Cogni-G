@@ -1,6 +1,13 @@
 # W2-2 拆分自 server.py（2026-07-02 逐字搬运，行为不变）。
 # GP-BO/DoE 采样建议：LHS + Expected Improvement。
 import math
+import re
+
+import baselines
+from engines.applicability_domain import score_applicability_domain
+from engines.ood import _mspc_score
+from engines.training_contract import valid_process
+from engines.window_feature_schema import classify_feature_key
 from engines.common import _try_import_ml, _num_finite, _predict_model
 
 def _lhs_unit(np, n_samples, n_dims, rng):
@@ -16,8 +23,7 @@ def _expected_improvement(np, mu, sigma, y_best, sp_stats=None, xi=0.01, sense='
     """返回指定优化方向的 Expected Improvement。
 
     minimize：改进 = y_best - mu - xi；maximize：改进 = mu - y_best - xi。
-    ``sense`` 缺省为 minimize，以兼容主动采样独立入口的历史语义；DOE
-    战役会显式传入其 objective_sense。
+    函数默认值仅供历史调用。采样入口必须明确验证方向，不以默认值代替。
     """
     raw_sigma = np.asarray(sigma, dtype=float)
     zero_sigma = raw_sigma <= 1e-9
@@ -39,16 +45,26 @@ def _expected_improvement(np, mu, sigma, y_best, sp_stats=None, xi=0.01, sense='
 # 只消费 TS 端已经校验/解析过的受限 AST，且任一无法证明安全的 hard 约束都会拒绝候选。
 def _interval_ast(node, values):
     """计算受限 AST 的保守区间；数值为 (lo, hi)，布尔为 True/False/None（未能证明）。"""
+    result = _interval_node(node, values)
+    if isinstance(result, tuple) and not (math.isfinite(result[0]) and
+            math.isfinite(result[1]) and result[0] <= result[1]):
+        raise ValueError('关联式区间无效')
+    return result
+
+
+def _interval_node(node, values):
     if not isinstance(node, dict):
         raise ValueError('关联式 AST 节点无效')
     typ = node.get('t')
     if typ == 'const':
-        v = float(node.get('v'))
-        if not math.isfinite(v):
+        v = _num_finite(node.get('v'))
+        if v is None:
             raise ValueError('关联式常量非有限数')
         return (v, v)
     if typ == 'field':
-        code = str(node.get('code') or '')
+        code = node.get('code')
+        if not isinstance(code, str) or not code:
+            raise ValueError('关联式字段无效')
         value = values.get(code)
         if not (isinstance(value, (list, tuple)) and len(value) == 2):
             raise ValueError('缺少字段区间: ' + code)
@@ -58,9 +74,12 @@ def _interval_ast(node, values):
         return (lo, hi)
     if typ == 'not':
         result = _interval_ast(node.get('x'), values)
+        if isinstance(result, tuple): raise ValueError('逻辑非操作数无效')
         return None if result is None else not result
     if typ == 'fn':
         name = node.get('name'); args = [_interval_ast(x, values) for x in (node.get('args') or [])]
+        if len(args) != (2 if name in ('min', 'max', 'pow') else 1):
+            raise ValueError('函数参数个数无效')
         if any(not isinstance(x, tuple) for x in args):
             raise ValueError('数值函数包含未证明的布尔表达式')
         a = args[0]
@@ -80,7 +99,8 @@ def _interval_ast(node, values):
             b = args[1]
             if b[0] != b[1]: raise ValueError('pow 指数必须是确定常量')
             p = b[0]
-            if a[0] < 0 and abs(p - round(p)) > 1e-12: raise ValueError('负数区间不能作非整数幂')
+            if p < 0 and a[0] <= 0 <= a[1]: raise ValueError('负幂底数区间包含零')
+            if a[0] < 0 and not float(p).is_integer(): raise ValueError('负数区间不能作非整数幂')
             points = [a[0] ** p, a[1] ** p]
             if a[0] <= 0 <= a[1] and p > 0: points.append(0.0)
             return (min(points), max(points))
@@ -142,14 +162,10 @@ def _mechanism_interval_check(mechanisms, intervals, basis_intervals):
 
 def _constrained_candidate_mask(np, cand, adj, medians, limits, step_limits, current_values, uncertainty, mechanisms):
     """在采集函数评分前应用硬极值、步限与 hard 机理区间约束。"""
-    keep = np.ones(cand.shape[0], dtype=bool)
+    keep = np.isfinite(cand).all(axis=1)
     reasons = {}
-    baseline = dict(medians or {})
-    supplied_current = {
-        k: v for k, v in (current_values or {}).items()
-        if isinstance(v, (int, float)) and math.isfinite(v)
-    }
-    baseline.update(supplied_current)
+    # 保留旧助手签名，但训练中位数不构成任务观测，也不是区间基准。
+    supplied_current = {k: v for k, v in (current_values or {}).items() if _num_finite(v) is not None}
     for j, field in enumerate(adj):
         if field in limits:
             lo, hi = float(limits[field][0]), float(limits[field][1])
@@ -157,8 +173,6 @@ def _constrained_candidate_mask(np, cand, adj, medians, limits, step_limits, cur
             for i in np.where(bad)[0]: reasons[int(i)] = 'HARD_LIMIT_EXCEEDED: ' + field
             keep &= ~bad
         if field in step_limits:
-            # max_step_change 的基准必须来自本次明确传入的当前值。训练中位数仅可用于
-            # 填充非可调特征，不能冒充设备当前工况，否则会放行超步长建议。
             base = supplied_current.get(field); maximum = step_limits[field]
             if not isinstance(base, (int, float)) or not math.isfinite(base):
                 keep[:] = False
@@ -168,24 +182,16 @@ def _constrained_candidate_mask(np, cand, adj, medians, limits, step_limits, cur
             keep &= ~bad
     interval_evidence = []
     if mechanisms:
+        # 仅为有实测值和精度的字段建区间。表达式读到缺失字段时 _interval_ast 会阻断。
+        radii = {k: r for k, r in uncertainty.items() if _num_finite(r) is not None and r >= 0}
+        basis_intervals = {k: (v - radii[k], v + radii[k])
+                           for k, v in supplied_current.items() if k in radii}
         for i in np.where(keep)[0]:
-            target_intervals = {}; basis_intervals = {}
-            for field, base in baseline.items():
-                if not isinstance(base, (int, float)) or not math.isfinite(base): continue
-                radius = uncertainty.get(field)
-                if not isinstance(radius, (int, float)) or not math.isfinite(radius) or radius < 0:
-                    reasons[int(i)] = 'MECHANISM_INTERVAL_UNAVAILABLE: 缺少精度区间 ' + field
-                    keep[i] = False; break
-                basis_intervals[field] = (float(base) - float(radius), float(base) + float(radius))
-                target_intervals[field] = basis_intervals[field]
-            if not keep[i]: continue
+            target_intervals = basis_intervals.copy()
             for j, field in enumerate(adj):
-                radius = uncertainty.get(field)
-                if not isinstance(radius, (int, float)) or not math.isfinite(radius) or radius < 0:
-                    reasons[int(i)] = 'MECHANISM_INTERVAL_UNAVAILABLE: 缺少精度区间 ' + field
-                    keep[i] = False; break
-                value = float(cand[i, j]); target_intervals[field] = (value - float(radius), value + float(radius))
-            if not keep[i]: continue
+                if field in radii:
+                    value = float(cand[i, j])
+                    target_intervals[field] = (value - radii[field], value + radii[field])
             passed, evidence, reason = _mechanism_interval_check(mechanisms, target_intervals, basis_intervals)
             interval_evidence.append((int(i), evidence))
             if not passed:
@@ -193,49 +199,107 @@ def _constrained_candidate_mask(np, cand, adj, medians, limits, step_limits, cur
     return keep, reasons, None, interval_evidence
 
 
+def _sampling_box(engine, payload):
+    """只核本次已编译投影与固定引擎的一致性。原始约束集重算、资格和实测来源由主进程核验。"""
+    pc = payload.get('process_code')
+    run = payload.get('training_run_id')
+    if not valid_process(pc) or pc != getattr(engine, '_process_code', None):
+        raise ValueError('PROCESS_CODE_MISMATCH')
+    if (not isinstance(run, str) or not run.strip() or run != getattr(engine, '_loaded_training_run_id', None)
+            or getattr(engine, '_version_run_id', run) != run
+            or getattr(engine, '_model_load_failure', None) is not None):
+        raise ValueError('MODEL_VERSION_UNAVAILABLE')
+    task = payload.get('task_id')
+    digest = payload.get('constraint_set_sha256')
+    if (type(task) is not int or not 0 < task < 2**53 or not isinstance(digest, str)
+            or not re.fullmatch('[a-f0-9]{64}', digest)):
+        raise ValueError('CONSTRAINT_IDENTITY_MISSING')
+    if payload.get('constraint_status') not in ('READY', 'DEGRADED') or payload.get('constraint_failures') != []:
+        raise ValueError('CONSTRAINT_COMPILATION_FAILED')
+
+    def code(k):
+        return isinstance(k, str) and k and k == k.strip()
+
+    if not all(map(code, engine._feature_cols)) or len(set(engine._feature_cols)) != len(engine._feature_cols):
+        raise ValueError('FEATURE_SCHEMA_INVALID')
+    mv = payload.get('mv_whitelist')
+    if (not isinstance(mv, list) or not mv or not all(map(code, mv)) or len(mv) != len(set(mv))
+            or any(classify_feature_key(k)['entry_id'] != 'window.mean' for k in mv)):
+        raise ValueError('MV_WHITELIST_INVALID')
+    for key in ('bounds', 'limits', 'current_values', 'max_step_change', 'uncertainty'):
+        if not isinstance(payload.get(key), dict) or not all(map(code, payload[key])):
+            raise ValueError('SAMPLING_CONTEXT_INVALID')
+    bounds, limits = payload['bounds'], payload['limits']
+    if set(bounds) != set(mv) or not set(mv) <= limits.keys():
+        raise ValueError('MV_BOUNDS_MISMATCH')
+    for ranges in (bounds, limits):
+        for pair in ranges.values():
+            if (not isinstance(pair, list) or len(pair) != 2 or any(_num_finite(v) is None for v in pair)
+                    or pair[0] > pair[1] or not math.isfinite(float(pair[1]) - float(pair[0]))):
+                raise ValueError('BOUNDS_INVALID')
+    current, steps = payload['current_values'], payload['max_step_change']
+    if (not (set(engine._feature_cols) | set(mv)) <= current.keys()
+            or any(_num_finite(v) is None for v in current.values())):
+        raise ValueError('CURRENT_VALUES_MISSING')
+    if any(not limits[k][0] <= current[k] <= limits[k][1] for k in current.keys() & limits.keys()):
+        raise ValueError('CURRENT_VALUES_OUT_OF_RANGE')
+    if any(_num_finite(v) is None or v < 0 for values in (steps, payload['uncertainty']) for v in values.values()):
+        raise ValueError('INVALID_STEP_OR_UNCERTAINTY')
+    rules = payload.get('mechanism_constraints')
+    if not isinstance(rules, list) or any(
+            not isinstance(rule, dict) or type(rule.get('id')) is not int or rule['id'] != i
+            or not code(rule.get('name')) or not isinstance(rule.get('expr'), dict)
+            or rule.get('criterion_type') != 'boolean' or rule.get('invalid_reason')
+            for i, rule in enumerate(rules, 1)):
+        raise ValueError('INVALID_MECHANISM')
+    # 全量 limits 只能收缩范围，不授权任何非白名单列。零步长或不在模型中的 MV 固定。
+    box = {}
+    for name in mv:
+        lo, hi = bounds[name]
+        if not limits[name][0] <= lo < hi <= limits[name][1]:
+            raise ValueError('MV_BOUNDS_MISMATCH')
+        if not lo <= current[name] <= hi:
+            raise ValueError('CURRENT_VALUES_OUT_OF_RANGE')
+        if name in steps:
+            lo, hi = max(lo, current[name] - steps[name]), min(hi, current[name] + steps[name])
+        if name in engine._feature_cols and lo < hi:
+            box[name] = (lo, hi)
+    if not box:
+        raise ValueError('NO_ADJUSTABLE_FIELDS')
+    return box
+
+
 def _suggest_sampling_handler(engine, payload):
-    """P5-4/G4：主动采样建议。主进程供 bounds(safe_range) / limits(industrial_limits) /
-    可调字段，本端点做 LHS 候选 + GP(EI/纯探索) 或 区间宽+OOD 评分 + 物理极限过滤 + Top-K。"""
+    """版本固定的受限采样。无编译身份或缺少同任务实测时不提供兼容裸请求。"""
+    if not isinstance(payload, dict) or not engine._models or not engine._scaler or not engine._feature_cols:
+        return {'ok': False, 'error': '模型或采样参数不可用'}
+    feature_cols = list(engine._feature_cols)
+    available_targets = sorted(engine._models)
+    tgt = payload.get('target', engine._target_cols[0] if engine._target_cols else None)
+    if not isinstance(tgt, str) or not tgt.strip() or tgt not in engine._models:
+        return {'ok': False, 'code': 'TARGET_UNAVAILABLE', 'error': '指定优化目标不可用',
+                'available_targets': available_targets}
+    try:
+        bounds = _sampling_box(engine, payload)
+    except ValueError as exc:
+        return {'ok': False, 'code': str(exc), 'error': '无法核实采样工况或约束'}
+    except (TypeError, OverflowError):
+        return {'ok': False, 'code': 'INVALID_SAMPLING_CONTEXT', 'error': '采样工况无效'}
+    acquisition, top_k = payload.get('acquisition'), payload.get('top_k')
+    if acquisition not in ('auto', 'explore', 'ei') or type(top_k) is not int or not 1 <= top_k <= 10:
+        return {'ok': False, 'code': 'INVALID_SAMPLING_CONTEXT', 'error': '采样参数无效'}
+    if acquisition == 'ei' and payload.get('sense') not in ('maximize', 'minimize'):
+        return {'ok': False, 'code': 'OBJECTIVE_SENSE_REQUIRED', 'error': '缺少有效优化方向'}
+    current_values = payload['current_values']
+    step_limits = payload['max_step_change']
+    uncertainty = payload['uncertainty']
+    mechanisms = payload['mechanism_constraints']
+    adj = [f for f in feature_cols if f in bounds]
     ok, mods = _try_import_ml()
     if not ok:
         return {'ok': False, 'error': 'ML 依赖未安装'}
     np = mods['np']
     sp_stats = mods.get('sp_stats')
-    if not engine._models or not engine._scaler or not engine._feature_cols:
-        return {'ok': False, 'error': '模型未训练，无法生成采样建议'}
-    bounds = payload.get('bounds') or {}      # {field:[lo,hi]} 安全操作区间
-    limits = payload.get('limits') or {}      # {field:[lo,hi]} 物理极值（越界剔除）
-    step_limits = payload.get('max_step_change') or {}  # {field: max delta}，缺当前值时回退训练中位数
-    current_values = payload.get('current_values') or {} # 可选实时基准，保持旧 API 兼容
-    uncertainty = payload.get('uncertainty') or {}       # {field: precision_abs}，hard 机理约束缺失即 fail-closed
-    mechanisms = payload.get('mechanism_constraints') or []  # TS 端仅下发 enabled=1 且 severity=hard 的已解析 AST
-    acquisition = payload.get('acquisition', 'auto')  # ei | explore | auto
-    # 独立主动采样入口延续旧版固定最小化语义；DOE 战役显式透传 maximize/minimize。
-    sense = 'maximize' if payload.get('sense') == 'maximize' else 'minimize'
-    top_k = int(payload.get('top_k', 5) or 5)
-    target = payload.get('target')            # 主质量目标（缺省取第一个）
-    feature_cols = list(engine._feature_cols)
-    # 主目标：DOE 已显式声明 objective 时必须精确命中，绝不可静默回退到首个模型目标。
-    # 未带 target 的独立主动采样入口保留历史兼容行为，才可回退第一个可用目标。
-    available_targets = sorted(str(key) for key in engine._models.keys())
-    if target:
-        if target not in engine._models:
-            return {
-                'ok': False,
-                'code': 'TARGET_UNAVAILABLE',
-                'error': '指定优化目标不在当前训练模型中',
-                'available_targets': available_targets,
-            }
-        tgt = target
-    else:
-        tgt = engine._target_cols[0] if engine._target_cols else None
-    if tgt is None:
-        return {'ok': False, 'code': 'TARGET_UNAVAILABLE', 'error': '当前模型没有可用优化目标', 'available_targets': available_targets}
-    # 可调字段 = feature_cols ∩ bounds（主进程已交工艺类 ∩ schema 特征）
-    adj = [f for f in feature_cols if f in bounds and float(bounds[f][1]) > float(bounds[f][0])]
-    if not adj:
-        return {'ok': False, 'error': '无可调参数字段（需有 safe_range 的工艺特征列）'}
-
     rng = np.random.RandomState(42)
     n_cand = 200
     lhs = _lhs_unit(np, n_cand, len(adj), rng)
@@ -246,7 +310,7 @@ def _suggest_sampling_handler(engine, payload):
     # C2b：硬极值 / max_step_change / 机理式区间约束在采集函数评分之前过滤，
     # 违规区域不会参与 EI、探索或回退评分；硬机制无法证明安全时同样 fail-closed。
     keep, reject_reasons, constraint_error, interval_evidence = _constrained_candidate_mask(
-        np, cand, adj, engine._feature_medians or {}, limits, step_limits, current_values,
+        np, cand, adj, {}, bounds, step_limits, current_values,
         uncertainty, mechanisms,
     )
     cand = cand[keep]
@@ -255,18 +319,39 @@ def _suggest_sampling_handler(engine, payload):
         return {'ok': True, 'suggestions': [], 'note': '所有候选均未通过约束校核，已全部剔除',
                 'acquisition_used': 'none', 'constraint_blocked': True, 'constraint_reason': reason}
 
-    # 构造完整特征行（非可调列用训练期中位数填充）→ 标准化 + 簇特征
-    medians = engine._feature_medians or {}
+    # 固定列与规则共用本任务实测；候选以未加簇的标准化向量核验适用域。
     adj_idx = {f: j for j, f in enumerate(adj)}
-    full = np.zeros((cand.shape[0], len(feature_cols)), dtype=float)
+    full = np.empty((len(cand), len(feature_cols)), dtype=float)
     for i, f in enumerate(feature_cols):
-        full[:, i] = cand[:, adj_idx[f]] if f in adj_idx else float(medians.get(f, 0.0))
-    X_scaled = engine._scaler.transform(full)
-    X_aug = engine._append_cluster_feature(X_scaled)
+        full[:, i] = cand[:, adj_idx[f]] if f in adj_idx else current_values[f]
+    try:
+        def allowed(row):
+            evidence = score_applicability_domain(
+                np, getattr(engine, '_applicability_domain', None), row,
+                getattr(engine, '_mspc', None), _mspc_score)
+            return evidence.get('formal_recommendation_allowed') is True
 
-    # P6-6：链式时主目标的 booster/分位模型输入需追加前序链特征（OOD 仍用 base 的 X_aug）
-    X_tgt = (engine._chain_augment_batch(X_aug, tgt, raw_unscaled=full)
-             if (tgt is not None and getattr(engine, '_chained_enabled', False)) else X_aug)
+        current = np.asarray([[current_values[f] for f in feature_cols]], dtype=float)
+        scaled = engine._scaler.transform(np.vstack((current, full)))
+        if scaled.shape != (len(cand) + 1, len(feature_cols)):
+            raise ValueError('INVALID_SCALED_INPUT')
+        in_domain = np.array([allowed(row) for row in scaled[1:]], dtype=bool)
+        if not allowed(scaled[0]) or not in_domain.any():
+            return {'ok': True, 'suggestions': [], 'constraint_blocked': True,
+                    'constraint_reason': 'APPLICATION_DOMAIN_UNPROVEN', 'acquisition_used': 'none'}
+        keep[keep] = in_domain
+        full, cand = full[in_domain], cand[in_domain]
+        X_aug = engine._append_cluster_feature(scaled[1:][in_domain])
+        X_tgt = (engine._chain_augment_batch(X_aug, tgt, raw_unscaled=full)
+                 if getattr(engine, '_chained_enabled', False) else X_aug)
+        if not np.isfinite(X_tgt).all():
+            raise ValueError('NONFINITE_FEATURES')
+    except Exception:
+        return {'ok': False, 'code': 'FEATURE_EVIDENCE_UNAVAILABLE', 'error': '候选特征证据不可用'}
+
+    def valid_vector(values):
+        return (np.shape(values) == (len(cand),) and np.asarray(values).dtype.kind in 'iuf'
+                and np.isfinite(values).all())
 
     # ── 评分 ──
     acq_used = 'interval_ood'
@@ -312,6 +397,7 @@ def _suggest_sampling_handler(engine, payload):
                         if acquisition == 'explore':
                             scores = gp_sigma.copy(); acq_used = 'explore'
                         else:
+                            sense = 'maximize' if payload.get('sense') == 'maximize' else 'minimize'
                             y_best = float(np.max(yh)) if sense == 'maximize' else float(np.min(yh))
                             scores = _expected_improvement(
                                 np, gp_mu, gp_sigma, y_best, sp_stats=sp_stats, sense=sense
@@ -344,41 +430,71 @@ def _suggest_sampling_handler(engine, payload):
             pass
 
         def _norm(a):
-            a = np.asarray(a, dtype=float); rng_ = a.max() - a.min()
-            return (a - a.min()) / rng_ if rng_ > 1e-12 else np.zeros_like(a)
+            a = np.asarray(a, dtype=float)
+            span = a.max() - a.min()
+            return (a - a.min()) / span if span > 1e-12 else np.zeros_like(a)
+
+        if not valid_vector(width) or not valid_vector(ood):
+            return {'ok': False, 'code': 'INVALID_SCORE', 'error': '采样评分依据无效'}
         scores = 0.6 * _norm(width) + 0.4 * _norm(ood)
         acq_used = 'interval_ood'
 
-    # 候选点的模型预测 + 区间宽（展示用）
-    pred_vals = None; pred_width = None
+    # 无法区分候选、模型返回缺失/不可信证据时，不能把随机顺序包装成建议。
     try:
-        if tgt is not None:
-            pv = _predict_model(engine._models[tgt], X_tgt, engine._model_type, mods['xgb'])
-            pred_vals = np.asarray(pv, dtype=float)
-            if engine._model_type == 'xgboost' and tgt in engine._q10_models and tgt in engine._q90_models:
-                xgb = mods['xgb']; dm = xgb.DMatrix(X_tgt)
-                pred_width = np.abs(engine._q90_models[tgt].predict(dm) - engine._q10_models[tgt].predict(dm))
+        if (not valid_vector(scores) or any(v is not None and not valid_vector(v) for v in (gp_mu, gp_sigma))
+                or (gp_sigma is not None and np.any(gp_sigma < 0))):
+            raise ValueError('INVALID_SCORE')
+        if np.max(scores) == np.min(scores):
+            return {'ok': True, 'suggestions': [], 'acquisition_used': 'none',
+                    'note': '缺少可区分候选的区间或适用域证据'}
+        residuals = _predict_model(engine._models[tgt], X_tgt, engine._model_type, mods.get('xgb'))
+        if not valid_vector(residuals):
+            raise ValueError('INVALID_PREDICTION')
+        pred_vals = residuals
+        if tgt in engine._baselines:
+            schema_hash = (engine._window_feature_schema or {}).get('hash')
+            if not isinstance(schema_hash, str) or not schema_hash.strip():
+                raise ValueError('SCHEMA_MISMATCH')
+            base = baselines.eval_baseline_batch(np, engine._baselines[tgt], feature_cols, full)
+            pred_vals = [baselines.compose_prediction(b, r, 'in_dist', True,
+                         f'{engine._model_type}-v2.0.0', schema_hash)['value']
+                         for b, r in zip(base, residuals)]
+            if not valid_vector(pred_vals):
+                raise ValueError('HYBRID_COMPOSITION_BLOCKED')
+        pred_width = None
+        if engine._model_type == 'xgboost' and tgt in engine._q10_models and tgt in engine._q90_models:
+            dm = mods['xgb'].DMatrix(X_tgt)
+            pred_width = np.abs(engine._q90_models[tgt].predict(dm) - engine._q10_models[tgt].predict(dm))
+            if not valid_vector(pred_width):
+                raise ValueError('INTERVAL_UNAVAILABLE')
     except Exception:
-        pass
-
-    order = list(np.argsort(-np.asarray(scores))[:max(1, top_k)])
+        return {'ok': False, 'code': 'PREDICTION_UNAVAILABLE', 'error': '候选预测证据不可用'}
+    order = np.argsort(-np.asarray(scores))[:top_k]
     kept_original_indices = list(np.where(keep)[0])
     evidence_by_original = {idx: evidence for idx, evidence in interval_evidence}
     suggestions = []
     for idx in order:
-        combo = {adj[j]: round(float(cand[idx, j]), 4) for j in range(len(adj))}
+        # 区间证据必须对应未舍入的同一个点，不允许在窄框上舍入越界。
+        checks = evidence_by_original.get(kept_original_indices[idx], [])
+        if len(checks) != len(mechanisms) or any(
+                c.get('passed') is not True or c.get('id') != rule['id'] or c.get('name') != rule['name']
+                for c, rule in zip(checks, mechanisms)):
+            return {'ok': False, 'code': 'MECHANISM_INTERVAL_VALIDATION_MISSING', 'error': '候选区间证据缺失'}
+        combo = {name: float(cand[idx, j]) for j, name in enumerate(adj)}
         suggestions.append({
             'optimizer_generated': True,
             'combo': combo,
             'score': round(float(scores[idx]), 6),
-            'predicted_value': (round(float(pred_vals[idx]), 4) if pred_vals is not None else None),
+            'predicted_value': float(pred_vals[idx]),
             'interval_width': (round(float(pred_width[idx]), 4) if pred_width is not None else None),
             'gp_mean': (round(float(gp_mu[idx]), 4) if gp_mu is not None else None),
             'gp_std': (round(float(gp_sigma[idx]), 4) if gp_sigma is not None else None),
             # 每条建议都有硬机制的区间证据（无 hard 机制时为空数组，仍是显式证据）。
-            'interval_validation': {'passed': True, 'checks': evidence_by_original.get(kept_original_indices[idx], [])},
+            'interval_validation': {'passed': True, 'checks': checks},
         })
     return {'ok': True, 'suggestions': suggestions, 'acquisition_used': acq_used,
+            'process_code': engine._process_code, 'task_id': payload['task_id'],
+            'constraint_set_sha256': payload['constraint_set_sha256'],
             'fallback_reason': fallback_reason,
             'target': tgt, 'available_targets': available_targets,
             'n_candidates': int(cand.shape[0]), 'adjustable': adj}

@@ -6,6 +6,7 @@ import { productionBatchAccessService } from './production-batch-access-service'
 import { type HistorianFieldReadService, type HistorianFieldReadPoint } from './historian-field-read-service';
 import { createAuthorizedHistorianReader } from './authorized-historian-reader';
 import { selectEvidenceWindowFromSummaries, steadyKeyFieldsFor, type EvidenceWindowMode, type EvidenceWindowSelection, type SeriesPoint, tailWindowCandidateHours, STEADY_CHECK_MAX_POINTS } from './file-evidence-window';
+import { DenseLevelMoments } from './steady-state-detector';
 import { readLabRawRecords } from './lims-raw-layer';
 import { canonicalJson, semanticSha256Hex } from '../shared/contracts/canonical-hash';
 
@@ -18,7 +19,7 @@ export interface PrepareTaskImportFieldWindowInput {
 export interface PreparedTaskImportFieldWindow {
   request: { receiptId: number; processCode: string; mode: EvidenceWindowMode; actorUserId: number };
   selection: EvidenceWindowSelection;
-  stats: Record<string, { mean: number; std: number; slope: 0; n: number; start: string; end: string }>;
+  stats: Record<string, { mean: number; std: number; slope: number; n: number; start: string; end: string }>;
   reading_count: number;
   trend: { field_code: string | null; points: Array<{ v: number; in_window: boolean }> };
   omitted_field_codes: string[];
@@ -120,19 +121,24 @@ function prepare(db: Database.Database, input: PrepareTaskImportFieldWindowInput
   const summaryFields = [...entryFields.entries()].map(([fieldCode, acc]) => ({ fieldCode, firstT:acc.first.t, count:acc.count, lastAt: acc.last.at, lastT: acc.last.t }));
   const selectedSteadyFields = steadyKeys.filter(code => entryFields.has(code));
   const tailEnd = selectedSteadyFields.reduce((latest, code) => Math.max(latest, entryFields.get(code)!.last.t), -Infinity);
+  const keySet = new Set(selectedSteadyFields);
   const candidateStates = tailWindowCandidateHours((fileEnd?.t ?? 0) - (fileStart?.t ?? 0)).map(hours => {
-    return { hours, from: tailEnd - hours * 3_600_000, rawCounts: {} as Record<string, number>,
+    return { hours, denseMoments: new Map<string, DenseLevelMoments>(), from: tailEnd - hours * 3_600_000, rawCounts: {} as Record<string, number>,
       bucketSums: {} as Record<string, number[]>, bucketCounts: {} as Record<string, number[]>, rawValues: {} as Record<string, number[]>,
       minPoint: null as SeriesPoint | null, maxPoint: null as SeriesPoint | null };
   });
   const trendBinsByField = new Map<string, Array<{ sum: number; n: number }>>();
-  walkPages(cursor => reader.readReceiptContribution({
-    pageSize, batchId: input.receiptId, ...(cursor ? { cursor } : {}) }), point => {
-      const own = point.receiptContributions?.filter(row => row.receiptId === input.receiptId && Number.isFinite(row.value)) ?? [];
-      if (!own.length) return;
-      own.sort((a,b)=>a.value-b.value);
-      const item: SeriesPoint = { at: point.sampledAt, t: Date.parse(point.sampledAt), v: own[0].value };
-      const trendBins = trendBinsByField.get(point.fieldCode) ?? (trendBinsByField.set(point.fieldCode, new Array(60).fill(null).map(()=>({sum:0,n:0}))), trendBinsByField.get(point.fieldCode)!);
+  const replayReceipt = (visit: (field: string, item: SeriesPoint) => void) => {
+    walkPages(cursor => reader.readReceiptContribution({
+      pageSize, batchId: input.receiptId, ...(cursor ? { cursor } : {}) }), point => {
+        const own = point.receiptContributions?.filter(row => row.receiptId === input.receiptId && Number.isFinite(row.value)) ?? [];
+        if (!own.length) return;
+        own.sort((a,b)=>a.value-b.value);
+        visit(point.fieldCode, { at: point.sampledAt, t: Date.parse(point.sampledAt), v: own[0].value });
+      });
+  };
+  replayReceipt((field, item) => {
+      const trendBins = trendBinsByField.get(field) ?? (trendBinsByField.set(field, new Array(60).fill(null).map(()=>({sum:0,n:0}))), trendBinsByField.get(field)!);
       const span = Math.max(1, (fileEnd?.t ?? item.t) - (fileStart?.t ?? item.t));
       const trendIndex = Math.min(59, Math.max(0, Math.floor((item.t - (fileStart?.t ?? item.t)) / span * 60)));
       trendBins[trendIndex].sum += item.v; trendBins[trendIndex].n++;
@@ -140,7 +146,12 @@ function prepare(db: Database.Database, input: PrepareTaskImportFieldWindowInput
         if (item.t < candidate.from || item.t > tailEnd) continue;
         candidate.minPoint = !candidate.minPoint || item.t < candidate.minPoint.t ? item : candidate.minPoint;
         candidate.maxPoint = !candidate.maxPoint || item.t > candidate.maxPoint.t ? item : candidate.maxPoint;
-        const field = point.fieldCode, rawCount = candidate.rawCounts[field] = (candidate.rawCounts[field] ?? 0) + 1;
+        const rawCount = candidate.rawCounts[field] = (candidate.rawCounts[field] ?? 0) + 1;
+        if (input.mode === 'auto' && keySet.has(field)) {
+          let moments = candidate.denseMoments.get(field);
+          if (!moments) candidate.denseMoments.set(field, moments = new DenseLevelMoments());
+          moments.add(item.v);
+        }
         const rawValues = candidate.rawValues[field] ??= [];
         if (rawCount <= STEADY_CHECK_MAX_POINTS) rawValues.push(item.v);
         else candidate.rawValues[field] = [];
@@ -151,7 +162,7 @@ function prepare(db: Database.Database, input: PrepareTaskImportFieldWindowInput
       }
     });
   const selection = selectEvidenceWindowFromSummaries({ mode: input.mode, fileStart, fileEnd, fields: summaryFields, steadyKeyFields: steadyKeys,
-    candidates: candidateStates.map(({ from: _from, ...candidate }) => candidate) });
+    replayDense: replayReceipt, candidates: candidateStates.map(({ from: _from, ...candidate }) => candidate) });
   if (!selection) return null;
   const trendCode = selection.key_fields[0] || [...trendBinsByField.entries()].sort((a,b)=>(b[1].reduce((n,x)=>n+x.n,0))-(a[1].reduce((n,x)=>n+x.n,0)))[0]?.[0] || null;
   const trendData = trendCode ? trendBinsByField.get(trendCode) ?? [] : [];
@@ -161,6 +172,7 @@ function prepare(db: Database.Database, input: PrepareTaskImportFieldWindowInput
   const chosenCandidate = candidateStates.find(candidate=>candidate.hours===selection.hours);
   const omittedFieldCodes = selection.kind !== 'tail_steady' || !chosenCandidate ? [] : summaryFields.filter(field => (chosenCandidate.rawCounts[field.fieldCode] ?? 0) === 0).map(field=>field.fieldCode).sort();
   const stats: PreparedTaskImportFieldWindow['stats'] = {};
+  const shapes = new Map<string, WindowShapeAcc>();
   const sourceIdsByField: Record<string, Set<number>> = {};
   const readingCountsByReceipt = new Map<number, number>();
   const readingSetHasher = crypto.createHash('sha256').update('task.reading-set.v1\n');
@@ -173,6 +185,7 @@ function prepare(db: Database.Database, input: PrepareTaskImportFieldWindowInput
     readingCount++;
     const acc = stats[point.fieldCode] ??= { mean: 0, std: 0, slope: 0, n: 0, start: point.sampledAt, end: point.sampledAt };
     acc.n++; const delta = point.value - acc.mean; acc.mean += delta / acc.n; acc.std += delta * (point.value - acc.mean);
+    accumulateWindowShape(shapes, point.fieldCode, Date.parse(point.sampledAt), point.value);
     if (point.sampledAt < acc.start) acc.start = point.sampledAt; if (point.sampledAt > acc.end) acc.end = point.sampledAt;
     for (const id of ids) { (sourceIdsByField[point.fieldCode] ??= new Set()).add(id); readingCountsByReceipt.set(id, (readingCountsByReceipt.get(id) ?? 0) + 1); }
     for (const conflict of point.openConflicts) {
@@ -182,7 +195,11 @@ function prepare(db: Database.Database, input: PrepareTaskImportFieldWindowInput
     }
   });
   if (!readingCount) fail('I4_PREPARED_WINDOW_EMPTY');
-  for (const stat of Object.values(stats)) stat.std = Math.sqrt(Math.max(0, stat.std / stat.n));
+  for (const [field, stat] of Object.entries(stats)) {
+    stat.std = Math.sqrt(Math.max(0, stat.std / stat.n));
+    const shape = finishWindowShape(shapes.get(field));
+    if (shape) { stat.mean = shape.timeWeightedMean; stat.slope = shape.slopePerHour; }
+  }
   const fieldSources = Object.fromEntries(Object.entries(sourceIdsByField).map(([field, ids]) => [field, [...ids].sort((a, b) => a - b)]));
   const conflictList = [...conflictMap.values()].sort((a, b) => a.field_code.localeCompare(b.field_code) || a.sampled_at.localeCompare(b.sampled_at) || a.existing_receipt_id - b.existing_receipt_id || a.incoming_receipt_id - b.incoming_receipt_id || a.existing_value - b.existing_value || a.incoming_value - b.incoming_value);
   const roleMap = new Map<number, Set<string>>();
@@ -221,6 +238,42 @@ function prepare(db: Database.Database, input: PrepareTaskImportFieldWindowInput
 }
 
 /** Caller owns the surrounding SQLite transaction; pagination and snapshot preparation remain one consistent unit. */
+
+/**
+ * Q-077：取窗统计的时间口径。均值按相邻采样的梯形面积做时间加权（采样不等间隔时点密处不再占大权重），
+ * 斜率用值对时间（小时）的最小二乘。时间乱序、时间戳不可解析或窗内无时间跨度时退回逐点算术均值与 0 斜率，
+ * 不编造趋势。波动（std）仍是逐点标准差；n<2 时调用方必须按「无波动数据」处理，不能当成 0。
+ */
+export interface WindowShapeAcc { n: number; ordered: boolean; firstT: number; lastT: number; lastV: number; area: number; meanT: number; meanV: number; sxx: number; sxy: number }
+
+export function accumulateWindowShape(shapes: Map<string, WindowShapeAcc>, field: string, tMs: number, v: number): void {
+  const a = shapes.get(field);
+  if (!Number.isFinite(tMs)) {
+    if (a) a.ordered = false;
+    else shapes.set(field, { n: 1, ordered: false, firstT: 0, lastT: 0, lastV: v, area: 0, meanT: 0, meanV: v, sxx: 0, sxy: 0 });
+    return;
+  }
+  if (!a) { shapes.set(field, { n: 1, ordered: true, firstT: tMs, lastT: tMs, lastV: v, area: 0, meanT: tMs, meanV: v, sxx: 0, sxy: 0 }); return; }
+  if (tMs < a.lastT) a.ordered = false;
+  else a.area += (a.lastV + v) / 2 * (tMs - a.lastT);
+  a.n++;
+  const dt = (tMs - a.meanT) / 3_600_000;
+  a.meanT += (tMs - a.meanT) / a.n;
+  const dv = v - a.meanV;
+  a.meanV += dv / a.n;
+  a.sxx += dt * ((tMs - a.meanT) / 3_600_000);
+  a.sxy += dt * (v - a.meanV);
+  a.lastT = tMs; a.lastV = v;
+}
+
+export function finishWindowShape(a: WindowShapeAcc | undefined): { timeWeightedMean: number; slopePerHour: number } | null {
+  if (!a || !a.ordered || a.n < 2 || !(a.lastT > a.firstT)) return null;
+  const timeWeightedMean = a.area / (a.lastT - a.firstT);
+  const slopePerHour = a.sxx > 0 ? a.sxy / a.sxx : 0;
+  if (!Number.isFinite(timeWeightedMean) || !Number.isFinite(slopePerHour)) return null;
+  return { timeWeightedMean, slopePerHour };
+}
+
 export function prepareTaskImportFieldWindow(db: Database.Database, input: PrepareTaskImportFieldWindowInput): PreparedTaskImportFieldWindow | null {
   if (!db || typeof db.transaction !== 'function') fail('I4_PREPARED_DATABASE_REQUIRED');
   return db.transaction(() => prepare(db, input))();

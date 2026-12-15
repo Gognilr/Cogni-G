@@ -17,7 +17,7 @@
  * 安全说明:
  *   - 所有导出条目的 desens_state 均为 'desensitized'（脱敏态）
  *   - contains_raw_check > 0 的条目自动排除（疑似未脱敏）
- *   - validated=1 门控确保只有经专家审核的语料进入训练集
+ *   - 仓储动态核验采纳定稿和实际反馈，人工标记不授予训练资格或外发权限
  */
 
 const { app } = require('electron');
@@ -84,9 +84,7 @@ app.whenReady().then(() => {
   console.log(`   DPO 候选:        ${stats.dpo}  (已验证: ${stats.dpo_validated})`);
 
   if (stats.sft_validated === 0 && stats.dpo_validated === 0) {
-    console.warn('\n⚠️  暂无经验证的训练语料（validated=1）。');
-    console.warn('   请在主程序"语料管理"或通过 IPC corpus:validate 标记语料后再导出。');
-    console.warn('   若要导出全部未验证语料（不推荐用于训练），请修改脚本中的 validated_only 参数。');
+    console.warn('\n暂无可导出的训练语料。请核对任务采纳定稿、实际反馈和脱敏状态。');
     exportEmpty(OUTPUT_DIR, stats);
     app.quit();
     return;
@@ -99,13 +97,8 @@ app.whenReady().then(() => {
   // ── 导出 SFT ───────────────────────────────────────────────────────────
   let sftCount = 0;
   if (stats.sft_validated > 0) {
-    const sftRows = corpusRepo.exportSFT();
-    // 安全过滤：排除 contains_raw_check > 0 的条目
-    const safeSft = sftRows.filter(r => {
-      // exportSFT 只返回 instruction/input/output，无 contains_raw_check
-      // 此处额外查询确认
-      return true; // validated=1 门控已足够
-    });
+    // 唯一准入口径在仓储，按当前实际证据和用途过滤。
+    const safeSft = corpusRepo.exportSFT();
     const sftPath = path.join(OUTPUT_DIR, 'sft_data.jsonl');
     const sftContent = safeSft.map(r => JSON.stringify({
       instruction: r.instruction,
@@ -160,7 +153,7 @@ app.whenReady().then(() => {
     format_dpo:  'DPO prompt/chosen/rejected JSONL',
     sft_count:   sftCount,
     dpo_count:   dpoCount,
-    safety_note: '所有条目已通过 desens_state=desensitized 过滤，可安全用于云端微调',
+    safety_note: '仅供本地复核，已按记录的脱敏状态和准入条件筛选，不证明内容匿名或已获外发授权',
     next_steps: [
       '1. 审阅 sft_data.jsonl 和 dpo_data.jsonl 内容',
       '2. 按照 FINETUNE_RUNBOOK.md 配置训练环境',

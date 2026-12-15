@@ -24,7 +24,7 @@ import { isProductionMode as isEngineProductionMode } from '../services/runtime-
 import { securityProfileForAuthorization as engineSecurityProfile } from './ipc-capabilities';
 import { applySandboxLicenseSeed } from './sandbox-license-seed';
 import { licenseService } from '../services/license-service';
-import { makeLogger } from './logger';
+import { appendMlLog as writeMlLog, makeLogger } from './logger';
 import { referentialIntegrityService } from '../services/referential-integrity-service';
 import { getMlModelsDir } from './ml-paths';
 import { writeBundledModelOrigin } from '../services/bundled-model-provenance';
@@ -251,8 +251,6 @@ const ML_RESTART_BASE_DELAY_MS = 2000; // 首次重启等待 2 秒，指数退�
 let mlUserStopped = false;
 let mlMaxRestartsHit = false;
 let mlHealthFailCount = 0;
-// W4-1：崩溃日志流（延迟初始化，首次写入时创建）
-let mlLogStream: fs.WriteStream | null = null;
 
 export function setMlBuildInProgress(v: boolean): void {
   mlBuildInProgress = v;
@@ -267,25 +265,6 @@ export function setMlUserStopped(v: boolean): void {
 }
 export function getMlStatus(): { running: boolean; userStopped: boolean; restartCount: number; maxRestartsHit: boolean } {
   return { running: mlProcess !== null, userStopped: mlUserStopped, restartCount: mlRestartCount, maxRestartsHit: mlMaxRestartsHit };
-}
-
-// W4-1：崩溃日志写入（超 5MB 自动轮转 → .bak）
-function writeMlLog(line: string): void {
-  try {
-    const logPath = path.join(app.getPath('userData'), 'logs', 'ml.log');
-    // 与 app.log 一致：每次写入前保证目录和文件仍存在，不能假定临时目录永久有效。
-    fs.mkdirSync(path.dirname(logPath), { recursive: true });
-    const fd = fs.openSync(logPath, 'a');
-    fs.closeSync(fd);
-    if (!mlLogStream) {
-      try { const s = fs.statSync(logPath); if (s.size > 5 * 1024 * 1024) fs.renameSync(logPath, logPath + '.bak'); } catch { /* 文件不存在，正常 */ }
-      const nextFd = fs.openSync(logPath, 'a');
-      fs.closeSync(nextFd);
-      mlLogStream = fs.createWriteStream(logPath, { flags: 'a' });
-      mlLogStream.on('error', () => { mlLogStream = null; });
-    }
-    mlLogStream.write(`[${new Date().toISOString()}] ${line}\n`);
-  } catch { /* 日志写入失败不得影响主流程 */ }
 }
 
 /**
@@ -510,7 +489,8 @@ export function startMlService(isRestart = false): void {
     });
 
     // 稳定运行 30 秒后重置重启计数
-    const stableTimer = setTimeout(() => { mlRestartCount = 0; }, 30000);
+    const child = mlProcess;
+    const stableTimer = setTimeout(() => { if (mlProcess === child) mlRestartCount = 0; }, 30000);
     // 记录本次启动模式与时刻，供 exit 判定"是否没起来"→ 触发跨模式兜底
     const startedMode = mlRunMode;
     const startedAt = Date.now();
@@ -528,6 +508,7 @@ export function startMlService(isRestart = false): void {
 
     mlProcess.on('exit', (code, signal) => {
       clearTimeout(stableTimer);
+      if (mlProcess !== child) return; // 上一进程的延迟回执不能清除新进程或另起重启链。
       writeMlLog(`[EXIT] code=${code ?? 'null'} signal=${signal ?? 'null'}`); // W4-1
       mlProcess = null;
       if (getIsQuitting()) return; // 应用退出时不重启
@@ -564,6 +545,7 @@ export function startMlService(isRestart = false): void {
 
     mlProcess.on('error', (err: Error) => {
       clearTimeout(stableTimer);
+      if (mlProcess !== child) return; // 上一进程的延迟回执不能清除新进程或另起重启链。
       mlLog.error(`启动失败: ${err.message}`);
       mlProcess = null;
       // spawn error 也触发 exit，由 exit 处理重启逻辑
@@ -577,6 +559,22 @@ export function startMlService(isRestart = false): void {
     mlLog.error(`spawn 异常: ${msg}`);
     mlProcess = null;
   }
+}
+
+/** 初次启动与手动重启走同一环境裁定；受控档、沙盘和冒烟不启用编排器。 */
+export function restoreMlOrchestrator(): boolean {
+  // V6.8 S3-c（R22）：数据引擎只在 PRODUCTION、非沙盘、非冒烟、非受控档启动；其余环境一律不启动。
+  try {
+    const decision = engineStartDecision({
+      productionMode: isEngineProductionMode(),
+      sandbox: isSandboxActive(),
+      smoke: process.env.GZT_SMOKE === '1' || !!process.env.GZT_SMOKE_USERDATA,
+      securityProfile: engineSecurityProfile(),
+    });
+    if (decision.start) mlEngineOrchestrator.start();
+    else log.info(`[MlEngine] 数据引擎未启动：${decision.reason}`);
+    return true;
+  } catch (engineError) { log.warn(`[MlEngine] 数据引擎启动判定失败：${(engineError as Error).message}`); return false; }
 }
 
 export function stopMlService(): void {
@@ -614,7 +612,7 @@ app.once('before-quit', () => { if (callingWatchdogTimer) clearInterval(callingW
 export function runCallingModelWatchdog(startup = false): void {
   try {
     const queue = startup ? null : mqGetStatus();
-    const activeTaskIds = queue ? [...(queue.processing ? [queue.processing.taskId] : []), ...queue.waiting.map(item => item.taskId)] : [];
+    const activeTaskIds = queue ? queue.waiting.map(item => item.taskId) : [];
     const count = resetInterruptedCalls(getDatabase(), {
       startup, startedAt: callingProcessStartedAt, now: Date.now(),
       activeTaskIds,
@@ -701,17 +699,7 @@ export function bootstrapApp(): boolean {
     startMlService(); // 自动启动 ML 服务（含崩溃自动重启）
   }
 
-  // V6.8 S3-c（R22）：数据引擎只在 PRODUCTION、非沙盘、非冒烟、非受控档启动；其余环境一律不启动。
-  try {
-    const decision = engineStartDecision({
-      productionMode: isEngineProductionMode(),
-      sandbox: isSandboxActive(),
-      smoke: process.env.GZT_SMOKE === '1' || !!process.env.GZT_SMOKE_USERDATA,
-      securityProfile: engineSecurityProfile(),
-    });
-    if (decision.start) mlEngineOrchestrator.start();
-    else log.info(`[MlEngine] 数据引擎未启动：${decision.reason}`);
-  } catch (engineError) { log.warn(`[MlEngine] 数据引擎启动判定失败：${(engineError as Error).message}`); }
+  restoreMlOrchestrator();
 
   // W4-1 健康探针：启动 2 分钟后生效，每 60 秒检测一次；连续 3 次失败视为僵死进程，强制重启
   const ML_HEALTH_PROBE_START_DELAY_MS = 2 * 60 * 1000;

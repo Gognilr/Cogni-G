@@ -273,7 +273,11 @@ async function main() {
     const Database = require('better-sqlite3');
     const oldDb = new Database(migrationPath);
     oldDb.pragma('foreign_keys = ON');
+    // This raw copy has head triggers, but did not pass through initDatabase.
+    require(path.join(root, 'dist/main/migrations/v125')).bindEvidenceDefinitionFunctions(oldDb);
+    const { reverseEvidenceFixturePacks } = require('./domains/migration-reliability');
     oldDb.exec('DELETE FROM historian_mapping_exceptions');
+    reverseEvidenceFixturePacks(oldDb, migrations);
     require('./helpers/reverse-v117-fixture')(oldDb, migrations);
     oldDb.exec(migrations.V62_REVERSE_SQL);
     assert.deepStrictEqual(columns(oldDb), V61_COLUMNS);
@@ -296,6 +300,7 @@ async function main() {
       1,
     );
     assert.deepStrictEqual(oldDb.pragma('foreign_key_check'), []);
+    reverseEvidenceFixturePacks(oldDb, migrations);
     require('./helpers/reverse-v117-fixture')(oldDb, migrations);
     oldDb.exec(migrations.V62_REVERSE_SQL);
     assert.deepStrictEqual(columns(oldDb), V61_COLUMNS);

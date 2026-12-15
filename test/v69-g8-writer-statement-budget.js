@@ -9,7 +9,7 @@ const Module = require('module');
 const { app } = require('electron');
 
 const root = process.env.COGNIG_REPO_ROOT || path.resolve(__dirname, '..');
-const scratch = 'E:/CogniG-scratch/v69-g8-writer-statement-budget-20261018';
+const scratch = require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g8-writer-statement-budget-20261018');
 let passed = 0, failed = 0;
 if (process.env.G8_WRITER_SOURCE_UNDER_TEST === '1') {
   const ts = require('typescript');

@@ -80,10 +80,25 @@ async function runSecurityCredibilityRegression({
       assert(src('src/services/whatif-service.ts').includes('formal_status') && src('src/services/local-report-service.ts').includes("language?: 'zh' | 'en'"), '正式性或语言契约缺失');
       assert(pdf.includes('DRAFT / NOT FORMAL') && pdf.includes('calc_status') && pdf.includes('Section 4  Rule evaluation'), '审计 PDF 必须标识草稿并展示规则未评估状态');
     });
-    await t('S58-11 图谱设备名称按稳定 code 持久化、显示走翻译', () => {
+    await t('S58-11 图谱设备翻译与驳回编号、目录及显示一致', async () => {
       const s = src('src/renderer/pages/page-process-graph.js');
       assert(s.includes('t(cls.class_name)') && s.includes('escapeHtml(t(c.class_name))') && s.includes("_pgLegendItem('#F59E0B', 'dashed'"), '设备类显示与线型必须使用翻译/稳定 code');
-      assert(!src('src/renderer/pages/page-decision-center.js').includes('data-label="'), '驳回标签不得持久化中文 label');
+      // Q073：抽屉携带的是展示镜像。以编号为准，不能用翻译或伪造文案覆盖主进程目录。
+      const { normalizeRejectionTags } = require(path.join(R,'dist/shared/contracts/rejection-reasons'));
+      const selected = {value:'equipment.capacity',dataset:{label:'伪造',category:'错误类别'}};
+      const ui = require('../helpers/renderer-vm').loadRenderer(['src/renderer/pages/page-decision-center.js'],{
+        t:key=>'EN:'+key, document:{querySelectorAll:()=>[selected]},
+      });
+      let raw;
+      ui.context.closeRejectionDrawer = ()=>{};
+      ui.context._doDecideRec = (id,status,value,tags)=>{ if(id===7 && status==='rejected') raw=tags; };
+      await ui.call('_submitRejectionDrawer',7,false);
+      const tags = JSON.parse(normalizeRejectionTags(raw));
+      assert(tags.length===1 && tags[0].id===selected.value && tags[0].category==='设备限制' &&
+        tags[0].label==='设备产能受限','新写入必须按编号从目录取值');
+      const badges = ui.call('_renderRejectionTagBadges', raw);
+      assert(badges.includes('EN:设备产能受限') && !badges.includes('伪造'),'展示必须按编号翻译');
+      require('node:assert/strict').throws(()=>normalizeRejectionTags(JSON.stringify([{...tags[0],id:'unknown'}])),/编号/);
     });
     await t('S58-12 审计 PDF 与本地报告可接收语言参数', () => {
       assert(src('src/services/audit-pdf-service.ts').includes("language: 'zh' | 'en'") && src('src/main/ipc/audit.ts').includes("language === 'en'"), '审计 PDF 语言参数未贯通');
@@ -92,10 +107,29 @@ async function runSecurityCredibilityRegression({
         assert(!/showToast\([^\n]*(?:\.errorMsg|\.error_message)/.test(src(rel)), `${rel} 仍直接展示后端错误`);
       }
     });
-    await t('S58-13 偏置校正批量取每任务最新预测且 v41 补偿审计索引', () => {
+    await t('S58-13 每任务唯一预测，历史偏置不回写、不校正，保留 v41 补偿审计索引', () => {
       // 迁移已按版本拆到 src/main/migrations/vNNN.ts：这里既查 v41 模块自己声明了 version: 41，
       // 也查 registry 真的把它装进了登记表——只查前者会漏掉"文件建了但没人跑"。
-      assert(src('src/services/bias-correction-service.ts').includes('ROW_NUMBER() OVER'), '偏置批量查询缺失');
+      // Q027：每任务仅有一条当前回执。历史 field_code 偏置只读，不能补证、修正预测或触发告警。
+      const { biasCorrectionService:bias } = require(path.join(R,'dist/services/bias-correction-service'));
+      const strict = require('node:assert/strict');
+      const code = 'qa_s58_bias';
+      db.exec('SAVEPOINT s58_bias');
+      try {
+        const task = taskRepo.createTask({ task_name:'S58-Q027', task_type:'current_optimization', task_source:'manual',
+          confidentiality_level:'normal', creator_name:'S58', target_summary:'synthetic' });
+        const put = db.prepare('INSERT INTO ml_prediction_results(task_id,prediction_json) VALUES (?,?)');
+        put.run(task.id,'{}');
+        strict.throws(()=>put.run(task.id,'{}'),/UNIQUE constraint failed: ml_prediction_results\.task_id/);
+        db.prepare("INSERT INTO pred_bias_state(field_code,bias_value,n_samples,updated_at) VALUES (?,999,50,datetime('now'))").run(code);
+        const before = bias.getBiasState().find(x=>x.field_code===code);
+        strict.equal(before.bias_value,999);
+        strict.equal(bias.recomputeAndStoreBias(task.id,JSON.stringify({[code]:1000})),null,'缺精确回执不能补造绑定');
+        strict.deepEqual(bias.getBiasState().find(x=>x.field_code===code),before);
+        strict.deepEqual(bias.applyCorrection([0,1.123456789].map(predicted_value=>({field_code:code,predicted_value}))),
+          [0,1.123456789].map(v=>({field_code:code,raw_value:v,corrected_value:v,bias:0,n_samples:0})));
+        strict.deepEqual(bias.checkGuards(),[]);
+      } finally { db.exec('ROLLBACK TO s58_bias; RELEASE s58_bias'); }
       assert(src('src/main/migrations/v041.ts').includes('version: 41'), 'v41 补偿审计索引迁移模块缺失');
       assert(/^\s*v041,$/m.test(src('src/main/migrations/registry.ts')), 'v41 未装进迁移登记表');
       assertNotNull(db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_audit_logs_target_time'").get(), '审计目标时间索引必须存在');
@@ -381,20 +415,38 @@ async function runSecurityCredibilityRegression({
       assert(/db\.transaction\(/.test(svcSrc), '服务端回填必须在单个事务内完成');
     });
 
-    await t('SHB-3 服务端失败（抛错或 ok:false）走错误提示，不得落入「无数据」分支', () => {
-      const failBranches = hbFn.match(/catch \(e\) \{[\s\S]*?return;\s*\}|if \(!r \|\| r\.ok === false\) \{[^}]*\}/g) || [];
-      assert(failBranches.length >= 2, '应同时处理接口抛错与 ok:false 两种失败');
-      for (const branch of failBranches) {
-        assert(/'error'/.test(branch), '失败必须以 error 级别提示');
-        assert(!/历史库中没有任何字段/.test(branch), '失败分支不得复用「历史库没数据」文案');
-        assert(/return;/.test(branch), '失败后必须结束，不得继续走成功/无数据分支');
-      }
+    // Q099：明确失败可重试；抛错可能发生在写入后，必须标为未核实并阻止继续交审。
+    async function backfill(reply) {
+      const elements = {editorScrollContainer:{dataset:{}},histBackfillT0:{value:'2026-01-02T03:04'},histBackfillInterval:{value:'120'}};
+      let calls=0, refresh=0;
+      const ui = require('../helpers/renderer-vm').loadRenderer(['src/renderer/pages/page-task-data-editor.js'],{
+        currentEditTaskId:31,currentPage:'page-task-data-editor',currentUserInfo:{id:7},
+        document:{addEventListener(){},getElementById:id=>elements[id] || null},
+        window:{GwFeatureModules:{taskDataEditorState:{get:()=>null}},
+          api:{process:{backfillFromHistorian:async()=>{ calls++; return reply(); }}}},
+      });
+      ui.context.renderTaskDataEditor=()=>{ refresh++; return true; };
+      ui.call('showHistorianBackfillModal');
+      assertEq(await ui.call('doHistorianBackfill'),false,'失败或未写入不能当作成功');
+      assert(calls===1 && refresh===0 && ui.toasts.length===1,'必须调用一次且只提示一次，不得转入成功刷新');
+      return {...ui.toasts[0],allowed:ui.call('taskEditorAllowsAnalysis',31)};
+    }
+
+    await t('SHB-3 明确失败报错，抛错标为未核实并阻止交审，不得伪装成无数据', async () => {
+      const failed = await backfill(()=>({ok:false,error:'合成失败'}));
+      assert(failed.type==='error' && failed.message==='合成失败','ok:false 必须明确报错');
+      const unknown = await backfill(()=>{ throw new Error('断开'); });
+      assert(unknown.type==='warning' && unknown.message.includes('未核实') && !unknown.allowed,'抛错必须阻止交审');
     });
 
-    await t('SHB-4 只有服务端成功返回后才可能报「无数据」', () => {
-      const successIdx = hbFn.indexOf('var res = r.data');
-      const noDataIdx = hbFn.indexOf('历史库中没有任何字段');
-      assert(successIdx > 0 && noDataIdx > successIdx, '「无数据」提示只能出现在成功返回之后');
+    await t('SHB-4 只有成功且完整的回执才可区分无匹配和无需回填', async () => {
+      const empty = {filled:0,filled_codes:[],no_data:0,no_data_codes:[],lineage_recorded:0,unlinked_cells:0};
+      const missing = await backfill(()=>({ok:true,data:{...empty,no_data:1,no_data_codes:['QA_TEMP']}}));
+      assert(missing.type==='info' && missing.message.includes('1 行无匹配') && missing.allowed,'明确无匹配时才提示无匹配');
+      const full = await backfill(()=>({ok:true,data:empty}));
+      assert(full.type==='info' && full.message.includes('没有需要回填') && full.allowed,'无需填写不等于无匹配');
+      const malformed = await backfill(()=>({ok:true,data:{...empty,no_data:1}}));
+      assert(malformed.type==='warning' && malformed.message.includes('未核实') && !malformed.allowed,'计数与清单不符不得报无匹配');
     });
 
     await t('SHB-5 服务端对整字段无命中的行计入 no_data（不漏计）', () => {

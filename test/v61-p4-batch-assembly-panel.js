@@ -118,4 +118,48 @@ assert(!/confirm\([\s\S]{0,50}force/i.test(code), 'confirm 调用不得携带任
 // ── 数值必须显式校验有限值 ───────────────────────────────────────────────
 assert(/isFinite\(/.test(code), '数值必须显式 parseFloat + isFinite 校验');
 
-console.log('V6.1 P4 batch assembly panel checks passed');
+// 真实注册表与渲染闭包：确认窗不可用、用户未确认、确认期间换窗或换人都不得提交。
+async function confirmFlow() {
+  const actions = {}, calls = [];
+  let agree, tokens = 0;
+  const host = { isConnected: true, innerHTML: '' };
+  const ctx = {
+    currentUserInfo: { id: 1, role: 'admin' }, t: s => s, escapeHtml: String, showToast() {},
+    formatUtcDate: String, gwInput: () => '', gwSelect: () => '',
+    gwAction: Object.assign(s => s, { on: (_, s) => s }), gwRegisterActions: map => Object.assign(actions, map),
+    requestCapabilityToken: async purpose => { tokens++; assert.strictEqual(purpose, 'graph.edit'); return 'proof'; },
+    api: {
+      batchLineage: { card: async id => ({ok: true, data: {
+        batch: { id }, process_windows: [{ id: 'w1' }, { id: 'w2' }], quality: {},
+      }}) },
+      batchAssembly: {
+        preflightConfirm: async batchId => ({ok: true, data: { batchId, ok: true }}),
+        listCandidates: async () => ({ok: true, data: {}}),
+        confirm: async (input, token) => { calls.push([input.batchId, input.processWindowId, token]); return {ok: true}; },
+      },
+    },
+  };
+  ctx.window = ctx;
+  require('vm').runInNewContext(panel, ctx);
+  await ctx.GwBatchAssembly.render(host, {batchId: 'B'});
+  assert.strictEqual(typeof actions['ba.selectWindow'], 'function');
+  assert.strictEqual(actions['ba.confirmNow'], undefined, '不得公开绕过确认的委托动作');
+  actions['ba.confirm']();
+  assert.strictEqual(tokens, 0, '确认框不可用不得进令牌流程');
+  ctx.showConfirmModal = (_, onConfirm) => { agree = onConfirm; };
+  actions['ba.confirm']();
+  assert.strictEqual(tokens, 0, '未确认不得申请令牌');
+  actions['ba.selectWindow']('w2');
+  await agree();
+  actions['ba.confirm']();
+  ctx.currentUserInfo = {id: 2, role: 'admin'};
+  await agree();
+  assert.strictEqual(tokens, 0, '换窗或换人后旧确认失效');
+  assert.deepStrictEqual(calls, []);
+  actions['ba.confirm']();
+  await agree();
+  assert.strictEqual(tokens, 1);
+  assert.deepStrictEqual(calls, [['B', 'w2', 'proof']]);
+}
+confirmFlow().then(() => console.log('V6.1 P4 batch assembly panel checks passed'))
+  .catch(error => { console.error(error); process.exitCode = 1; });

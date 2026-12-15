@@ -5,7 +5,7 @@
 //   · evidence-drawer.js 的 openConclusion / openTaskTechnical 在抽屉里放一个「加载脱敏上下文预览」按钮，
 //     点击后调用本文件的 buildContextPreviewInto(taskId, 容器)；
 //   · 任务菜单 / 反馈菜单的「上下文预览」入口改调 openContextView(taskId) → 打开同一个抽屉。
-// 本文件保留外发预检（_buildOutboundPreflight）与放行确认（confirmOutboundPreflight），预览逻辑一行未改。
+// 本文件展示外发预检及任务字段外发设置。最终发送和导出各自确认完整内容。
 // ============================================================
 
 // 把任务的六层数据包、脱敏流水线结果与外发预检渲染进 resultEl（证据抽屉里的容器）。
@@ -164,15 +164,18 @@ async function _buildOutboundPreflight(taskId) {
 
   // ⑤ 外发全文预览（折叠）
   var fullPreview = preview.prompt_text
-    ? '<details class="preflight-fulltext"><summary>' + escapeHtml(t('查看将外发的完整脱敏内容')) +
+    ? '<details class="preflight-fulltext"><summary>' + escapeHtml(t('脱敏请求草稿')) +
         (preview.template_name ? ' · ' + escapeHtml(preview.template_name) : '') + '</summary>' +
         '<pre>' + escapeHtml(preview.prompt_text) + '</pre></details>'
     : '';
 
   // ⑥ 放行按钮（仅外发模式显示；本地/沙箱隐藏）
-  var confirmBtn = noOutbound ? '' :
+  var confirmations = fields.map(function(f) {
+    return { field_code: f.field_code, category: f.category, allow: f.level !== 'P0' && f.level !== 'UNCOVERED' };
+  });
+  var confirmBtn = noOutbound || confirmations.length === 0 ? '' :
     '<div class="preflight-actions">' +
-      '<button class="btn btn-primary" ' + gwAction('ctx.confirmOutboundPreflight', taskId) + '>' +
+      '<button class="btn btn-primary" ' + gwAction('ctx.confirmOutboundPreflight', taskId, confirmations) + '>' +
         escapeHtml(t('我已核对，确认放行外发')) + '</button>' +
       '<span class="preflight-actions-hint">' + escapeHtml(t('放行 = 确认当前各字段的外发处置；屏蔽(P0)字段始终不出境。')) + '</span>' +
     '</div>';
@@ -193,13 +196,9 @@ function _dzPill(level, n) {
 
 // 确认放行：把当前各字段的脱敏决定写回 is_external_send（P0 屏蔽恒不外发）。
 // 复用既有 confirmOutboundFields 审批原语，不改脱敏算法本体。
-window.confirmOutboundPreflight = async function (taskId) {
+window.confirmOutboundPreflight = async function (taskId, confirmations) {
+  if (!Array.isArray(confirmations) || confirmations.length === 0) return;
   try {
-    var preview = await window.api.desensitization.previewFull(taskId);
-    var fields = (preview && preview.fields) || [];
-    var confirmations = fields.map(function (f) {
-      return { field_code: f.field_code, category: f.category, allow: f.level !== 'P0' };
-    });
     await window.api.desensitization.confirmOutboundFields(taskId, confirmations);
     showToast(t('已确认放行：屏蔽字段不出境，其余按脱敏级别外发'), 'success');
   } catch (e) {
@@ -209,5 +208,5 @@ window.confirmOutboundPreflight = async function (taskId) {
 
 // P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）
 gwRegisterActions({
-  'ctx.confirmOutboundPreflight': function (taskId) { confirmOutboundPreflight(taskId); },
+  'ctx.confirmOutboundPreflight': function (taskId, confirmations) { confirmOutboundPreflight(taskId, confirmations); },
 });

@@ -29,11 +29,14 @@ export interface IpcPolicy {
 
 /** 仅列出真正改变全局约束、外发模型或历史证据的操作；普通录入不在此表。 */
 export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
+  'labVerifier:manage': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'lab.verifier.manage', entity: 'system', audit: 'LAB_VERIFIER_GRANTED_OR_REVOKED' },
+  'historian:manageWorkbookReview': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'workbook.review.manage', entity: 'system', audit: 'WORKBOOK_READ_GRANTED_OR_REVOKED' },
   'backup:create': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'backup:create', entity: 'system', audit: 'BACKUP_CREATE' },
   'backup:createWithStored': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'backup:createWithStored', entity: 'system', audit: 'BACKUP_CREATE' },
   'backup:setPassword': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'backup:setPassword', entity: 'system', audit: 'BACKUP_PASSWORD_SET' },
   'backup:restore': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'backup:restore', entity: 'system', audit: 'BACKUP_RESTORE' },
   'setting:setMultiple': { auth: 'login', stepUp: 'single_use', capabilityOp: 'setting.setMultiple', entity: 'system', audit: 'GLOBAL_SETTINGS_BATCH_UPDATED' },
+  'settingsControl:setSecurityProfile': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'settings.securityProfile.switch', entity: 'system', audit: 'SECURITY_PROFILE_CHANGED' },
   'settingsControl:setBackupPolicy': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'settings.control.admin', entity: 'system', audit: 'BACKUP_POLICY_UPDATED' },
   'settingsControl:setDpBudgetLimit': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'settings.control.admin', entity: 'system', audit: 'DP_BUDGET_LIMIT_UPDATED' },
   'settingsControl:setCanaryMode': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'settings.control.admin', entity: 'system', audit: 'OUTBOUND_CANARY_MODE_UPDATED' },
@@ -119,6 +122,13 @@ interface CapabilityEntry {
   expiresAt: number;
   /** P0-#5：签发该 token 的用户 id，绑定会话（锁屏/登出/换人时整体作废）*/
   userId: number | null;
+  /** 切档与具名核验人授撤：二验后的同账号重登、改密、降权等都要拒绝。 */
+  profileProof?: () => boolean;
+}
+
+function profileProofValid(entry: CapabilityEntry): boolean {
+  if (entry.op !== 'settings.securityProfile.switch' && entry.op !== 'lab.verifier.manage') return true;
+  try { return entry.profileProof?.() === true; } catch { return false; }
 }
 
 /** 高危操作白名单（仅此列表中的 op 可申请 capability token）*/
@@ -134,6 +144,7 @@ export const HIGH_RISK_OPS = new Set([
   'desensitization:restore',
   'cdp:export',
   'ml:trainFromArchived',
+  'ml:trainFromExcel',
   'graph.edit',          // 工艺图谱拓扑编辑（修改节点/边影响分析结果）
   'graph.reset',         // #3：重置为内置图谱（破坏性，graph:resetToBuiltin 消费，一次性）
   'event.edit',          // #11：工况事件记录写操作（轻量，独立于 graph.edit，会话级 reusable）
@@ -145,13 +156,20 @@ export const HIGH_RISK_OPS = new Set([
   'rule:deleteExpressionRule',   // V5.3 E1：删除表达式约束规则（影响规则引擎双道拦截，需二次确认）
   'rule:markCaseAsGoldenTask',   // P0-A：黄金案例会进入知识复用，需管理员二次确认
   'audit:deleteDesensitizationRule', // 问题#14①：删除脱敏规则（影响数据外发脱敏，需二次确认）
+  'audit:manageStrategyTemplate',
+  'audit:upsertRuleForField',
+  'lab.verifier.manage',
+  'workbook.review.manage', // 独立于导入、生产职责与普通设置
+  'mapping.change.approve', // R59 approval is not an import grant; single-use token.
   'historian.import',    // P0-B1：历史数据导入网关写操作（导入/删批次/映射/确认稳态窗）
   'pack.import',         // G0：行业包导入（整段写入十余张行业知识表，高危）
   'sandbox.wipe',        // H6：退出沙箱并清空沙箱目录（破坏性，删除整个沙箱数据，需二次确认）
   'datadir.change',      // V6.4 A2：变更数据目录（整棵 userData 子树搬到别的盘 + 重启，admin-only 一次性消费）
   'setting.setSuperDevPassword', // #14：设置/更改超级开发者密码（高危，影响清库权限）
   'setting.clearDatabase',       // #14：一键清库（极高危，批量删除数据，需超级密码 + 二次确认）
+  'license.revoke',
   'setting.setMultiple',         // V5.6 F2：全局设置批量修改
+  'settings.securityProfile.switch',
   'settings.control.admin',      // V6.3 S1：具名设置控制面（秘密、备份、DP 与系统参数）
   'rule.expression.edit',        // V5.6 F2：表达式规则会改变规则引擎拦截语义
   'model.activate',              // V5.6 F2：切换默认外部模型
@@ -225,6 +243,11 @@ export const SECURITY_PROFILE_SETTING_KEY = 'security_profile';
  * 不能把这里的任何一条放开。
  */
 export const ALWAYS_STEP_UP_OPS: ReadonlySet<string> = new Set([
+  'lab.verifier.manage',
+  'workbook.review.manage',
+  'ml:trainFromExcel',
+  'mapping.change.approve',
+  'model:enqueue',
   // ① 破坏性且不可逆
   'setting.clearDatabase',        // 一键清库
   'backup:restore',               // 恢复备份＝整库被覆盖
@@ -240,9 +263,13 @@ export const ALWAYS_STEP_UP_OPS: ReadonlySet<string> = new Set([
   'cdp:export',                   // 导出离线数据包
   'desensitization:restore',      // 还原脱敏＝在界面上暴露原始敏感值
   'audit:deleteDesensitizationRule', // 删脱敏规则＝此后外发不再脱敏
+  'audit:manageStrategyTemplate',    // 修改或删除外发脱敏策略模板
+  'audit:upsertRuleForField',
 
   // ③ 改变全局安全/证据边界
+  'settings.securityProfile.switch',
   'setting.setSuperDevPassword',  // 超级开发者密码，控制清库权限
+  'license.revoke',               // 撤销本机激活状态
   'runtime.switchMode',           // 切换运行模式，改变全系统证据门严格度
 ]);
 
@@ -316,7 +343,7 @@ class CapabilityManager {
    * @param op 操作名称（必须在 HIGH_RISK_OPS 中）
    * @returns UUID token 字符串
    */
-  issue(op: string, userId: number | null = null): string {
+  issue(op: string, userId: number | null = null, profileProof?: () => boolean): string {
     if (!HIGH_RISK_OPS.has(op)) {
       throw new Error(`未知的高危操作: ${op}`);
     }
@@ -327,7 +354,7 @@ class CapabilityManager {
       token,
       op,
       expiresAt: Date.now() + ttl,
-      userId: boundUserId,
+      userId: boundUserId, profileProof,
     });
     return token;
   }
@@ -390,7 +417,11 @@ class CapabilityManager {
     if (entry.userId == null || actorUserId == null || entry.userId !== actorUserId) {
       throw new CapabilityActorMismatchError(op);
     }
-    if (!opts?.reusable) {
+    if (!profileProofValid(entry)) {
+      this.store.delete(op);
+      throw new CapabilityExpiredError(op);
+    }
+    if (!opts?.reusable || op === 'settings.securityProfile.switch' || op === 'lab.verifier.manage') {
       this.store.delete(op); // 一次性操作：验证通过后立即删除，防重放
     }
   }
@@ -402,7 +433,7 @@ class CapabilityManager {
     const entry = this.store.get(op);
     const actorUserId = this.actorUserIdResolver();
     return !!(entry && entry.token === token && Date.now() <= entry.expiresAt &&
-      entry.userId != null && actorUserId != null && entry.userId === actorUserId);
+      entry.userId != null && actorUserId != null && entry.userId === actorUserId && profileProofValid(entry));
   }
 
   /**

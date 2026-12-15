@@ -17,15 +17,15 @@ const numeric = (value: unknown): number | null => {
 };
 const normalizeUnit = (value: unknown): string => String(value ?? '').trim().replace(/°C/gi, '℃');
 
-interface Mapping { original_field_code: string; original_field_name: string; original_value: string; desensitized_value: string; strategy_type: string }
+interface Mapping { original_field_code: string; original_field_name: string; original_value: string | null; desensitized_value: string; strategy_type: string }
 
 /** Only this recommendation's target field may supply an original-value echo. */
-function fieldEchoes(rows: Mapping[], fieldCode: string): Map<number, number> {
+function fieldEchoes(rows: readonly Mapping[], fieldCode: string): Map<number, number> {
   const candidates = new Map<number, Set<number>>();
   for (const row of rows) {
     if (row.original_field_code !== fieldCode || ['FIELD_ALIAS', 'P3_ALIAS'].includes(row.strategy_type)) continue;
     const sent = numeric(row.desensitized_value);
-    const local = numeric(desensitizationPipeline.decryptFieldValue(row.original_value));
+    const local = numeric(desensitizationPipeline.decryptFieldValue(row.original_value ?? ''));
     if (sent === null || local === null) continue;
     const values = candidates.get(sent) ?? new Set<number>(); values.add(local); candidates.set(sent, values);
   }
@@ -33,11 +33,10 @@ function fieldEchoes(rows: Mapping[], fieldCode: string): Map<number, number> {
 }
 
 /** Does not restore numbers globally, infer deltas, or resurrect filtered candidates. */
-export function restoreRecommendationNarrativeCoordinates(taskId: number, before: Obj, filtered: Obj, operatorName: string): Obj {
+export function restoreRecommendationNarrativeCoordinates(taskId: number, before: Obj, filtered: Obj, operatorName: string, snapshot?: readonly Mapping[]): Obj {
   const result = structuredClone(filtered);
   if (!Array.isArray(result.recommendations)) return result;
-  const db = getDatabase();
-  const rows = db.prepare(`SELECT original_field_code, original_field_name, original_value, desensitized_value, strategy_type
+  const rows = snapshot ?? getDatabase().prepare(`SELECT original_field_code, original_field_name, original_value, desensitized_value, strategy_type
     FROM task_field_mappings WHERE task_id=? ORDER BY id`).all(taskId) as Mapping[];
   const source = Array.isArray(before.recommendations) ? before.recommendations.map(object) : [];
   const flags: FabricatedValueFlag[] = [];

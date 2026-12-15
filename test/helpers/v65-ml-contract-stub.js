@@ -7,6 +7,7 @@ const http = require('http');
  * 它只替代外部 Python 进程，不替代 Electron 内的准入、冻结、收据和配对服务。
  */
 async function startV65MlContractStub() {
+  const schemas = new Map();
   const server = http.createServer((request, response) => {
     let body = '';
     request.on('data', chunk => { body += chunk.toString(); });
@@ -23,16 +24,29 @@ async function startV65MlContractStub() {
         }));
         return;
       }
+      const { process_code: pc, config_revision: revision } = payload || {};
+      const reject = code => {
+        response.statusCode = 400;
+        response.end(JSON.stringify({ok:false, code, error:code}));
+      };
+      if (request.method === 'POST' && (request.url === '/set_schema' || request.url === '/train')) {
+        if (typeof pc !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(pc) ||
+            /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(pc)) return reject('PROCESS_CODE_INVALID');
+        if (!Number.isSafeInteger(revision) || revision < 1) return reject('TRAINING_CONFIG_REVISION_REQUIRED');
+      }
       // V6.7 J29：入池前会先声明特征/标签列（真实侧车的 /set_schema）。
       // 桩要跟着真实合约走，否则"产品补了一步"会被桩判成 404，看起来像产品坏了。
       if (request.url === '/set_schema' && request.method === 'POST') {
         const featureCols = Array.isArray(payload.feature_cols) ? payload.feature_cols : [];
         const labelCols = Array.isArray(payload.label_cols) ? payload.label_cols : [];
         response.statusCode = 200;
-        response.end(JSON.stringify({ ok: true, feature_count: featureCols.length, label_count: labelCols.length }));
+        schemas.set(pc, revision);
+        response.end(JSON.stringify({ ok: true, process_code: pc, config_revision: revision,
+          feature_count: featureCols.length, label_count: labelCols.length }));
         return;
       }
       if (request.url === '/train' && request.method === 'POST') {
+        if (schemas.get(pc) !== revision) return reject('TRAINING_CONFIG_REVISION_MISMATCH');
         const samples = Array.isArray(payload.samples) ? payload.samples : [];
         response.statusCode = 200;
         response.end(JSON.stringify({ ok: true, added: samples.length, total: samples.length }));

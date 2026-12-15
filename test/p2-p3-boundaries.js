@@ -17,6 +17,7 @@ function testIpcNaming() {
   const worker = fs.readFileSync(path.join(ROOT, 'src/main/db-read-worker.ts'), 'utf8');
   assert.ok(!context.includes('runBackground'), '误导性 runBackground 名称必须移除');
   assert.ok(!context.includes('deferSync'), 'setImmediate 包装的伪异步边界必须移除');
+  assert.ok(processIpc.includes("ipcMain.handle('process:getHistoricalParamStats'"));
   assert.match(processIpc, /dbReadWorkerService\.getHistoricalParamStats/);
   assert.match(auditIpc, /dbReadWorkerService\.computeKAnonymity/);
   assert.match(service, /new Worker\(/);

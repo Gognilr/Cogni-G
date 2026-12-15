@@ -20,6 +20,10 @@ async function _rulesRequestAdminWriteToken(reason, operation) {
   return requestCapabilityToken(operation, reason);
 }
 
+function _rulesCanAdminEdit() {
+  return !!(currentUserInfo && currentUserInfo.role === 'admin');
+}
+
 function _rulesWriteFailed(res, prefix) {
   if (!res || res.ok !== false) return false;
   showToast(prefix + gwApiErr(res, t('未知错误')), 'error');
@@ -97,6 +101,10 @@ function _ruleIsDraft(r) {
   // 拿不到活跃集合（IPC 失败）时退回旧判据：宁可多列一条待确认，也不要把真实草稿藏起来。
   if (!_rulesLiveDraftIds) return true;
   return _rulesLiveDraftIds.indexOf(r.id) !== -1;
+}
+
+function _rulesBoundCell(value) {
+  return Number.isFinite(value) ? escapeHtml(String(value)) : '<span class="cell-empty">—</span>';
 }
 
 function _renderRejectionEvidenceCell(rule) {
@@ -178,11 +186,14 @@ async function _renderRulesListTab() {
     '<button class="gw-btn-outline" style="padding:6px 12px;font-size:calc(12px * var(--font-scale))" ' +
       gwAction('rules.resetFilter') + '>' + t('重置') + '</button>'
   ];
+  var canEdit = _rulesCanAdminEdit();
   var rlActions = [
-    '<button class="gw-btn-outline" ' + gwAction('rules.exportRules') + ' title="' + t('导出全部规则为 Excel') + '">' + t('导出') + '</button>',
+    '<button class="gw-btn-outline" ' + gwAction('rules.exportRules') + ' title="' + t('导出全部规则为 Excel') + '">' + t('导出') + '</button>'
+  ];
+  if (canEdit) rlActions.push(
     '<button class="gw-btn-outline" ' + gwAction('rules.importRules') + ' title="' + t('从 Excel 批量导入规则') + '">' + t('导入') + '</button>',
     '<button class="gw-btn primary" ' + gwAction('rules.showCreateModal') + '>+ ' + t('创建规则') + '</button>'
-  ];
+  );
   var toolbarHtml = gwToolbar({ filters: rlFilters, actions: rlActions, count: totalRules + ' / ' + allRules.length });
 
   var html = '<div class="page-container flex-col h-full">' +
@@ -195,11 +206,11 @@ async function _renderRulesListTab() {
     html += '<div class="flex-1 overflow-auto" style="min-height:0">' + gwEmpty({
       icon: 'shield',
       title: allRules.length > 0 ? t('无匹配规则，请调整过滤条件') : t('暂无约束规则'),
-      desc: allRules.length > 0 ? '' : t('点击右上角「创建规则」添加第一条触发条件→动作约束'),
-      action: allRules.length > 0 ? '' : '<button class="gw-btn primary" ' + gwAction('rules.showCreateModal') + '>+ ' + t('创建规则') + '</button>'
+      desc: allRules.length > 0 || !canEdit ? '' : t('点击右上角「创建规则」添加第一条触发条件→动作约束'),
+      action: allRules.length > 0 || !canEdit ? '' : '<button class="gw-btn primary" ' + gwAction('rules.showCreateModal') + '>+ ' + t('创建规则') + '</button>'
     }) + '</div>';
   } else {
-    // P1 母本：仪表表格（数字纪律：下限/上限右对齐 + tabular + 定 2 位小数对齐；优先级=告警纪律 gwTag）
+    // 保留已配置数值的有效位；固定两位会把小量级限值显示成 0。
     html += gwDataTable({
       columns: [
         { key: 'rule_code', label: t('规则编码'), mono: true, render: function(r) {
@@ -218,8 +229,8 @@ async function _renderRulesListTab() {
         { key: 'scope', label: t('作用域'), render: function(r) {
           return '<span class="txt-1line">' + escapeHtml(t(window.scopeTypeLabels && window.scopeTypeLabels[r.target_scope_type] || r.target_scope_type || '—') + (r.target_scope_type === 'global' || r.target_scope_code === '*' || !r.target_scope_code ? '' : ' / ' + _resolveScopeName(r.target_scope_type, r.target_scope_code))) + '</span>';
         } },
-        { key: 'lower_bound', label: t('下限'), numeric: true, decimals: 2 },
-        { key: 'upper_bound', label: t('上限'), numeric: true, decimals: 2 },
+        { key: 'lower_bound', label: t('下限'), numeric: true, render: function(r) { return _rulesBoundCell(r.lower_bound); } },
+        { key: 'upper_bound', label: t('上限'), numeric: true, render: function(r) { return _rulesBoundCell(r.upper_bound); } },
         { key: 'priority', label: t('优先级'), align: 'center', render: function(r) {
           return gwTag('priority', r.priority_level || 'medium');
         } },
@@ -230,12 +241,13 @@ async function _renderRulesListTab() {
           return '<span class="gw-tag ' + (r.enabled ? 'tag-success' : (_ruleIsDraft(r) ? 'tag-warning' : 'tag-draft')) + '"><span class="dot"></span>' + (r.enabled ? t('启用') : (_ruleIsDraft(r) ? t('草稿') : t('禁用'))) + '</span>';
         } },
         { key: 'ops', label: t('操作'), align: 'right', render: function(r) {
+          var detail = '<button class="btn btn-outline btn-sm" ' + gwAction('rules.viewDetail', r.id) + '>' + t('详情') + '</button> ';
+          if (!canEdit) return detail;
           return _ruleIsDraft(r)
-            ? '<button class="btn btn-outline btn-sm" ' + gwAction('rules.viewDetail', r.id) + '>' + t('详情') + '</button> ' +
+            ? detail + '<button class="btn btn-outline btn-sm" ' + gwAction('rules.viewDetailEdit', r.id) + '>' + t('编辑') + '</button> ' +
               '<button class="btn btn-success btn-sm" ' + gwAction('rules.confirmDraft', r.id) + '>' + t('确认启用') + '</button> ' +
               '<button class="btn btn-outline btn-sm" ' + gwAction('rules.ignoreDraft', r.id) + '>' + t('忽略') + '</button>'
-            : '<button class="btn btn-outline btn-sm" ' + gwAction('rules.viewDetail', r.id) + '>' + t('详情') + '</button> ' +
-              '<button class="btn btn-' + (r.enabled ? 'warning' : 'outline') + ' btn-sm" ' + gwAction('rules.toggleEnabled', r.id, !!r.enabled) + '>' + (r.enabled ? t('禁用') : t('启用')) + '</button> ' +
+            : detail + '<button class="btn btn-' + (r.enabled ? 'warning' : 'outline') + ' btn-sm" ' + gwAction('rules.toggleEnabled', r.id, !!r.enabled) + '>' + (r.enabled ? t('禁用') : t('启用')) + '</button> ' +
               '<button class="btn btn-danger btn-sm" ' + gwAction('rules.deleteRule', r.id, String(r.rule_code || '')) + '>' + t('删除') + '</button>';
         } }
       ],
@@ -517,6 +529,7 @@ window._crBindingSummary = function (rule) {
 };
 
 window.showCreateRuleModal = async function() {
+  if (!_rulesCanAdminEdit()) return;
   // 问题#11：加载作用域来源（区域/工段/字段/单元节点）+ 已有规则编码（自动生成用）
   var existingCodes = [];
   await _loadScopeSources();
@@ -548,16 +561,14 @@ window.showCreateRuleModal = async function() {
       '<div class="form-group"><label class="form-label">' + t('下限') + '</label><input class="form-input" id="crLower" type="number" placeholder="' + t('可选') + '" ' + gwAction.on('input', 'rules.lowerBoundInput') + '></div>' +
       '<div class="form-group"><label class="form-label">' + t('上限') + '</label><input class="form-input" id="crUpper" type="number" placeholder="' + t('可选') + '" ' + gwAction.on('input', 'rules.upperBoundInput') + '></div>' +
     '</div>' +
-    // 问题#11③：触发表达式可视化构建器（运算符 + 数值），自动合成可读表达式
-    '<div class="form-group"><label class="form-label">' + t('触发条件（可视化构建）') + '</label>' +
+    // 数值范围是闭区间；严格比较和等值规则使用独立的表达式约束。
+    '<div class="form-group"><label class="form-label">' + t('允许的数值范围（含界值）') + '</label>' +
+      '<p class="card-subtitle">' + t('请使用表达式约束设置严格比较') + '</p>' +
       '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
         '<span id="crExprField" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('（选择作用域）') + '</span>' +
         '<select class="form-select" id="crExprOp" style="width:140px" ' + gwAction.on('change', 'rules.exprOpChange') + '>' +
-          '<option value="gt">' + t('大于 >') + '</option>' +
-          '<option value="lt">' + t('小于 <') + '</option>' +
           '<option value="gte">' + t('大于等于 ≥') + '</option>' +
           '<option value="lte">' + t('小于等于 ≤') + '</option>' +
-          '<option value="eq">' + t('等于 =') + '</option>' +
           '<option value="between" selected>' + t('在区间内 [下限, 上限]') + '</option>' +
         '</select>' +
         '<input class="form-input" id="crExprValue" type="number" placeholder="' + t('阈值（非区间时）') + '" style="width:120px;display:none" ' + gwAction.on('input', 'rules.exprValueInput') + '>' +
@@ -599,12 +610,11 @@ window._crToggleExprMode = function() {
   var box = document.getElementById('crBetweenBox');
   if (single) single.style.display = between ? 'none' : '';
   if (box) box.style.display = between ? 'inline-flex' : 'none';
-  // 进入区间模式时，用下方「下限/上限」字段回填就地框
+  var lo = document.getElementById('crLower'), hi = document.getElementById('crUpper');
+  lo.disabled = hi.disabled = !between;
   if (between) {
-    var lo = document.getElementById('crLower'), hi = document.getElementById('crUpper');
-    var eLo = document.getElementById('crExprLo'), eHi = document.getElementById('crExprHi');
-    if (eLo && lo) eLo.value = lo.value;
-    if (eHi && hi) eHi.value = hi.value;
+    lo.value = document.getElementById('crExprLo').value;
+    hi.value = document.getElementById('crExprHi').value;
   }
   _crSyncExprPreview();
 };
@@ -629,20 +639,20 @@ window._crSyncExprPreview = function() {
   var fieldEl = document.getElementById('crExprField'); if (fieldEl) fieldEl.textContent = label;
   var op = document.getElementById('crExprOp').value;
   var v = document.getElementById('crExprValue').value;
-  var lo = document.getElementById('crLower').value;
-  var hi = document.getElementById('crUpper').value;
-  var opMap = { gt: '>', lt: '<', gte: '≥', lte: '≤', eq: '=' };
-  var expr;
-  if (op === 'between') {
-    expr = t('{label} 应在区间 [{lo}, {hi}]', { label: label, lo: (lo !== '' ? lo : '?'), hi: (hi !== '' ? hi : '?') });
-  } else {
-    expr = label + ' ' + (opMap[op] || '>') + ' ' + (v !== '' ? v : '?');
+  var lower = document.getElementById('crLower'), upper = document.getElementById('crUpper');
+  if (op === 'gte' || op === 'lte') {
+    lower.value = op === 'gte' ? v : '';
+    upper.value = op === 'lte' ? v : '';
   }
+  var expr = t('{label} 应在区间 [{lo}, {hi}]', {
+    label: label, lo: lower.value !== '' ? lower.value : '?', hi: upper.value !== '' ? upper.value : '?'
+  });
   var prev = document.getElementById('crExprPreview'); if (prev) prev.textContent = expr;
   var hidden = document.getElementById('crExpr'); if (hidden) hidden.value = expr;
 };
 
 window.createRule = async function() {
+  if (!_rulesCanAdminEdit()) return;
   var code = document.getElementById('crCode').value.trim();
   var name = document.getElementById('crName').value.trim();
   if (!code || !name) { showToast(t('请填写规则编码和名称'), 'error'); return; }
@@ -650,15 +660,41 @@ window.createRule = async function() {
   if (!scopeCode) { showToast(t('请选择作用域编码'), 'error'); return; }
   var bindingRead = _crBindingRead('cr');
   if (bindingRead.invalidMessage) { showToast(bindingRead.invalidMessage, 'error'); return; }
+  var op = document.getElementById('crExprOp').value;
+  if (['between', 'gte', 'lte'].indexOf(op) < 0) { showToast(t('请使用表达式约束设置严格比较'), 'error'); return; }
+  _crSyncExprPreview();
+  var lower = _rulesEditBound('crLower'), upper = _rulesEditBound('crUpper');
+  if (op !== 'between') {
+    var threshold = _rulesEditBound('crExprValue');
+    if (threshold === null) { showToast(t('请填写单侧数值界限'), 'error'); return; }
+    if (op === 'gte') lower = threshold;
+    else upper = threshold;
+  } else {
+    // Number inputs can show an invalid partial value; do not treat it as an intentionally empty bound.
+    if (Number.isNaN(_rulesEditBound('crExprLo')) || Number.isNaN(_rulesEditBound('crExprHi'))) {
+      showToast(t('范围上下限必须是数值'), 'error'); return;
+    }
+  }
+  if (Number.isNaN(lower) || Number.isNaN(upper)) { showToast(t('范围上下限必须是数值'), 'error'); return; }
+  if (lower !== null && upper !== null && lower >= upper) { showToast(t('上限必须大于下限'), 'error'); return; }
+  var scopeType = document.getElementById('crScope').value;
+  var ruleType = document.getElementById('crType').value;
+  if (!bindingRead.binding && (scopeType === 'area' || scopeType === 'stage' || ruleType === 'forbidden_adjustment')) {
+    showToast(t('区域、工段或禁调规则需要设置结构化约束'), 'error'); return;
+  }
+  if (!bindingRead.binding && lower === null && upper === null) {
+    showToast(t('请至少填写一个数值界限，或设置结构化约束'), 'error'); return;
+  }
   var data = {
     rule_code: code,
     rule_name: name,
-    rule_type: document.getElementById('crType').value,
-    target_scope_type: document.getElementById('crScope').value,
+    rule_type: ruleType,
+    target_scope_type: scopeType,
     target_scope_code: scopeCode,
-    trigger_expression: document.getElementById('crExpr').value.trim(),
-    lower_bound: safeParseFloat(document.getElementById('crLower').value),
-    upper_bound: safeParseFloat(document.getElementById('crUpper').value),
+    trigger_expression: lower === null && upper === null
+      ? t('按结构化约束校核') : document.getElementById('crExpr').value.trim(),
+    lower_bound: lower,
+    upper_bound: upper,
     priority_level: document.getElementById('crPriority').value,
     hit_action: document.getElementById('crAction').value,
     rule_description: document.getElementById('crDesc').value.trim() || null,
@@ -719,15 +755,127 @@ window.viewRuleDetail = async function(ruleId) {
       '</div>';
     }
     var footer = '<button class="btn btn-outline" ' + gwAction('rules.closeModal') + '>' + t('关闭') + '</button>' +
-      '<button class="btn btn-primary btn-sm" ' + gwAction('rules.viewDetailEdit', rule.id) + '>' + t('编辑') + '</button>';
+      (_rulesCanAdminEdit() ? '<button class="btn btn-primary btn-sm" ' + gwAction('rules.viewDetailEdit', rule.id) + '>' + t('编辑') + '</button>' : '');
     showModal(t('规则详情'), body, footer);
   } catch (e) { showToast(t('获取规则详情失败'), 'error'); }
 };
 
+var _rulesEdit = null;
+var _rulesEditableScopeTypes = ['area', 'stage', 'unit', 'metric'];
+
+function _rulesEditBound(id) {
+  var el = document.getElementById(id);
+  if (!el || (el.validity && el.validity.badInput)) return NaN;
+  var raw = el.value.trim();
+  if (!raw) return null;
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)) return NaN;
+  var n = parseFloat(raw);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+// 仅识别创建器已经保存的区间文案，且原数字须与原边界一致。
+// 单阈值、自由说明和 AST 都可能有独立语义，不猜测也不替换其内容。
+function _rulesOriginalRangeText(text, lower, upper) {
+  if (text.trimStart().startsWith('{')) return null;
+  var match = /^(.+?)( 应在区间 \[| should be within \[)([^,\]\r\n]+), ([^\]\r\n]+)\]$/.exec(text);
+  if (!match) return null;
+  function sameBound(token, bound) {
+    return token === '?' ? bound === null :
+      bound !== null && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(token) && parseFloat(token) === bound;
+  }
+  return sameBound(match[3], lower) && sameBound(match[4], upper) ? { label: match[1], separator: match[2] } : null;
+}
+
+function _rulesEditPopulateScope(selectedCode) {
+  var scope = document.getElementById('erScope'), code = document.getElementById('erScopeCode');
+  if (!scope || !code) return;
+  if (scope.value === 'global') {
+    code.innerHTML = '<option value="*" selected>*</option>';
+    code.disabled = true;
+    return;
+  }
+  code.disabled = false;
+  _populateScopeCodeSelect('erScope', 'erScopeCode', selectedCode);
+}
+
+function _rulesEditRefresh(expressionEdited) {
+  var state = _rulesEdit;
+  var expr = document.getElementById('erExpr');
+  if (!state || !expr || expr !== state.expressionEl) return null;
+  var scope = document.getElementById('erScope'), code = document.getElementById('erScopeCode');
+  var type = state.global ? 'global' : scope.value;
+  var scopeCode = state.global ? '*' : code.value.trim();
+  var lo = _rulesEditBound('erLower'), hi = _rulesEditBound('erUpper');
+  var invalid = Number.isNaN(lo) || Number.isNaN(hi);
+  var reversed = !invalid && lo !== null && hi !== null && lo >= hi;
+  var changedScope = type !== state.type || scopeCode !== state.scopeCode;
+  var changed = changedScope || lo !== state.lower || hi !== state.upper;
+  var validScope = state.global || (_rulesEditableScopeTypes.indexOf(type) !== -1 && !!scopeCode && scopeCode !== '*');
+  var preview = document.getElementById('erBoundaryPreview');
+  var review = document.getElementById('erReviewRange');
+  var reviewBox = document.getElementById('erReviewBox');
+  var signature = JSON.stringify([type, scopeCode, lo, hi, invalid, reversed]);
+  if (review && signature !== state.signature) review.checked = false;
+  state.signature = signature;
+  if (state.auto && expr.value !== state.lastGenerated) state.auto = null;
+  if (expressionEdited && !state.auto) state.reviewedTextSignature = expr.value === state.initialValue ? null : signature;
+  if (state.auto && !invalid && !reversed && validScope) {
+    var bindingForm = document.getElementById('erBindForm');
+    if (!changed) {
+      expr.value = state.initialValue;
+    } else if (lo === null && hi === null && bindingForm && bindingForm.value) {
+      expr.value = t('按结构化约束校核');
+    } else {
+      var selected = code.options[code.selectedIndex];
+      var label = changedScope && selected ? selected.text : state.auto.label;
+      expr.value = label + state.auto.separator +
+        (lo === null ? '?' : document.getElementById('erLower').value) + ', ' +
+        (hi === null ? '?' : document.getElementById('erUpper').value) + ']';
+    }
+    state.lastGenerated = expr.value;
+  }
+  if (preview) {
+    preview.textContent = invalid ? t('范围上下限必须是数值') :
+      reversed ? t('上限必须大于下限') :
+      t('下限') + ': ' + (lo === null ? t('未设置') : lo) + ' · ' +
+      t('上限') + ': ' + (hi === null ? t('未设置') : hi);
+  }
+  var requiresReview = !state.auto && changed && !invalid && !reversed && validScope && state.reviewedTextSignature !== signature;
+  if (reviewBox) reviewBox.hidden = !requiresReview;
+  return {
+    type: type,
+    scopeCode: scopeCode,
+    lower: lo,
+    upper: hi,
+    invalid: invalid,
+    reversed: reversed,
+    validScope: validScope,
+    checked: !requiresReview || !!(review && review.checked),
+    expression: expr.value === state.initialValue ? state.originalExpression : expr.value.trim()
+  };
+}
+
 window.showEditRuleModal = async function(ruleId) {
+  if (!_rulesCanAdminEdit()) return;
+  var state = { id: String(ruleId) };
+  _rulesEdit = state;
   var rule;
-  try { rule = await window.api.rule.getConstraintRuleDetail(ruleId); } catch(e) { showToast(t('获取规则失败'), 'error'); return; }
+  try {
+    var res = await window.api.rule.getConstraintRuleDetail(ruleId);
+    rule = res && res.ok === true ? res.data : res;
+    if (!rule || rule.ok === false || typeof rule.rule_code !== 'string') {
+      throw new Error('Missing rule detail');
+    }
+  } catch(e) { if (_rulesEdit === state) showToast(t('获取规则失败'), 'error'); return; }
   await _loadScopeSources();
+  if (_rulesEdit !== state) return;
+  state.type = rule.target_scope_type;
+  state.global = state.type === 'global';
+  state.draft = _ruleIsDraft(rule);
+  state.scopeCode = state.global ? '*' : String(rule.target_scope_code || '');
+  state.lower = typeof rule.lower_bound === 'number' ? rule.lower_bound : null;
+  state.upper = typeof rule.upper_bound === 'number' ? rule.upper_bound : null;
+  state.originalExpression = typeof rule.trigger_expression === 'string' ? rule.trigger_expression : '';
   var body = '<div class="form-group"><label class="form-label">' + t('规则编码') + '</label><input class="form-input" id="erCode" value="' + escapeHtml(rule.rule_code) + '"></div>' +
     '<div class="form-group"><label class="form-label">' + t('规则名称') + '</label><input class="form-input" id="erName" value="' + escapeHtml(rule.rule_name) + '"></div>' +
     '<div class="form-row">' +
@@ -742,25 +890,38 @@ window.showEditRuleModal = async function(ruleId) {
       '<div class="form-group"><label class="form-label">' + t('触发动作') + '</label><select class="form-select" id="erAction">' +
         ['block','warn','notify'].map(function(v) { return '<option value="' + v + '"' + (rule.hit_action === v ? ' selected' : '') + '>' + (v === 'block' ? t('阻断') : v === 'warn' ? t('警告') : t('通知')) + '</option>'; }).join('') +
       '</select></div>' +
-      '<div class="form-group"><label class="form-label">' + t('作用域类型') + '</label><select class="form-select" id="erScope" ' + gwAction.on('change', 'rules.editScopeTypeChange') + '>' +
-        ['area','stage','unit','metric'].map(function(v) { return '<option value="' + v + '"' + (rule.target_scope_type === v ? ' selected' : '') + '>' + (v === 'area' ? t('区域') : v === 'stage' ? t('阶段') : v === 'unit' ? t('单元') : t('指标')) + '</option>'; }).join('') +
+      '<div class="form-group"><label class="form-label" for="erScope">' + t('作用域类型') + '</label><select class="form-select" id="erScope"' +
+        (state.global ? ' disabled><option value="global" selected>' + t('全局') + '</option>' :
+          ' ' + gwAction.on('change', 'rules.editScopeTypeChange') + '>' + '<option value="">' + t('— 请选择 —') + '</option>' +
+          _rulesEditableScopeTypes.map(function(v) { return '<option value="' + v + '"' + (state.type === v ? ' selected' : '') + '>' + (v === 'area' ? t('区域') : v === 'stage' ? t('阶段') : v === 'unit' ? t('单元') : t('指标')) + '</option>'; }).join('')) +
       '</select></div>' +
     '</div>' +
-    '<div class="form-group"><label class="form-label">' + t('作用域编码（按类型自动拉取系统已有项）') + '</label><select class="form-select" id="erScopeCode" ' + gwAction.on('change', 'rules.editScopeCodeChange') + '></select></div>' +
+    '<div class="form-group"><label class="form-label" for="erScopeCode">' + t('作用域编码（按类型自动拉取系统已有项）') + '</label><select class="form-select" id="erScopeCode" ' + gwAction.on('change', 'rules.editScopeCodeChange') + '></select></div>' +
     '<div class="form-row">' +
-      '<div class="form-group"><label class="form-label">' + t('下限') + '</label><input class="form-input" id="erLower" type="number" value="' + (rule.lower_bound !== null ? rule.lower_bound : '') + '"></div>' +
-      '<div class="form-group"><label class="form-label">' + t('上限') + '</label><input class="form-input" id="erUpper" type="number" value="' + (rule.upper_bound !== null ? rule.upper_bound : '') + '"></div>' +
+      '<div class="form-group"><label class="form-label" for="erLower">' + t('下限') + '</label><input class="form-input" id="erLower" type="number" step="any" value="' + escapeHtml(state.lower === null ? '' : state.lower) + '" ' + gwAction.on('input', 'rules.editBoundsInput') + '></div>' +
+      '<div class="form-group"><label class="form-label" for="erUpper">' + t('上限') + '</label><input class="form-input" id="erUpper" type="number" step="any" value="' + escapeHtml(state.upper === null ? '' : state.upper) + '" ' + gwAction.on('input', 'rules.editBoundsInput') + '></div>' +
     '</div>' +
-    '<div class="form-group"><label class="form-label">' + t('触发表达式') + '</label><input class="form-input" id="erExpr" value="' + escapeHtml(rule.trigger_expression || '') + '"></div>' +
+    '<div class="form-group"><label class="form-label" for="erExpr">' + t('触发表达式') + '</label><input class="form-input" id="erExpr" value="' + escapeHtml(state.originalExpression) + '" ' + gwAction.on('input', 'rules.editExpressionInput') + '>' +
+      '<div id="erBoundaryPreview" class="text-muted" role="status" aria-live="polite"></div>' +
+      '<div id="erReviewBox" hidden><p>' + t('范围或上下限已变化，请核对原触发表达式。') + '</p>' +
+        '<label><input type="checkbox" id="erReviewRange"> ' + t('已核对原触发表达式') + '</label></div>' +
+    '</div>' +
     (rule.target_scope_type === 'global' ? '' : _crBindingEditorHtml('er', _crParseBinding(rule), rule)) +
     '<div class="form-group"><label class="form-label">' + t('规则描述') + '</label><textarea class="form-textarea" id="erDesc">' + escapeHtml(rule.rule_description || '') + '</textarea></div>' +
-    '<div class="form-group"><label class="form-label">' + t('状态') + '</label><div class="form-check"><input type="checkbox" id="erEnabled" ' + (rule.enabled ? 'checked' : '') + '><label>' + t('启用') + '</label></div></div>';
+    '<div class="form-group"><label class="form-label">' + t('状态') + '</label><div class="form-check"><input type="checkbox" id="erEnabled" ' +
+      (state.draft ? 'disabled' : (rule.enabled ? 'checked' : '')) + '><label for="erEnabled">' +
+      (state.draft ? t('草稿须保存后单独确认启用') : t('启用')) + '</label></div></div>';
   showModal(t('编辑规则 — ') + escapeHtml(rule.rule_name), body,
     '<button class="btn btn-outline" ' + gwAction('rules.closeModal') + '>' + t('取消') + '</button>' +
     '<button class="btn btn-primary" ' + gwAction('rules.saveEdit', ruleId) + '>' + t('保存') + '</button>');
-  // 按当前作用域类型填充「编码（名称）」下拉并预选当前值
-  _populateScopeCodeSelect('erScope', 'erScopeCode', rule.target_scope_code || '');
+  state.expressionEl = document.getElementById('erExpr');
+  state.initialValue = state.expressionEl.value;
+  state.lastGenerated = state.initialValue;
+  state.auto = _rulesOriginalRangeText(state.originalExpression, state.lower, state.upper);
+  // 保留旧编码；全局规则固定 '*'，不把局部规则升级为全局或开放其他写入口。
+  _rulesEditPopulateScope(state.scopeCode);
   _crBindingSyncPanels('er');
+  _rulesEditRefresh();
 };
 
 function _crParseBinding(rule) {
@@ -769,21 +930,36 @@ function _crParseBinding(rule) {
 }
 
 window.saveEditRule = async function(ruleId) {
+  if (!_rulesEdit || _rulesEdit.id !== String(ruleId)) return;
+  var edit = _rulesEditRefresh();
+  if (!edit) return;
+  if (!edit.validScope) { showToast(t('请选择作用域编码'), 'error'); return; }
+  if (edit.invalid) { showToast(t('范围上下限必须是数值'), 'error'); return; }
+  if (edit.reversed) { showToast(t('上限必须大于下限'), 'error'); return; }
+  if (!edit.expression.trim()) { showToast(t('请填写触发表达式'), 'error'); return; }
+  if (!edit.checked) { showToast(t('请先核对原触发表达式'), 'error'); return; }
   var bindingRead = document.getElementById('erBindForm') ? _crBindingRead('er') : null;
   if (bindingRead && bindingRead.invalidMessage) { showToast(bindingRead.invalidMessage, 'error'); return; }
+  // 和创建器同口径：不把已有数值规则改成没有任何可判条件的空区间。
+  // 全局元规则和原本就没有数值界限的历史文字草稿不在此列。
+  if (!_rulesEdit.global && (_rulesEdit.lower !== null || _rulesEdit.upper !== null) &&
+      edit.lower === null && edit.upper === null && !(bindingRead && bindingRead.binding)) {
+    showToast(t('请至少填写一个数值界限，或设置结构化约束'), 'error');
+    return;
+  }
   var data = {
     rule_code: document.getElementById('erCode').value.trim(),
     rule_name: document.getElementById('erName').value.trim(),
     rule_type: document.getElementById('erType').value,
-    target_scope_type: document.getElementById('erScope').value,
-    target_scope_code: document.getElementById('erScopeCode').value.trim(),
-    trigger_expression: document.getElementById('erExpr').value.trim(),
-    lower_bound: safeParseFloat(document.getElementById('erLower').value),
-    upper_bound: safeParseFloat(document.getElementById('erUpper').value),
+    target_scope_type: edit.type,
+    target_scope_code: edit.scopeCode,
+    trigger_expression: edit.expression,
+    lower_bound: edit.lower,
+    upper_bound: edit.upper,
     priority_level: document.getElementById('erPriority').value,
     hit_action: document.getElementById('erAction').value,
     rule_description: document.getElementById('erDesc').value.trim() || null,
-    enabled: document.getElementById('erEnabled').checked
+    enabled: !_rulesEdit.draft && document.getElementById('erEnabled').checked
   };
   if (bindingRead) { data.binding_form = bindingRead.binding_form; data.binding = bindingRead.binding; }
   if (!data.rule_code || !data.rule_name) { showToast(t('请填写规则编码和名称'), 'error'); return; }
@@ -824,7 +1000,9 @@ window.deleteConstraintRule = async function(ruleId, ruleCode) {
 
 // P5-3 驳回沉淀：确认激活草稿规则（需 Capability Token）
 window.confirmDraftRule = async function(ruleId) {
-  showConfirmModal(t('确认启用此草稿规则？\n\n该规则由驳回沉淀机制自动生成，启用后将参与规则引擎的违规拦截，请确认工艺知识正确后再启用。'), async function() {
+  if (!_rulesCanAdminEdit()) return;
+  showConfirmModal(t('确认启用此草稿规则？') + '\n\n' +
+    t('请先核对作用域和约束内容。启用不等于可自动拦截；无法自动校核的规则仍需人工确认，不计为已通过。'), async function() {
     var token = await _rulesRequestAdminWriteToken(t('启用草稿约束规则会影响规则引擎拦截，请二次验证'), 'rule:confirmDraftRule');
     if (!token) return;
     try {
@@ -865,24 +1043,39 @@ window.exportConstraintRules = async function() {
   } catch (e) { showToast(t('导出失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
+var _rulesImportSession = 0;
+var _rulesImportSkip = null;
+
+function _rulesClearImportPreview() {
+  _rulesImportPreviewId = null;
+  _rulesImportSkip = null;
+  return ++_rulesImportSession;
+}
+
 window.importConstraintRules = async function() {
-  if (!currentUserInfo || currentUserInfo.role !== 'admin') {
+  if (!_rulesCanAdminEdit()) {
     showToast(t('此操作仅限管理员'), 'error');
     return;
   }
+  var request = _rulesClearImportPreview();
   try {
     var result = await window.api.rule.previewConstraintRulesImport();
+    if (request !== _rulesImportSession) return;
     if (!result || result.ok === false) {
       showToast(t('导入失败: ') + gwApiErr(result, t('未知错误')), 'error');
       return;
     }
     var preview = result.data || {};
     if (preview.canceled) return;
+    var conflicts = Array.isArray(preview.conflicts) ? preview.conflicts : [];
     var summary = '<div class="detail-grid">' +
       '<div class="detail-item"><div class="label">' + t('文件') + '</div><div class="value">' + escapeHtml(preview.file_name || '—') + '</div></div>' +
       '<div class="detail-item"><div class="label">' + t('数据行') + '</div><div class="value mono-num">' + escapeHtml(String(preview.total_rows || 0)) + '</div></div>' +
       '<div class="detail-item" style="grid-column:1/-1"><div class="label">' + t('文件 SHA-256') + '</div><div class="value mono-num" style="word-break:break-all">' + escapeHtml(preview.file_sha256 || '—') + '</div></div>' +
-      '</div>';
+      '</div>' +
+      '<p role="status">' + escapeHtml(t('新增 {new} 条，完全一致 {same} 条，同码有差异 {conflicts} 条。', {
+        new: preview.valid_rows || 0, same: preview.identical_rows || 0, conflicts: conflicts.length
+      })) + '</p>';
     if (!preview.valid) {
       var errors = Array.isArray(preview.errors) ? preview.errors : [];
       var errorRows = errors.slice(0, 30).map(function(item) {
@@ -893,44 +1086,85 @@ window.importConstraintRules = async function() {
         '<div class="alert alert-error" style="margin-top:12px">' +
           escapeHtml(t('共 {total} 行，发现 {errors} 个错误，未写入任何规则。', { total: preview.total_rows || 0, errors: errors.length })) +
         '</div>' +
+        (errors.length > 30 ? '<p>' + t('仅显示前 30 个错误') + '</p>' : '') +
         '<div class="table-scroll" style="max-height:320px"><table class="data-table"><thead><tr><th class="col-num">' + t('行号') +
         '</th><th>' + t('规则编码') + '</th><th>' + t('错误原因') + '</th></tr></thead><tbody>' + errorRows + '</tbody></table></div>';
       showModal(t('导入校验未通过'), errorBody,
         '<button class="btn btn-primary" ' + gwAction('rules.closeModal') + '>' + t('关闭') + '</button>');
       return;
     }
+    var fieldNames = {
+      rule_code: t('规则编码'), rule_name: t('规则名称'), rule_type: t('规则类型'), target_scope_type: t('作用域类型'),
+      target_scope_code: t('作用域编码'), lower_bound: t('下限'), upper_bound: t('上限'), trigger_expression: t('触发表达式'),
+      priority_level: t('优先级'), hit_action: t('触发动作'), rule_description: t('规则描述'), enabled: t('启用'),
+      binding_form: t('约束形态'), binding_json: t('结构化约束')
+    };
+    if (conflicts.length) {
+      summary += '<p>' + t('导入不会覆盖现有规则。要修改旧规则，请在规则列表使用受控编辑。') + '</p>';
+      if (preview.preview_id) summary += '<p>' + t('要继续导入新增规则，须逐行确认跳过同码有差异的规则。') + '</p>';
+      summary += '<div class="table-scroll" style="max-height:320px"><table class="data-table"><thead><tr><th>' +
+        t('行号') + '</th><th>' + t('规则编码') + '</th><th>' + t('存在差异的字段') + '</th>' +
+        (preview.preview_id ? '<th>' + t('跳过本行') + '</th>' : '') + '</tr></thead><tbody>' +
+        conflicts.map(function(item) {
+          return '<tr><td>' + escapeHtml(String(item.row)) + '</td><td>' + escapeHtml(item.code) + '</td><td>' +
+            escapeHtml((item.fields || []).map(function(field) { return fieldNames[field] || field; }).join(', ')) + '</td>' +
+            (preview.preview_id ? '<td><input type="checkbox" aria-label="' +
+              escapeHtml(t('跳过第 {n} 行', { n: item.row })) + '" ' +
+              gwAction.on('change', 'rules.importSkipRow', item.row) + '></td>' : '') + '</tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    if (!preview.preview_id || !preview.valid_rows) {
+      showModal(t('约束规则导入预览'), summary + '<p>' + t('没有新增规则，未写入任何规则。') + '</p>',
+        '<button class="btn btn-primary" ' + gwAction('rules.closeModal') + '>' + t('关闭') + '</button>');
+      return;
+    }
     _rulesImportPreviewId = preview.preview_id;
+    _rulesImportSkip = { rows: new Set(conflicts.map(function(item) { return Number(item.row); })), checked: new Set(), busy: false };
     showModal(t('确认导入约束规则'), summary +
       '<div class="alert alert-warning" style="margin-top:12px">' +
-      escapeHtml(t('已通过全量校验，将原子写入 {count} 条规则。', { count: preview.valid_rows || 0 })) +
+      escapeHtml(t('已通过全量校验，将原子写入 {count} 条规则。', { count: preview.valid_rows })) +
       '</div>',
       '<button class="btn btn-outline" ' + gwAction('rules.closeModal') + '>' + t('取消') + '</button>' +
-      '<button class="btn btn-primary" ' + gwAction('rules.confirmImport') + '>' + t('确认导入') + '</button>');
-  } catch (e) { showToast(t('导入失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
+      '<button class="btn btn-primary" id="rulesConfirmImportButton"' + (conflicts.length ? ' disabled' : '') + ' ' +
+      gwAction('rules.confirmImport') + '>' + t('确认导入') + '</button>');
+  } catch (e) { if (request === _rulesImportSession) showToast(t('导入失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 window.confirmConstraintRulesImport = async function() {
-  if (!_rulesImportPreviewId) {
+  if (!_rulesCanAdminEdit()) return;
+  var previewId = _rulesImportPreviewId;
+  var selection = _rulesImportSkip;
+  if (!previewId || !selection) {
     showToast(t('导入预览已失效，请重新选择文件'), 'error');
     return;
   }
-  var token = await requestCapabilityToken('rule:importConstraintRules', t('导入全局约束规则会影响规则引擎拦截，请二次验证'));
-  if (!token) return;
+  if (selection.busy) return;
+  if (selection.checked.size !== selection.rows.size) {
+    showToast(t('请逐行确认跳过所有同码有差异的规则'), 'error');
+    return;
+  }
+  selection.busy = true;
   try {
-    var result = await window.api.rule.importConstraintRules(_rulesImportPreviewId, token);
+    var skipRows = Array.from(selection.checked).sort(function(a, b) { return a - b; });
+    var token = await requestCapabilityToken('rule:importConstraintRules', t('导入全局约束规则会影响规则引擎拦截，请二次验证'));
+    if (!token || _rulesImportPreviewId !== previewId ||
+        skipRows.length !== selection.checked.size || skipRows.some(function(row) { return !selection.checked.has(row); })) return;
+    var result = await window.api.rule.importConstraintRules(previewId, token, skipRows);
+    if (_rulesImportPreviewId !== previewId) return;
     if (!result || result.ok === false) {
       showToast(t('导入失败: ') + gwApiErr(result, t('未知错误')), 'error');
       return;
     }
-    var imported = result.data ? result.data.imported : 0;
-    _rulesImportPreviewId = null;
+    _rulesClearImportPreview();
     closeModal();
-    showToast(t('导入完成：成功 {imported} 条', { imported: imported }), 'success');
+    showToast(t('导入完成：成功 {imported} 条，跳过 {skipped} 条', {
+      imported: result.data.imported, skipped: result.data.skipped
+    }), 'success');
     _rulesPage = 1;
     renderRulesCenter();
   } catch (e) {
     showToast(t('导入失败: ') + gwApiErr(e, t('未知错误')), 'error');
-  }
+  } finally { selection.busy = false; }
 };
 
 // ============================================================
@@ -942,7 +1176,14 @@ window.confirmConstraintRulesImport = async function() {
 
 var _exprRulesCache = [];       // 最近一次加载的表达式规则列表（供切换启用/编辑取整条数据）
 var _exprProcessList = null;    // 工艺下拉数据源缓存（graph.listProcesses）
-var _exprFieldOpts = null;      // 字段下拉数据源缓存（dict.listFields → [{code,name}]）
+var _exprFieldOpts = [];
+var _exprFieldScope = null;
+var _exprEditorOpenSeq = 0;
+var _exprListReadSeq = 0;
+var _exprQuickAdvanced = null; // validated AST, never raw text or JSON
+var _exprQuickAcceptedText = '';
+var _exprQuickNeedsParse = false;
+var _exprEditRevision = 0;
 var _exprEditorRows = [];       // 当前弹窗编辑中的条件行模型
 var _exprEditorConnector = 'and'; // 当前弹窗条件行之间的且/或连接符
 var _exprFreeTextOverrides = {}; // V5.3 W3：快捷输入本次解析会话内，已选定的多义字段名 → code 覆盖
@@ -952,33 +1193,44 @@ var EXPR_CMP_OPS = ['>', '>=', '<', '<=', '==', '!='];
 var EXPR_ARITH_OPS = ['+', '-', '*', '/'];
 var EXPR_LOGIC_OPS = ['and', 'or'];
 // 人语化措辞对齐后端 describeExprAst（expression-rule-service.ts）
-var _EXPR_OP_CN = {
-  '+': '加', '-': '减', '*': '乘', '/': '除以',
-  '>': '必须大于', '>=': '必须不小于', '<': '必须小于', '<=': '必须不大于',
-  '==': '必须等于', '!=': '必须不等于',
-  'and': '且', 'or': '或'
-};
+function _exprOperatorLabel(op) {
+  switch (op) {
+    case '+': return t('加');
+    case '-': return t('减');
+    case '*': return t('乘');
+    case '/': return t('除以');
+    case '>': return t('必须大于');
+    case '>=': return t('必须不小于');
+    case '<': return t('必须小于');
+    case '<=': return t('必须不大于');
+    case '==': return t('必须等于');
+    case '!=': return t('必须不等于');
+    case 'and': return t('且');
+    case 'or': return t('或');
+    default: return op;
+  }
+}
 
 async function _renderExpressionRulesTab() {
   var el = getPageContentEl();
   if (!el) return;
   if (!el.querySelector('#exprListWrap')) showSkeleton(el, 5);
-  var rules = [];
+  var request = ++_exprListReadSeq;
+  var rules = [], failed = false, processes = [];
   try {
-    var res = await window.api.rule.listExpressionRules();
-    rules = (res && res.data) ? res.data : [];
-  } catch (e) { /* ignore */ }
-  if (!_exprProcessList) {
-    try {
-      var pr = await window.api.graph.listProcesses();
-      _exprProcessList = (pr && pr.data) ? pr.data : [];
-    } catch (e) { _exprProcessList = []; }
-  }
+    var results = await Promise.all([window.api.rule.listExpressionRules(), _loadBoundaryProcesses().catch(function() { return []; })]);
+    var res = results[0];
+    if (!res || res.ok === false || !Array.isArray(res.data)) failed = true;
+    else rules = res.data;
+    processes = results[1];
+  } catch (error) { failed = true; }
+  if (request !== _exprListReadSeq || _rulesCenterTab !== 'expression_rules') return;
+  _exprProcessList = processes;
   _exprRulesCache = rules;
 
   // 空态只保留中央主入口，避免与工具条“新建”重复；已有规则时再显示工具条入口。
-  var actions = rules.length ? ['<button class="gw-btn primary" ' + gwAction('rules.exprShowModal', 0) + '>+ ' + t('新建表达式约束') + '</button>'] : [];
-  var toolbarHtml = gwToolbar({ filters: [], actions: actions, count: rules.length + ' ' + t('条') });
+  var actions = !failed && _rulesCanAdminEdit() && rules.length ? ['<button class="gw-btn primary" ' + gwAction('rules.exprShowModal', 0) + '>+ ' + t('新建表达式约束') + '</button>'] : [];
+  var toolbarHtml = gwToolbar({ filters: [], actions: actions, count: failed ? '' : rules.length + ' ' + t('条') });
 
   var html = '<div class="page-container flex-col h-full">' +
     '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
@@ -987,12 +1239,15 @@ async function _renderExpressionRulesTab() {
     '<div class="p-4 border-b">' + toolbarHtml + '</div>' +
     '<div id="exprListWrap" class="flex-1 overflow-auto" style="min-height:0">';
 
-  if (rules.length === 0) {
+  if (failed) {
+    html += gwEmpty({ icon: 'shield', title: t('表达式约束读取失败'), action:
+      '<button class="btn btn-outline" ' + gwAction('rules.exprRetry') + '>' + t('重试') + '</button>' });
+  } else if (rules.length === 0) {
     html += gwEmpty({
       icon: 'shield',
       title: t('暂无表达式约束规则'),
       desc: t('可从常用模板开始，也可以新建一条完全自定义的跨字段关系约束。'),
-      action: '<div style="display:flex;justify-content:center;flex-wrap:wrap;gap:8px"><button class="gw-btn primary" ' + gwAction('rules.exprShowModal', 0, 'compare') + '>' + t('字段比较模板') + '</button><button class="gw-btn" ' + gwAction('rules.exprShowModal', 0, 'upper_limit') + '>' + t('上限保护模板') + '</button><button class="gw-btn" ' + gwAction('rules.exprShowModal', 0) + '>+ ' + t('新建表达式约束') + '</button></div>'
+      action: _rulesCanAdminEdit() ? '<div style="display:flex;justify-content:center;flex-wrap:wrap;gap:8px"><button class="gw-btn primary" ' + gwAction('rules.exprShowModal', 0, 'compare') + '>' + t('字段比较模板') + '</button><button class="gw-btn" ' + gwAction('rules.exprShowModal', 0, 'upper_limit') + '>' + t('上限保护模板') + '</button><button class="gw-btn" ' + gwAction('rules.exprShowModal', 0) + '>+ ' + t('新建表达式约束') + '</button></div>' : ''
     });
   } else {
     html += gwDataTable({
@@ -1013,6 +1268,7 @@ async function _renderExpressionRulesTab() {
           return '<span class="gw-tag ' + (r.enabled ? 'tag-success' : 'tag-draft') + '"><span class="dot"></span>' + (r.enabled ? t('启用') : t('禁用')) + '</span>';
         } },
         { key: 'ops', label: t('操作'), align: 'right', render: function(r) {
+          if (!_rulesCanAdminEdit()) return '—';
           return '<button class="btn btn-outline btn-sm" ' + gwAction('rules.exprShowModal', r.id) + '>' + t('编辑') + '</button> ' +
             '<button class="btn btn-' + (r.enabled ? 'warning' : 'outline') + ' btn-sm" ' + gwAction('rules.exprToggleEnabled', r.id, (r.enabled ? 1 : 0)) + '>' + (r.enabled ? t('禁用') : t('启用')) + '</button> ' +
             '<button class="btn btn-danger btn-sm" ' + gwAction('rules.exprDeleteRule', r.id, String(r.name || '')) + '>' + t('删除') + '</button>';
@@ -1034,12 +1290,38 @@ function _exprScopeLabel(processCode) {
 }
 
 async function _exprLoadFieldOpts() {
-  if (_exprFieldOpts) return;
-  try {
-    var r = await window.api.dict.listFields();
-    var arr = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
-    _exprFieldOpts = arr.map(function(f) { return { code: f.field_code, name: f.field_name || f.field_code }; });
-  } catch (e) { _exprFieldOpts = []; }
+  var response = await window.api.dict.listFields();
+  var fields = Array.isArray(response) ? response : response && response.ok !== false && response.data;
+  if (!Array.isArray(fields)) throw new Error(gwApiErr(response, t('字段字典读取失败，请重试')));
+  return fields.filter(function(f) {
+    return f && typeof f.field_code === 'string' && f.field_code.trim();
+  }).map(function(f) {
+    return { code: f.field_code, name: f.field_name || f.field_code, process_code: f.process_code };
+  });
+}
+
+function _exprAllowedFields(processCode) {
+  return _exprFieldOpts.filter(function(f) {
+    return f.process_code === null || (processCode !== null && f.process_code === processCode);
+  });
+}
+
+function _exprAstUsesOnlyAllowedFields(ast, processCode) {
+  var allowed = new Set(_exprAllowedFields(processCode).map(function(f) { return f.code; }));
+  var pending = [ast], count = 0;
+  while (pending.length) {
+    if (++count > 50) return false;
+    var node = pending.pop();
+    if (!node || typeof node !== 'object') return false;
+    if (node.t === 'field' && !allowed.has(node.code)) return false;
+    if (node.t === 'bin') pending.push(node.l, node.r);
+    else if (node.t === 'not') pending.push(node.x);
+    else if (node.t === 'fn') {
+      if (!Array.isArray(node.args) || node.args.length > 50) return false;
+      pending = pending.concat(node.args);
+    } else if (node.t !== 'field' && node.t !== 'const') return false;
+  }
+  return true;
 }
 
 function _exprFieldName(code) {
@@ -1049,13 +1331,14 @@ function _exprFieldName(code) {
 
 function _exprFieldSelectHtml(selectedCode) {
   var opts = '<option value="">' + t('— 选择字段 —') + '</option>';
-  (_exprFieldOpts || []).forEach(function(f) {
+  _exprAllowedFields(_exprFieldScope).forEach(function(f) {
     opts += '<option value="' + escapeHtml(f.code) + '"' + (f.code === selectedCode ? ' selected' : '') + '>' + escapeHtml(f.name) + '</option>';
   });
   return opts;
 }
 
 window.toggleExpressionRuleEnabled = async function(ruleId, currentEnabled) {
+  if (!_rulesCanAdminEdit()) return;
   var rule = (_exprRulesCache || []).filter(function(r) { return r.id === ruleId; })[0];
   if (!rule) { showToast(t('规则已失效，请刷新后重试'), 'error'); return; }
   // V6.4 B1：saveExpressionRule 需要 rule.expression.edit 二次验证（handler 一直在校验，
@@ -1071,6 +1354,7 @@ window.toggleExpressionRuleEnabled = async function(ruleId, currentEnabled) {
 
 // 表达式约束删除（需 Capability Token 二次确认，对齐 deleteConstraintRule）
 window.deleteExpressionRule = async function(ruleId, ruleName) {
+  if (!_rulesCanAdminEdit()) return;
   showConfirmModal(t('确定删除表达式约束「{name}」？删除后该规则将不再参与规则引擎的违规拦截，且不可恢复。', { name: ruleName }), async function() {
     var token = await requestCapabilityToken('rule:deleteExpressionRule', t('删除表达式约束会影响规则引擎的违规拦截，请二次验证'));
     if (!token) return;
@@ -1085,23 +1369,38 @@ window.deleteExpressionRule = async function(ruleId, ruleName) {
 
 // 新建/编辑共用弹窗；ruleId=0 表示新建
 window.showExpressionRuleModal = async function(ruleId, template) {
-  await _exprLoadFieldOpts();
-  if (!_exprProcessList) {
-    try { var pr = await window.api.graph.listProcesses(); _exprProcessList = (pr && pr.data) ? pr.data : []; } catch (e) { _exprProcessList = []; }
+  if (!_rulesCanAdminEdit()) return;
+  var request = ++_exprEditorOpenSeq;
+  try {
+    var reads = await Promise.all([_exprLoadFieldOpts(), _loadBoundaryProcesses()]);
+    if (request !== _exprEditorOpenSeq) return;
+    _exprFieldOpts = reads[0];
+    _exprProcessList = reads[1];
+  } catch (error) {
+    if (request === _exprEditorOpenSeq) showToast(gwApiErr(error, t('字段或工艺读取失败，请重试')), 'error');
+    return;
   }
 
   var editing = null;
+  _exprQuickAdvanced = null;
+  _exprQuickAcceptedText = '';
+  _exprQuickNeedsParse = false;
   if (ruleId) {
     editing = (_exprRulesCache || []).filter(function(r) { return r.id === ruleId; })[0];
     if (!editing) { showToast(t('规则已失效，请刷新后重试'), 'error'); return; }
     var decompiled = _exprDecompile(editing.expr);
-    if (!decompiled) {
-      var fnHint = _exprContainsFn(editing.expr) ? t('含函数的表达式请用自由文本编辑') : t('该规则结构超出可视化编辑器支持范围，无法编辑，请删除后重建');
-      showToast(fnHint + (_exprContainsFn(editing.expr) ? '：' + _exprDescribeNode(editing.expr) : ''), 'error');
-      return;
+    if (decompiled) {
+      _exprEditorRows = decompiled.rows;
+      _exprEditorConnector = decompiled.connector;
+    } else {
+      var parser = window.ExprFreeTextParser;
+      if (!parser || !parser.validateStructure(editing.expr).ok) {
+        showToast(t('现有表达式结构无法安全显示，未修改任何数据'), 'error'); return;
+      }
+      _exprQuickAdvanced = editing.expr;
+      _exprEditorRows = [_exprNewRow()];
+      _exprEditorConnector = 'and';
     }
-    _exprEditorRows = decompiled.rows;
-    _exprEditorConnector = decompiled.connector;
   } else {
     _exprEditorRows = [_exprNewRow()];
     if (template === 'upper_limit') {
@@ -1111,18 +1410,22 @@ window.showExpressionRuleModal = async function(ruleId, template) {
     _exprEditorConnector = 'and';
   }
   // 每次开弹窗重置快捷输入解析状态（多义候选选择只在本次解析会话内有效）
-  _exprFreeTextOverrides = {};
+  _exprFreeTextOverrides = Object.create(null);
   _exprFreeTextPending = null;
 
+  _exprFieldScope = editing && editing.process_code != null ? editing.process_code : null;
+  var unavailableScope = _exprFieldScope !== null && !_exprProcessList.some(function(p) { return p.process_code === _exprFieldScope; });
   var scopeOpts = '<option value="">' + t('全局') + '</option>' +
-    (_exprProcessList || []).map(function(p) {
+    (unavailableScope ? '<option value="' + escapeHtml(_exprFieldScope) + '" selected>' +
+      escapeHtml(_exprFieldScope) + ' (' + t('当前工艺不可用') + ')</option>' : '') +
+    _exprProcessList.map(function(p) {
       return '<option value="' + escapeHtml(p.process_code) + '"' + (editing && editing.process_code === p.process_code ? ' selected' : '') + '>' + escapeHtml(p.process_name) + '</option>';
     }).join('');
 
   var body =
     '<div class="form-group"><label class="form-label">' + t('规则名称') + '</label><input class="gw-input" id="exprName" value="' + escapeHtml(editing ? editing.name : (template === 'compare' ? t('字段关系约束') : template === 'upper_limit' ? t('字段上限保护') : '')) + '" placeholder="' + t('如 反应温度必须高于夹套温度') + '"></div>' +
     '<div class="form-row">' +
-      '<div class="form-group"><label class="form-label">' + t('作用域') + '</label><select class="gw-select" id="exprScope">' + scopeOpts + '</select></div>' +
+      '<div class="form-group"><label class="form-label">' + t('作用域') + '</label><select class="gw-select" id="exprScope" ' + gwAction.on('change', 'rules.exprScopeChange') + '>' + scopeOpts + '</select></div>' +
       '<div class="form-group"><label class="form-label">' + t('约束级别') + '</label><select class="gw-select" id="exprSeverity">' +
         '<option value="hard"' + (!editing || editing.severity === 'hard' ? ' selected' : '') + '>' + t('硬约束（拦截）') + '</option>' +
         '<option value="soft"' + (editing && editing.severity === 'soft' ? ' selected' : '') + '>' + t('软约束（告警）') + '</option>' +
@@ -1134,13 +1437,14 @@ window.showExpressionRuleModal = async function(ruleId, template) {
     // 不违反 UX 公约③，见 expr-free-text-parser.js 头注释。
     '<div class="form-group"><label class="form-label">' + t('快捷输入（可选）') + '</label>' +
       '<div style="display:flex;gap:8px;align-items:flex-start">' +
-        '<input class="gw-input" id="exprFreeText" style="flex:1" placeholder="' + escapeHtml(t('如：反应温度 > 夹套温度 + 5 且 压力 <= 2.5')) + '">' +
+        '<input class="gw-input" id="exprFreeText" style="flex:1" ' + gwAction.on('input', 'rules.exprQuickTextChanged') + ' placeholder="' + escapeHtml(t('如：反应温度 > 夹套温度 + 5 且 压力 <= 2.5')) + '">' +
         '<button type="button" class="btn btn-outline" ' + gwAction('rules.exprFreeTextParse') + '>' + t('解析') + '</button>' +
       '</div>' +
       '<div id="exprFreeTextMsg" style="margin-top:4px;font-size:calc(12px * var(--font-scale))"></div>' +
-      '<div class="card-subtitle" style="margin-top:4px">' + t('解析结果会自动回填到下方结构化条件行，仍需确认后再点击底部保存；此框内容本身不会被直接存库。') + '</div>' +
+      '<div class="card-subtitle" style="margin-top:4px">' + t('解析后请核对条件或结构化预览，再点击保存。特殊名称可写成 [字段名称]；原始文本不存库。') + '</div>' +
     '</div>' +
-    '<div class="form-group"><label class="form-label">' + t('条件（结构化拼装，跨字段比较）') + '</label>' +
+    '<div id="exprAdvancedBox" class="form-group"></div>' +
+    '<div id="exprStructuredBox" class="form-group"><label class="form-label">' + t('条件（结构化拼装，跨字段比较）') + '</label>' +
       '<div id="exprRowsContainer"></div>' +
       '<button type="button" class="btn btn-outline btn-sm" ' + gwAction('rules.exprAddRow') + '>+ ' + t('添加条件行') + '</button>' +
     '</div>' +
@@ -1151,7 +1455,64 @@ window.showExpressionRuleModal = async function(ruleId, template) {
     '<button class="btn btn-primary" ' + gwAction('rules.exprSaveFromEditor', (editing ? editing.id : 0)) + '>' + t('保存') + '</button>';
   showModal(editing ? (t('编辑表达式约束 — ') + escapeHtml(editing.name)) : t('新建表达式约束'), body, footer, true);
   _exprRenderRows();
+  _exprRenderAdvanced();
 };
+
+function _exprCurrentScope() {
+  var element = document.getElementById('exprScope');
+  return element && element.value ? element.value : null;
+}
+
+function _exprScopeChanged() {
+  _exprFieldScope = _exprCurrentScope();
+  _exprFreeTextOverrides = Object.create(null);
+  _exprFreeTextPending = null;
+  _exprFreeTextShowMsg('');
+  _exprEditorRows = _exprEditorRows.map(function(row, i) { return _exprReadRowFromDom(i) || row; });
+  _exprRenderRows();
+  _exprRenderAdvanced();
+}
+
+function _exprRenderAdvanced() {
+  var normal = document.getElementById('exprStructuredBox');
+  var advanced = document.getElementById('exprAdvancedBox');
+  if (!normal || !advanced) return;
+  normal.hidden = Boolean(_exprQuickAdvanced);
+  var allowed = _exprQuickAdvanced && _exprAstUsesOnlyAllowedFields(_exprQuickAdvanced, _exprCurrentScope());
+  advanced.innerHTML = _exprQuickAdvanced
+    ? '<div class="gw-card p-3"><p>' + escapeHtml(t('此表达式含高级结构。请核对括号、字段与函数后再确认。')) + '</p>' +
+      '<pre class="mono-num">' + escapeHtml(_exprDescribeNode(_exprQuickAdvanced)) + '</pre>' +
+      (!allowed ? '<p role="alert">' + escapeHtml(t('表达式含当前作用域不可用的字段，请重新选择')) + '</p>' : '') +
+      '<label><input type="checkbox" id="exprCheckAdvanced"' + (allowed ? '' : ' disabled') + '> ' +
+      escapeHtml(t('我已核对这条表达式')) + '</label> ' +
+      '<button type="button" class="btn btn-outline btn-sm" ' + gwAction('rules.exprStartRows') + '>' + t('改用条件行（清空高级表达式）') + '</button></div>'
+    : '';
+  window._exprUpdatePreview();
+}
+
+function _exprQuickTextChanged() {
+  _exprFreeTextPending = null;
+  _exprFreeTextOverrides = Object.create(null);
+  var text = document.getElementById('exprFreeText');
+  _exprQuickNeedsParse = Boolean(text && text.value.trim() !== _exprQuickAcceptedText);
+  _exprFreeTextShowMsg(_exprQuickNeedsParse ? escapeHtml(t('公式已更改，请重新解析')) : '');
+  _exprRenderAdvanced();
+}
+
+function _exprStartRows() {
+  _exprQuickAdvanced = null;
+  _exprQuickAcceptedText = '';
+  _exprQuickNeedsParse = false;
+  _exprFreeTextOverrides = Object.create(null);
+  _exprFreeTextPending = null;
+  var input = document.getElementById('exprFreeText');
+  if (input) input.value = '';
+  _exprFreeTextShowMsg('');
+  _exprEditorRows = [_exprNewRow()];
+  _exprEditorConnector = 'and';
+  _exprRenderRows();
+  _exprRenderAdvanced();
+}
 
 // 单条件行默认模型：左/右操作数各为 字段|数值，且各自可选一层算术（±×÷ 另一字段或常量）
 function _exprNewRow() {
@@ -1179,7 +1540,7 @@ function _exprRenderRows() {
     html += '<div class="gw-card expr-condition-row" style="padding:8px;margin-bottom:6px">' +
       _exprOperandHtml(i, 'left', row) +
       '<select class="gw-select" id="exprRow' + i + '_cmp" style="width:76px" ' + gwAction.on('change', 'rules.exprUpdatePreview') + '>' +
-        EXPR_CMP_OPS.map(function(op) { return '<option value="' + op + '"' + (row.cmp === op ? ' selected' : '') + '>' + escapeHtml(op) + '</option>'; }).join('') +
+        EXPR_CMP_OPS.map(function(op) { return '<option value="' + escapeHtml(op) + '"' + (row.cmp === op ? ' selected' : '') + '>' + escapeHtml(op) + '</option>'; }).join('') +
       '</select>' +
       _exprOperandHtml(i, 'right', row) +
       (_exprEditorRows.length > 1 ? '<button type="button" class="btn btn-outline btn-xs" ' + gwAction('rules.exprRemoveRow', i) + '>' + t('删除') + '</button>' : '') +
@@ -1324,16 +1685,22 @@ function _exprBuildFullAst(rows, connector) {
 // 前端人语描述（措辞对齐后端 describeExprAst），供保存前实时预览
 function _exprDescribeNode(node) {
   if (!node) return '';
-  if (node.t === 'field') return _exprFieldName(node.code);
+  if (node.t === 'field') {
+    var name = _exprFieldName(node.code);
+    return _exprQuickAdvanced && name !== node.code ? name + ' [' + node.code + ']' : name;
+  }
   if (node.t === 'const') return String(node.v);
+  if (node.t === 'not') return 'NOT (' + _exprDescribeNode(node.x) + ')';
   if (node.t === 'bin') {
     var isArith = EXPR_ARITH_OPS.indexOf(node.op) >= 0;
-    var label = _EXPR_OP_CN[node.op] || node.op;
+    if (_exprQuickAdvanced) return '(' + _exprDescribeNode(node.l) + ' ' + node.op + ' ' + _exprDescribeNode(node.r) + ')';
+    var label = _exprOperatorLabel(node.op);
     if (isArith) return '（' + _exprDescribeNode(node.l) + ' ' + label + ' ' + _exprDescribeNode(node.r) + '）';
     return _exprDescribeNode(node.l) + ' ' + label + ' ' + _exprDescribeNode(node.r);
   }
   if (node.t === 'fn') {
     var args = (node.args || []).map(_exprDescribeNode);
+    if (_exprQuickAdvanced) return node.name + '(' + args.join(', ') + ')';
     if (node.name === 'pow') return '（' + args[0] + '）的（' + args[1] + '）次幂';
     if (node.name === 'exp') return 'e 的（' + args[0] + '）次方';
     if (node.name === 'ln') return '（' + args[0] + '）的自然对数';
@@ -1345,14 +1712,8 @@ function _exprDescribeNode(node) {
   return '';
 }
 
-function _exprContainsFn(node) {
-  if (!node || typeof node !== 'object') return false;
-  if (node.t === 'fn') return true;
-  if (node.t === 'not') return _exprContainsFn(node.x);
-  return node.t === 'bin' && (_exprContainsFn(node.l) || _exprContainsFn(node.r));
-}
-
 window._exprUpdatePreview = function() {
+  _exprEditRevision++;
   // U2：字段下拉改弹性宽度后文本可能被裁切，title 需要跟随用户的选择实时刷新
   // （不止渲染时的初始值），否则切换字段后 title 仍停在上一次渲染时的旧字段名。
   var container = document.getElementById('exprRowsContainer');
@@ -1364,6 +1725,7 @@ window._exprUpdatePreview = function() {
   }
   var previewEl = document.getElementById('exprPreview');
   if (!previewEl) return;
+  if (_exprQuickAdvanced) { previewEl.textContent = _exprDescribeNode(_exprQuickAdvanced); return; }
   var rows = [];
   for (var i = 0; i < _exprEditorRows.length; i++) {
     var r = _exprReadRowFromDom(i);
@@ -1399,29 +1761,38 @@ window._exprFreeTextParse = function() {
   var input = document.getElementById('exprFreeText');
   var text = input ? input.value : '';
   _exprFreeTextPending = null;
+  if (!text.trim() && !_exprQuickAcceptedText && !_exprQuickAdvanced) {
+    _exprQuickNeedsParse = false;
+    _exprFreeTextShowMsg(escapeHtml(t('请先输入一行公式再解析')));
+    return;
+  }
   if (typeof window.ExprFreeTextParser === 'undefined' || !window.ExprFreeTextParser) {
     _exprFreeTextShowMsg('<span style="color:var(--danger)">' + escapeHtml(t('快捷解析模块未加载，请使用下方结构化编辑器逐行填写')) + '</span>');
     return;
   }
-  var result = window.ExprFreeTextParser.parseExprFreeText(text, _exprFieldOpts || [], _exprFreeTextOverrides);
+  var scope = _exprCurrentScope();
+  var result = window.ExprFreeTextParser.parseExprFreeText(text, _exprAllowedFields(scope), _exprFreeTextOverrides);
   if (result.ok) {
     var decompiled = _exprDecompile(result.ast);
-    if (!decompiled) {
-      var message = _exprContainsFn(result.ast)
-        ? t('含函数的表达式请用自由文本编辑')
-        : t('该公式结构超出结构化编辑器可视化能力（每侧最多一层算术运算），请简化后重试，或直接使用下方结构化编辑器逐行填写');
-      _exprFreeTextShowMsg('<span style="color:var(--danger)">' + escapeHtml(message) + '</span>');
-      return;
+    _exprQuickAdvanced = decompiled ? null : result.ast;
+    _exprQuickAcceptedText = text.trim();
+    _exprQuickNeedsParse = false;
+    if (decompiled) {
+      _exprEditorRows = decompiled.rows;
+      _exprEditorConnector = decompiled.connector;
     }
-    _exprEditorRows = decompiled.rows;
-    _exprEditorConnector = decompiled.connector;
     _exprRenderRows();
-    _exprFreeTextOverrides = {};
-    _exprFreeTextShowMsg('<span style="color:var(--success)">' + escapeHtml(t('解析成功，已回填到下方结构化条件行，请确认后点击底部保存')) + '</span>');
+    _exprRenderAdvanced();
+    _exprFreeTextOverrides = Object.create(null);
+    _exprFreeTextShowMsg('<span style="color:var(--success)">' + escapeHtml(decompiled
+      ? t('解析成功，已回填到下方结构化条件行，请确认后点击底部保存')
+      : t('解析成功，请核对高级表达式并勾选确认')) + '</span>');
     return;
   }
+  _exprQuickNeedsParse = true;
+  _exprRenderAdvanced();
   if (result.stage === 'ambiguous') {
-    _exprFreeTextPending = { name: result.name, candidates: result.candidates };
+    _exprFreeTextPending = { name: result.name, candidates: result.candidates, text: text, scope: scope };
     _exprFreeTextShowAmbiguous(result.name, result.candidates);
     return;
   }
@@ -1430,6 +1801,8 @@ window._exprFreeTextParse = function() {
 
 window._exprFreeTextChooseCandidate = function(idx) {
   if (!_exprFreeTextPending) return;
+  var input = document.getElementById('exprFreeText');
+  if (!input || input.value !== _exprFreeTextPending.text || _exprCurrentScope() !== _exprFreeTextPending.scope) return;
   var c = _exprFreeTextPending.candidates[idx];
   if (!c) return;
   _exprFreeTextOverrides[_exprFreeTextPending.name] = c.code;
@@ -1438,26 +1811,51 @@ window._exprFreeTextChooseCandidate = function(idx) {
 };
 
 window.saveExpressionRuleFromEditor = async function(ruleId) {
+  if (!_rulesCanAdminEdit()) return;
   var nameEl = document.getElementById('exprName');
   var name = (nameEl ? nameEl.value : '').trim();
   if (!name) { showToast(t('请填写规则名称'), 'error'); return; }
-  var scope = document.getElementById('exprScope').value || null;
+  var scope = _exprCurrentScope();
+  if (scope !== null && !_exprProcessList.some(function(p) { return p.process_code === scope; })) {
+    showToast(t('请选择可用的规则工艺'), 'error'); return;
+  }
   var severity = document.getElementById('exprSeverity').value === 'soft' ? 'soft' : 'hard';
   var enabled = document.getElementById('exprEnabled').checked;
-  var rows = [];
-  for (var i = 0; i < _exprEditorRows.length; i++) {
-    var r = _exprReadRowFromDom(i);
-    if (r) rows.push(r);
+  var quickInput = document.getElementById('exprFreeText');
+  if (_exprQuickNeedsParse || (quickInput && quickInput.value.trim() !== _exprQuickAcceptedText)) {
+    showToast(t('公式已更改，请重新解析'), 'error'); return;
   }
-  var connEl = document.getElementById('exprConnector');
-  var connector = connEl ? connEl.value : (_exprEditorConnector || 'and');
-  var ast = _exprBuildFullAst(rows, connector);
+  var ast = _exprQuickAdvanced;
+  if (ast) {
+    var reviewed = document.getElementById('exprCheckAdvanced');
+    if (!reviewed || !reviewed.checked) { showToast(t('请先核对并确认这条表达式'), 'error'); return; }
+  } else {
+    var rows = [];
+    for (var i = 0; i < _exprEditorRows.length; i++) {
+      var r = _exprReadRowFromDom(i);
+      if (r) rows.push(r);
+    }
+    var connEl = document.getElementById('exprConnector');
+    var connector = connEl ? connEl.value : (_exprEditorConnector || 'and');
+    ast = _exprBuildFullAst(rows, connector);
+  }
   if (!ast) { showToast(t('请完善所有条件行（字段/数值均需选择，比较符必填）'), 'error'); return; }
-  var payload = { name: name, process_code: scope || null, expr: ast, severity: severity, enabled: enabled };
+  if (!_exprAstUsesOnlyAllowedFields(ast, scope)) {
+    showToast(t('表达式含当前作用域不可用的字段，请重新选择'), 'error');
+    return;
+  }
+  var parser = window.ExprFreeTextParser;
+  if (parser) {
+    var shape = parser.validateStructure(ast);
+    if (!shape.ok) { showToast(shape.error, 'error'); return; }
+  }
+  var payload = { name: name, process_code: scope, expr: ast, severity: severity, enabled: enabled };
   if (ruleId) payload.id = ruleId;
   // V6.4 B1：同上——保存表达式约束需要 rule.expression.edit 二次验证。
+  var request = _exprEditorOpenSeq, version = _exprEditRevision;
   var saveToken = await _rulesRequestAdminWriteToken(t('保存表达式约束会改变规则引擎的拦截条件，请输入密码确认'));
-  if (!saveToken) return;
+  if (!saveToken || request !== _exprEditorOpenSeq || version !== _exprEditRevision || _exprCurrentScope() !== scope
+      || _exprQuickNeedsParse || (quickInput && quickInput.value.trim() !== _exprQuickAcceptedText)) return;
   try {
     var res = await window.api.rule.saveExpressionRule(payload, saveToken);
     if (res && res.ok === false) { showToast(gwApiErr(res, t('保存失败')), 'error'); return; }
@@ -1852,7 +2250,7 @@ window.deleteIndustrialLimit = function(paramCode) {
 var _rulesBoundaryProcess = '';       // 当前选中的工艺（下拉选择，不手输编码）
 var _rulesBoundaryKeyword = '';       // 参数名检索
 var _rulesBoundaryOnlyManipulable = false;
-var _boundaryProcessList = null;      // graph.listProcesses 结果缓存
+var _boundaryReadSeq = 0;            // 丢弃晚到的工艺 / 边界结果
 var _boundaryView = null;             // 最近一次读到的汇总
 var _boundaryItemIndex = [];          // 扁平化的边界项：「在哪里改」按下标取，避免把对象塞进属性
 var _boundaryConflicts = null;        // V6.8 S6-2：边界矛盾检查结果（读不到就为 null，不影响卡片）
@@ -1992,7 +2390,8 @@ function _bcConflictRowHtml(c, processCode) {
   _bcConflictIndex.push({ editor: c.editor, process_code: processCode });
   return '<div class="bc-conflict" data-bc-conflict="' + escapeHtml(c.kind) + '">' +
     '<span class="bc-conflict-text">' + escapeHtml(_bcConflictText(c)) + '</span>' +
-    '<button class="btn btn-outline btn-xs bc-edit" title="' + escapeHtml(_bcEditHint(c.editor)) + '" ' + gwAction('rules.boundaryConflictEdit', idx) + '>' + t('修改') + '</button>' +
+    (_rulesCanAdminEdit() && c.editor ? '<button class="btn btn-outline btn-xs bc-edit" title="' +
+      escapeHtml(_bcEditHint(c.editor)) + '" ' + gwAction('rules.boundaryConflictEdit', idx) + '>' + t('修改') + '</button>' : '') +
   '</div>';
 }
 
@@ -2003,8 +2402,14 @@ window.boundaryConflictsHtml = function (view) {
     return '<div class="bc-conflicts bc-conflicts--clear" data-bc-conflicts="0">' + escapeHtml(t('没有发现边界矛盾')) + '</div>';
   }
   var order = ['bounds_inverted', 'safe_beyond_physical', 'rule_beyond_physical', 'unit_mismatch', 'manipulable_no_range', 'rule_uncheckable'];
+  var incomplete = view.conflicts.filter(function(c) {
+    return c.kind === 'bounds_inverted' || c.kind === 'manipulable_no_range' || c.kind === 'rule_uncheckable';
+  }).length;
+  var summary = incomplete > 0
+    ? t('发现 {n} 处边界问题，其中 {count} 处不能视为已通过校核。', { n: view.conflicts.length, count: incomplete })
+    : t('发现 {n} 处边界问题，请核对后再使用相关参数。', { n: view.conflicts.length });
   var html = '<div class="bc-conflicts" data-bc-conflicts="' + view.conflicts.length + '">' +
-    '<div class="bc-conflicts-note">' + escapeHtml(t('发现 {n} 处边界矛盾，仅作提示，不影响使用', { n: view.conflicts.length })) + '</div>';
+    '<div class="bc-conflicts-note">' + escapeHtml(summary) + '</div>';
   order.forEach(function (kind) {
     var list = view.conflicts.filter(function (c) { return c.kind === kind; });
     if (!list.length) return;
@@ -2024,7 +2429,8 @@ function _bcRowHtml(item, extraLabel) {
     '<span class="bc-val mono-num">' + (value ? escapeHtml(value) : '<span class="cell-empty">—</span>') + '</span>' +
     '<span class="bc-tags">' + _bcTags(item) + '</span>' +
     source +
-    '<button class="btn btn-outline btn-xs bc-edit" title="' + escapeHtml(_bcEditHint(item.editor)) + '" ' + gwAction('rules.boundaryEdit', idx) + '>' + t('修改') + '</button>' +
+    (_rulesCanAdminEdit() && item.editor ? '<button class="btn btn-outline btn-xs bc-edit" title="' +
+      escapeHtml(_bcEditHint(item.editor)) + '" ' + gwAction('rules.boundaryEdit', idx) + '>' + t('修改') + '</button>' : '') +
   '</div>';
 }
 
@@ -2036,7 +2442,8 @@ function _bcCardHtml(card) {
     '<div class="bc-head"><span class="bc-name txt-1line" title="' + escapeHtml(card.field_name) + '">' + escapeHtml(card.field_name) + '</span>' +
       (card.unit ? '<span class="bc-unit">' + escapeHtml(card.unit) + '</span>' : '') +
       '<span class="gw-tag ' + (card.manipulable ? 'tag-success' : 'tag-draft') + '" data-bc-manipulable="' + (card.manipulable ? '1' : '0') + '">' + escapeHtml(card.manipulable ? t('可调') : t('不可调')) + '</span>' +
-      '<button class="btn btn-outline btn-xs bc-edit" title="' + escapeHtml(t('在字段字典里修改')) + '" ' + gwAction('rules.boundaryEditField', card.field_code) + '>' + t('修改') + '</button>' +
+      (_rulesCanAdminEdit() ? '<button class="btn btn-outline btn-xs bc-edit" title="' +
+        escapeHtml(t('在字段字典里修改')) + '" ' + gwAction('rules.boundaryEditField', card.field_code) + '>' + t('修改') + '</button>' : '') +
     '</div>' + _bcCardConflictsHtml(card.field_code) + rows + '</div>';
 }
 
@@ -2097,39 +2504,42 @@ function _bcRenderBody() {
 }
 
 async function _loadBoundaryProcesses() {
-  if (_boundaryProcessList) return _boundaryProcessList;
-  try {
-    var pr = await window.api.graph.listProcesses();
-    _boundaryProcessList = (pr && pr.data) ? pr.data : (Array.isArray(pr) ? pr : []);
-  } catch (e) { _boundaryProcessList = []; }
-  return _boundaryProcessList;
+  var pr = await window.api.graph.listProcesses();
+  if (Array.isArray(pr)) return pr;
+  if (pr && pr.ok !== false && Array.isArray(pr.data)) return pr.data;
+  throw new Error(gwApiErr(pr, t('工艺列表读取失败')));
 }
 
 async function _renderBoundaryTab() {
   var el = getPageContentEl();
   if (!el) return;
+  var request = ++_boundaryReadSeq;
+  function stillCurrent() { return request === _boundaryReadSeq && _rulesCenterTab === 'boundary'; }
   if (!el.querySelector('#bcBody')) showSkeleton(el, 5);
-  var processes = await _loadBoundaryProcesses();
-  if (!processes.some(function(p) { return p.process_code === _rulesBoundaryProcess; })) {
+  var processes = [], processFailure = false;
+  try { processes = await _loadBoundaryProcesses(); } catch (error) { processFailure = true; }
+  if (!stillCurrent()) return;
+  if (!processFailure && !processes.some(function(p) { return p.process_code === _rulesBoundaryProcess; })) {
     _rulesBoundaryProcess = processes.length ? processes[0].process_code : '';
   }
-  _boundaryView = null;
-  _boundaryConflicts = null;
-  var failure = '';
-  if (_rulesBoundaryProcess) {
+  var processCode = _rulesBoundaryProcess;
+  var view = null, conflicts = null, failure = '', conflictReadFailed = false;
+  if (processCode && !processFailure) {
     try {
-      var res = await window.api.rule.getParameterBoundaryCards(_rulesBoundaryProcess);
-      if (res && res.ok) _boundaryView = res.data;
+      var res = await window.api.rule.getParameterBoundaryCards(processCode);
+      if (res && res.ok && res.data && Array.isArray(res.data.cards) && Array.isArray(res.data.process_items)) view = res.data;
       else failure = gwApiErr(res, t('未知错误'));
     } catch (e) { failure = gwApiErr(e, t('未知错误')); }
-    // S6-2：矛盾检查是附带的提示，读不到不影响卡片
+    // 不能把矛盾查询失败冒充安全，也不要覆盖已读到的参数卡片。
     try {
-      if (window.api.rule.getBoundaryConflicts) {
-        var cres = await window.api.rule.getBoundaryConflicts(_rulesBoundaryProcess);
-        if (cres && cres.ok) _boundaryConflicts = cres.data;
-      }
-    } catch (e) { _boundaryConflicts = null; }
+      var cres = await window.api.rule.getBoundaryConflicts(processCode);
+      if (cres && cres.ok && cres.data && Array.isArray(cres.data.conflicts)) conflicts = cres.data;
+      else conflictReadFailed = true;
+    } catch (e) { conflictReadFailed = true; }
   }
+  if (!stillCurrent() || processCode !== _rulesBoundaryProcess) return;
+  _boundaryView = view;
+  _boundaryConflicts = conflicts;
   var processSelect = '<select class="gw-select" style="width:200px" ' + gwAction.on('change', 'rules.boundaryProcessChange') + '>' +
     processes.map(function(p) {
       return '<option value="' + escapeHtml(p.process_code) + '"' + (p.process_code === _rulesBoundaryProcess ? ' selected' : '') + '>' + escapeHtml(p.process_name || p.process_code) + '</option>';
@@ -2140,12 +2550,16 @@ async function _renderBoundaryTab() {
     '<label class="bc-check"><input type="checkbox"' + (_rulesBoundaryOnlyManipulable ? ' checked' : '') + ' ' + gwAction.on('change', 'rules.boundaryOnlyManipulable') + '> ' + t('只看可调参数') + '</label>'
   ];
   var body;
-  if (!processes.length) {
+  var retry = '<button class="btn btn-outline btn-sm" ' + gwAction('rules.boundaryRetry') + '>' + t('重试') + '</button>';
+  if (processFailure) {
+    body = gwEmpty({ icon: 'shield', title: t('工艺列表读取失败'), action: retry });
+  } else if (!processes.length) {
     body = gwEmpty({ icon: 'shield', title: t('还没有工艺'), desc: t('先在工艺组态里建立工艺和参数，这里才会汇总它们的边界。') });
   } else if (failure) {
-    body = gwEmpty({ icon: 'shield', title: t('参数边界读取失败'), desc: failure });
+    body = gwEmpty({ icon: 'shield', title: t('参数边界读取失败'), desc: failure, action: retry });
   } else {
-    body = _bcBodyHtml();
+    body = (conflictReadFailed ? '<div class="bc-conflicts-note" role="status">' +
+      escapeHtml(t('边界矛盾检查读取失败，当前无法确认是否存在矛盾。')) + ' ' + retry + '</div>' : '') + _bcBodyHtml();
   }
   el.innerHTML = '<div class="page-container flex-col h-full">' +
     '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
@@ -2165,7 +2579,7 @@ window.openRulesCenterTab = function (tab) {
 
 // 「在哪里改」：打开该来源**现有**的编辑器（不新建编辑能力，也不改写任何数据）
 async function _boundaryOpenEditor(editor) {
-  if (!editor) return;
+  if (!editor || !_rulesCanAdminEdit()) return;
   if (editor.kind === 'field_dictionary') {
     window._pgPendingFieldEdit = { processCode: _rulesBoundaryProcess, fieldCode: editor.field_code };
     switchPage('page-process-graph');
@@ -2251,7 +2665,8 @@ gwRegisterActions({
   'rules.switchTab': function (key) { _rulesCenterTab = key; renderRulesCenter(); },
 
   // V6.8 S6-1 参数边界（只读汇总；「在哪里改」打开各来源现有编辑器）
-  'rules.boundaryProcessChange': function (el) { _rulesBoundaryProcess = el.value; renderRulesCenter(); },
+  'rules.boundaryProcessChange': function (el) { _rulesBoundaryProcess = el.value; return renderRulesCenter(); },
+  'rules.boundaryRetry': function () { return _renderBoundaryTab(); },
   'rules.boundaryKeywordInput': function (el) { _rulesBoundaryKeyword = el.value; _bcRenderBody(); },
   'rules.boundaryOnlyManipulable': function (el) { _rulesBoundaryOnlyManipulable = !!el.checked; _bcRenderBody(); },
   'rules.boundaryEdit': function (idx) {
@@ -2260,6 +2675,7 @@ gwRegisterActions({
     _boundaryOpenEditor(item.editor);
   },
   'rules.boundaryConflictEdit': function (idx) {
+    if (!_rulesCanAdminEdit()) return;
     var rec = _bcConflictIndex[parseInt(idx, 10)];
     if (!rec) { showToast(t('记录已失效，请刷新后重试'), 'error'); return; }
     if (typeof closeModal === 'function') closeModal();
@@ -2288,9 +2704,18 @@ gwRegisterActions({
 
   // 工具条
   'rules.exportRules': function () { exportConstraintRules(); },
-  'rules.importRules': function () { importConstraintRules(); },
-  'rules.confirmImport': function () { confirmConstraintRulesImport(); },
-  'rules.showCreateModal': function () { showCreateRuleModal(); },
+  'rules.importRules': function () { return importConstraintRules(); },
+  'rules.confirmImport': function () { return confirmConstraintRulesImport(); },
+  'rules.importSkipRow': function (row, el) {
+    row = Number(row);
+    var state = _rulesImportSkip;
+    if (!_rulesCanAdminEdit() || !state || !state.rows.has(row)) return;
+    if (el.checked) state.checked.add(row);
+    else state.checked.delete(row);
+    var button = document.getElementById('rulesConfirmImportButton');
+    if (button) button.disabled = state.checked.size !== state.rows.size;
+  },
+  'rules.showCreateModal': function () { return showCreateRuleModal(); },
 
   // 规则列表行操作
   'rules.confirmDraft': function (id) { confirmDraftRule(id); },
@@ -2315,24 +2740,33 @@ gwRegisterActions({
   'rules.exprOpChange': function () { _crToggleExprMode(); },
   'rules.exprValueInput': function () { _crSyncExprPreview(); },
   'rules.betweenSync': function (which) { _crBetweenSync(which); },
-  'rules.createRule': function () { createRule(); },
+  'rules.createRule': function () { return createRule(); },
 
   // 规则详情弹窗
-  'rules.viewDetailEdit': function (id) { closeModal(); showEditRuleModal(id); },
+  'rules.viewDetailEdit': function (id) { closeModal(); return showEditRuleModal(id); },
 
   // 编辑规则弹窗
-  'rules.editScopeTypeChange': function () { _populateScopeCodeSelect('erScope', 'erScopeCode'); },
-  'rules.editScopeCodeChange': function () { _crRefreshBindingCandidates('er'); },
-  'rules.saveEdit': function (id) { saveEditRule(id); },
-  'rules.bindingFormChange': function (prefix) { _crBindingSyncPanels(prefix); },
+  'rules.editScopeTypeChange': function () { _rulesEditPopulateScope(); _rulesEditRefresh(); },
+  'rules.editScopeCodeChange': function () { _crRefreshBindingCandidates('er'); _rulesEditRefresh(); },
+  'rules.editBoundsInput': function () { _rulesEditRefresh(); },
+  'rules.editExpressionInput': function () { _rulesEditRefresh(true); },
+  'rules.saveEdit': function (id) { return saveEditRule(id); },
+  'rules.bindingFormChange': function (prefix) {
+    _crBindingSyncPanels(prefix);
+    if (prefix === 'er') _rulesEditRefresh();
+  },
 
   // 表达式约束列表 + 弹窗
-  'rules.exprShowModal': function (id, template) { showExpressionRuleModal(id, template); },
+  'rules.exprShowModal': function (id, template) { return showExpressionRuleModal(id, template); },
   'rules.exprToggleEnabled': function (id, enabled) { toggleExpressionRuleEnabled(id, enabled); },
   'rules.exprDeleteRule': function (id, name) { deleteExpressionRule(id, name); },
   'rules.exprFreeTextParse': function () { _exprFreeTextParse(); },
   'rules.exprAddRow': function () { _exprAddRow(); },
-  'rules.exprSaveFromEditor': function (id) { saveExpressionRuleFromEditor(id); },
+  'rules.exprSaveFromEditor': function (id) { return saveExpressionRuleFromEditor(id); },
+  'rules.exprScopeChange': _exprScopeChanged,
+  'rules.exprQuickTextChanged': _exprQuickTextChanged,
+  'rules.exprStartRows': _exprStartRows,
+  'rules.exprRetry': function () { return _renderExpressionRulesTab(); },
   'rules.exprUpdatePreview': function () { _exprUpdatePreview(); },
   'rules.exprRemoveRow': function (idx) { _exprRemoveRow(idx); },
   'rules.exprOperandTypeChange': function (i, key) { _exprOnOperandTypeChange(i, key); },
@@ -2352,5 +2786,5 @@ gwRegisterActions({
   'rules.ilSubmit': function () { submitIndustrialLimit(); },
 
   // 通用
-  'rules.closeModal': function () { closeModal(); },
+  'rules.closeModal': function () { _rulesClearImportPreview(); _exprEditorOpenSeq++; closeModal(); },
 });

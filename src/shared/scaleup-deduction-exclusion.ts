@@ -9,6 +9,7 @@
  * 排除点清单（普查结论）见 docs/V6.8/list.md §8「S4-2a」，机器门是 test:v68-s4-train-exclusion。
  */
 import type Database from 'better-sqlite3';
+import { assertTaskInputsWritable } from './task-input-lifecycle';
 
 /** 放大推演任务的 task_type（与 TaskType.SCALE_UP_DEDUCTION 同值；此处不引枚举以免共享层反向依赖）。 */
 export const SCALEUP_DEDUCTION_TASK_TYPE = 'scale_up_deduction';
@@ -44,9 +45,10 @@ export class ScaleupDeductionValuesReadonlyError extends Error {
 /** 放大任务允许改的非数值列（外发标记、专家备注）。 */
 const DEDUCTION_EDITABLE_NON_VALUE_COLS = new Set(['is_external_send', 'expert_comment']);
 
-/** 任务的数值行是否被锁；是放大任务就抛「值行只读」。 */
+/** 放大基准始终只读；普通任务录入仍需通过分析输入状态门。 */
 export function assertTaskValuesWritable(db: Database.Database, taskId: number): void {
   if (isScaleupDeductionTask(db, taskId)) throw new ScaleupDeductionValuesReadonlyError();
+  assertTaskInputsWritable(db, taskId);
 }
 
 /** 只允许改外发标记 / 专家备注时放行，其余任何列（含数值、单位、字段码）都视为改值。 */
@@ -63,8 +65,11 @@ const VALUE_ROW_TABLES = new Set([
 /** 按值行 / 结构行 id 反查所属任务并校验；行不存在则放行（下游自然 no-op）。table 只接受固定白名单。 */
 export function assertValueRowWritable(db: Database.Database, table: string, id: number, data?: Record<string, unknown>): void {
   if (!VALUE_ROW_TABLES.has(table)) throw new Error(`未知值表: ${table}`);
-  if (data && isNonValueOnlyUpdate(data)) return;
   const row = db.prepare(`SELECT task_id FROM ${table} WHERE id=?`).get(id) as { task_id: number | null } | undefined;
   if (!row || row.task_id == null) return;
-  assertTaskValuesWritable(db, Number(row.task_id));
+  if (data && isNonValueOnlyUpdate(data)) {
+    assertTaskInputsWritable(db, row.task_id);
+    return;
+  }
+  assertTaskValuesWritable(db, row.task_id);
 }

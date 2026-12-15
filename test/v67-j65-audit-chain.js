@@ -251,6 +251,53 @@ async function main() {
     assert.ok(blocked && /仅追加/.test(blocked.message), '装回后应用内改写必须重新被硬挡');
   });
 
+  check('归档中断自愈、合并分页、清空主库后续链与锚点缺失', () => {
+    const { archiveMaintenanceService } = require(path.join(root, 'dist/services/archive-maintenance-service'));
+    const arch = database.getArchiveDatabase();
+    const old = '2001-01-01T00:00:00.000Z';
+    const archivedEvent = auditRepository.writeAuditLog({
+      action_code: 'Q165_ARCHIVE_FIXTURE', action_target_type: 'analysis_task',
+      action_target_id: 175, operator_name: 'fixture', created_at: old,
+    });
+    // 所有行均为本测试的合成数据。重新封链以构造整个主库都已超过保留期的夹具。
+    dropTriggers();
+    try {
+      let previous = database.AUDIT_CHAIN_GENESIS;
+      const update = db.prepare('UPDATE audit_logs SET created_at=?, prev_hash=?, entry_hash=? WHERE id=?');
+      for (const row of db.prepare('SELECT * FROM audit_logs ORDER BY id').all()) {
+        const digest = database.computeAuditEntryHash(previous, row.id, row.action_code, row.action_target_type,
+          row.action_target_id, row.action_target_uuid, row.operator_name, row.detail_json, old);
+        update.run(old, previous, digest, row.id);
+        previous = digest;
+      }
+    } finally {
+      restoreTriggers();
+    }
+    const fields = 'id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash';
+    const mainRows = db.prepare('SELECT ' + fields + ' FROM audit_logs ORDER BY id').all();
+    const tail = mainRows[mainRows.length - 1];
+    const insert = arch.prepare('INSERT INTO archived_audit_logs (' + fields + ') VALUES (?,?,?,?,?,?,?,?,?,?)');
+    for (const row of mainRows) insert.run(...Object.values(row));
+    assert.strictEqual(auditRepository.verifyChain().verified, mainRows.length, '重叠副本只能算一次');
+    arch.prepare("UPDATE archived_audit_logs SET operator_name='冲突' WHERE id=?").run(tail.id);
+    assert.throws(() => archiveMaintenanceService.archiveOldAuditLogs(), /重叠记录内容不一致/);
+    assert.strictEqual(db.prepare('SELECT COUNT(*) as n FROM audit_logs').get().n, mainRows.length);
+    arch.prepare('UPDATE archived_audit_logs SET operator_name=? WHERE id=?').run(tail.operator_name, tail.id);
+    assert.strictEqual(archiveMaintenanceService.archiveOldAuditLogs().archived, mainRows.length);
+    assert.strictEqual(db.prepare('SELECT COUNT(*) as n FROM audit_logs').get().n, 0);
+    assert.strictEqual(auditRepository.listAuditLogs({ limit: 1 }).total, mainRows.length);
+    assert.strictEqual(auditRepository.listAuditLogsByTask(175)[0].id, archivedEvent.id);
+    arch.prepare('DELETE FROM archived_audit_logs WHERE id=?').run(tail.id);
+    assert.strictEqual(auditRepository.verifyChain().broken_reason, 'ARCHIVE_ANCHOR_MISMATCH');
+    insert.run(...Object.values(tail));
+    const next = auditRepository.writeAuditLog({
+      action_code: 'Q165_POST_ARCHIVE', action_target_type: 'system', operator_name: 'fixture',
+    });
+    assert.strictEqual(next.prev_hash, tail.entry_hash);
+    assert.strictEqual(auditRepository.verifyChain().ok, true);
+    assert.strictEqual(auditRepository.listAuditLogs({ limit: 1, offset: 1 }).logs[0].id, tail.id);
+  });
+
   console.log(`[TC67-J65-AUDIT-CHAIN] 通过 ${passed.length} 项`);
   passed.forEach(name => console.log(`  ✓ ${name}`));
   if (failed.length) {

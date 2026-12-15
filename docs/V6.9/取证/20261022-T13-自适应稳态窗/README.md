@@ -4,10 +4,10 @@
 
 实现文件：file-evidence-window.ts、task-import-field-window.ts。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t13](green-t13.log)，数字exit0。
-- 恢复后专项 [t13-regression](green-t13-regression.log)，数字exit0。
-- 恢复后专项 [t13-prepared](green-t13-prepared.log)，数字exit0。
-- 回退 [t13](red-t13.log)，数字exit1；必须命中：`T13_HOURLY_TAIL_STEADY`。
+- 恢复后专项 `green-t13.log`（原始日志未随此快照入库；[退出码回执](green-t13.exit)），数字exit0。
+- 恢复后专项 `green-t13-regression.log`（原始日志未随此快照入库；[退出码回执](green-t13-regression.exit)），数字exit0。
+- 恢复后专项 `green-t13-prepared.log`（原始日志未随此快照入库；[退出码回执](green-t13-prepared.exit)），数字exit0。
+- 回退 `red-t13.log`（原始日志未随此快照入库；[退出码回执](red-t13.exit)），数字exit1；必须命中：`T13_HOURLY_TAIL_STEADY`。
 
 
 

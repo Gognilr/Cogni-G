@@ -1,3 +1,4 @@
+import { readProcessDag } from './background-evidence/dag';
 import type Database from 'better-sqlite3';
 import { makeLogger } from '../main/logger';
 const log = makeLogger('Svc/builder');
@@ -16,6 +17,7 @@ import { eventRepository } from '../repositories/event-repository';
 import { evaluateComputeExpr } from './prop-correlation-service';
 import { goldenBatchComparisonService, GoldenDeltaBlock } from './golden-batch-comparison-service';
 import { createEffectiveBoundsResolver, applyEffectiveBounds } from './effective-bounds';
+import { analysisEnrichmentService } from './analysis-enrichment-service';
 import {
   resolveTaskEvidenceWindow, expandEvidenceWindow, type TaskEvidenceWindow,
 } from './task-evidence-window';
@@ -270,7 +272,7 @@ function auditProvenanceBlocked(d: Database.Database, missing: string[]): void {
 }
 
 export class TaskContextBuilder {
-  build(taskDetail: TaskDetail): TaskContextPackage {
+  build(taskDetail: TaskDetail, options?: { omitBackgroundEvidence?: boolean }): TaskContextPackage {
     const t = taskDetail.task;
     // M10：整包共用一个证据窗解析结果——事件时间线与历史统计包必须站在同一时间轴上，
     // 否则同一个包里会出现「按 A 时间段取的事件」配「按 B 时间段取的分位数」。
@@ -362,7 +364,7 @@ export class TaskContextBuilder {
       // TabLLM 式语义摘要：把关键异常信号转成自然语言句，提升 LLM 少样本理解力（报告 §5.1）
       semantic_summary: this.buildSemanticSummary(taskDetail, evidenceWindow),
       // 结构因果拓扑：脱敏后的物料/能量/控制流向，供 LLM 沿真实流向反推根因（报告 §2.1/§6）
-      causal_topology: this.buildCausalTopology(t.process_code || null),
+      causal_topology: this.buildCausalTopology(t.process_code || null, t.id),
     };
 
     switch (t.task_type as TaskType) {
@@ -438,7 +440,7 @@ export class TaskContextBuilder {
 
     // P1-2 因果证据注入：本装置已验证的字段间因果关系（DAG 数据推断 + BBN 专家修正），
     // 仅取与本任务相关字段两端均命中的边，供 LLM 沿真实因果链推根因。
-    const causalEvidence = this.buildCausalEvidenceBlock(this.collectTaskFieldCodes(contextPkg));
+    const causalEvidence = this.buildCausalEvidenceBlock(this.collectTaskFieldCodes(contextPkg), t.process_code || null, t.id);
     if (causalEvidence.length > 0) {
       (contextPkg as unknown as Record<string, unknown>).causal_evidence = causalEvidence;
     }
@@ -450,6 +452,14 @@ export class TaskContextBuilder {
     // O1b：外发路径来源白名单——为可外发字段挂**脱敏后**的 OutboundProvenance
     // （质量等级/值性质/核验状态三维 + 泛化 source_class），真实位号/系统名永不进入外发对象。
     this.attachOutboundProvenance(contextPkg);
+
+    // V7.0 W3-4 底座：后台增强证据（物料衡算 / 反推 / 灵敏度 …）由异步入口在 build() 之前
+    // `await analysisEnrichmentService.ensure()` 落库；这里只同步读当前输入哈希的 READY 行，
+    // 装成顶层块（块名见 ENRICHMENT_BLOCK_KEYS）。块内是本地原始值，出境前由 context-projection
+    // 的注册投影函数逐块投影，未注册投影函数的块整键删除。读取失败按无证据构建，不阻断。
+    for (const enrichment of options?.omitBackgroundEvidence ? [] : analysisEnrichmentService.getReadyEnrichments(t.id, taskDetail)) {
+      (contextPkg as unknown as Record<string, unknown>)[enrichment.blockKey] = enrichment.payload;
+    }
 
     return contextPkg;
   }
@@ -558,11 +568,12 @@ export class TaskContextBuilder {
    */
   private injectComputedFields(contextPkg: TaskContextPackage, taskDetail: TaskDetail): void {
     try {
+      if (!taskDetail.task.process_code) return;
       const db = getDatabase();
       const computedFields = db.prepare(
         `SELECT field_code, field_name, unit, compute_expr FROM field_dictionary
-          WHERE is_computed = 1 AND compute_expr IS NOT NULL AND compute_expr != ''`
-      ).all() as Array<{ field_code: string; field_name: string; unit: string | null; compute_expr: string }>;
+          WHERE process_code = ? AND is_computed = 1 AND compute_expr IS NOT NULL AND compute_expr != ''`
+      ).all(taskDetail.task.process_code) as Array<{ field_code: string; field_name: string; unit: string | null; compute_expr: string }>;
 
       if (computedFields.length === 0) return;
 
@@ -617,7 +628,7 @@ export class TaskContextBuilder {
    * P1-2 因果证据块：把"本装置已验证的字段间因果关系"序列化为 prompt 区块。
    *
    * 两源合并（spec §P1-2）：
-   *   ① data_inferred：ml:dagAnalysis 持久化的 PC 算法因果边（app_settings.dag_cached_topology，
+   *   ① data_inferred：与当前工艺、正式版本和样本快照绑定的 PC 算法因果边（
    *      字段级 from→to + strength + n_samples，每次 DAG 重跑覆写 → 验收①缓存更新已由 IPC 侧保证）；
    *   ② expert_confirmed：causal_edges 表中 edge_type='inferred' 的 BBN 驳回修正边（p_value=强度，
    *      sample_count=观测次数）。该表多为驳回标签因果空间，**故按相关字段集过滤后自然只保留字段级边**，
@@ -630,7 +641,7 @@ export class TaskContextBuilder {
    * 同样以 field_code 为字段键）严格同一标识符，确保 LLM 能把因果块和数据块对上。field_code 在数据块
    * 已同粒度暴露，不引入新泄漏；脱敏阶段无需额外处理（strength/n 为相对量/计数，安全）。
    */
-  private buildCausalEvidenceBlock(relevantFieldCodes: Set<string>): Array<{
+  private buildCausalEvidenceBlock(relevantFieldCodes: Set<string>, processCode: string|null, taskId: number): Array<{
     from_field: string; to_field: string; strength: number; n: number; source: 'data_inferred' | 'expert_confirmed';
   }> {
     try {
@@ -641,9 +652,8 @@ export class TaskContextBuilder {
 
       // ① data_inferred：DAG 缓存
       try {
-        const raw = db.prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'dag_cached_topology'").get() as { setting_value: string } | undefined;
-        if (raw?.setting_value) {
-          const cached = JSON.parse(raw.setting_value) as { edges?: Array<{ from: string; to: string; strength?: number; n_samples?: number }>; n_samples?: number };
+        const cached = readProcessDag(processCode,taskId);
+        if (cached) {
           const nSamp = typeof cached.n_samples === 'number' ? cached.n_samples : 0;
           if (Array.isArray(cached.edges)) {
             for (const e of cached.edges) {
@@ -651,7 +661,7 @@ export class TaskContextBuilder {
               merged.set(`${e.from}→${e.to}`, {
                 from_field: e.from, to_field: e.to,
                 strength: typeof e.strength === 'number' ? Math.round(e.strength * 1000) / 1000 : 0,
-                n: typeof e.n_samples === 'number' ? e.n_samples : nSamp,
+                n: nSamp,
                 source: 'data_inferred',
               });
             }
@@ -659,18 +669,22 @@ export class TaskContextBuilder {
         }
       } catch { /* DAG 缓存读取失败：仅用 BBN 边 */ }
 
-      // ② expert_confirmed：BBN causal_edges（覆盖同边的 data_inferred）
+      // ② BBN（历史 inferred 只作线索，不能冒称专家确认）
       try {
         const rows = db.prepare(
-          "SELECT parent, child, p_value, sample_count FROM causal_edges WHERE edge_type = 'inferred'"
-        ).all() as Array<{ parent: string; child: string; p_value: number; sample_count: number }>;
+          `SELECT e.parent, e.child, e.p_value, e.sample_count FROM causal_edges e
+           JOIN field_dictionary p ON p.field_code=e.parent AND p.process_code=?
+           JOIN field_dictionary c ON c.field_code=e.child AND c.process_code=p.process_code
+           WHERE e.edge_type='inferred' AND p.mapping_status='APPROVED' AND c.mapping_status='APPROVED'
+             AND e.data_origin IN ('REAL_PRODUCTION','IMPORTED') AND e.sample_count>0 AND e.p_value BETWEEN 0 AND 1`
+        ).all(processCode) as Array<{ parent: string; child: string; p_value: number; sample_count: number }>;
         for (const r of rows) {
           if (!relevantFieldCodes.has(r.parent) || !relevantFieldCodes.has(r.child)) continue; // 仅字段级边
           merged.set(`${r.parent}→${r.child}`, {
             from_field: r.parent, to_field: r.child,
             strength: Math.round((r.p_value ?? 0) * 1000) / 1000,
             n: r.sample_count ?? 0,
-            source: 'expert_confirmed',
+            source: 'data_inferred',
           });
         }
       } catch { /* causal_edges 读取失败：仅用 DAG 边 */ }
@@ -1140,7 +1154,7 @@ export class TaskContextBuilder {
    *
    * 无图谱时返回 undefined（与"图谱为空硬阻断分析"的现状一致，不产生空拓扑）。
    */
-  private buildCausalTopology(processCode: string | null): TaskContextPackage['causal_topology'] {
+  private buildCausalTopology(processCode: string | null, taskId?:number): TaskContextPackage['causal_topology'] {
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { contextRetrievalService } = require('./context-retrieval-service') as typeof import('./context-retrieval-service');
@@ -1183,9 +1197,8 @@ export class TaskContextBuilder {
         const { settingsRepository } = require('../repositories/settings-repository') as typeof import('../repositories/settings-repository');
         const fusionOn = settingsRepository.get('dag_topology_fusion_enabled') === '1';
         if (fusionOn) {
-          const cachedRaw = settingsRepository.get('dag_cached_topology');
-          if (cachedRaw) {
-            const cached = JSON.parse(cachedRaw) as { edges?: Array<{ from: string; to: string; strength: number; direction: string }> };
+          const cached = readProcessDag(processCode,taskId);
+          if (cached) {
             if (Array.isArray(cached.edges) && cached.edges.length > 0) {
               topology.inferred_edges = cached.edges.map(e => ({
                 from_field: e.from,

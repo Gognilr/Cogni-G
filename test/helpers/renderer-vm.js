@@ -39,7 +39,7 @@ function loadRenderer(files, globals = {}) {
   const known = {
     console,
     setTimeout, clearTimeout, setInterval, clearInterval, Promise, JSON, Math, Date, Number, String, Object, Array, Error, RegExp,
-    parseInt, parseFloat, isFinite, isNaN, encodeURIComponent, decodeURIComponent, Map, Set,
+    parseInt, parseFloat, isFinite, isNaN, encodeURIComponent, decodeURIComponent, Map, Set, WeakMap,
     t: (key, params) => String(key).replace(/\{(\w+)\}/g, (_, k) => (params && params[k] != null ? params[k] : '')),
     escapeHtml,
     icon: () => '',

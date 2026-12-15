@@ -1,13 +1,14 @@
 import fs from 'fs';
 import path from 'path';
-import { assertSafeFilePath } from './ipc-context';
+import { assertSafeFilePath, getIsAuthenticated, getSessionEndSignal } from './ipc-context';
 
 interface FileGrant {
   realPath: string;
   expiresAt: number;
 }
 
-const grants = new Map<number, Map<string, FileGrant>>();
+// 同一窗口、同一账号也可能换代。以会话结束信号为键，每代仅挂一个清理监听器。
+const grantsBySession = new WeakMap<AbortSignal, Map<number, Map<string, FileGrant>>>();
 const GRANT_TTL_MS = 10 * 60 * 1000;
 
 function canonical(filePath: string): string {
@@ -30,11 +31,22 @@ function inspectRegularFile(filePath: string, extensions: ReadonlySet<string>, m
   return realPath;
 }
 
-/** 仅由主进程文件选择器调用，把真实路径绑定到发起选择的 renderer。 */
-export function grantSelectedFile(senderId: number, filePath: string): void {
+export function isFileSessionCurrent(session: AbortSignal): boolean {
+  return !session.aborted && session === getSessionEndSignal() && getIsAuthenticated();
+}
+
+/** 异步选择器必须传入打开对话框时的会话；同步两参调用绑定当前会话。 */
+export function grantSelectedFile(senderId: number, filePath: string, session = getSessionEndSignal()): void {
+  if (!isFileSessionCurrent(session)) throw new Error('会话已切换，请重新选择');
   assertSafeFilePath(filePath);
   const realPath = fs.realpathSync.native(filePath);
   const now = Date.now();
+  let grants = grantsBySession.get(session);
+  if (!grants) {
+    grants = new Map();
+    grantsBySession.set(session, grants);
+    session.addEventListener('abort', () => grantsBySession.delete(session), { once: true });
+  }
   let senderGrants = grants.get(senderId);
   if (!senderGrants) {
     senderGrants = new Map();
@@ -55,9 +67,11 @@ export function assertSelectedFileAccess(
 ): string {
   const allowed = new Set(extensions.map(ext => ext.startsWith('.') ? ext.toLowerCase() : `.${ext.toLowerCase()}`));
   const realPath = inspectRegularFile(filePath, allowed, maxBytes);
-  const grant = grants.get(senderId)?.get(canonical(realPath));
+  const session = getSessionEndSignal();
+  const senderGrants = isFileSessionCurrent(session) ? grantsBySession.get(session)?.get(senderId) : undefined;
+  const grant = senderGrants?.get(canonical(realPath));
   if (!grant || grant.expiresAt <= Date.now()) {
-    if (grant) grants.get(senderId)?.delete(canonical(realPath));
+    if (grant) senderGrants?.delete(canonical(realPath));
     throw new Error('文件未由当前窗口选择或授权已过期，请重新选择');
   }
   return realPath;

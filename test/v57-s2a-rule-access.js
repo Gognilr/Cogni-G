@@ -75,7 +75,20 @@ app.whenReady().then(async () => {
     closedLoopService.generateDeviationSummary = (taskId) => { calls.summary++; return { task_id: taskId }; };
     closedLoopService.generateExperienceDrafts = (taskId) => { calls.drafts++; return [{ source_task_id: taskId }]; };
     closedLoopService.completeReview = (taskId) => { calls.complete++; return { task_id: taskId }; };
-    closedLoopService.convertDraftToExperience = () => { calls.convert++; return true; };
+    // H14 不再接受渲染器自报来源。由现有草稿表查询所属任务，只有业务落库仍使用计数桩。
+    assert(!handlers.has('loop:convertDraftToExperience'), '旧自报草稿入口不得恢复');
+    const { experienceDraftService } = require(path.join(root, 'dist', 'services', 'experience-draft-service'));
+    const addDraft = db.prepare(`INSERT INTO experience_drafts
+      (source_task_id,experience_code,polarity,draft_json,basis_text,status,generated_at)
+      VALUES (?,?,'positive','{}','S2A','pending','2026-10-09')`);
+    const ownDraft = Number(addDraft.run(ownTask, 'S2A-DRAFT').lastInsertRowid);
+    const otherDraft = Number(addDraft.run(otherTask, 'S2A-OTHER').lastInsertRowid);
+    experienceDraftService.confirm = (id, actorName) => {
+      calls.convert++;
+      assert.strictEqual(id, ownDraft);
+      assert.strictEqual(actorName, 'S2A Owner');
+      return { experience_id: 9002, already_in_library: false };
+    };
     mlBridgeService.updateBbn = async () => { calls.bbn++; return { ok: true, new_p_value: 0.5, new_sample_count: 1 }; };
     biasCorrectionService.recomputeAndStoreBias = () => { calls.bias++; return null; };
 
@@ -86,7 +99,10 @@ app.whenReady().then(async () => {
     assert.strictEqual((await invoke('loop:generateDeviationSummary', ownTask)).task_id, ownTask);
     assert.strictEqual((await invoke('loop:generateExperienceDrafts', ownTask))[0].source_task_id, ownTask);
     assert.strictEqual((await invoke('loop:completeReview', ownTask, 'spoofed')).task_id, ownTask);
-    assert.strictEqual(await invoke('loop:convertDraftToExperience', { source_task_id: ownTask, experience_code: 'S2A-DRAFT' }, 'spoofed'), true);
+    const confirmed = await invoke('experienceDraft:confirm', { draft_id: ownDraft }, 'spoofed');
+    assert.strictEqual(confirmed.ok, true);
+    assert.strictEqual(confirmed.data.experience_id, 9002);
+    assert.strictEqual(calls.convert, 1);
 
     const ownList = await invoke('recommendation:listByTask', ownTask);
     assert.deepStrictEqual(ownList.map(row => row.id), [ownRec]);
@@ -114,10 +130,15 @@ app.whenReady().then(async () => {
       ['loop:generateDeviationSummary', [otherTask]],
       ['loop:generateExperienceDrafts', [otherTask]],
       ['loop:completeReview', [otherTask, 'spoofed']],
-      ['loop:convertDraftToExperience', [{ source_task_id: otherTask, experience_code: 'ATTACK' }, 'spoofed']],
     ]) {
       await expectCode(() => invoke(channel, ...args), 'ENTITY_ACCESS_DENIED');
     }
+    const denied = await invoke('experienceDraft:confirm', { draft_id: otherDraft });
+    assert.strictEqual(denied.ok, false);
+    assert.strictEqual(denied.errorCode, 'ENTITY_ACCESS_DENIED');
+    const splice = await invoke('experienceDraft:confirm', { draft_id: otherDraft, source_task_id: ownTask });
+    assert.strictEqual(splice.ok, false);
+    assert.strictEqual(calls.convert, 1);
     await expectCode(() => invoke('recommendation:saveFeedback', { task_id: otherTask, recommendation_id: otherRec, feedback_user: 'attacker' }), 'ENTITY_ACCESS_DENIED');
     await expectCode(() => invoke('recommendation:saveFeedback', { task_id: ownTask, recommendation_id: otherRec, feedback_user: 'splice' }), 'ENTITY_ACCESS_DENIED');
     await new Promise(resolve => setImmediate(resolve));
@@ -131,7 +152,10 @@ app.whenReady().then(async () => {
     await expectCode(() => invoke('recommendation:listByTask', 99999999), 'ENTITY_NOT_FOUND');
     await expectCode(() => invoke('recommendation:getDetail', 99999999), 'ENTITY_NOT_FOUND');
     await expectCode(() => invoke('loop:completeReview', 99999999, 'x'), 'ENTITY_NOT_FOUND');
-    await expectCode(() => invoke('loop:convertDraftToExperience', { source_task_id: 99999999 }, 'x'), 'ENTITY_NOT_FOUND');
+    const missing = await invoke('experienceDraft:confirm', { draft_id: 99999999 });
+    assert.strictEqual(missing.ok, false);
+    assert.strictEqual(missing.errorCode, 'NOT_FOUND');
+    assert.strictEqual(calls.convert, 1);
 
     // admin 可跨任务，但 task + recommendation 不同根仍拒绝，防拼接写入。
     context.setCurrentUser(actor(adminId, 's2a-admin', 'S2A Admin', 'admin'));

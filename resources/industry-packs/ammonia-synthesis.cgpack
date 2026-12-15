@@ -226,7 +226,14 @@
         "safe_range_min": 400,
         "safe_range_max": 500,
         "description": "氨合成塔催化床层温度，平衡转化率与催化剂寿命",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_synth_pressure",
@@ -238,7 +245,14 @@
         "safe_range_min": 15,
         "safe_range_max": 30,
         "description": "氨合成系统高压，高压有利于平衡正向",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "PRESSURE",
+        "canonical_unit": "MPa",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_h2_n2_ratio",
@@ -250,7 +264,14 @@
         "safe_range_min": 2.8,
         "safe_range_max": 3.2,
         "description": "合成气氢氮摩尔比，理论值 3:1",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_space_velocity",
@@ -262,7 +283,14 @@
         "safe_range_min": 8000,
         "safe_range_max": 20000,
         "description": "合成塔空速",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "RATIO",
+        "canonical_unit": "h⁻¹",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_recycle_inert",
@@ -274,7 +302,14 @@
         "safe_range_min": 0,
         "safe_range_max": 15,
         "description": "循环气中甲烷/氩等惰性气含量，过高需放空",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_converter_outlet_nh3",
@@ -286,7 +321,14 @@
         "safe_range_min": 12,
         "safe_range_max": 20,
         "description": "合成塔出口气氨含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_ammonia_net",
@@ -298,7 +340,14 @@
         "safe_range_min": 10,
         "safe_range_max": 18,
         "description": "单程氨净值（出口-入口氨浓度差），核心效率指标",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_cat_bed_temp_spread",
@@ -310,7 +359,14 @@
         "safe_range_min": 20,
         "safe_range_max": 80,
         "description": "段间温差反映催化剂活性分布",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_compressor_power",
@@ -322,7 +378,14 @@
         "safe_range_min": 2000,
         "safe_range_max": 20000,
         "description": "合成气压缩机功率消耗",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "POWER",
+        "canonical_unit": "kW",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_condenser_temp",
@@ -334,7 +397,14 @@
         "safe_range_min": -20,
         "safe_range_max": -5,
         "description": "氨冷凝器出口温度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_purge_rate",
@@ -346,7 +416,14 @@
         "safe_range_min": 100,
         "safe_range_max": 2000,
         "description": "弛放气放空量（排惰性气）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME_FLOW",
+        "canonical_unit": "Nm³/h",
+        "value_semantics": "RATE",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_rm_syngas_h2",
@@ -358,7 +435,14 @@
         "safe_range_min": 70,
         "safe_range_max": 76,
         "description": "精制合成气氢含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_rm_syngas_ch4",
@@ -370,7 +454,14 @@
         "safe_range_min": 0,
         "safe_range_max": 2,
         "description": "合成气甲烷残留（惰性）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_rm_syngas_co",
@@ -382,7 +473,14 @@
         "safe_range_min": 0,
         "safe_range_max": 10,
         "description": "甲烷化后合成气 CO 残留（毒化催化剂）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "μg/g",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_rm_syngas_h2o",
@@ -394,7 +492,14 @@
         "safe_range_min": 0,
         "safe_range_max": 5,
         "description": "合成气脱水后水分残留",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "μg/g",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_prod_liquid_purity",
@@ -406,7 +511,14 @@
         "safe_range_min": 99.5,
         "safe_range_max": 99.9,
         "description": "产品液氨纯度，核心质量指标",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_prod_liquid_water",
@@ -418,7 +530,14 @@
         "safe_range_min": 0,
         "safe_range_max": 500,
         "description": "液氨中水分含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "μg/g",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_prod_liquid_oil",
@@ -430,7 +549,14 @@
         "safe_range_min": 0,
         "safe_range_max": 5,
         "description": "液氨中油含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "μg/g",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_prod_purge_h2",
@@ -442,7 +568,14 @@
         "safe_range_min": 40,
         "safe_range_max": 65,
         "description": "弛放气中残余氢含量（可回收）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_prod_purge_ar",
@@ -454,7 +587,14 @@
         "safe_range_min": 5,
         "safe_range_max": 15,
         "description": "弛放气中氩含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_raw_rm_nh3_syngas_amount",
@@ -467,7 +607,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm³",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_product_prod_nh3_liquid_amount",
@@ -475,12 +622,19 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_product_prod_nh3_purge_amount",
@@ -493,7 +647,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm³",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_energy_electricity_amount",
@@ -506,7 +667,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "ENERGY",
+        "canonical_unit": "kWh",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_energy_steam_amount",
@@ -514,12 +682,19 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "process",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "nh3_energy_fuel_gas_amount",
@@ -532,7 +707,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm3",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       }
     ],
     "field_classification": [
@@ -972,7 +1154,8 @@
         "upper_bound": null,
         "priority_level": "medium",
         "hit_action": "notify",
-        "rule_description": "合成气压缩区（NH3-SYN）是装置主要电耗/汽耗单元，压缩功率超额提示能源管理人员关注"
+        "rule_description": "合成气压缩区（NH3-SYN）是装置主要电耗/汽耗单元，压缩功率超额提示能源管理人员关注",
+        "enabled": 0
       },
       {
         "rule_code": "NH3-RULE-FORBIDDEN-TEMP-STEP",
@@ -1542,7 +1725,7 @@
     },
     "expression_rules": [
       {
-        "name": "演示·空速应高于氨冷凝温度",
+        "name": "演示·氨合成塔温度应高于氨冷凝温度",
         "process_code": "ammonia",
         "severity": "soft",
         "enabled": 0,
@@ -1551,7 +1734,7 @@
           "op": ">",
           "l": {
             "t": "field",
-            "code": "nh3_space_velocity"
+            "code": "nh3_synth_temp"
           },
           "r": {
             "t": "field",
@@ -1559,7 +1742,19 @@
           }
         }
       }
+    ],
+    "instrument_precision_defaults": [
+      {
+        "instrument_class": "FLOW",
+        "relative_precision": 0.01,
+        "note": "流量计类默认相对精度 ±1%"
+      },
+      {
+        "instrument_class": "WEIGHING",
+        "relative_precision": 0.005,
+        "note": "称重/计量类默认相对精度 ±0.5%"
+      }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:dcbd0eaa03b43bfaec03e1f3bd86491690e5ce1345ff673c9e6cf4af195f889c"
+  "sha256": "semantic-sha256:v1:pack.content:9e2fe8c01e9c4870f4b87264adc74f9dd42d1575f648ad917bec80640cb7727c"
 }

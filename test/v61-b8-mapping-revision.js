@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
 const { app } = require('electron');
-const fixtureDir = fs.mkdtempSync('E:/CogniG-scratch/v69-b8-upgraded-');
+const fixtureDir = fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-b8-upgraded-'));
 app.setPath('userData', fixtureDir);
 
 const root = path.resolve(__dirname, '..');

@@ -32,7 +32,12 @@ def test_l1_triple_evidence_and_three_levels():
     _assert(inside['level'] == 'IN_DOMAIN', '中心点必须为 IN_DOMAIN')
     _assert(all(inside[key]['available'] for key in ('simca', 'leverage', 'knn')), '三重证据必须都真实给出')
     near = score_applicability_domain(np, artifact, np.array([2.5, 0.]), _mspc(), _mspc_score)
-    _assert(near['level'] == 'NEAR_BOUNDARY', '95%~99% SIMCA 区间必须为 NEAR_BOUNDARY')
+    _assert(near['simca']['level'] == 'NEAR_BOUNDARY' and near['level'] == 'IN_DOMAIN',
+            'R56: a single 95% SIMCA warning is disclosed but no longer downgrades the complete result')
+    # Deliberately move just the kNN near threshold; now two independent detectors flag.
+    two = dict(artifact, knn_distance_p95=0.4)
+    two_near = score_applicability_domain(np, two, np.array([2.5, 0.]), _mspc(), _mspc_score)
+    _assert(two_near['level'] == 'NEAR_BOUNDARY', 'two independent near alerts must downgrade')
     outside = score_applicability_domain(np, artifact, np.array([10., 0.]), _mspc(), _mspc_score)
     _assert(outside['level'] == 'OUT_OF_DOMAIN', '明显超界必须 OUT_OF_DOMAIN')
     _assert(not outside['formal_recommendation_allowed'] and 'OUT_OF_DOMAIN' in outside['reason_codes'],
@@ -45,7 +50,29 @@ def test_l1_refuses_to_invent_missing_evidence():
             '缺少AD工件必须显式 UNKNOWN，不能假称域内')
 
 
+def test_r56_sparse_and_rank_deficient_evidence_is_finite():
+    from engines.ood import _mspc_fit, _mspc_score
+    from scipy import stats
+    import json
+    X = np.random.default_rng(42).normal(size=(12,25))
+    X -= X.mean(axis=0)
+    m = _mspc_fit(np, X, sp_stats=stats)
+    json.dumps(m, allow_nan=False)
+    if m:
+        assert m['n_components'] <= 10
+    ref = fit_applicability_domain(np, X, m)
+    assert score_applicability_domain(np, ref, X[0], m, _mspc_score)['level'] != 'UNKNOWN'
+    line = np.repeat(np.arange(12,dtype=float)[:,None], 25,axis=1)
+    line -= line.mean(axis=0)
+    assert _mspc_fit(np,line,sp_stats=stats) is None
+    ref = fit_applicability_domain(np,line,None)
+    flags = score_applicability_domain(np,ref,line[3],None,None)
+    assert flags['level'] == 'IN_DOMAIN' and not flags['simca']['available']
+    assert score_applicability_domain(np,dict(ref, simca_available=True),line[3],None,None)['level']=='UNKNOWN'
+
+
 if __name__ == '__main__':
+    test_r56_sparse_and_rank_deficient_evidence_is_finite()
     test_l1_triple_evidence_and_three_levels()
     test_l1_refuses_to_invent_missing_evidence()
     print('L1 applicability-domain tests passed')

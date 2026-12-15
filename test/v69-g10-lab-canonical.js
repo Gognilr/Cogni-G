@@ -15,7 +15,7 @@ if (process.env.G8_READING_KEY_MUTATION === 'fixed-id') {
     console.log('IN_MEMORY_MUTATION g8-reading-key-fixed historian-reading-identity.js');
   };
 }
-const dir = fs.mkdtempSync('E:/CogniG-scratch/v69-g10-product-');
+const dir = fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g10-product-'));
 app.setPath('userData', path.join(dir, 'userData'));
 app.whenReady().then(async () => {
   let passed = 0, failed = 0;

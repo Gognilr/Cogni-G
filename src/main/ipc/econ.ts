@@ -42,7 +42,7 @@ const BatchRunInputSchema = z.object({
   task_id: z.number().int().positive(),
   calculation_type: z.enum(['ACTUAL', 'ESTIMATED', 'SCENARIO']),
   price_book_id: z.number().int().positive().optional(),
-  overrides: z.record(z.number().finite()).optional(),
+  overrides: z.record(z.string(), z.number().finite()).optional(),
 });
 const BatchRunListSchema = z.number().int().positive();
 const EconomicResultSchema = z.object({
@@ -51,25 +51,25 @@ const EconomicResultSchema = z.object({
   kind: z.enum(ECONOMIC_RESULT_KINDS),
   value: z.number().finite(),
   currency: z.string().trim().regex(/^[A-Z][A-Z0-9_-]{0,15}$/),
-  components: z.record(z.number().finite()).optional(),
+  components: z.record(z.string(), z.number().finite()).optional(),
   production_batch_id: z.string().trim().max(256).nullable().optional(),
   source_run_id: z.string().trim().max(256).nullable().optional(),
   evidence_snapshot_id: z.string().trim().max(256).nullable().optional(),
-  basis: z.record(z.unknown()),
+  basis: z.record(z.string(), z.unknown()),
   confirmed_by: z.string().trim().max(256).nullable().optional(),
-  confirmation_evidence: z.record(z.unknown()).nullable().optional(),
+  confirmation_evidence: z.record(z.string(), z.unknown()).nullable().optional(),
 }).strict();
-const EconomicRunTraceSchema = z.string().uuid();
+const EconomicRunTraceSchema = z.guid();
 const ConversionFormulaSchema = z.object({
   name: z.string().trim().min(1).max(128),
-  input_schema: z.record(z.object({ unit: z.string().trim().min(1).max(64), dimension: z.string().trim().min(1).max(64) }).strict()),
+  input_schema: z.record(z.string(), z.object({ unit: z.string().trim().min(1).max(64), dimension: z.string().trim().min(1).max(64) }).strict()),
   output_dimension: z.string().trim().min(1).max(64),
   output_unit: z.string().trim().min(1).max(64),
   expression: z.any().refine(value => value !== undefined, '公式表达式必填'),
 }).strict();
-const ApproveFormulaSchema = z.object({ formula_id: z.string().uuid(), reason: z.string().trim().min(1).max(1000) }).strict();
-const EvaluateFormulaSchema = z.object({ formula_id: z.string().uuid(), values: z.record(z.number().finite()) });
-const BreakEvenPurchasePriceSchema = z.object({ task_id: z.number().int().positive(), raw_item_code: z.string().trim().min(1), target_margin_rate: z.number().finite().min(0).lt(1).optional(), actual_run_id: z.string().uuid().optional() }).strict();
+const ApproveFormulaSchema = z.object({ formula_id: z.guid(), reason: z.string().trim().min(1).max(1000) }).strict();
+const EvaluateFormulaSchema = z.object({ formula_id: z.guid(), values: z.record(z.string(), z.number().finite()) });
+const BreakEvenPurchasePriceSchema = z.object({ task_id: z.number().int().positive(), raw_item_code: z.string().trim().min(1), target_margin_rate: z.number().finite().min(0).lt(1).optional(), actual_run_id: z.guid().optional() }).strict();
 
 export type QuickSetupPriceSource =
   | 'five_price_product'

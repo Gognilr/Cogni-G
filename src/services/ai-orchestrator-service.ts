@@ -39,7 +39,26 @@ class AIOrchestratorService {
    * 调用方可先调 `decide()` 预览，再调 `applyDecision()` 执行。
    */
   decide(input: OrchestratorInput): OrchestratorDecision {
-    const cfg = this._getEffectiveConfig(input.forced_policy ?? null);
+    return this._decideFromConfig(input, this._getEffectiveConfig(input.forced_policy ?? null));
+  }
+
+  /** 仅配置模拟：假定该交互槽可选，不代表已启用、已联网或推理成功。 */
+  previewInteractiveProvider(providerId: string): OrchestratorDecision | null {
+    const raw = routingPolicyRepository.readExistingConfig();
+    if (!raw || !['local_only', 'cloud_only', 'hybrid'].includes(raw.policy)
+        || !Number.isFinite(raw.trust_escalation_threshold)
+        || raw.trust_escalation_threshold < 0 || raw.trust_escalation_threshold > 1
+        || !raw.ood_escalation_states.every(s => ['in_dist', 'near_boundary', 'out_of_dist'].includes(s))) return null;
+    // 显式的交互位使 hasLocal 为真；本次 input 不会走 deep 或真实云端调用。
+    return this._decideFromConfig(
+      { task_id: 0, interactive: true, trust_score: 0.9, ood_status: 'in_dist' },
+      { ...raw, interactive_provider_id: providerId, effectivePolicy: raw.policy },
+    );
+  }
+
+  private _decideFromConfig(
+    input: OrchestratorInput, cfg: RoutingConfig & { effectivePolicy: RoutingPolicy },
+  ): OrchestratorDecision {
     const policy = cfg.effectivePolicy;
 
     // ── 模式 A：cloud_only（现状零改动）──────────────────────────────────────

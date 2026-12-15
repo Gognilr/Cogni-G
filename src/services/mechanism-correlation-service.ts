@@ -1,6 +1,7 @@
 import { getDatabase } from '../main/database';
 import { BinOp, ExprEvalSkip, ExprNode, FnName, evaluateExprAst, evaluateExprNumeric, validateExprAst } from './expression-rule-service';
-import { resetBuiltinMechanismCorrelations } from '../main/db-seeds-mechanism';
+import { DIM_TEMPERATURE, DIM_TEMPERATURE_DELTA, industrialQuantityService as quantities, normalizeUnitCode } from './industrial-quantity-service';
+import { builtinMechanismSlotUnit, resetBuiltinMechanismCorrelations } from '../main/db-seeds-mechanism';
 
 export type MechanismCriterion = 'ratio' | 'range' | 'boolean';
 export interface MechanismCorrelationRow {
@@ -97,10 +98,13 @@ export class MechanismCorrelationService {
   evaluateCorrelation(row: MechanismCorrelationRow, basisValues: Record<string, MechanismValue>, targetValues: Record<string, MechanismValue>): MechanismEvaluation {
     const criterion = row.criterion_type;
     try {
-      const ast = this.resolveAst(row);
-      const warnings = this.dimensionWarnings(ast);
-      const basis = this.normalizeValues(basisValues);
-      const target = this.normalizeValues(targetValues);
+      const resolved = this.resolveAst(row); // validates shape, bindings and operators
+      const warnings = this.dimensionWarnings(resolved);
+      // Evaluate using slots, not the flattened field map. One field can be bound
+      // to two slots with different declared units in the same expression.
+      const ast = JSON.parse(row.expr_json) as ExprNode;
+      const basis = this.normalizeValues(row, ast, basisValues);
+      const target = this.normalizeValues(row, ast, targetValues);
       if (criterion === 'boolean') {
         const basisValue = evaluateExprAst(ast, basis);
         const targetValue = evaluateExprAst(ast, target);
@@ -122,15 +126,58 @@ export class MechanismCorrelationService {
     }
   }
 
-  private normalizeValues(values: Record<string, MechanismValue>): Record<string, number> {
-    const db = getDatabase(); const out: Record<string, number> = {};
-    const conversion = db.prepare('SELECT factor, offset FROM unit_conversions WHERE lower(from_unit)=lower(?) ORDER BY (pack_id=\'builtin\') DESC LIMIT 1');
-    for (const [code, raw] of Object.entries(values || {})) {
+  private normalizeValues(row: MechanismCorrelationRow, ast: ExprNode, values: Record<string, MechanismValue>): Record<string, number> {
+    const db = getDatabase();
+    const out: Record<string, number> = Object.create(null);
+    const binding = parseJson<Record<string, string>>(row.binding_json, {});
+    const labels = parseJson<Record<string, string>>(row.placeholder_labels_json, {});
+    const lookup = db.prepare('SELECT unit FROM field_dictionary WHERE field_code=?');
+    for (const slot of collectFields(ast)) {
+      const isSlot = slot.startsWith('$');
+      const code = isSlot ? (binding[slot] || '').trim() : slot;
+      if (!code) throw new ExprEvalSkip(`占位符「${slot}」未绑定`);
+      const raw = Object.prototype.hasOwnProperty.call(values || {}, code) ? values[code] : undefined;
       const value = typeof raw === 'number' ? raw : raw?.value;
-      if (typeof value !== 'number' || !Number.isFinite(value)) { out[code] = value as number; continue; }
-      const unit = typeof raw === 'number' ? null : raw.unit;
-      const row = unit ? conversion.get(unit) as { factor: number; offset: number } | undefined : undefined;
-      out[code] = row ? value * row.factor + row.offset : value;
+      if (typeof value !== 'number' || !Number.isFinite(value)) throw new ExprEvalSkip(`字段「${code}」缺少有限数值`);
+      const dict = lookup.get(code) as { unit: string | null } | undefined;
+      const source = (typeof raw === 'number' ? null : raw?.unit) || dict?.unit;
+      if (!source) throw new ExprEvalSkip(`字段「${code}」缺少来源单位`);
+      // Custom equations may explicitly annotate a slot label as "名称(单位)".
+      // No suffix or label, or a field unit alone, proves nothing about the
+      // units a nonlinear expression expects. Factory bindings stay untouched.
+      const label = typeof labels[slot] === 'string' ? labels[slot] : '';
+      const annotation = label.match(/[（(]([^（）()]+)[）)]\s*$/)?.[1]?.trim();
+      const factory = isSlot && row.builtin && row.pack_id === 'builtin' ? builtinMechanismSlotUnit(row.name, slot) : undefined;
+      const declared = isSlot ? factory || annotation : dict?.unit;
+      if (!declared) throw new ExprEvalSkip(`占位符「${slot}」未声明目标单位`);
+      const unitToken = (u: string) => {
+        const trimmed = u.trim();
+        const delta = /^[Δ∆]/.test(trimmed);
+        const unit = normalizeUnitCode(trimmed.replace(/^[Δ∆]\s*/, '').replace(/^deg([CF])$/i, '$1'));
+        return { unit, delta };
+      };
+      const from = unitToken(source);
+      const to = unitToken(declared);
+      const fieldDim = quantities.dimensionOfField(code, db);
+      if (!fieldDim) throw new ExprEvalSkip(`字段「${code}」无已登记量纲`);
+      if (from.delta && fieldDim !== DIM_TEMPERATURE_DELTA) throw new ExprEvalSkip('温差输入不能当作绝对温度');
+      const targetDim = quantities.dimensionOfUnit(to.unit, db);
+      const expectsDelta = to.delta || (isSlot ? !factory && /温差|temperature\s+(?:difference|delta)/i.test(label)
+        : fieldDim === DIM_TEMPERATURE_DELTA);
+      if (expectsDelta && targetDim !== DIM_TEMPERATURE) throw new ExprEvalSkip('温差要求温度单位');
+      if (targetDim === DIM_TEMPERATURE && fieldDim !== (expectsDelta ? DIM_TEMPERATURE_DELTA : DIM_TEMPERATURE)) {
+        throw new ExprEvalSkip('绝对温度与温差不可互换');
+      }
+      if (targetDim !== null && targetDim !== fieldDim && !(targetDim === DIM_TEMPERATURE && expectsDelta && fieldDim === DIM_TEMPERATURE_DELTA)) {
+        throw new ExprEvalSkip(`占位符「${slot}」目标单位与字段量纲不一致`);
+      }
+      const quantity = quantities.fromField(code, value, from.unit, db);
+      const converted = quantities.toDisplay(quantity, to.unit, db).value;
+      if (!Number.isFinite(converted)) throw new ExprEvalSkip(`占位符「${slot}」单位换算不确定`);
+      if (fieldDim === DIM_TEMPERATURE && quantities.toDisplay(quantity, 'K', db).value <= 0) {
+        throw new ExprEvalSkip('绝对温度须高于绝对零度');
+      }
+      out[slot] = converted;
     }
     return out;
   }

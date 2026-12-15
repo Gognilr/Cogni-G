@@ -558,6 +558,7 @@ function _destroyModalNow(dialog) {
  * 整次分析被静默取消（装机实测：负责人核对完正准备确认时，预览已被取消）。
  */
 function showModal(title, bodyHtml, footerHtml, wide, options) {
+  _capModalVersion++;
   var dismissible = !(options && options.dismissible === false);
   closeModal();
   // 关闭动画是异步的：不等它，旧弹层直接摘掉——否则同一个 id 会同时存在两个。
@@ -566,6 +567,14 @@ function showModal(title, bodyHtml, footerHtml, wide, options) {
   var dialog = document.createElement('dialog');
   dialog.className = 'gw-dialog';
   dialog.id = 'globalModal';
+  // 回调属于这一实例；不要让迟到的 close 结算替换后的新弹窗。
+  var onClose = options && options.onClose;
+  dialog._settleClose = function() {
+    var fn = onClose;
+    onClose = null;
+    if (typeof fn === 'function') fn();
+  };
+  dialog.addEventListener('close', dialog._settleClose, { once: true });
   dialog.innerHTML =
     '<div class="modal' + (wide ? ' modal-lg' : '') + '">' +
       '<div class="modal-header">' +
@@ -598,6 +607,8 @@ function showModal(title, bodyHtml, footerHtml, wide, options) {
 }
 
 function closeModal() {
+  // Esc、遮罩、关闭按钮和替换窗口都要结清旧验证，不等待动画或 IPC。
+  if (_capPrompt) _capPrompt.cancel();
   releaseFocusTrap();
   if (_modalEscHandler) {
     document.removeEventListener('keydown', _modalEscHandler);
@@ -607,6 +618,8 @@ function closeModal() {
   var dialogs = Array.prototype.slice.call(document.querySelectorAll('#globalModal'));
   if (!dialogs.length) return;
   dialogs.forEach(function(dialog) {
+    if (dialog._settleClose) dialog._settleClose();
+    if (dialog.classList.contains('closing')) return;
     // 播放关闭动画后再销毁，同时把 toast-container 移回 body（脱离 Top Layer 已不再需要）
     dialog.classList.add('closing');
     var done = false;
@@ -638,21 +651,22 @@ window._executeConfirm = function() {
 };
 
 function showPromptModal(message, placeholder, onConfirm, defaultValue) {
-  _promptCallback = onConfirm;
   var body = '<p style="margin-bottom:12px">' + escapeHtml(message) + '</p>' +
     '<input class="form-input" id="promptModalInput" placeholder="' + escapeHtml(placeholder || '') + '"' +
     (defaultValue != null && defaultValue !== '' ? ' value="' + escapeHtml(defaultValue) + '"' : '') + '>';
   var footer =
     '<button class="btn btn-outline" ' + gwAction('app.cancelPrompt') + '>' + t('取消') + '</button>' +
     '<button class="btn btn-primary" ' + gwAction('app.executePrompt') + '>' + t('确认') + '</button>';
-  showModal(t('输入'), body, footer);
+  showModal(t('输入'), body, footer, false, { onClose: function() { _promptCallback = null; } });
+  _promptCallback = onConfirm;
+  var input = document.getElementById('promptModalInput');
   setTimeout(function() {
     var el = document.getElementById('promptModalInput');
-    if (el) {
+    if (el && el === input && _promptCallback) {
       el.focus();
       // 预填值时把光标移到末尾，便于直接续编辑（等价原生 prompt 的体验）
       try { var _len = el.value.length; el.setSelectionRange(_len, _len); } catch (_e) { /* ignore */ }
-      el.addEventListener('keydown', function(e) { if (e.key === 'Enter') window._executePrompt(); });
+      el.addEventListener('keydown', function(e) { if (e.key === 'Enter' && !e.isComposing) window._executePrompt(); });
     }
   }, 50);
 }
@@ -685,16 +699,14 @@ function formatDate(dateStr) {
   if (isNaN(d.getTime())) return '-';
   var hh = String(d.getHours()).padStart(2, '0');
   var mm = String(d.getMinutes()).padStart(2, '0');
-  if (currentDateFormat === 'cn') {
-    return (d.getMonth() + 1) + t('月') + d.getDate() + t('日 ') + hh + ':' + mm;
-  }
-  if (currentDateFormat === 'short') {
-    return String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + hh + ':' + mm;
-  }
-  // iso (default)
-  return d.getFullYear() + '-' +
-    String(d.getMonth() + 1).padStart(2, '0') + '-' +
-    String(d.getDate()).padStart(2, '0') + ' ' + hh + ':' + mm;
+  var month = String(d.getMonth() + 1).padStart(2, '0');
+  var day = String(d.getDate()).padStart(2, '0');
+  var time = hh + ':' + mm;
+  if (currentDateFormat === 'cn') return month + t('月') + day + t('日 ') + time;
+  if (currentDateFormat === 'short') return month + '-' + day + ' ' + time;
+  if (currentDateFormat === 'YYYY/MM/DD') return d.getFullYear() + '/' + month + '/' + day + ' ' + time;
+  if (currentDateFormat === 'DD/MM/YYYY') return day + '/' + month + '/' + d.getFullYear() + ' ' + time;
+  return d.getFullYear() + '-' + month + '-' + day + ' ' + time;
 }
 
 // P0-A3：ISO 时间戳差值（小时/天），输入缺失/非法/为负时返回 null（降级哲学：不臆造）
@@ -895,10 +907,12 @@ var _ML_DEFAULT_FIELD_CN = {
 };
 async function ensureFieldMeta(force) {
   if (_fieldMetaCache && !force) return _fieldMetaCache;
+  var revision = _fieldCacheRevision;
   var map = {};
   try {
     var r = await window.api.dict.listFields();
-    var fields = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
+    var fields = Array.isArray(r) ? r : (r && r.ok !== false ? r.data : null);
+    if (!Array.isArray(fields)) return map;
     fields.forEach(function(f) {
       if (f && f.field_code) map[f.field_code] = {
         name: f.field_name || f.field_code, unit: f.unit || '',
@@ -907,12 +921,38 @@ async function ensureFieldMeta(force) {
         safe_max: (typeof f.safe_range_max === 'number') ? f.safe_range_max : null,
       };
     });
-  } catch (e) { /* 离线：留空映射，全部回退代号显示 */ }
+  } catch (e) { return {}; } // 临时失败不缓存空结果，下次可重试
+  if (revision !== _fieldCacheRevision) return ensureFieldMeta();
   _fieldMetaCache = map;
   return _fieldMetaCache;
 }
-// 字典变更（绑测点/改字段名）后调用，强制下次重新拉取
-function invalidateFieldMeta() { _fieldMetaCache = null; }
+
+// 字典写入完成后统一作废；异步读取不得把上一次的字段、精度或安全区间写回。
+var _fieldCacheRevision = 0;
+var _fieldCacheBus = null;
+function _clearFieldViews() {
+  _fieldCacheRevision++;
+  _fieldMetaCache = null;
+  window._rjFieldDictCache = null;
+  if (typeof window.gwFieldLabelClear === 'function') window.gwFieldLabelClear();
+  // 精度订阅者可同步重读，因此最后通知。
+  if (typeof window.invalidateQuantityDict === 'function') window.invalidateQuantityDict();
+}
+function invalidateAllFieldCaches() {
+  _clearFieldViews();
+  try { if (_fieldCacheBus) _fieldCacheBus.postMessage('invalidate'); }
+  catch (_) { /* 页面关闭期间的通知失败不能把已落库的更改报为失败。 */ }
+}
+function invalidateFieldMeta() { invalidateAllFieldCaches(); }
+// 同一应用分区的其他页面只接收失效信号，不传字段内容、不转播回源。
+if (typeof window.BroadcastChannel === 'function') {
+  try {
+    _fieldCacheBus = new window.BroadcastChannel('cognig:field-dictionary');
+    _fieldCacheBus.onmessage = function (event) {
+      if (event.data === 'invalidate') _clearFieldViews();
+    };
+  } catch (_) { /* 不支持同源消息时保留页内失效。 */ }
+}
 // 解析单个代号 → { name, unit, code }；命中字典用中文名，派生特征剥后缀译基名+补中文后缀，未命中回退代号
 function resolveField(code) {
   var raw = String(code == null ? '' : code);
@@ -979,12 +1019,17 @@ function createFromTemplate(tplId, fillFn) {
   return clone;
 }
 
-// 安全数值解析：NaN 时返回 defaultVal（默认 null），避免 NaN 透传给 API
+// 输入只认完整的十进制数（可带指数）。千分位仅用于展示，不猜测逗号的含义。
 function safeParseFloat(val, defaultVal) {
   if (defaultVal === undefined) defaultVal = null;
-  if (val === null || val === undefined || val === '') return defaultVal;
-  var n = parseFloat(val);
-  return isNaN(n) ? defaultVal : n;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : defaultVal;
+  if (typeof val !== 'string') return defaultVal;
+  var text = val.trim();
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) return defaultVal;
+  var n = parseFloat(text);
+  // 与任务编辑器一致：尾数非零却下溢为零时，不以真实零提交。
+  if (n === 0 && /[1-9]/.test(text.split(/[eE]/)[0])) return defaultVal;
+  return Number.isFinite(n) ? n : defaultVal;
 }
 function safeParseInt(val, defaultVal, radix) {
   if (defaultVal === undefined) defaultVal = null;
@@ -1172,6 +1217,15 @@ function hideProgress() {
 }
 
 // ── T4 Capability Token：高危操作二次验证辅助函数 ──
+var _capModalVersion = 0;
+var _capRequestVersion = 0;
+var _capPrompt = null;
+
+function _capOpenModal() {
+  var dialog = document.getElementById('globalModal');
+  return dialog && dialog.open && !dialog.classList.contains('closing') ? dialog : null;
+}
+
 /**
  * 弹出密码输入框，向主进程申请 capability token。
  * 申请成功后返回 token 字符串；用户取消或验证失败返回 null。
@@ -1180,6 +1234,19 @@ function hideProgress() {
  * @returns {Promise<string|null>}
  */
 async function requestCapabilityToken(op, hint) {
+  var actor = currentUserInfo;
+  if (!actor) return null;
+  var request = ++_capRequestVersion;
+  if (_capPrompt) {
+    if (_capPrompt.dialog === _capOpenModal()) closeModal();
+    else _capPrompt.cancel();
+  }
+  var origin = _capOpenModal();
+  var version = _capModalVersion;
+  function unchanged() {
+    return currentUserInfo === actor && request === _capRequestVersion &&
+      version === _capModalVersion && origin === _capOpenModal();
+  }
   // V6.7 K1：弹框**之前**先问后端"这个 op 在当前安全档位下还需要二次验证吗"。
   //
   // 只改后端是不够的——K1 首版把判断放在 `CapabilityManager.verify()` 里，后端确实
@@ -1198,11 +1265,14 @@ async function requestCapabilityToken(op, hint) {
   // 而是落到下面的正常弹框流程——宁可多问一次。
   try {
     var probe = await window.api.auth.isStepUpRequired(op);
-    if (probe && probe.ok && probe.data && probe.data.required === false) {
+    if (!unchanged()) return null;
+    if (probe && probe.ok === true && probe.data && probe.data.required === false) {
       var granted = await window.api.auth.requestCapability('', op);
-      if (granted && granted.ok && granted.data && granted.data.token) return granted.data.token;
+      if (!unchanged()) return null;
+      if (granted && granted.ok === true && granted.data && typeof granted.data.token === 'string' && granted.data.token) return granted.data.token;
     }
   } catch (e) { /* 查询或免密签发失败：按需要验证处理，走下面的正常弹框 */ }
+  if (!unchanged()) return null;
   return new Promise(function(resolve) {
     var opHint = hint || t('此操作需要二次验证');
     // 问题#21：弹框文字排版更大气——提示块独立卡片、加大行高与内边距，避免局促换行
@@ -1215,35 +1285,61 @@ async function requestCapabilityToken(op, hint) {
       '<div id="capabilityError" style="color:var(--error-color,var(--color-legacy-f56565));font-size:calc(12px * var(--font-scale));margin-top:6px;display:none;"></div>';
     var footerHtml = '<button class="btn btn-outline" ' + gwAction('app.capabilityCancel') + '>' + t('取消') + '</button>' +
       '<button class="btn btn-primary" id="capabilitySubmitBtn" ' + gwAction('app.capabilitySubmit', op) + '>' + t('验证') + '</button>';
-    window._capResolve = resolve;
-    window._capabilitySubmit = async function(submittedOp) {
-      var pw = document.getElementById('capabilityPasswordInput');
-      var errEl = document.getElementById('capabilityError');
-      var btn = document.getElementById('capabilitySubmitBtn');
-      if (!pw || !pw.value.trim()) { if (errEl) { errEl.textContent = t('请输入密码'); errEl.style.display = 'block'; } return; }
-      if (btn) { btn.disabled = true; btn.textContent = t('验证中…'); }
-      try {
-        var result = await window.api.auth.requestCapability(pw.value, submittedOp);
-        if (result && result.ok && result.data && result.data.token) {
-          closeModal();
-          resolve(result.data.token);
-        } else {
-          if (errEl) { errEl.textContent = t((result && result.errorMsg) || t('密码错误，请重试')); errEl.style.display = 'block'; }
-          if (btn) { btn.disabled = false; btn.textContent = t('验证'); }
-        }
-      } catch(e) {
-        if (errEl) { errEl.textContent = t('验证失败：') + (e.message || t('未知错误')); errEl.style.display = 'block'; }
-        if (btn) { btn.disabled = false; btn.textContent = t('验证'); }
-      }
-    };
     showModal(t('安全验证'), bodyHtml, footerHtml, false);
-    setTimeout(function() {
-      var inp = document.getElementById('capabilityPasswordInput');
-      if (inp) {
-        inp.focus();
-        inp.addEventListener('keydown', function(e) { if (e.key === 'Enter') { window._capabilitySubmit(op); } });
+    var dialog = _capOpenModal();
+    if (!dialog) { resolve(null); return; }
+    var opened = _capModalVersion;
+    var pw = dialog.querySelector('#capabilityPasswordInput');
+    var errEl = dialog.querySelector('#capabilityError');
+    var btn = dialog.querySelector('#capabilitySubmitBtn');
+    var pending = false;
+    var prompt = _capPrompt = { cancel: function() { finish(null); }, submit: submit, dialog: dialog };
+    function current() {
+      return _capPrompt === prompt && request === _capRequestVersion && opened === _capModalVersion &&
+        actor === currentUserInfo && dialog === _capOpenModal();
+    }
+    function finish(token) {
+      if (_capPrompt !== prompt) return;
+      _capPrompt = null;
+      pw.value = '';
+      resolve(token);
+    }
+    function discardIfStale() {
+      if (current()) return false;
+      if (_capPrompt === prompt && _capOpenModal() === dialog) closeModal();
+      else finish(null);
+      return true;
+    }
+    function failure(message) {
+      pending = false;
+      errEl.textContent = message;
+      errEl.style.display = 'block';
+      btn.disabled = false;
+      btn.textContent = t('验证');
+    }
+    async function submit(submittedOp, button) {
+      if (submittedOp !== op || button !== btn || pending || discardIfStale()) return;
+      if (!pw.value.trim()) { failure(t('请输入密码')); return; }
+      pending = btn.disabled = true;
+      btn.textContent = t('验证中…');
+      try {
+        var result = await window.api.auth.requestCapability(pw.value, op);
+        if (discardIfStale()) return;
+        if (result && result.ok === true && result.data && typeof result.data.token === 'string' && result.data.token) {
+          finish(result.data.token);
+          closeModal();
+        } else {
+          failure(t((result && result.errorMsg) || t('密码错误，请重试')));
+        }
+      } catch (e) {
+        if (!discardIfStale()) failure(t('验证失败：') + (e.message || t('未知错误')));
       }
-    }, 100);
+    }
+    dialog.addEventListener('close', prompt.cancel, { once: true });
+    pw.addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submit(op, btn); }
+    });
+    setTimeout(function() { if (current()) pw.focus(); }, 100);
   });
 }
 
@@ -1253,33 +1349,52 @@ async function requestCapabilityToken(op, hint) {
 // 而非重新要密码）。语义：验证一次后在会话内按 op 复用缓存 token；仅当写操作返回
 // CAPABILITY_REQUIRED / CAPABILITY_EXPIRED（后端 TTL 到期 / clearAll）时清该 op 缓存，
 // 下次操作重新验证（“清缓存重试”）。各页 ensureXToken / _xUnwrap 统一走此层。
-var _capTokenCache = {};   // op -> token（无时间戳，前端不自算过期）
-function getCachedCapabilityToken(op) { return _capTokenCache[op] || null; }
-function clearCapabilityTokenCache(op) { if (op == null) { _capTokenCache = {}; } else { delete _capTokenCache[op]; } }
+var _capTokenCache = Object.create(null);
+var _capCacheOwner = null;
+function getCachedCapabilityToken(op) {
+  if (_capCacheOwner !== currentUserInfo) {
+    _capTokenCache = Object.create(null);
+    _capCacheOwner = currentUserInfo;
+  }
+  return _capTokenCache[op] || null;
+}
+function clearCapabilityTokenCache(op) {
+  if (op == null) _capTokenCache = Object.create(null);
+  else delete _capTokenCache[op];
+}
 window.clearCapabilityTokenCache = clearCapabilityTokenCache;
 
-// 取 token：缓存命中直接复用；否则弹二次验证并缓存。用户取消 → null。
+// 取消/迟到只结束自己的请求，不能清除新请求已缓存的令牌。
 async function acquireCapabilityToken(op, hint) {
-  if (_capTokenCache[op]) return _capTokenCache[op];
+  var actor = currentUserInfo;
+  var cached = getCachedCapabilityToken(op);
+  if (cached) return cached;
+  var cache = _capTokenCache;
   try {
-    var tok = await requestCapabilityToken(op, hint);
-    if (tok) { _capTokenCache[op] = tok; } else { delete _capTokenCache[op]; }
-    return tok || null;
-  } catch (e) { delete _capTokenCache[op]; return null; }
+    var pending = requestCapabilityToken(op, hint);
+    var version = _capRequestVersion;
+    var tok = await pending;
+    if (!tok || actor !== currentUserInfo || cache !== _capTokenCache || version !== _capRequestVersion) return null;
+    cache[op] = tok;
+    return tok;
+  } catch (e) { return null; }
 }
 window.acquireCapabilityToken = acquireCapabilityToken;
 
 // 高危写操作统一入口（可选用）：取 token → invoke(token) → 若 CAPABILITY_REQUIRED/
 // EXPIRED 清缓存、重新验证并重试一次。invoke 返回 ipcResult；用户取消返回 null。
 async function withCapability(op, hint, invoke) {
+  var actor = currentUserInfo;
   var token = await acquireCapabilityToken(op, hint);
-  if (!token) return null;
+  if (!token || currentUserInfo !== actor) return null;
   var res = await invoke(token);
+  if (currentUserInfo !== actor) return null;
   if (res && (res.errorCode === 'CAPABILITY_REQUIRED' || res.errorCode === 'CAPABILITY_EXPIRED')) {
     clearCapabilityTokenCache(op);
     var token2 = await acquireCapabilityToken(op, hint);
-    if (!token2) return null;
+    if (!token2 || currentUserInfo !== actor) return null;
     res = await invoke(token2);
+    if (currentUserInfo !== actor) return null;
     if (res && (res.errorCode === 'CAPABILITY_REQUIRED' || res.errorCode === 'CAPABILITY_EXPIRED')) clearCapabilityTokenCache(op);
   }
   return res;
@@ -1318,7 +1433,13 @@ function chooseProcessConflictResolution(processCode, processName) {
       '<button class="btn btn-outline" ' + gwAction('app.pcConflictBlock') + '>' + t('阻断（取消）') + '</button>' +
       '<button class="btn btn-outline" ' + gwAction('app.pcConflictOverwrite') + '>' + t('覆盖') + '</button>' +
       '<button class="btn btn-primary" id="pcRenameBtn" ' + gwAction('app.pcConflictRename') + '>' + t('改名导入…') + '</button>';
-    window._pcConflictResolve = function(val) { closeModal(); var r = resolve; window._pcConflictResolve = null; window._pcConflictRename = null; r(val); };
+    var choice = null;
+    showModal(t('工艺已存在 · 选择导入方式'), body, footer, false, { onClose: function() {
+      window._pcConflictResolve = null;
+      window._pcConflictRename = null;
+      resolve(choice);
+    } });
+    window._pcConflictResolve = function(val) { choice = val; closeModal(); };
     window._pcConflictRename = function() {
       var box = document.getElementById('pcRenameBox');
       var btn = document.getElementById('pcRenameBtn');
@@ -1335,7 +1456,6 @@ function chooseProcessConflictResolution(processCode, processName) {
       if (!/^[A-Za-z0-9_]+$/.test(code)) { showToast(t('工艺标识仅允许字母、数字、下划线'), 'error'); return; }
       window._pcConflictResolve({ action: 'rename', renameTo: { process_code: code, process_name: name || code } });
     };
-    showModal(t('工艺已存在 · 选择导入方式'), body, footer);
   });
 }
 window.chooseProcessConflictResolution = chooseProcessConflictResolution;
@@ -1648,10 +1768,10 @@ window._refreshLicenseStatus = _refreshLicenseStatus;
 // G4：重型页面运行时按路由首次加载。当前仅对 X6 图谱栈启用：它体积大、不是首屏。
 // DOE、训练和敏感度等数值计算继续经 IPC/ML 侧车执行，禁止搬到 renderer 主线程。
 var _pageRuntimeLoads = {};
+var _x6Core = '../../node_modules/@antv/x6/dist/index.js';
+var _x6Export = '../../node_modules/@antv/x6-plugin-export/dist/index.js';
 var _pageRuntimeScripts = {
   'page-process-graph': [
-    '../../node_modules/@antv/x6/dist/index.js',
-    '../../node_modules/@antv/x6-plugin-export/dist/index.js',
     // pid-symbols.js 已由 index.html 常驻加载（V6.8 Z1 ㉒），此处不再重复加载——重复执行会重置其注册标记。
     'pages/pg-node-types.js', 'pages/process-graph-api.js',
     'pages/process-graph-state.js', 'pages/process-graph-view.js',
@@ -1669,22 +1789,68 @@ var _pageRuntimeScripts = {
     'pages/page-process-graph.js'
   ]
 };
+// 共享同一在途 Promise。失败节点没有第二次 load/error，必须连同失败缓存一起移除。
+var _runtimeScriptsBySrc = new Map();
 function _loadRuntimeScript(src) {
-  return new Promise(function(resolve, reject) {
-    var scripts = document.querySelectorAll('script[data-page-runtime-src]');
-    for (var i = 0; i < scripts.length; i += 1) {
-      if (scripts[i].dataset.pageRuntimeSrc !== src) continue;
-      if (scripts[i].dataset.runtimeLoaded === '1') { resolve(); return; }
-      scripts[i].addEventListener('load', resolve, { once: true });
-      scripts[i].addEventListener('error', function() { reject(new Error('加载页面依赖失败：' + src)); }, { once: true });
-      return;
-    }
-    var script = document.createElement('script');
+  if (_runtimeScriptsBySrc.has(src)) return _runtimeScriptsBySrc.get(src);
+  var script = document.createElement('script');
+  var load = new Promise(function(resolve, reject) {
     script.src = src; script.async = false; script.dataset.pageRuntimeSrc = src;
-    script.onload = function() { script.dataset.runtimeLoaded = '1'; resolve(); };
     script.onerror = function() { reject(new Error('加载页面依赖失败：' + src)); };
+    script.onload = function() {
+      if ((src === _x6Core && !(window.X6 && typeof window.X6.Graph === 'function')) ||
+          (src === _x6Export && !(window.X6PluginExport && typeof window.X6PluginExport.Export === 'function'))) {
+        script.onerror();
+        return;
+      }
+      script.dataset.runtimeLoaded = '1';
+      resolve();
+    };
     document.head.appendChild(script);
+  }).catch(function(err) {
+    script.remove();
+    _runtimeScriptsBySrc.delete(src);
+    throw err;
   });
+  _runtimeScriptsBySrc.set(src, load);
+  return load;
+}
+
+// 只读图不加载组态脚本；仅结论图、组态图需要导出插件。
+async function ensureX6Runtime(withExport) {
+  await _loadRuntimeScript(_x6Core);
+  if (withExport) await _loadRuntimeScript(_x6Export);
+}
+
+// 按需加载、失败原地重试。访问代际防切页/换人，业务对象由调用方核对。
+async function mountReadOnlyX6(container, view) {
+  var visit = _pageVisit;
+  function current() {
+    return _isPageVisit(visit) && currentUserInfo && isPageAllowedForCurrentRole(visit.pageId) &&
+      document.getElementById(container.id) === container && view.current();
+  }
+  if (!current()) return;
+  container.textContent = t('加载中…');
+  try {
+    await ensureX6Runtime(view.withExport);
+    if (!current()) return;
+    var prepared = view.prepare ? await view.prepare() : undefined;
+    if (!current()) return;
+    container.replaceChildren();
+    view.draw(prepared);
+  } catch (_) {
+    if (!current()) return;
+    view.dispose();
+    container.textContent = t('加载失败') + ' ';
+    var retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'btn btn-outline btn-sm';
+    retry.textContent = t('重试');
+    retry.addEventListener('click', function() {
+      if (current()) mountReadOnlyX6(container, view);
+    }, { once: true });
+    container.appendChild(retry);
+  }
 }
 function ensurePageRuntime(pageId) {
   var scripts = _pageRuntimeScripts[pageId];
@@ -1692,9 +1858,17 @@ function ensurePageRuntime(pageId) {
   if (_pageRuntimeLoads[pageId]) return _pageRuntimeLoads[pageId];
   _pageRuntimeLoads[pageId] = scripts.reduce(function(chain, src) {
     return chain.then(function() { return _loadRuntimeScript(src); });
-  }, Promise.resolve()).catch(function(err) { delete _pageRuntimeLoads[pageId]; throw err; });
+  }, pageId === 'page-process-graph' ? ensureX6Runtime(true) : Promise.resolve()).catch(function(err) { delete _pageRuntimeLoads[pageId]; throw err; });
   return _pageRuntimeLoads[pageId];
 }
+
+// 显式目标只属于这一次导航；不写全局待办 ID，也不保存到页面偏好。
+window.openDecisionForTask = function(taskId) {
+  if (!Number.isSafeInteger(taskId) || taskId < 1 || !currentUserInfo || _appLockActive ||
+      !isPageAllowedForCurrentRole('page-decision-center')) return false;
+  switchPage('page-decision-center', { decisionTaskId: taskId });
+  return true;
+};
 
 // opts.settingsTab：进入系统设置后要落到的页签。必须随切页一起交给门卫——
 // V6.9 U1：此前入口先 switchPage 再单独调 switchSettingsTab，门卫挡住切页后
@@ -1805,7 +1979,9 @@ function switchPage(pageId, opts) {
   // UI-5: 统一 leave_ 生命周期钩子 — 离开当前页时调用对应 leave_ 函数
   if (currentPage && currentPage !== pageId) {
     // B4: 离页前保存页面状态
-    if (typeof window.savePageState === 'function') window.savePageState(currentPage);
+    if (typeof window.savePageState === 'function' && _isPageVisit(_pageVisit) && _pageVisit.ready && (!_pageVisit.readFailed || _pageVisit.edited)) {
+      window.savePageState(currentPage);
+    }
     var leaveFn = window['leave_' + currentPage];
     if (typeof leaveFn === 'function') {
       try { leaveFn(); } catch (e) { console.warn('[leave_] hook error on ' + currentPage + ':', e); }
@@ -1846,19 +2022,59 @@ function switchPage(pageId, opts) {
       if (_contentEl) showSkeleton(_contentEl, 5);
     }
   }
+  // 只有通过全部门卫并切换容器后才提交一次导航（包括同页重新进入）。
+  if (typeof window.closeCommandPalette === 'function') window.closeCommandPalette();
+  var visit = _beginPageVisit(pageId);
+  var targetId = opts && opts.decisionTaskId;
+  var keyword = opts && typeof opts.searchCode === 'string' ? opts.searchCode.trim() : '';
   // 重型运行时首次载入期间保留骨架；用户已离开路由时不再触发过期 render。
-  ensurePageRuntime(pageId).then(function() {
-    if (currentPage === pageId) renderCurrentPage();
+  ensurePageRuntime(pageId).then(async function() {
+    if (!_isPageVisit(visit)) return;
+    // 目标与筛选优先于保存偏好。拒绝、任务失效时只回当前用户列表，不打开第一条。
+    if (pageId === 'page-decision-center' && Number.isSafeInteger(targetId) && targetId > 0) {
+      if (!currentUserInfo || _appLockActive || !isPageAllowedForCurrentRole(pageId)) return;
+      visit.openingDecision = targetId;
+      try {
+        var opened = await window.viewDecisionDetail(targetId, visit);
+        if (opened === false && _isPageVisit(visit) && currentUserInfo && isPageAllowedForCurrentRole(pageId)) {
+          window.closeDecisionDetail();
+        }
+      } finally {
+        delete visit.openingDecision;
+        if (_isPageVisit(visit)) visit.ready = true;
+      }
+      return;
+    }
+    if (keyword && (pageId === 'page-rules-center' || pageId === 'page-audit-center')) {
+      if (!currentUserInfo || !isPageAllowedForCurrentRole(pageId)) return;
+      if (pageId === 'page-rules-center') {
+        window._rcPendingEditor = null;
+        clearTimeout(_rulesFilterTimer);
+        _rulesCenterTab = 'rules'; _rulesPage = 1;
+        _rulesFilter = { keyword: keyword, rule_type: '', priority_level: '', enabled: '' };
+      } else {
+        auditCenterTab = 'classification';
+        _clsFilter = '';
+        visit.fieldCode = keyword;
+      }
+      visit.ready = true;
+      _renderCurrentPageInner();
+      return;
+    }
+    // 任务页先给出可用的筛选栏，而非抢跑一次无条件查询。
+    if (pageId === 'page-task-center') _showTaskFilterShell();
+    var restored = !(opts && opts.settingsTab) && await window.restorePageState(pageId, visit);
+    if (!_isPageVisit(visit) || visit.edited) return;
+    visit.ready = true;
+    // 既有 applyPageState 钩子负责带状态首绘。无偏好或读取失败才走默认首绘。
+    if (!restored) _renderCurrentPageInner();
   }).catch(function(err) {
-    if (currentPage !== pageId) return;
+    if (!_isPageVisit(visit)) return;
     var page = document.getElementById(pageId);
     var content = page && page.querySelector('.content');
     if (content) content.innerHTML = '<div class="empty-state"><div class="empty-state-title">' + t('页面加载失败') + '</div><div class="empty-state-desc">' + escapeHtml(String(err && err.message || err)) + '</div></div>';
     console.error('[page runtime]', err);
   });
-  // B4: 进页后恢复页面状态 + 记录最后访问页
-  // 入口明确指定了页签时，以入口为准，不再恢复上次记住的页签（否则异步恢复会把它盖掉）
-  if (typeof window.restorePageState === 'function' && !(opts && opts.settingsTab)) window.restorePageState(pageId);
   _saveLastPage(pageId);
   if (typeof renderFlowGuide === 'function') renderFlowGuide(); // 全流程总向导条（所有角色，pages/flow-guide.js）
   // B1：每次进页顺手刷新「分析发现」顶栏徽标（任务派生静态快照，非实时；进页即重算）
@@ -1875,18 +2091,16 @@ window.refreshTopbarTitles = function () {
   if (sub && currentPage) sub.textContent = (typeof t === 'function' ? t(pageSubtitles[currentPage] || '') : (pageSubtitles[currentPage] || ''));
 };
 
-// 懒加载页（当前仅工艺组态中心：X6 运行时体积大，按需注入）必须先备齐依赖再渲染。
-// 🔴 历史事故：登录时的「恢复上次停留页面」直接改 currentPage 再调 renderCurrentPage()，
-//    绕过了 switchPage 里的 ensurePageRuntime → renderProcessGraph is not defined → 抛错
-//    → 被登录流程外层 catch 吞掉 → 启动遮罩永不消失。用户表现为「登录后卡在进度条」，
-//    且错误写进了已隐藏的 authError，界面上什么都看不到。
-//    修在 renderCurrentPage 内而非只补登录路径，是为了覆盖所有绕过 switchPage 的调用方。
+// 语言/密度变化等主动刷新仍须检查懒加载所属导航，不得再次挂载尚在恢复的页面。
 function renderCurrentPage() {
+  var visit = _pageVisit;
+  if (visit && (!visit.ready || !_isPageVisit(visit))) return;
   var _rt = _pageRuntimeScripts[currentPage];
   if (_rt && _rt.length) {
     ensurePageRuntime(currentPage)
-      .then(_renderCurrentPageInner)
+      .then(function() { if (_isPageVisit(visit)) _renderCurrentPageInner(); })
       .catch(function(err) {
+        if (!_isPageVisit(visit)) return;
         console.error('[renderCurrentPage] 页面依赖加载失败:', err);
         if (typeof showToast === 'function') showToast(t('页面依赖加载失败，请重试或切换到其它页面'), 'error');
       });
@@ -1936,27 +2150,37 @@ async function loadOperatorName() {
 }
 
 // B1：刷新顶栏「分析发现」徽标计数 + 严重度配色。任务派生静态快照，进页/处置后调用，非轮询。
-window.refreshAttentionBadge = function() {
-  (async function() {
-    var badge = document.getElementById('attnBadge');
-    var cntEl = document.getElementById('attnBadgeCount');
-    if (!badge || !cntEl) return;
-    try {
-      var res = await window.api.attention.getOutstanding();
-      var data = (res && res.ok !== false) ? (res.data || res) : null;
-      var c = (data && data.counts) || { total: 0, critical: 0, high: 0 };
-      cntEl.textContent = c.total > 99 ? '99+' : String(c.total || 0);
-      // 多通道：徽标整体类承载严重度（最高优先级决定色），文字数字恒在
-      badge.classList.remove('attn-sev-critical', 'attn-sev-high', 'attn-sev-medium', 'is-clear');
-      if (!c.total) badge.classList.add('is-clear');
-      else if (c.critical) badge.classList.add('attn-sev-critical');
-      else if (c.high) badge.classList.add('attn-sev-high');
-      else badge.classList.add('attn-sev-medium');
-    } catch (e) {
-      cntEl.textContent = '0';
-      badge.classList.add('is-clear');
-    }
-  })();
+var _attentionBadgeReadGeneration = 0;
+window.refreshAttentionBadge = async function() {
+  var badge = document.getElementById('attnBadge');
+  var cntEl = document.getElementById('attnBadgeCount');
+  if (!badge || !cntEl) return;
+  var generation = ++_attentionBadgeReadGeneration;
+  var title = t('分析发现待办');
+  badge.classList.remove('attn-sev-critical', 'attn-sev-high', 'attn-sev-medium', 'is-clear');
+  cntEl.textContent = '—';
+  var counts = null;
+  try {
+    var res = await window.api.attention.getOutstanding();
+    var data = (res && res.ok !== false) ? (res.ok === true ? res.data : res) : null;
+    if (data && data.counts && ['total', 'critical', 'high'].every(function (key) {
+      return Number.isInteger(data.counts[key]) && data.counts[key] >= 0;
+    })) counts = data.counts;
+  } catch (e) { /* 未知，不显示无待办 */ }
+  if (generation !== _attentionBadgeReadGeneration || document.getElementById('attnBadge') !== badge) return;
+  if (!counts) {
+    badge.title = title + ' · ' + t('读取失败');
+    badge.setAttribute('aria-label', badge.title);
+    return;
+  }
+  badge.title = title;
+  badge.removeAttribute('aria-label');
+  cntEl.textContent = counts.total > 99 ? '99+' : String(counts.total);
+  // 只有成功读取后才显示清零或风险颜色，点击仍进入驾驶舱待办。
+  if (!counts.total) badge.classList.add('is-clear');
+  else if (counts.critical) badge.classList.add('attn-sev-critical');
+  else if (counts.high) badge.classList.add('attn-sev-high');
+  else badge.classList.add('attn-sev-medium');
 };
 
 // 全局：刷新状态栏动态项（提示词模板数量 + 运行模式标签），登录后和语言切换后调用
@@ -2012,17 +2236,21 @@ window.showMlStatusPanel = async function() {
       (admin ? '<button class="gw-btn primary" '+gwAction('app.restartMl')+'>'+escapeHtml(t('重启服务'))+'</button>' : '<span>'+escapeHtml(t('重启服务需要管理员权限'))+'</span>'));
   } catch(error) { showToast(t('暂无法读取服务状态'),'error'); }
 };
-window.restartMlFromStatus = async function() {
-  if (window._mlManualRestarting) return;
+window.restartMlFromStatus = function() {
+  if (window._mlManualRestarting || typeof currentUserInfo === 'undefined' || !currentUserInfo || currentUserInfo.role !== 'admin') return;
+  showConfirmModal(t('确定重启 ML 服务？服务会短暂不可用。'), _restartMlFromStatusConfirmed, false);
+};
+async function _restartMlFromStatusConfirmed() {
+  if (window._mlManualRestarting || typeof currentUserInfo === 'undefined' || !currentUserInfo || currentUserInfo.role !== 'admin') return;
   window._mlManualRestarting=true;
   try {
     var result=await window.api.ml.restart();
-    showToast(result && result.message || gwApiErr(result,t('重启服务失败')), result && result.ok ? 'success':'error');
+    showToast(result && result.message || gwApiErr(result,t('重启服务失败')), result && result.ok === true ? 'success':'error');
     window.refreshRuntimeStatus();
     await window.showMlStatusPanel();
   } catch(error) { showToast(gwApiErr(error,t('重启服务失败')),'error'); }
   finally { window._mlManualRestarting=false; }
-};
+}
 
 window.refreshRuntimeStatus = function() {
   (async function() {
@@ -2405,6 +2633,17 @@ window.lockApp = function() {
   if (_appLockActive) return;
   _appLockActive = true;
 
+  _navSeq++;
+  _pageSession++;
+  _pageVisit = null;
+  if (typeof window.closeCommandPalette === 'function') window.closeCommandPalette();
+  window._currentDecisionTaskId = null;
+  window._currentDecisionRecs = [];
+  window._decisionBestModel = null;
+  _pageStateCache = {};
+  clearTimeout(_taskFilterTimer);
+  taskListData = [];
+  taskListFilter = { keyword: '', task_type: '', task_status: '', task_statuses: null, stageLabel: '', page: 1, pageSize: 20, total: 0 };
   currentUserInfo = null;
   _adminUnlocked = false;  // 安全：登出后再次进入「系统设置/许可证」须重新验证密码
   try { window.api.auth.lock().catch(function() {}); } catch (e) {}
@@ -2428,6 +2667,7 @@ window.lockApp = function() {
       _ae.blur();
     }
   } catch (e) {}
+  if (document.getElementById('globalModal')) closeModal();
   // 1) 强制关闭并移除所有仍打开的原生 <dialog>（globalModal 等）
   try {
     var openDialogs = document.querySelectorAll('dialog[open]');
@@ -2511,11 +2751,17 @@ window.submitAuth = async function() {
       currentUserInfo = res.data;
     }
 
+    var loginActor = currentUserInfo;
+    var loginSeq = ++_navSeq;
+    var session = ++_pageSession;
+    _pageVisit = null;
     // V6.7 B1：登录成功后必须重读一次界面偏好。
     // 冷启动那一次跑在登录之前，`listPreferences` 被鉴权挡下、什么都没应用（见 applyStoredSettings
     // 的早退分支）；不在这里补，主题/语言/字号/密度/路由/侧边栏六项就永远停在预判脚本的猜测值上。
-    try { await applyStoredSettings(); } catch (_e) { /* 偏好恢复失败绝不阻断登录 */ }
+    try { await applyStoredSettings(true); } catch (_e) { /* 偏好恢复失败绝不阻断登录 */ }
 
+    if (!currentUserInfo || !loginActor || loginActor.id !== currentUserInfo.id || session !== _pageSession) return;
+    loginActor = currentUserInfo;
     // 登录成功：同步 currentOperatorName，更新顶栏
     if (currentUserInfo) {
       _appLockActive = false; // 复位锁屏重入守卫，允许下次登出再次锁屏
@@ -2525,7 +2771,7 @@ window.submitAuth = async function() {
       // 角色分层：按 admin/operator 显隐配置类导航
       applyRoleVisibility();
       _refreshLicenseStatus(); // G1：异步刷新许可证缓存 + applyFeatureVisibility
-      // 操作员若当前停留在配置页（理论上默认 task-center，稳妥兜底），拉回任务中心
+      // 上一账号停留在配置页时，仍立即转到操作员安全页；后续恢复不再重复挂载。
       if (!isPageAllowedForCurrentRole(currentPage)) switchPage('page-task-center');
     }
 
@@ -2582,14 +2828,10 @@ window.submitAuth = async function() {
       },
       onError: function(stage, error) { console.warn('[login] 安全页面恢复失败：' + stage, error); }
     });
-    if (restoreTarget !== currentPage) switchPage(restoreTarget);
-    // 登录成功后必须用已登录身份重新渲染首屏。
-    // 首屏渲染/状态恢复失败绝不能连累登录本身——此前二者裸调用，任一抛错都会跳到外层
-    // catch，而 authOverlay 早已隐藏、runStartupAnimation() 尚未执行 → 用户被永久困在
-    // 启动遮罩后面，且看不到任何错误信息（authError 元素随 authOverlay 一起隐藏）。
+    // 登录直达也走同一门卫、运行时与首绘。等待期间若已有新导航，不再抢回页面。
+    if (loginActor !== currentUserInfo) return;
     try {
-      renderCurrentPage();
-      if (typeof window.restorePageState === 'function') window.restorePageState(currentPage);
+      if (loginSeq === _navSeq) switchPage(restoreTarget);
     } catch (_re) {
       console.error('[login] 首屏渲染失败（不阻断登录）:', _re);
       if (typeof showToast === 'function') showToast(t('首屏渲染失败，请切换页面重试'), 'error');
@@ -2815,9 +3057,11 @@ function _prefsFromResult(sResult) {
   return null;
 }
 
-async function applyStoredSettings() {
+async function applyStoredSettings(afterLogin) {
+  var actor = currentUserInfo;
   try {
     var sResult = await window.api.settingsControl.listPreferences();
+    if (currentUserInfo !== actor) return false;
     var s = _prefsFromResult(sResult);
     if (!s) {
       // 未登录（冷启动首屏）或 IPC 失败：保持预判脚本的外观，等 submitAuth() 成功后再调一次本函数。
@@ -2847,6 +3091,7 @@ async function applyStoredSettings() {
       // W-33：尝试恢复已登录用户状态（刷新页面时保持登录）
       try {
         var cuRes = await window.api.auth.getCurrentUser();
+        if (currentUserInfo !== actor) return false;
         if (cuRes && cuRes.ok && cuRes.data) {
           currentUserInfo = cuRes.data;
           currentOperatorName = cuRes.data.display_name;
@@ -2854,7 +3099,7 @@ async function applyStoredSettings() {
           // 角色分层：刷新/恢复登录态后同样按角色显隐导航
           applyRoleVisibility();
           _refreshLicenseStatus(); // G1：异步刷新许可证缓存 + applyFeatureVisibility
-          if (!isPageAllowedForCurrentRole(currentPage)) switchPage('page-task-center');
+          if (!afterLogin && !isPageAllowedForCurrentRole(currentPage)) switchPage('page-task-center');
         }
       } catch (_e) { /* 未登录，忽略 */ }
       applyFontSize(s.font_size || 'normal');
@@ -2979,19 +3224,32 @@ window.unitSelectHtml = function(id, current, attrs) {
   }).join('');
   var noneSel = current === '' ? ' selected' : '';
   var customOpt = (!inList && current !== '') ? '<option value="' + escapeHtml(current) + '" selected>' + escapeHtml(current) + t('（自定义）') + '</option>' : '';
-  return '<select id="' + id + '" class="form-select" ' + gwAction.on('change', 'app.unitSelectChange') + ' ' + (attrs || '') + '>' +
+  return '<select id="' + id + '" class="form-select" data-unit-select ' + gwAction.on('change', 'app.unitSelectChange') + ' ' + (attrs || '') + '>' +
     '<option value=""' + noneSel + '>' + t('— 无 / 请选择 —') + '</option>' +
     customOpt + groupsHtml +
     '<option value="__custom__">' + t('＋ 自定义…') + '</option>' +
   '</select>';
 };
 
+// 业务表单也会按参数自动带出单位，不一定派发 change。
+document.addEventListener('focusin', function(e) {
+  var el = e.target;
+  if (el.matches && el.matches('select[data-unit-select]') && el.value !== '__custom__') el.dataset.lastUnit = el.value;
+});
+
 // 处理单位下拉选择「＋ 自定义…」分支，回填用户输入值
 window.unitSelectOnChange = function(selectEl) {
-  if (!selectEl || selectEl.value !== '__custom__') return;
-  showPromptModal(t('输入自定义单位'), t('例：μS/cm'), function(val) {
+  if (!selectEl) return;
+  if (selectEl.value !== '__custom__') {
+    selectEl.dataset.lastUnit = selectEl.value;
+    return;
+  }
+  // 先还原再询问：取消、替换、空输入都不会把哨兵当成单位保存。
+  var original = selectEl.querySelector('option[selected]');
+  selectEl.value = selectEl.dataset.lastUnit != null ? selectEl.dataset.lastUnit : (original ? original.value : '');
+  function applyUnit(val) {
     val = (val || '').trim();
-    if (!val) { selectEl.value = ''; return; }
+    if (!val || val === '__custom__') return;
     var existing = selectEl.querySelector('option[data-custom]');
     if (existing) { existing.value = val; existing.textContent = val; }
     else {
@@ -3002,7 +3260,31 @@ window.unitSelectOnChange = function(selectEl) {
       selectEl.insertBefore(opt, selectEl.querySelector('option[value="__custom__"]'));
     }
     selectEl.value = val;
-  }, '');
+    selectEl.dataset.lastUnit = val;
+  }
+  var parent = selectEl.closest('#globalModal');
+  if (!parent) return showPromptModal(t('输入自定义单位'), t('例：μS/cm'), applyUnit, '');
+
+  // 极值/字典表单本身就是 globalModal。用原生子对话框保留父表单和未保存的输入。
+  var child = document.createElement('dialog');
+  child.className = 'gw-dialog';
+  child.innerHTML = '<form class="modal" method="dialog"><div class="modal-header"><h3>' +
+    t('输入自定义单位') + '</h3><button type="button" class="modal-close" aria-label="' +
+    t('关闭') + '">&times;</button></div><div class="modal-body"><input autofocus class="form-input" placeholder="' +
+    escapeHtml(t('例：μS/cm')) + '"></div><div class="modal-footer"><button type="button" class="btn btn-outline">' +
+    t('取消') + '</button><button type="submit" class="btn btn-primary">' + t('确认') + '</button></div></form>';
+  child.addEventListener('keydown', function(e) { e.stopPropagation(); });
+  child.addEventListener('click', function(e) {
+    if (e.target === child || e.target.closest('button[type="button"]')) child.close();
+  });
+  child.querySelector('form').addEventListener('submit', function(e) {
+    e.preventDefault();
+    applyUnit(child.querySelector('input').value);
+    child.close();
+  });
+  child.addEventListener('close', function() { child.remove(); }, { once: true });
+  parent.appendChild(child);
+  child.showModal();
 };
 
 // 编码自动生成：在已有编码集合中按前缀生成下一个流水号，如 RULE_001 → RULE_002
@@ -3287,6 +3569,25 @@ window.saveSetting = async function(key, value, inputEl) {
 // 每页可定义 getPageState_xxx() 返回可序列化状态、applyPageState_xxx(state) 恢复状态。
 // switchPage 离开时自动 save、进入时自动 restore。key 按用户隔离。
 var _pageStateCache = {};
+var _navSeq = 0;
+var _pageSession = 0;
+var _pageVisit = null;
+
+function _beginPageVisit(pageId) {
+  _pageVisit = { seq: ++_navSeq, actor: currentUserInfo, uid: currentUserInfo && currentUserInfo.id, pageId: pageId, ready: false, edited: false };
+  return _pageVisit;
+}
+
+function _isPageVisit(visit) {
+  return !!visit && visit.seq === _navSeq && visit.actor === currentUserInfo &&
+    visit.uid === (currentUserInfo && currentUserInfo.id) && visit.pageId === currentPage;
+}
+
+function _markPageEdit() {
+  if (!_isPageVisit(_pageVisit)) return;
+  _pageVisit.edited = true;
+  _pageVisit.ready = true;
+}
 
 function _pageStateKey(pageId) {
   var uid = currentUserInfo ? currentUserInfo.id : 0;
@@ -3306,21 +3607,48 @@ window.savePageState = function(pageId) {
   } catch (e) { console.warn('[pageState] save error', pageId, e); }
 };
 
-window.restorePageState = async function(pageId) {
+window.restorePageState = async function(pageId, visit) {
   var applier = window['applyPageState_' + pageId];
-  if (typeof applier !== 'function') return;
+  if (typeof applier !== 'function') return false;
+  // 独立调用（例如导入页）也须绑定当前代次；无导航上下文时保留原独立用法。
+  if (!visit && _pageVisit && _pageVisit.pageId === pageId) visit = _pageVisit;
+  var actor = currentUserInfo;
+  function valid() {
+    return actor === currentUserInfo && (!visit || (_isPageVisit(visit) && !visit.edited));
+  }
+  var timer;
   try {
     var key = _pageStateKey(pageId);
     var json = _pageStateCache[key];
     if (!json) {
-      var jsonResult = await window.api.settingsControl.getPreference(key);
-      json = jsonResult && jsonResult.ok ? jsonResult.data : jsonResult;
-      if (json) _pageStateCache[key] = json;
+      var result = await Promise.race([
+        window.api.settingsControl.getPreference(key),
+        new Promise(function(_, reject) {
+          timer = setTimeout(function() { reject(new Error('preference timeout')); }, 1500);
+        })
+      ]);
+      if (!valid()) return false;
+      if (result && result.ok === false) throw new Error('preference unavailable');
+      json = result && result.ok ? result.data : result;
     }
-    if (!json) return;
+    if (!valid() || !json) return false;
     var state = JSON.parse(json);
+    if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error('invalid page state');
+    _pageStateCache[key] = json;
+    // 这些入口明确指定了落点，或钩子只作用于已有的列表容器。
+    if (visit && pageId === 'page-feedback-center' && window._feedbackLanding) return false;
+    if (visit && pageId === 'page-data-gateway' && window._dgReviewChosen) return false;
+    if (visit && (pageId === 'page-settings' || pageId === 'page-data-gateway') && !state.tab) return false;
+    if (visit) visit.ready = true;
     applier(state);
-  } catch (e) { console.warn('[pageState] restore error', pageId, e); }
+    return pageId !== 'page-recycle-bin';
+  } catch (e) {
+    if (valid()) {
+      if (visit) visit.readFailed = true;
+      console.warn('[pageState] restore error', pageId, e);
+    }
+    return false;
+  } finally { clearTimeout(timer); }
 };
 
 function _saveLastPage(pageId) {
@@ -3472,7 +3800,8 @@ function onModelCallComplete(result) {
     // 决策分析中心列表会显示未读点提醒；这里只给非打扰式 toast，由用户自行前往。
     showToast(t('任务 #') + taskId + t(' 分析完成，已在决策分析中心待决策'), 'success', 4000);
     // 若用户当前正停在决策/任务中心，刷新让未读点即时显现
-    if (typeof renderDecisionCenter === 'function' && currentPage === 'page-decision-center') {
+    if (typeof renderDecisionCenter === 'function' && currentPage === 'page-decision-center' &&
+        _isPageVisit(_pageVisit) && _pageVisit.ready && !_pageVisit.openingDecision && !window._currentDecisionTaskId) {
       renderDecisionCenter();
     }
   } else {
@@ -3650,14 +3979,15 @@ window.showQueueStatus = async function() {
       'app.copyCodeBlock': function (id, el) { window.copyCodeBlock(id, el); },
       'app.togglePwdVisibility': function (inputId) { togglePwdVisibility(inputId); },
 
-      // T4 Capability Token 二次验证（原内联：closeModal(); window._capResolve(null);）
-      'app.capabilityCancel': function () { closeModal(); window._capResolve(null); },
-      'app.capabilitySubmit': function (op) { window._capabilitySubmit(op); },
+      'app.capabilityCancel': function (el) {
+        if (_capPrompt && _capPrompt.dialog === _capOpenModal() && _capPrompt.dialog.contains(el)) closeModal();
+      },
+      'app.capabilitySubmit': function (op, el) { if (_capPrompt) _capPrompt.submit(op, el); },
 
       // G0 行业包导入冲突处置
-      'app.pcConflictBlock': function () { window._pcConflictResolve(null); },
-      'app.pcConflictOverwrite': function () { window._pcConflictResolve({ action: 'overwrite' }); },
-      'app.pcConflictRename': function () { window._pcConflictRename(); },
+      'app.pcConflictBlock': function () { if (window._pcConflictResolve) window._pcConflictResolve(null); },
+      'app.pcConflictOverwrite': function () { if (window._pcConflictResolve) window._pcConflictResolve({ action: 'overwrite' }); },
+      'app.pcConflictRename': function () { if (window._pcConflictRename) window._pcConflictRename(); },
 
       // 授权闸 / 管理员门卫（原内联：closeModal(); switchPage(...)）
       'app.gotoLicenseCenter': function () { closeModal(); switchPage('page-license-center'); },

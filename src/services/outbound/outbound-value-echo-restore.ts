@@ -14,6 +14,7 @@
  */
 import { getDatabase } from '../../main/database';
 import { desensitizationPipeline } from '../desensitization-pipeline';
+import type { TaskFieldMapping } from '../../shared/types/audit';
 
 const NON_VALUE_STRATEGIES = new Set(['FIELD_ALIAS', 'P3_PASS', 'P3_ALIAS']);
 
@@ -26,12 +27,13 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-export function buildEchoedValueMap(taskId: number): Map<string, string> {
-  const db = getDatabase();
-  let rows: Array<{ strategy_type: string | null; desensitized_value: string | null; original_value: string | null }> = [];
+type EchoMapping = Pick<TaskFieldMapping, 'strategy_type' | 'original_value' | 'desensitized_value'>;
+
+export function buildEchoedValueMap(taskId: number, snapshot?: readonly EchoMapping[]): Map<string, string> {
+  let rows: readonly EchoMapping[];
   try {
-    rows = db.prepare(`SELECT strategy_type, desensitized_value, original_value FROM task_field_mappings
-      WHERE task_id=? ORDER BY id DESC`).all(taskId) as typeof rows;
+    rows = snapshot ?? getDatabase().prepare(`SELECT strategy_type, desensitized_value, original_value FROM task_field_mappings
+      WHERE task_id=? ORDER BY id DESC`).all(taskId) as EchoMapping[];
   } catch { return new Map(); }
   const candidates = new Map<string, Set<string>>();
   for (const row of rows) {
@@ -52,8 +54,8 @@ export function buildEchoedValueMap(taskId: number): Map<string, string> {
   return out;
 }
 
-export function restoreEchoedDesensitizedValues<T>(taskId: number, payload: T): T {
-  const map = buildEchoedValueMap(taskId);
+export function restoreEchoedDesensitizedValues<T>(taskId: number, payload: T, snapshot?: readonly EchoMapping[]): T {
+  const map = buildEchoedValueMap(taskId, snapshot);
   if (map.size === 0) return payload;
   const patterns = [...map.keys()].sort((a, b) => b.length - a.length)
     .map(sent => ({ re: new RegExp(`(?<![\\d.])${escapeRegExp(sent)}(?![\\d]|\\.\\d)`, 'g'), original: map.get(sent) as string }));

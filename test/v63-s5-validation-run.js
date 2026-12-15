@@ -155,7 +155,12 @@ app.whenReady().then(() => {
 
     // R13（2026-09-28 负责人裁定，R12 推广到模型治理）：单机产品不设第二审批人——训练者本人登记验证记录放行，
     // 执行人如实落库（界面按执行人 = 训练者标注本人复核）；执行人身份缺失的记录在晋级判定里仍不计入。
-    governance.grantAccess(trainer, trainerId, 'MODEL_VALIDATOR', { action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(secondCandidate.id), scope: {} });
+    // R53：本夹具处于受控档。登记本人验证不等于给自己授予验证职责，须由另一位管理员明确授予。
+    const validationDuty = { action: 'VALIDATE', resource_type: 'MODEL_VALIDATION', resource_id: String(secondCandidate.id), scope: {} };
+    assert.throws(() => governance.grantAccess(trainer, trainerId, 'MODEL_VALIDATOR', validationDuty),
+      codeIs('GOV_SELF_GRANT_REVIEW_FORBIDDEN'), 'R53: controlled mode must reject self-granted validation');
+    const delegated = governance.grantAccess(validator, trainerId, 'MODEL_VALIDATOR', validationDuty);
+    assert.strictEqual(governance.assertAccess(trainer, validationDuty).grant_id, delegated, 'R53: only the explicit grant by another admin applies');
     assert.doesNotThrow(() => champ.recordValidationRun(validInput({ dataset_snapshot_id: snap('s5-batch-self') }), trainer), 'R13: trainer may record a validation run');
     ok('TC63-S5-002 R13 trainer self-validation recorded (single-machine, marked as self review in UI)');
 
@@ -213,7 +218,7 @@ app.whenReady().then(() => {
     record(secondCandidate.id, 'OOD', 's5-ood-1', { observed_ood_rate: 0.02 });
     record(secondCandidate.id, 'ENGINEERING_TOLERANCE', 's5-eng-1', { max_abs_error_by_target: { quality: 0.5 } });
     record(secondCandidate.id, 'SHADOW', 's5-batch-1', { sample_count: 100, failure_rate: 0, same_snapshot: true, recommendations_written: 0, constraint_violation_rate: 0 });
-    // Champion also needs a comparable BATCH_HOLDOUT fact for the regression-comparison gate.
+    // 对照：旧夹具在另一份冻结批次验证 Champion，不能与 Challenger 的结果直接比较。
     record(firstCandidate.id, 'BATCH_HOLDOUT', 's5-batch-champion-1', { mae_by_target: { quality: 1.0 }, rmse_by_target: { quality: 1.2 } });
 
     // R13：同一模型还有一条训练者本人登记的 BATCH_HOLDOUT（TC63-S5-002）；按数据集引用取验证者那一条
@@ -225,7 +230,22 @@ app.whenReady().then(() => {
     assert.deepStrictEqual(JSON.parse(persisted.metrics_json), { mae_by_target: { quality: 0.9 }, rmse_by_target: { quality: 1.1 } });
     ok('TC63-S5-009 persisted row shape matches what the four readers expect (dataset_snapshot_id/metrics_json/pass/executed_by_user_id)');
 
+    const mixedBatches = champ.evaluate(secondCandidate.id, { actor: validator });
+    assert.notStrictEqual(snap('s5-batch-champion-1'), persisted.dataset_snapshot_id);
+    assert.strictEqual(mixedBatches.gate_results.comparison.metrics.batch_reference_matches, false);
+    assert(mixedBatches.reason_codes.includes('COMPARISON_METRICS_MISSING'));
+    assert.notStrictEqual(mixedBatches.decision, 'PROMOTE_ELIGIBLE');
+    assert.throws(() => champ.promote(secondCandidate.id, 'S5 异批不得晋级', activator), codeIs('CHAMPION_PROMOTION_BLOCKED'));
+    assert.strictEqual(db.prepare('SELECT status FROM ml_model_registry WHERE id=?').get(firstCandidate.id).status, 'active');
+
+    // 在同一份真实冻结的 s5-batch-1 上另行登记 Champion 的验证记录，不改写或删除异批记录。
+    const sharedBatch = record(firstCandidate.id, 'BATCH_HOLDOUT', 's5-batch-1',
+      { mae_by_target: { quality: 1.0 }, rmse_by_target: { quality: 1.2 } });
+    assert.strictEqual(sharedBatch.dataset_snapshot_id, persisted.dataset_snapshot_id);
     const greenAssessment = champ.evaluate(secondCandidate.id, { actor: validator });
+    assert.strictEqual(greenAssessment.evidence.candidate_validation.BATCH_HOLDOUT, persisted.id);
+    assert.strictEqual(greenAssessment.evidence.champion_validation.BATCH_HOLDOUT, sharedBatch.id);
+    assert.strictEqual(greenAssessment.gate_results.comparison.metrics.batch_reference_matches, true);
     assert.strictEqual(greenAssessment.decision, 'PROMOTE_ELIGIBLE', `gate must become reachable once compliant records exist: ${JSON.stringify(greenAssessment.reason_codes)}`);
     assert(Object.values(greenAssessment.gate_results).every((gate) => gate.passed), 'all gates must read the real writer facts as passed');
     const promoted = champ.promote(secondCandidate.id, 'S5 门通过，晋级 Challenger', activator);

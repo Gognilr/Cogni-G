@@ -32,8 +32,8 @@ export const ML_PRIOR_DISCLOSURE_NONE = '本次无本厂历史数据支撑';
 /** 研发 / 演示模式下的模型参考必须带这一句，且不得出现「已上岗 / 已验证」字样（R8）。 */
 export const ML_PRIOR_DEVELOPMENT_LABEL = '研发/演示模型参考，未经本厂回测';
 
-export const SCALEUP_CONTEXT_PURPOSE = '本任务是放大推演：把起始规模的基准工况按字段对应关系换算到目标装置，请在目标装置安全边界内给出可在中试验证的参数范围（每条建议必须同时给出下限与上限，不得只给一个点值）。';
-export const SCALEUP_CONTEXT_BASIS_NOTE = '上下文各层里的数值是起始规模的基准工况经字段对应关系换算到目标装置字段的结果，不是目标装置当前读数。';
+export const SCALEUP_CONTEXT_PURPOSE = '本任务是放大推演：按已确认的字段映射带入起始级原值，未按规模折算，请在目标装置安全边界内给出可在中试验证的参数范围（每条建议必须同时给出下限与上限，不得只给一个点值）。';
+export const SCALEUP_CONTEXT_BASIS_NOTE = '各层数值按已确认的字段映射带入起始级原值，未按规模折算，不是目标装置当前读数。旧模板表述如有差异，以本说明为准。';
 
 export type MlPriorStatus = 'available' | 'unavailable' | 'ood' | 'failed';
 
@@ -49,6 +49,8 @@ export interface StoredMlPrior {
   extrapolated: boolean;
   /** 键 = 起始级目标字段码；值 = 起始级基准工况的预测（区间已按放大倍数放宽）。只存本地。 */
   predictions: Record<string, { mean: number; ci_low: number; ci_high: number }> | null;
+  /** 本地运行指针，必须由已有任务报告按原权限读取；不进 context、CDP 或模型输入。 */
+  morris_run_id?: string;
   mechanism: Array<{ name: string; passed: boolean | null }> | null;
 }
 
@@ -195,6 +197,9 @@ function storePrior(taskId: number, prior: StoredMlPrior): void {
   } catch { /* 审计失败不把可选先验变成阻断 */ }
 }
 
+// 同一任务并发刷新只有最后发起者可更换先验指针，防止旧回执覆盖新一轮。
+const refreshing = new WeakMap<ReturnType<typeof getDatabase>, Map<number, symbol>>();
+
 /**
  * 重算并落库本任务的 ML 先验（异步，永不抛出）。
  * 每次外发前调用一次：先验总是对应「此刻」的上岗模型，不沿用建任务时或上一次分析时的旧结果。
@@ -202,13 +207,20 @@ function storePrior(taskId: number, prior: StoredMlPrior): void {
 export async function refreshScaleupMlPrior(taskId: number): Promise<StoredMlPrior | null> {
   const dossier = readDossier(taskId);
   if (!dossier) return null;
+  const db = getDatabase();
+  const active = refreshing.get(db) ?? new Map<number, symbol>();
+  refreshing.set(db, active);
+  const ticket = Symbol();
+  active.set(taskId, ticket);
   const base = (): StoredMlPrior => ({
     schema: 'scaleup-ml-prior.v1', status: 'unavailable', reason_code: null, development_reference: false,
     disclosure: ML_PRIOR_DISCLOSURE_NONE, computed_at: new Date().toISOString(), ood_status: null,
     extrapolated: dossier.extrapolation_exceeded === 1, predictions: null, mechanism: null,
   });
   const finish = (prior: StoredMlPrior): StoredMlPrior => {
-    try { storePrior(taskId, prior); } catch (e) { log.warn(`[ml-prior] 落库失败（不阻断）：${(e as Error).message}`); }
+    if (active.get(taskId) !== ticket) return prior;
+    active.delete(taskId);
+    try { if (getDatabase() === db) storePrior(taskId, prior); } catch (e) { log.warn(`[ml-prior] 落库失败（不阻断）：${(e as Error).message}`); }
     return prior;
   };
 
@@ -229,6 +241,13 @@ export async function refreshScaleupMlPrior(taskId: number): Promise<StoredMlPri
     }
   }
   const development = !production;
+  let screening: ReturnType<typeof import('./scaleup-deduction-morris').prepareDeductionMorris> = null;
+  if (production && dossier.extrapolation_exceeded === 0) {
+    try {
+      const { prepareDeductionMorris } = require('./scaleup-deduction-morris') as typeof import('./scaleup-deduction-morris');
+      screening = prepareDeductionMorris(taskId);
+    } catch { /* 缺失筛查所需的范围或资格，不影响已有先验 */ }
+  }
 
   // 二、只做起始级基准工况的预测（工况点 = 基准任务自己的数值，不覆盖任何字段）。
   try {
@@ -252,11 +271,17 @@ export async function refreshScaleupMlPrior(taskId: number): Promise<StoredMlPri
     for (const [code, p] of Object.entries(result.predictions)) predictions[code] = { mean: p.mean, ci_low: p.ci_low, ci_high: p.ci_high };
     let mechanism: StoredMlPrior['mechanism'] = null;
     try { mechanism = scaleupService.mechanismVerdicts(dossier.base_task_id, fromPc, result.predictions); } catch { mechanism = null; }
-    return finish({
+    const prior: StoredMlPrior = {
       ...base(), status: 'available', development_reference: development, reason_code: null,
       ood_status: String(result.out.ood_status ?? 'in_dist'), extrapolated: result.extrapolated || dossier.extrapolation_exceeded === 1,
       predictions, mechanism,
-    });
+    };
+    let start: (() => Promise<void>) | null = null;
+    try { start = screening?.(result.out, prior) ?? null; } catch { /* 无证据不排队 */ }
+    const saved = finish(prior);
+    // 先验先提交。筛查不阻塞分析；若先验已失效，第一步复核会在调用模型前跳过。
+    if (start) void Promise.resolve().then(start).catch(() => { log.warn('[scaleup] 本机敏感度筛查未完成'); });
+    return saved;
   } catch (e) {
     log.warn(`[ml-prior] 先验缺省（不阻断）：${(e as Error).message}`);
     return finish({ ...base(), status: 'failed', development_reference: development, reason_code: 'ML_PRIOR_FAILED' });

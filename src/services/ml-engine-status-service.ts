@@ -44,6 +44,7 @@ export interface EngineStatus {
   reason_code: string | null;
   active_model: { model_version: string; activated_at: string | null } | null;
   candidate_in_shadow: boolean;
+  sampling_hint?: { field:string; band:'HIGH'|'LOW' };
 }
 
 interface StateRow { state: string; progress_current: number | null; progress_required: number | null; updated_at: string; last_run_id: number | null }
@@ -95,6 +96,9 @@ class MlEngineStatusService {
       for (const window of windows) { const group = resolveImportDataGroup(db, window); if (group) groups.add(group.id); }
       importGroups = groups.size;
     } catch { /* 文件分组未知，不生成生产批次 */ }
+    const hint=options.engineEnabled && options.securityProfile==='single_user' && active
+      ? (require('./background-evidence/presentation') as typeof import('./background-evidence/presentation')).latestSamplingHint(processCode)
+      : undefined;
     return {
       process_code: processCode,
       phase,
@@ -113,6 +117,7 @@ class MlEngineStatusService {
       reason_code: state && state.last_run_id ? (mlEngineRunRepository.getRun(state.last_run_id)?.reason_code ?? null) : null,
       active_model: active,
       candidate_in_shadow: candidate && !!active,
+      ...(hint?{sampling_hint:hint}:{}),
     };
   }
 }

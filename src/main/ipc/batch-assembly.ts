@@ -20,6 +20,7 @@
  */
 import { ipcMain } from 'electron';
 import { z } from 'zod';
+import { TimestampWithOffset } from '../../shared/contracts/timestamp';
 import { IpcContext } from '../ipc-context';
 import { capabilityManager } from '../ipc-capabilities';
 import { ipcErr, ipcOk } from '../ipc-result';
@@ -45,8 +46,8 @@ const DraftFacts = z.object({
   unitCode: z.string().trim().min(1).max(128).nullable().optional(),
   batchNo: z.string().trim().min(1).max(256),
   batchType: z.string().trim().min(1).max(256).optional(),
-  startTime: z.string().datetime({ offset: true }).nullable().optional(),
-  endTime: z.string().datetime({ offset: true }).nullable().optional(),
+  startTime: TimestampWithOffset.nullable().optional(),
+  endTime: TimestampWithOffset.nullable().optional(),
   processWindowId: Id,
   materialLots: z.array(MaterialLink).min(1).max(200),
   labLineageIds: z.array(Id).max(500).optional(),
@@ -68,7 +69,7 @@ const UpdateDraftPatch = z.object({
 });
 const UpdateDraft = z.object({
   batchId: Id,
-  expectedUpdatedAt: z.string().datetime({ offset: true }),
+  expectedUpdatedAt: TimestampWithOffset,
   patch: UpdateDraftPatch,
 });
 const ConfirmAssembly = z.object({

@@ -89,7 +89,41 @@ app.whenReady().then(() => {
     const preview = fs.readFileSync(path.join(root, 'src/main/outbound-preview-approval.ts'), 'utf8');
     const ui = fs.readFileSync(path.join(root, 'src/renderer/pages/page-task-center.js'), 'utf8');
     test('coverage issue 进入预览且主进程拒绝对未覆盖请求的确认，UI 禁用发送并显示责任岗位', () => {
-      assert(service.includes('inspectOutboundPolicyCoverage(taskId, body)'));
+      // 只在进程内用已投影的合成伪名核对预览，不打开窗口、不调用任何传输层。
+      const envelope = require(path.join(root, 'dist/services/outbound/authorized-outbound-envelope'));
+      const approval = require(path.join(root, 'dist/main/outbound-preview-approval'));
+      assert.notStrictEqual(unknown.field_code, unknownCode);
+      const body = JSON.stringify({field_code:unknown.field_code});
+      const issues = envelope.inspectAuthorizedOutboundBody(taskId, body, 'direct');
+      assert.strictEqual(issues.length, 1);
+      assert.strictEqual(issues[0].field_code, unknownCode);
+      assert.match(issues[0].required_role, /系统管理员/);
+      let shown;
+      approval.setOutboundPreviewWindowProvider(() => ({
+        isDestroyed:()=>false, isMinimized:()=>false, show(){}, focus(){},
+        webContents: {isDestroyed:()=>false, send:(channel, request)=>{shown={channel, request};}},
+      }));
+      try {
+        const requestHash = approval.outboundRequestSha256('https://fixture.invalid', {}, body);
+        approval.requestOutboundPreviewApproval({
+          task_id:taskId, outbound_body:body, request_sha256:requestHash,
+          can_send:issues.length===0, coverage_issues:issues,
+        });
+        assert.strictEqual(shown.channel, 'model:outboundPreviewRequired');
+        const request = shown.request;
+        assert.strictEqual(request.can_send, false);
+        assert.deepStrictEqual(request.coverage_issues, issues);
+        assert.strictEqual(approval.pendingOutboundPreviewTask(request.preview_id), taskId);
+        assert.strictEqual(approval.resolveOutboundPreviewApproval(request.preview_id, taskId, requestHash), false);
+        assert.strictEqual(approval.pendingOutboundPreviewTask(request.preview_id), taskId);
+      } finally {
+        approval.setOutboundPreviewWindowProvider(null);
+        if (shown) assert.strictEqual(approval.resolveOutboundPreviewApproval(shown.request.preview_id, taskId, null), true);
+      }
+      assert(service.includes("const coverageIssues = inspectAuthorizedOutboundBody(taskId, body, 'direct')"));
+      assert(service.includes('coverage_issues: coverageIssues'));
+      assert(service.includes("const reviewedCoverageIssues = inspectAuthorizedOutboundBody(taskId, body, 'direct')"));
+      assert(service.includes('reviewedCoverageIssues.length > 0'));
       assert(service.includes('can_send: coverageIssues.length === 0'));
       assert(preview.includes('if (approvedHash !== null && !item.canSend) return false'));
       assert(ui.includes("coverageIssues.length ? ' disabled' : ''"));

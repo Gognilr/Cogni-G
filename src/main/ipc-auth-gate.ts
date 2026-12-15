@@ -41,7 +41,7 @@ const REPAIR_MODE_EXACT = new Set<string>([
   'auth:getMachineFingerprint', 'auth:verifyPassword', 'auth:requestCapability', 'auth:isStepUpRequired',
   'backup:create', 'backup:createWithStored', 'backup:restore', 'backup:verify',
   'backup:listHistory', 'backup:getArchiveStatus', 'backup:hasPassword', 'backup:setPassword',
-  'integrity:scanOrphans', 'integrity:orphanReport', 'integrity:getRepairMode', 'integrity:refreshRepairMode',
+  'integrity:orphanReport', 'integrity:getRepairMode', 'integrity:refreshRepairMode',
   'app:relaunch',
 ]);
 const REPAIR_MODE_READ_PREFIXES = [

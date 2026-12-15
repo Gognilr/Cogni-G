@@ -2,10 +2,10 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
 if(!process.versions.electron){
- const dir=fs.mkdtempSync('E:/CogniG-scratch/v69-g8-migration-'),env={...process.env,G8_MIGRATION_DIR:dir,TEMP:dir,TMP:dir};
+ const dir=fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g8-migration-')),env={...process.env,G8_MIGRATION_DIR:dir,TEMP:dir,TMP:dir};
  delete env.NODE_ENV;delete env.ELECTRON_RUN_AS_NODE;let code=1;
  try{const result=require('node:child_process').spawnSync(require('electron'),['--no-sandbox',__filename],{cwd:root,env,stdio:'inherit',windowsHide:true});if(result.error)throw result.error;code=result.status??1;}
- finally{assert.ok(path.resolve(dir).startsWith(path.resolve('E:/CogniG-scratch')+path.sep));fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200});}process.exit(code);
+ finally{assert.ok(path.resolve(dir).startsWith(path.resolve(require('./helpers/qa-scratch')('E:/CogniG-scratch'))+path.sep));fs.rmSync(dir,{recursive:true,force:true,maxRetries:5,retryDelay:200});}process.exit(code);
 }
 const {app}=require('electron'),dir=process.env.G8_MIGRATION_DIR;
 app.setPath('userData',path.join(dir,'userData'));
@@ -18,6 +18,66 @@ app.whenReady().then(()=>{
     process.env.COGNIG_RUNTIME_MODE='PRODUCTION';
     const database=require(path.join(root,'dist/main/database'));
     const db=database.initDatabase(path.join(dir,'migration.db'));
+    const {V120_REVERSE_SQL} = require(path.join(root, 'dist/main/migrations/v120'));
+    const {finalizeMigrationBaseline} = require(path.join(root, 'dist/main/db-migrations'));
+    const cycleIndexColumns = () => db.prepare('PRAGMA index_info(idx_op_cycles_node)').all().map(row => row.name);
+    assert.deepEqual(cycleIndexColumns(), ['node_id', 'started_at'], 'V120_FRESH_CYCLE_INDEX');
+    // 仅对本次新建的空白测试库回退。不能只改版本戳：v125 的表和触发器会残留并阻断重放。
+    const {LATEST_MIGRATION_VERSION: head} = require(path.join(root, 'dist/main/db-migrations'));
+    const version = () => db.pragma('user_version', {simple:true});
+    assert.equal(version(), head);
+    db.transaction(() => {
+      for (let v = head; v > 120; --v) {
+        const reverse = require(path.join(root, 'dist/main/migrations/v' + v))['V' + v + '_REVERSE_SQL'];
+        assert.ok(typeof reverse === 'string' && reverse.trim(), 'missing reverse SQL for v' + v);
+        db.exec(reverse);
+      }
+      db.exec(V120_REVERSE_SQL);
+      assert.equal(db.prepare("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('task_analysis_enrichments','mapping_change_proposals','ml_training_configs','evidence_definition_epochs','idx_evidence_epoch_scope') OR name GLOB 'trg_w51_*'").pluck().get(), 0);
+      for (const [table, column] of [['decision_snapshots','completion_json'],['recommendations','completion_truncated'],['prediction_observations','actual_capture_method']]) {
+        assert.ok(!db.pragma('table_info(' + table + ')').some(c => c.name === column), 'v119 retained ' + column);
+      }
+      db.pragma('user_version = 119');
+    })();
+    assert.equal(version(), 119);
+    assert.deepEqual(cycleIndexColumns(), [], 'V120_REVERSE_MISSING_INDEX_FIXTURE');
+    finalizeMigrationBaseline(db);
+    // 从 v119 升级会一路迁到当前 head（v121 之后已不是 120）；守的是「升级后索引回补」，不是 head 数字。
+    assert.equal(db.pragma('user_version', { simple: true }), require(path.join(root, 'dist/main/db-migrations')).LATEST_MIGRATION_VERSION, 'V120_STORED_CYCLE_INDEX_UPGRADE');
+    assert.deepEqual(cycleIndexColumns(), ['node_id', 'started_at'], 'V120_STORED_CYCLE_INDEX_UPGRADE');
+    const invalidCycles = new (require('better-sqlite3'))(':memory:');
+    try {
+      invalidCycles.exec('CREATE TABLE operation_cycles (node_id TEXT); PRAGMA user_version = 119;');
+      assert.throws(() => finalizeMigrationBaseline(invalidCycles), /应用 v120.*已回滚/, 'V120_INDEX_FAILURE_ROLLBACK');
+      assert.equal(invalidCycles.pragma('user_version', { simple: true }), 119, 'V120_INDEX_FAILURE_ROLLBACK');
+      assert.deepEqual(invalidCycles.prepare('PRAGMA index_list(operation_cycles)').all(), [], 'V120_INDEX_FAILURE_ROLLBACK');
+    } finally {
+      invalidCycles.close();
+    }
+    console.log('PASS V120_FRESH_UPGRADE_REVERSE_ROLLBACK');
+    // Q-238：按 v78 补表的无外键形态，验证 v120 不能纠正的两类旧库漂移。
+    const legacyCycles = new (require('better-sqlite3'))(':memory:');
+    try {
+      const {migrateOldTables, MigrationError} = require(path.join(root, 'dist/main/db-migrations'));
+      legacyCycles.exec(`CREATE TABLE cp_graph_nodes(node_id TEXT PRIMARY KEY);
+        CREATE TABLE operation_cycles(node_id TEXT NOT NULL, started_at TEXT NOT NULL);
+        INSERT INTO cp_graph_nodes VALUES ('device');
+        INSERT INTO operation_cycles VALUES ('device','2026-01-01'), ('missing','2026-01-02');
+        PRAGMA user_version = 119;`);
+      assert.deepEqual(legacyCycles.pragma('foreign_key_check'), []);
+      const rows = () => legacyCycles.prepare('SELECT * FROM operation_cycles ORDER BY started_at').all();
+      const before = rows();
+      const rejects = code => assert.throws(() => migrateOldTables(legacyCycles),
+        error => error instanceof MigrationError && error.message.includes(code));
+      rejects('Q238_CYCLE_ORPHAN');
+      legacyCycles.exec('CREATE INDEX idx_op_cycles_node ON operation_cycles(started_at)');
+      rejects('Q238_CYCLE_INDEX');
+      assert.equal(legacyCycles.pragma('user_version', {simple:true}), 119);
+      assert.deepEqual(rows(), before);
+    } finally {
+      legacyCycles.close();
+    }
+    console.log('PASS Q238_LEGACY_CYCLE_PREFLIGHT');
     const packs=require(path.join(root,'dist/services/industry-pack-service'));
     const pack=packs.parsePackFile(fs.readFileSync(path.join(root,'resources/industry-packs/fcc.cgpack'),'utf8'));
     packs.importPack(db,{manifest:pack.manifest,payload:pack.payload},{strategy:'skip',packId:pack.manifest.pack_id});

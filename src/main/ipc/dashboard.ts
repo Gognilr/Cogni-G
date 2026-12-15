@@ -12,6 +12,7 @@ import { ipcMain } from 'electron';
 import { IpcContext } from '../ipc-context';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { getDatabase } from '../database';
+import { distillationCorpusRepository } from '../../repositories/distillation-corpus-repository';
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import { queryAttentionOutstanding, bulkAckAttention } from '../../services/attention-query-service';
 import { CapabilityGateProgress, evaluateCapabilityGates } from '../../services/capability-gate-contract';
@@ -218,8 +219,7 @@ export function registerDashboardHandlers(ctx: IpcContext): void {
     // ── 审核通过的反哺语料（语料能力的专属统计单位）─────────────────────
     let approvedCorpusCount: number | null = null;
     try {
-      const row = db.prepare('SELECT COUNT(*) AS cnt FROM distillation_corpus WHERE validated=1').get() as { cnt: number };
-      approvedCorpusCount = Number(row?.cnt || 0);
+      approvedCorpusCount = distillationCorpusRepository.countEligibleForProcess(processCode);
     } catch { /* 历史库不完整：降级为不可判定 */ }
 
     // M1 只允许训练暂时消费现有 ML 池行数。SINDy/聚类需要 M3 分别派生

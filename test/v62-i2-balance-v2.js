@@ -19,7 +19,14 @@ app.whenReady().then(async () => {
     database.initDatabase(path.join(dir, 'i2-v2.db'));
     // V6.8 单机单人：本测试守受控档（controlled）的逐项业务职责授权；单机档管理员隐式职责由 v68-single-user-duty 守。
     database.getDatabase().prepare("INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES ('security_profile','controlled')").run();
-    require(path.join(root, 'dist', 'main', 'ipc-capabilities')).bindSecurityProfileResolver(() => 'controlled');
+    const capabilities = require(path.join(root, 'dist', 'main', 'ipc-capabilities'));
+    capabilities.bindSecurityProfileResolver(() => 'controlled');
+    // 只隔离当前同步审批调用；不改业务库设置，其他用例仍按受控档运行。
+    const asSingleUser = (operation) => {
+      capabilities.bindSecurityProfileResolver(() => 'single_user');
+      try { return operation(); }
+      finally { capabilities.bindSecurityProfileResolver(() => 'controlled'); }
+    };
     const db = database.getDatabase();
     const migrations = require(path.join(root, 'dist', 'main', 'db-migrations'));
     const { reconciliationService } = require(path.join(root, 'dist', 'services', 'reconciliation-service'));
@@ -51,35 +58,51 @@ app.whenReady().then(async () => {
     }
     assert(String(db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='governance_acl_grants'").get().sql)
       .includes('RECONCILIATION_MODEL'));
-    db.transaction(() => db.exec(migrations.V75_REVERSE_SQL + migrations.V74_REVERSE_SQL))();
-    db.pragma('user_version = 73');
-    assert(!db.prepare("SELECT 1 FROM pragma_table_info('production_evidence_snapshots') WHERE name='snapshot_contract_version'").get());
-    db.transaction(() => db.exec(migrations.V73_REVERSE_SQL))();
-    db.pragma('user_version = 72');
-    assert(!db.prepare("SELECT 1 FROM pragma_table_info('reconciliation_models') WHERE name='model_series_id'").get());
-    assert(!String(db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='governance_acl_grants'").get().sql)
-      .includes('RECONCILIATION_MODEL'));
-    assert(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='ux_reconciliation_models_series_active'").get());
-    assert(!db.prepare("SELECT 1 FROM pragma_table_info('field_type_dimensions') WHERE name='n_exp'").get());
-    db.transaction(() => migrations.migrateV73ForTest(db))();
-    db.pragma('user_version = 73');
-    assert(db.prepare("SELECT 1 FROM pragma_table_info('reconciliation_models') WHERE name='supersedes_model_id'").get());
-    assert(db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_reconciliation_v2_approved_immutable'").get());
-    assert(db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='ux_reconciliation_models_series_active'").get());
-    assert(String(db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='governance_acl_grants'").get().sql)
-      .includes('RECONCILIATION_MODEL'));
-    assert(db.prepare("SELECT 1 FROM pragma_table_info('field_type_dimensions') WHERE name='n_exp'").get());
-    db.transaction(() => migrations.migrateV74ForTest(db))();
-    db.pragma('user_version = 74');
-    assert(db.prepare("SELECT 1 FROM pragma_table_info('production_evidence_snapshots') WHERE name='snapshot_contract_version'").get());
-    db.transaction(() => migrations.migrateV75ForTest(db))();
-    db.pragma('user_version = 75');
-    assert(db.prepare("SELECT 1 FROM pragma_table_info('field_dictionary') WHERE name='measurement_status'").get());
-    assert(db.prepare("SELECT 1 FROM pragma_table_info('source_profile_mappings') WHERE name='authority_rank'").get());
-    // R14：上面把库回退到 v72 再手工重放 v73–v75，v073 的旧契约触发器（发起人≠批准人）被重建；
-    // 补放 v107，让本夹具与真实 head 的衡算批准契约一致。
-    db.transaction(() => migrations.migrateV107ForTest(db))();
-    assert.strictEqual(db.pragma('foreign_key_check').length, 0);
+    // 旧版反向脚本会删除 v125/127/128 触发器依赖的列。只在保存点内拆除依赖，
+    // 原反迁/重放矩阵结束后恢复当前库，再运行后续业务断言。
+    const evidenceTriggers = () => db.prepare(`SELECT name,sql FROM sqlite_master
+      WHERE type='trigger' AND name GLOB 'trg_w51_*' ORDER BY name`).all();
+    const headTriggers = evidenceTriggers();
+    assert(headTriggers.some(row => row.name === 'trg_w51_apply_impact'));
+    assert(headTriggers.some(row => row.name === 'trg_w51_delta_field_dictionary_delete'));
+    db.exec('SAVEPOINT historical_migration');
+    try {
+      db.exec(migrations.V131_REVERSE_SQL + '\n' + migrations.V130_REVERSE_SQL + '\n' + migrations.V129_REVERSE_SQL + '\n' + migrations.V128_REVERSE_SQL + '\n' + migrations.V127_REVERSE_SQL + '\n' + migrations.V125_REVERSE_SQL);
+      db.transaction(() => db.exec(migrations.V75_REVERSE_SQL + migrations.V74_REVERSE_SQL))();
+      db.pragma('user_version = 73');
+      assert(!db.prepare("SELECT 1 FROM pragma_table_info('production_evidence_snapshots') WHERE name='snapshot_contract_version'").get());
+      db.transaction(() => db.exec(migrations.V73_REVERSE_SQL))();
+      db.pragma('user_version = 72');
+      assert(!db.prepare("SELECT 1 FROM pragma_table_info('reconciliation_models') WHERE name='model_series_id'").get());
+      assert(!String(db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='governance_acl_grants'").get().sql)
+        .includes('RECONCILIATION_MODEL'));
+      assert(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='ux_reconciliation_models_series_active'").get());
+      assert(!db.prepare("SELECT 1 FROM pragma_table_info('field_type_dimensions') WHERE name='n_exp'").get());
+      db.transaction(() => migrations.migrateV73ForTest(db))();
+      db.pragma('user_version = 73');
+      assert(db.prepare("SELECT 1 FROM pragma_table_info('reconciliation_models') WHERE name='supersedes_model_id'").get());
+      assert(db.prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='trg_reconciliation_v2_approved_immutable'").get());
+      assert(db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='ux_reconciliation_models_series_active'").get());
+      assert(String(db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='governance_acl_grants'").get().sql)
+        .includes('RECONCILIATION_MODEL'));
+      assert(db.prepare("SELECT 1 FROM pragma_table_info('field_type_dimensions') WHERE name='n_exp'").get());
+      db.transaction(() => migrations.migrateV74ForTest(db))();
+      db.pragma('user_version = 74');
+      assert(db.prepare("SELECT 1 FROM pragma_table_info('production_evidence_snapshots') WHERE name='snapshot_contract_version'").get());
+      db.transaction(() => migrations.migrateV75ForTest(db))();
+      db.pragma('user_version = 75');
+      assert(db.prepare("SELECT 1 FROM pragma_table_info('field_dictionary') WHERE name='measurement_status'").get());
+      assert(db.prepare("SELECT 1 FROM pragma_table_info('source_profile_mappings') WHERE name='authority_rank'").get());
+      // R14：上面把库回退到 v72 再手工重放 v73–v75，v073 的旧契约触发器（发起人≠批准人）被重建；
+      // 补放 v107，让本夹具与真实 head 的衡算批准契约一致。
+      db.transaction(() => migrations.migrateV107ForTest(db))();
+      assert.strictEqual(db.pragma('foreign_key_check').length, 0);
+    } finally {
+      db.exec('ROLLBACK TO historical_migration; RELEASE historical_migration');
+    }
+    assert.strictEqual(db.pragma('user_version', { simple: true }), migrations.LATEST_MIGRATION_VERSION);
+    assert.deepStrictEqual(evidenceTriggers(), headTriggers);
+    assert.deepStrictEqual(db.pragma('foreign_key_check'), []);
 
     const processCode = 'I2-V2-PC';
     const otherProcess = 'I2-V2-OTHER';
@@ -246,6 +269,8 @@ app.whenReady().then(async () => {
     await tc('TC62-BAL-GOV-002', 'approval is governed, trigger-enforced and atomic; self review allowed and recorded', async () => {
       const draft = reconciliationService.save(null, baseDefinition('four-eyes', happyTerms, happyOutputs), requester);
       assert.throws(() => reconciliationService.approveModel(String(draft.id), requester, null),
+        error => error && error.code === 'BAL_MODEL_INDEPENDENT_APPROVAL_REQUIRED', '受控档先检查审批人独立性');
+      assert.throws(() => asSingleUser(() => reconciliationService.approveModel(String(draft.id), requester, null)),
         error => error && error.code === 'GOV_ACCESS_DENIED', '没有批准职责时本人批准仍须被拒');
       assert.throws(() => reconciliationService.approveModel(String(draft.id), outsider, null),
         error => error && error.code === 'GOV_ACCESS_DENIED');
@@ -269,7 +294,11 @@ app.whenReady().then(async () => {
         action: 'APPROVE', resource_type: 'RECONCILIATION_MODEL', resource_id: '*', scope: { process_code: processCode },
       });
       const draft = reconciliationService.save(null, baseDefinition('self-review', happyTerms, happyOutputs), requester);
-      const active = reconciliationService.approveModel(String(draft.id), requester, 'single machine self review');
+      assert.throws(() => reconciliationService.approveModel(String(draft.id), requester, 'controlled self review'),
+        error => error && error.code === 'BAL_MODEL_INDEPENDENT_APPROVAL_REQUIRED', '受控档获得职责仍不能自批');
+      assert.strictEqual(reconciliationService.get(String(draft.id)).status, 'draft');
+      const active = asSingleUser(() => reconciliationService.approveModel(String(draft.id), requester, 'single machine self review'));
+      assert.strictEqual(capabilities.securityProfileForAuthorization(), 'controlled');
       assert.strictEqual(active.status, 'active');
       assert.strictEqual(Number(active.approved_by_user_id), requesterId);
       const audit = db.prepare(`SELECT detail_json FROM audit_logs WHERE action_code='RECONCILIATION_MODEL_APPROVED'

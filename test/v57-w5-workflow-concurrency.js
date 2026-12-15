@@ -52,6 +52,16 @@ app.whenReady().then(async () => {
       return handler({}, ...args);
     };
 
+    // T09: neither form of generic transition can create completion without feedback.
+    for (const args of [[], [{ expected_status:'awaiting_feedback', idempotency_key:'w5-feedback-status-only' }]]) {
+      await assert.rejects(() => invoke('task:transition', feedbackTask, 'feedback_completed', 'W5 Owner', ...args),
+        { errorCode: 'WORKFLOW_REQUIRED' });
+      assert.equal(db.prepare('SELECT task_status FROM analysis_tasks WHERE id=?').get(feedbackTask).task_status,'awaiting_feedback');
+      assert.equal(db.prepare('SELECT COUNT(*) n FROM execution_feedbacks WHERE task_id=?').get(feedbackTask).n,0);
+      assert.equal(db.prepare("SELECT COUNT(*) n FROM workflow_action_logs WHERE entity_type='task' AND entity_id=?").get(feedbackTask).n,0);
+    }
+    console.log('PASS T09 feedback completion requires its workflow; both generic calls leave task unchanged');
+
     // 同键反馈重试只能返回同一结果；同键载荷漂移明确拒绝，不能静默重复写入。
     const feedbackPayload = {
       task_id: feedbackTask, recommendation_id: feedbackRec,
@@ -99,6 +109,26 @@ app.whenReady().then(async () => {
     let keyDrift = null;
     try { await invoke('task:transition', archiveTask, 'draft', 'spoofed', { expected_status: 'archived', idempotency_key: 'w5-archive-1' }); } catch (error) { keyDrift = error; }
     assert.strictEqual(errorCode(keyDrift), 'IDEMPOTENCY_CONFLICT');
+
+    // V7 W5-2 Q097：同一回执对当前目标态可重放，后继阶段不得再报告旧步骤成功。
+    const reviewingTask = Number(addTask.run('W5-OLD-RECEIPT', 'replay', 'feedback_completed', 'W5 Owner', ownerId).lastInsertRowid);
+    const reviewStart = [reviewingTask, 'reviewing', 'spoofed', {
+      expected_status: 'feedback_completed', idempotency_key: 'w5-review-start',
+    }];
+    assert.strictEqual(await invoke('task:transition', ...reviewStart), true);
+    assert.strictEqual(await invoke('task:transition', ...reviewStart), true);
+    assert.strictEqual(await invoke('task:transition', reviewingTask, 'review_completed', 'spoofed', {
+      expected_status: 'reviewing', idempotency_key: 'w5-review-complete',
+    }), true);
+    const transitionReceipts = () => db.prepare(
+      "SELECT id,content_sha256,note FROM workflow_action_logs WHERE entity_type='task' AND entity_id=? AND action='task_transition' ORDER BY id"
+    ).all(reviewingTask);
+    const observed = transitionReceipts();
+    assert.strictEqual(observed.length, 2);
+    await assert.rejects(() => invoke('task:transition', ...reviewStart), { errorCode: 'STATE_CONFLICT' });
+    assert.strictEqual(db.prepare('SELECT task_status FROM analysis_tasks WHERE id=?').get(reviewingTask).task_status, 'review_completed');
+    assert.deepStrictEqual(transitionReceipts(), observed, '过期回执不得增加迁移，也不得改写历史');
+    console.log('PASS Q097 idempotent replay requires its target to remain the current task state');
 
     // 已删除的旧入口不得残留；失败不会改写任务状态，归档仍由上面的 transition/CAS 完成。
     assert.strictEqual(handlers.has('task:archive'), false, '旧 task:archive handler 必须撤除');

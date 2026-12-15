@@ -10,7 +10,7 @@
  * 本模块的选窗函数是纯函数；读库函数只读。时间一律 Date.parse（与配对 / 识别同口径）。
  */
 import type Database from 'better-sqlite3';
-import { isSteadySeries, peltChangePoints } from './steady-state-detector';
+import { DenseLevelMoments, hasSeparatedLevels, isSteadySeries, peltChangePoints } from './steady-state-detector';
 
 export type EvidenceWindowMode = 'auto' | 'whole_file';
 export type EvidenceWindowReason = 'TAIL_STEADY' | 'USER_WHOLE_FILE' | 'FILE_TOO_SHORT' | 'NO_STEADY_KEYS' | 'NO_TAIL_STEADY' | 'KEY_FIELDS_SPARSE';
@@ -42,7 +42,7 @@ export function tailWindowCandidateHours(fileSpanMs: number): number[] {
 /** 每个关键字段在窗内至少要有这么多点才判（少于则这一档窗长不算稳态，不放宽） */
 export const TAIL_WINDOW_MIN_POINTS = 10;
 /**
- * 判稳前每个关键字段在窗内最多保留的点数：超过就按等时长分桶取均值再判（台阶与漂移的形状保留）。
+ * R 和 PELT 最多检查 600 个等时长桶；另用原始点复核双平台，避免桶内台阶被均值抹平。
  * S3-6 独立复核 F1：1 秒一点的文件不降采样时 PELT 近 O(n²)，10 个关键字段 × 12 小时要 30 多秒，
  * 打开建任务卡 / 切换方式 / 提交都卡主进程。点数下限（TAIL_WINDOW_MIN_POINTS）仍按原始点数判。
  */
@@ -61,6 +61,7 @@ export interface EvidenceWindowSummaryCandidate {
   bucketSums: Record<string, number[]>;
   bucketCounts: Record<string, number[]>;
   rawValues: Record<string, number[]>;
+  denseMoments?: Map<string, DenseLevelMoments>;
   minPoint: SeriesPoint | null;
   maxPoint: SeriesPoint | null;
 }
@@ -69,6 +70,7 @@ export function selectEvidenceWindowFromSummaries(args: {
   mode: EvidenceWindowMode; fileStart: SeriesPoint | null; fileEnd: SeriesPoint | null;
   fields: EvidenceWindowSummaryField[]; steadyKeyFields: readonly string[];
   candidates: EvidenceWindowSummaryCandidate[];
+  replayDense?: (visit: (field: string, item: SeriesPoint) => void) => void;
 }): EvidenceWindowSelection | null {
   const { fileStart, fileEnd } = args;
   if (!fileStart || !fileEnd) return null;
@@ -82,6 +84,32 @@ export function selectEvidenceWindowFromSummaries(args: {
     hours: (fileEnd.t - fileStart.t) / HOUR, key_fields: keys, hint: HINTS.FILE_TOO_SHORT };
   let sparseAtShortest = false;
   const maxHours=Math.min(TAIL_WINDOW_MAX_HOURS,(fileEnd.t-fileStart.t)/HOUR/2);
+  let unverified = false;
+  // 仅当密集候选通过原分桶门后，按需一次回读；所有窗和字段共享同一遍分页。
+  const checks = new Map<EvidenceWindowSummaryCandidate, Map<string, ReturnType<DenseLevelMoments['replay']>>>();
+  function rawClear(candidate: EvidenceWindowSummaryCandidate, field: string): boolean {
+    const n = candidate.rawCounts[field];
+    const raw = candidate.rawValues[field];
+    if (raw?.length === n) return raw.every(Number.isFinite) && !hasSeparatedLevels(raw);
+    if (!checks.size && args.replayDense) {
+      for (const c of args.candidates) {
+        const byField = new Map<string, ReturnType<DenseLevelMoments['replay']>>();
+        for (const [code, moments] of c.denseMoments ?? []) {
+          if (c.rawCounts[code] > STEADY_CHECK_MAX_POINTS) byField.set(code, moments.replay(c.rawCounts[code]));
+        }
+        checks.set(c, byField);
+      }
+      args.replayDense((code, item) => {
+        if (item.t > tailEnd) return;
+        for (const [c, byField] of checks) {
+          if (item.t >= tailEnd - c.hours * HOUR) byField.get(code)?.visit(item.v);
+        }
+      });
+    }
+    const result = checks.get(candidate)?.get(field)?.verdict() ?? 'unknown';
+    if (result === 'unknown') unverified = true;
+    return result === 'clear';
+  }
   for (const candidate of [...args.candidates].sort((a,b)=>a.hours-b.hours)) {
     const hours = candidate.hours;
     if (hours>maxHours) continue;
@@ -93,18 +121,21 @@ export function selectEvidenceWindowFromSummaries(args: {
       const counts = candidate.bucketCounts[code] ?? [];
       const values: number[] = [];
       if (rawCount <= STEADY_CHECK_MAX_POINTS) {
+        if (candidate.rawValues[code]?.length !== rawCount) { unverified = true; return false; }
         values.push(...(candidate.rawValues[code] ?? []));
       } else {
         for (let i = 0; i < sums.length; i++) if (counts[i] > 0) values.push(sums[i] / counts[i]);
       }
-      return isSteadySeries(values).steady && peltChangePoints(values).length === 0;
+      return isSteadySeries(values).steady && peltChangePoints(values).length === 0 &&
+        (rawCount <= STEADY_CHECK_MAX_POINTS || rawClear(candidate, code));
     });
     if (steady && candidate.minPoint && candidate.maxPoint) return { kind: 'tail_steady', reason: 'TAIL_STEADY', start: candidate.minPoint.at,
       end: candidate.maxPoint.at, hours, key_fields: keys, hint: HINTS.TAIL_STEADY };
   }
   const reason = sparseAtShortest ? 'KEY_FIELDS_SPARSE' : 'NO_TAIL_STEADY';
   const interval=Math.max(0,...args.fields.filter(field=>keys.includes(field.fieldCode)).map(field=>field.count && field.count>1 && field.firstT!==undefined ? (field.lastT-field.firstT)/(field.count-1) : 0));
-  return { kind: 'whole_file', reason, start: fileStart.at, end: fileEnd.at, hours: (fileEnd.t - fileStart.t) / HOUR, key_fields: keys, hint: reason==='KEY_FIELDS_SPARSE'?sparseHint(interval,maxHours):HINTS[reason] };
+  return { kind: 'whole_file', reason, start: fileStart.at, end: fileEnd.at, hours: (fileEnd.t - fileStart.t) / HOUR, key_fields: keys, hint: unverified ? '密集采样的原始读数无法复核，不能确认末段稳态，已按整份文件汇总。' :
+      reason==='KEY_FIELDS_SPARSE'?sparseHint(interval,maxHours):HINTS[reason] };
 }
 
 const HOUR = 3_600_000;
@@ -113,7 +144,7 @@ const HINTS: Record<EvidenceWindowReason, string> = {
   TAIL_STEADY: '已取文件末段最近一段稳态时段的数据汇总；如需按整份文件汇总，可改为整份文件。',
   USER_WHOLE_FILE: '已按整份文件的时间范围汇总。',
   FILE_TOO_SHORT: '文件时长不足 4 小时，已按整份文件汇总。',
-  NO_STEADY_KEYS: '这份文件里没有设置稳态判定关键字段的测点，已按整份文件汇总（可在「工艺图谱 → 字典管理」勾选关键字段）。',
+  NO_STEADY_KEYS: '这份文件里没有设置稳态判定关键字段的测点，已按整份文件汇总（可在「工艺组态 → 字典管理」勾选关键字段）。',
   NO_TAIL_STEADY: '文件内工况有明显变化，末段找不到 4 小时以上的稳态时段，已按整份文件汇总。',
   KEY_FIELDS_SPARSE: '稳态判定关键字段在可用末段的数据点太少（不足 10 个），无法判断是否稳定，已按整份文件汇总。',
 };
@@ -166,7 +197,14 @@ export function selectEvidenceWindow(
       }
       const values = bucketMeans(points, from, tailEnd, STEADY_CHECK_MAX_POINTS);
       if (!isSteadySeries(values).steady) return false;
-      return peltChangePoints(values).length === 0;
+      if (peltChangePoints(values).length) return false;
+      // 桶均值可能抹平桶内的短平台；原值只线性检查，不跑全量 PELT。
+      if (points.length <= STEADY_CHECK_MAX_POINTS) return true;
+      const moments = new DenseLevelMoments();
+      for (const p of points) moments.add(p.v);
+      const check = moments.replay(points.length);
+      for (const p of points) check.visit(p.v);
+      return check.verdict() === 'clear';
     });
     if (steady) {
       const inWindow = all.filter(p => p.t >= from && p.t <= tailEnd);

@@ -196,7 +196,12 @@ app.whenReady().then(() => {
           (task_id,feedback_status,feedback_user,feedback_time,sample_class,sample_weight)
           VALUES (?,'completed','M4',?,'A',1)`).run(task.id, time);
       });
-    const envelope = sopService.operationEnvelope(processCode, 'M4_TEMP');
+    // sop-service.buildParamRow 与三路采样都按单位匹配；缺单位或异单位不得混入。
+    for (const unit of [null, 'MPa']) {
+      const mismatch = sopService.operationEnvelope(processCode, 'M4_TEMP', unit);
+      assert.deepStrictEqual([mismatch.sample_count, mismatch.p10, mismatch.p90], [0, null, null]);
+    }
+    const envelope = sopService.operationEnvelope(processCode, 'M4_TEMP', '℃');
     assert.strictEqual(envelope.sample_count, 3,
       'TC61-METRIC-006: two tasks from M4-B1 must contribute one SOP envelope point');
     assert.deepStrictEqual([envelope.p10, envelope.p90], [112, 128]);

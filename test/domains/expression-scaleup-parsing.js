@@ -89,6 +89,7 @@ async function runExpressionScaleupParsing({
         zdb.prepare('INSERT INTO field_dictionary (field_code, field_name) VALUES (?,?)').run(fA, 'SME3字段A');
         zdb.prepare('INSERT INTO field_dictionary (field_code, field_name) VALUES (?,?)').run(fB, 'SME3字段B');
         zdb.prepare('INSERT INTO field_dictionary (field_code, field_name) VALUES (?,?)').run(fUnknown, 'SME3未知依赖字段');
+        zdb.prepare('INSERT INTO process_defs(process_code,process_name) VALUES(?,?)').run(pc,'SME3合成工艺');
         const task = taskRepo.createTask({ task_name: 'SME3表达式消费', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: 'e3' });
         taskId = task.id;
         const hardAst = { t: 'bin', op: '>', l: { t: 'field', code: fA }, r: { t: 'field', code: fB } };
@@ -106,7 +107,10 @@ async function runExpressionScaleupParsing({
           const missing = exprSvc.save({ name: 'SME3缺字段_' + stampE3, expr: missingAst, severity: 'hard' });
           ruleIds.push(missing.id);
           const result = whatIfPredict.checkRules(taskId, { [fA]: 20, [fB]: 10 });
-          assert(result.summary.includes('表达式规则·跳过') && result.summary.includes(fUnknown), '缺字段应作为 loud 跳过警示进入 summary');
+          assert(result.summary.includes('表达式规则·未判定') && result.summary.includes(fUnknown), '缺字段要披露具体未判定原因');
+          assert(!result.passed && result.determinate===false,'普通任务遇到硬表达式缺测不能正式放行');
+          assert(result.violations.some(v=>v.violation_level==='HARD_VIOLATION'&&v.actual_value===null&&v.limit_value===null),'未取得数值不是已证实越限');
+          zdb.prepare('UPDATE expression_rules SET enabled=0 WHERE id=?').run(missing.id); // isolate the independent soft-only scenario below
         });
 
         await t('SME3-3 非法 AST 保存 IPC 映射为 SCHEMA_VALIDATION_FAILED', () => {
@@ -135,6 +139,7 @@ async function runExpressionScaleupParsing({
         for (const id of ruleIds) { try { exprSvc.delete(id); } catch (_) {} }
         if (taskId !== null) { try { zdb.prepare('DELETE FROM analysis_tasks WHERE id = ?').run(taskId); } catch (_) {} }
         try { zdb.prepare('DELETE FROM field_dictionary WHERE field_code IN (?,?,?)').run(fA, fB, fUnknown); } catch (_) {}
+        zdb.prepare('DELETE FROM process_defs WHERE process_code=?').run(pc);
       }
     }
   }

@@ -4,10 +4,10 @@
 
 实现文件：task-readiness.js、model-queue.ts、ipc/model.ts、task-state-machine.ts、human-labels.js及英文词典。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t9-t10](green-t9-t10.log)，数字exit0。
-- 恢复后专项 [t9-choice](green-t9-choice.log)，数字exit0。
-- 回退 [t9](red-t9.log)，数字exit1；必须命中：`FAIL T9_CANCEL_PREVIEW_READY_WITHOUT_FAILURE_AUDIT`。
-- 回退 [t9choice](red-t9choice.log)，数字exit1；必须命中：`T9_SINGLE_CLOUD_WITH_OFFLINE_LICENSE_ALWAYS_SHOWS_METHOD_CHOICE`。
+- 恢复后专项 `green-t9-t10.log`（原始日志未随此快照入库；[退出码回执](green-t9-t10.exit)），数字exit0。
+- 恢复后专项 `green-t9-choice.log`（原始日志未随此快照入库；[退出码回执](green-t9-choice.exit)），数字exit0。
+- 回退 `red-t9.log`（原始日志未随此快照入库；[退出码回执](red-t9.exit)），数字exit1；必须命中：`FAIL T9_CANCEL_PREVIEW_READY_WITHOUT_FAILURE_AUDIT`。
+- 回退 `red-t9choice.log`（原始日志未随此快照入库；[退出码回执](red-t9choice.exit)），数字exit1；必须命中：`T9_SINGLE_CLOUD_WITH_OFFLINE_LICENSE_ALWAYS_SHOWS_METHOD_CHOICE`。
 
 
 

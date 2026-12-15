@@ -58,7 +58,7 @@ const ProposedMappingSchema = z.object({
 }).strict();
 
 export const PreviewMappingRevisionImpactSchema = z.object({
-  profile_id: z.string().uuid(),
+  profile_id: z.guid(),
   profile_version: z.number().int().positive(),
   expected_mapping_revision: z.number().int().nonnegative(),
   proposed_mappings: z.array(ProposedMappingSchema).min(1).max(MAX_MAPPINGS),
@@ -96,14 +96,14 @@ export const LegacyUnscopedMappingSnapshotSchema = z.object({
 }).strict();
 
 export const ListMappingRevisionHistorySchema = z.object({
-  profile_id: z.string().uuid(),
+  profile_id: z.guid(),
   profile_version: z.number().int().positive(),
   before_mapping_revision: z.number().int().positive().optional(),
   limit: z.number().int().min(1).max(200).optional(),
 }).strict();
 
 export const GetMappingRevisionSnapshotSchema = z.object({
-  profile_id: z.string().uuid(),
+  profile_id: z.guid(),
   profile_version: z.number().int().positive(),
   mapping_revision: z.number().int().positive(),
 }).strict();
@@ -114,7 +114,7 @@ const AppliedMappingSchema = z.object({
   offset_value: z.number().finite(),
   source_unit: z.string().nullable(),
   target_unit: z.string().nullable(),
-  profile_id: z.string().uuid(),
+  profile_id: z.guid(),
   profile_version: z.number().int().positive(),
   mapping_revision: z.number().int().nonnegative(),
   template_id: z.string().nullable(),
@@ -150,7 +150,7 @@ const AutomaticMappingPlanSchema = z.object({
   tag_list_active: z.boolean().optional(),
   header_fingerprint_sha256: z.string().regex(SHA256).toLowerCase(),
   source_profile: z.object({
-    profile_id: z.string().uuid(),
+    profile_id: z.guid(),
     version: z.number().int().positive(),
     process_code: z.string().trim().min(1).max(128).regex(IDENTIFIER),
     source_system_code: z.string().trim().min(1).max(128),
@@ -162,7 +162,7 @@ const AutomaticMappingPlanSchema = z.object({
     default_timezone: z.string().trim().min(1).max(64).optional(),
   }).strict().nullable(),
   source_profile_candidates: z.array(z.object({
-    profile_id: z.string().uuid(),
+    profile_id: z.guid(),
     version: z.number().int().positive(),
     source_system_code: z.string(),
     source_system_name: z.string(),

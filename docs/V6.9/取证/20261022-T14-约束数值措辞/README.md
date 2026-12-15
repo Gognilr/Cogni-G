@@ -4,8 +4,8 @@
 
 实现文件：page-decision-center.js（既有数值安全策略继续守护）。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t14-t17-t20-t23](green-t14-t17-t20-t23.log)，数字exit0。
-- 回退 [t14](red-t14.log)，数字exit1；必须命中：`T14_NO_BRACKET_PLACEHOLDER_CHAINS`。
+- 恢复后专项 `green-t14-t17-t20-t23.log`（原始日志未随此快照入库；[退出码回执](green-t14-t17-t20-t23.exit)），数字exit0。
+- 回退 `red-t14.log`（原始日志未随此快照入库；[退出码回执](red-t14.exit)），数字exit1；必须命中：`T14_NO_BRACKET_PLACEHOLDER_CHAINS`。
 
 
 

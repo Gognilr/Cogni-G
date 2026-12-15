@@ -8,6 +8,7 @@
  * 在线链（desensitizationPipeline.restore → 第二道规则）上它们是空操作。
  * 本门同时守住：该拦的拦（越幅、一端越幅、中点违反表达式 hard 规则）、不该拦的不拦、
  * 带还原标记的条目（还原失败 / 数值未还原 / 夹边界）不参与计算也不重复起违规、扁平形态行为不退化。
+ * V7 W4-1：中点相符不证明整段；单端缺失不得借旧基准通过硬表达式。幅度的实测与上限均以量程百分比表示。
  * 编号 ①–⑥ 与 docs/V6.8/取证/运行产物/H9-20261002/ 的变异反例一一对应。
  */
 const assert = require('assert');
@@ -88,6 +89,13 @@ async function main() {
     const g1Of = (res, code) => res.violations.filter(v => String(v.rule_description).includes('[通用·单次调整幅度]') && (code === undefined || v.field_code === code));
     const exprOf = res => res.violations.filter(v => String(v.rule_description).includes('[表达式约束]'));
     const of = (res, code) => res.violations.filter(v => v.field_code === code);
+    const assertNoHardRangeProof = res => {
+      assert.strictEqual(res.passed,false);
+      assert.strictEqual(res.determinate,false);
+      const unresolved=res.violations.filter(v=>v.violation_level==='HARD_VIOLATION'&&v.rule_description.includes('硬表达式规则')&&v.rule_description.includes('未判定'));
+      assert.strictEqual(unresolved.length,1,'没有建议区间证据不是已观测到数值超限');
+      assert.strictEqual(unresolved[0].actual_value,null);assert.strictEqual(unresolved[0].limit_value,null);
+    };
 
     // pipeline 端到端夹具：A 类（P2_AFFINE 恒等映射，可还原）、B 类（不还原）、无映射（还原失败）、A 类越界（被夹）。
     const addCls = db.prepare("INSERT INTO field_classification (field_code, field_category, classification, restore_whitelist, external_send_allowed) VALUES (?, 'process_metric', ?, ?, 1)");
@@ -108,7 +116,8 @@ async function main() {
       const gv = g1Of(e.rule_check, F.pA);
       assert.strictEqual(gv.length, 1);
       assert.strictEqual(gv[0].violation_level, 'HARD_VIOLATION', '按 G1 规则的 block 级别');
-      assert.strictEqual(gv[0].limit_value, 50, '限值字段记当前值');
+      assert.strictEqual(gv[0].limit_value, 20, '判据是量程的20%，不是当前值50');
+      assert.strictEqual(gv[0].actual_value, 40, '50→90是量程的40%，证据与阈值同坐标');
       // 脱敏别名：嵌套形态，别名先还原成真实字段码再算幅度
       const alias = run([nested(F.aliasStep, 85, 95)]);
       assert.strictEqual(alias.passed, false);
@@ -135,15 +144,17 @@ async function main() {
       assert.strictEqual(lowerBig.passed, false, '下端大跳必须被拦');
       const lv = g1Of(lowerBig, F.step);
       assert.strictEqual(lv.length, 1, '一条记录，不因两端各记一条而重复');
-      assert.strictEqual(lv[0].actual_value, 10, '记录的是幅度较大的那一端');
+      assert.strictEqual(lv[0].actual_value, 40, '50→10是量程的40%，不是端点10');
+      assert.strictEqual(lv[0].limit_value, 20);
       const upperBig = run([nested(F.step, 45, 90)]);
       assert.strictEqual(upperBig.passed, false);
-      assert.strictEqual(g1Of(upperBig, F.step)[0].actual_value, 90);
+      assert.strictEqual(g1Of(upperBig, F.step)[0].actual_value, 40, '50→90是量程的40%');
+      assert.strictEqual(g1Of(upperBig, F.step)[0].limit_value, 20);
       assert.strictEqual(run([nested(F.step, 10, undefined)]).passed, false, '单端（仅下端）越幅同样拦');
       assert.strictEqual(run([nested(F.step, undefined, 90)]).passed, false, '单端（仅上端）越幅同样拦');
     });
 
-    check('④ 嵌套建议参与表达式中点：中点违反 hard 规则 → 拦；合规 → 过', () => {
+    check('④ 嵌套建议按整个区间证明：存在反例或未能证明硬规则 → 拦；可证明 → 过', () => {
       const bad = run([nested(F.eA, 30, 40)]); // 中点 35 < eB(40)；当前值 60 本来合规
       assert.strictEqual(bad.passed, false, '中点违反 eA>eB 必须拦');
       assert.strictEqual(exprOf(bad).length, 1);
@@ -151,7 +162,9 @@ async function main() {
       const good = run([nested(F.eA, 70, 80)]);
       assert.strictEqual(good.passed, true, `合规中点不得误拦：${JSON.stringify(good.violations)}`);
       assert.strictEqual(exprOf(good).length, 0);
-      assert.strictEqual(run([nested(F.eA, 30, undefined)]).passed, true, '单端不足以定一个点，不覆盖（与扁平口径一致）');
+      assertNoHardRangeProof(run([nested(F.eA,30,undefined)]));
+      const crossing=run([nested(F.eA,30,70)]); // midpoint 50 > 40, but the lower end is a counterexample.
+      assert.strictEqual(crossing.passed,false);assert.strictEqual(crossing.determinate,true);assert.strictEqual(exprOf(crossing).length,1);
       assert.strictEqual(run([nested(F.eA, 'abc', 40)]).passed, false, '非数值端点仍由 H5 拦（回归）');
       // eB 抬高同样会翻转：eB 中点 90 > eA(60)
       assert.strictEqual(exprOf(run([nested(F.eB, 80, 100)])).length, 1, '另一字段的中点同样参与');
@@ -181,6 +194,7 @@ async function main() {
         assert.strictEqual(exprOf(res).length, 0, `${key} 条目不得参与表达式中点`);
         const resFlat = run([withFlags(flat(F.eA, 30, 40), flags)]);
         assert.strictEqual(exprOf(resFlat).length, 0, `${key} 扁平条目同样不参与表达式中点`);
+        assertNoHardRangeProof(res);assertNoHardRangeProof(resFlat);
         assert.strictEqual(g1Of(run([withFlags(nested(F.step, 10, 95), flags)])).length, 0, `${key} 条目不得算 G1`);
       }
       // 反证：同样数值去掉标记，G1 与中点都生效（证明上面没算是标记的作用）。
@@ -198,10 +212,28 @@ async function main() {
       assert.strictEqual(run([flat(F.step, 90, undefined)]).passed, false, '扁平单端（仅下端）越幅');
       assert.strictEqual(exprOf(run([flat(F.eA, 30, 40)])).length, 1, '扁平中点违反表达式规则');
       assert.strictEqual(run([flat(F.eA, 70, 80)]).passed, true, '扁平中点合规');
-      assert.strictEqual(run([flat(F.eA, 30, undefined)]).passed, true, '扁平单端不覆盖');
+      assertNoHardRangeProof(run([flat(F.eA,30,undefined)]));
       // 无建议字段/空条目照旧无违规；无 recommendations 照旧 indeterminate
       assert.strictEqual(run([{}, { field_code: '' }]).passed, true);
       assert.strictEqual(ruleEngineService.checkRestoredRecommendations(task, {}).determinate, false);
+    });
+
+    check('W4-1 真实还原：数值变换成功只采用同笔映射记录的单位，失败或缺失不得借字典/线端单位',()=>{
+      const read=(strategy,params,wireUnit)=>{
+        db.prepare('UPDATE task_field_mappings SET strategy_type=?,strategy_params_json=? WHERE task_id=? AND original_field_code=?')
+          .run(strategy,JSON.stringify(params),task,F.pA);
+        const req=nested(F.pA,5,10);req.suggestion_five_part.magnitude.unit=wireUnit;
+        return restore([req]).restored_json.recommendations[0];
+      };
+      db.exec('SAVEPOINT w41restore');
+      try{
+        let rec=read('P1_DEVIATION',{target_value:40,target_unit:'kg/h'},'%');
+        assert.strictEqual(rec.suggestion_five_part.magnitude.suggested_range_max,44);assert.strictEqual(rec.suggestion_five_part.magnitude.unit,'kg/h');
+        rec=read('P1_DEVIATION',{target_value:40},'%');assert.strictEqual(rec.suggestion_five_part.magnitude.unit,null);
+        rec=read('P2_AFFINE',{a:1,b:0,epsilon:0},'kg/h');assert.strictEqual(rec.suggestion_five_part.magnitude.unit,null);
+        rec=read('P1_DEVIATION',{target_value:0,target_unit:'kg/h'},'%');assert.strictEqual(rec.restoration_failed,true);assert.strictEqual(rec.suggestion_five_part.magnitude.unit,null);
+        rec=read('P3_ALIAS',{alias:'X',original_name:'fixture'},'kg/h');assert.strictEqual(rec.suggestion_five_part.magnitude.suggested_range_max,10);assert.strictEqual(rec.suggestion_five_part.magnitude.unit,'kg/h');
+      }finally{db.exec('ROLLBACK TO w41restore; RELEASE w41restore');}
     });
 
     check('⑦ G1 查询失败不得被吞成「无违规」：结果 determinate=false 并说明 G1 未能执行（复核补）', () => {

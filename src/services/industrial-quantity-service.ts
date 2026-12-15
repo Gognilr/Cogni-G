@@ -49,6 +49,17 @@ interface ConvRow {
   dimension: string;
 }
 
+/**
+ * Q-012：标准状态体积（nm3 系）与工况体积（m3 系）不是同一个量，不能用因子 1 互换。
+ * 换算表（v073）把 nm3/h 登记为 m3/h 的同族因子 1，这里在换算入口把标准态单位保留为自己的 base，
+ * 与工况体积换算（toDisplay 到 m3/h）时因 base 不同而抛 CROSS_DIMENSION_CONVERSION，必须经
+ * convertStandardGasVolume 并提供参比温压，不得静默等价。
+ */
+const STANDARD_STATE_UNITS = new Set(['nm3', 'nm3/h', 'nm3/min', 'nm3/s', 'nm3/d']);
+export function isStandardStateVolumeUnit(u: string | null | undefined): boolean {
+  return STANDARD_STATE_UNITS.has(normalizeUnitCode(u));
+}
+
 /** 单位归一（与 db-seeds-platform.ts:normUnitCode / llm-tool-registry.ts:normUnit 同口径）。 */
 export function normalizeUnitCode(u: string | null | undefined): string {
   if (!u) return '';
@@ -173,6 +184,30 @@ export class IndustrialQuantityService {
     return this.dimensionOfStandardType(conv.dimension, db);
   }
 
+  /**
+   * Graph metadata cannot turn a length/speed/unknown unit into a ratio by
+   * declaring quantity_kind=DIMENSIONLESS. This is an eligibility check only:
+   * no numeric conversion takes place, and pH is never a linear fraction.
+   */
+  provesDimensionlessPair(unit: string | null | undefined, canonical: string | null | undefined, db?: DB): boolean {
+    const form = (s: string | null | undefined) => {
+      const key = normalizeUnitCode(s);
+      return !key || key === '1' || key === '-' || key === 'ratio' ? 'fraction' : key;
+    };
+    const a = form(unit), b = form(canonical);
+    if (!String(canonical ?? '').trim()) return false;
+    if (a === 'ph' || b === 'ph') return a === b;
+    const prove = (code: string) => {
+      if (code === 'fraction') return { family: 'fraction', factor: 1 };
+      const row = this.getConvRow(code, db);
+      if (!row || row.factor <= 0 || !Number.isFinite(row.factor) || row.offset !== 0 ||
+          this.dimensionOfStandardType(row.dimension, db) !== DIM_DIMLESS) return null;
+      return { family: form(row.to_unit), factor: row.factor };
+    };
+    const x = prove(a), y = prove(b);
+    return !!x && !!y && x.family === y.family;
+  }
+
   /** 该量纲是否已在 field_type_dimensions 登记（mul/div 派生量纲落库前的核验）。 */
   isRegisteredDim(dim: string, db?: DB): boolean {
     if (dim === DIM_DIMLESS || dim === DIM_CURRENCY) return true;
@@ -248,6 +283,11 @@ export class IndustrialQuantityService {
     const unit = rawUnit != null && String(rawUnit) !== '' ? rawUnit : (dict ? dict.unit : null);
     const code = normalizeUnitCode(unit);
     if (!code) throw new DimensionError('UNKNOWN_UNIT', `字段 ${fieldCode} 缺少录入单位`);
+    // Same physical dimension is not the same gas basis. An override must not
+    // reinterpret a standard-state reading as an actual-volume field (or vice versa).
+    if (dict?.unit && (isStandardStateVolumeUnit(dict.unit) !== isStandardStateVolumeUnit(code))) {
+      throw new DimensionError('CROSS_DIMENSION_CONVERSION', `字段 ${fieldCode} 的标准态/工况与录入单位 ${unit} 不符，需要显式参比温压换算`);
+    }
     const conv = this.getConvRow(code, database);
     if (conv) {
       const unitDim = this.dimensionOfStandardType(conv.dimension, database);
@@ -292,6 +332,16 @@ export class IndustrialQuantityService {
       throw new DimensionError('CROSS_DIMENSION_CONVERSION', `单位 ${unit} 的单位族 ${conv.dimension} 与目标量纲 ${dim} 不一致`);
     }
     const offset = isDeltaDim(dim) ? 0 : conv.offset;
+    // Q-012：标准态体积保持自己的 base（nm3/h），不并入工况体积 base（m3/h）
+    if (STANDARD_STATE_UNITS.has(code)) {
+      const representative = code.includes('/') ? 'nm3/h' : 'nm3';
+      const root = this.getConvRow(representative, db);
+      if (root && root.to_unit === conv.to_unit && root.factor > 0 && conv.factor > 0 && root.offset === 0 && offset === 0) {
+        return { value: rawValue * conv.factor / root.factor, baseUnit: representative };
+      }
+      // No shared scale is registered: keeping the original value/unit is safe.
+      return { value: rawValue, baseUnit: code };
+    }
     return { value: rawValue * conv.factor + offset, baseUnit: conv.to_unit };
   }
 
@@ -309,14 +359,40 @@ export class IndustrialQuantityService {
     if (!targetConv) {
       throw new DimensionError('UNKNOWN_UNIT', `目标单位 ${targetUnit} 不在 unit_conversions`);
     }
-    if (normalizeUnitCode(targetConv.to_unit) !== normalizeUnitCode(q.baseUnit)) {
+    // Q-012：标准态体积（nm3 系）只能换成标准态单位，工况体积（m3 系）只能换成工况单位，不得静默等价
+    const baseIsStd = STANDARD_STATE_UNITS.has(normalizeUnitCode(q.baseUnit));
+    const targetIsStd = STANDARD_STATE_UNITS.has(target);
+    if (baseIsStd !== targetIsStd) {
+      throw new DimensionError(
+        'CROSS_DIMENSION_CONVERSION',
+        `标准状态体积（${baseIsStd ? q.baseUnit : targetUnit}）与工况体积（${baseIsStd ? targetUnit : q.baseUnit}）不是同一个量，不能直接换算；需要参比温度和压力时请用标准气体体积换算`
+      );
+    }
+    const sourceStandard = baseIsStd ? this.getConvRow(normalizeUnitCode(q.baseUnit), db) : null;
+    const baseFamily = sourceStandard?.to_unit ?? q.baseUnit;
+    if (normalizeUnitCode(targetConv.to_unit) !== normalizeUnitCode(baseFamily)) {
       throw new DimensionError(
         'CROSS_DIMENSION_CONVERSION',
         `目标单位 ${targetUnit}（族 base=${targetConv.to_unit}）与量值 base 单位 ${q.baseUnit} 不同族`
       );
     }
     const offset = isDeltaDim(q.dim) ? 0 : targetConv.offset;
-    return { value: (q.value - offset) / targetConv.factor, unit: target };
+    const baseValue = sourceStandard ? q.value * sourceStandard.factor + sourceStandard.offset : q.value;
+    return { value: (baseValue - offset) / targetConv.factor, unit: target };
+  }
+
+  /**
+   * Q-011：静态体积（l³ 量纲）的 base 单位是升（unit_conversions 体积族 base='l'），而体积流量族 base 是 m3/h，
+   * 衡算归一一律按立方米使用。此处把任何体积量值显式折成 m3，避免 1000 倍偏差。
+   * 非体积量纲、或 base 已是 m3 的量值原样返回。
+   */
+  toCubicMeters(q: Quantity, db?: DB): Quantity {
+    const exp = parseDimensionKey(q.dim);
+    if (!exp || exp.m !== 0 || exp.n !== 0 || exp.l !== 3 || exp.t !== 0) return q;
+    const base = normalizeUnitCode(q.baseUnit);
+    if (base === 'm3') return q;
+    const { value } = this.toDisplay(q, 'm3', db);
+    return makeQuantity(value, 'm3', q.dim);
   }
 
   // ── 摩尔桥（唯一允许改变量纲的「换算」）────────────────────────────────────────

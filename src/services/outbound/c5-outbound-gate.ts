@@ -199,6 +199,14 @@ function pathToString(path: string[]): string {
   return path.length === 0 ? '$' : '$.' + path.join('.');
 }
 
+function contextFieldCode(record: Record<string, unknown>): string {
+  for (const key of ['field_code', 'result_code']) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
 function collectFieldInventory(
   value: unknown,
   classifications: Record<string, C5FieldClassification | string>,
@@ -213,8 +221,8 @@ function collectFieldInventory(
   if (!value || typeof value !== 'object') return;
   const record = value as Record<string, unknown>;
   const priority = keyPriority(path[path.length - 1] ?? '', inheritedPriority);
-  if (typeof record.field_code === 'string' && record.field_code.trim()) {
-    const fieldCode = record.field_code.trim();
+  const fieldCode = contextFieldCode(record);
+  if (fieldCode) {
     const classification = classificationOf(fieldCode, record, classifications);
     const existing = out.get(fieldCode);
     if (existing) {
@@ -254,14 +262,15 @@ function projectValue(
       const itemPath = [...path, String(index)];
       if (item && typeof item === 'object' && !Array.isArray(item)) {
         const rec = item as Record<string, unknown>;
-        if (typeof rec.field_code === 'string' && rec.field_code.trim()) {
-          const cls = classificationOf(rec.field_code.trim(), rec, options.classifications);
+        const fieldCode = contextFieldCode(rec);
+        if (fieldCode) {
+          const cls = classificationOf(fieldCode, rec, options.classifications);
           if (options.isCloud && cls === 'C') {
-            options.drops.push({ path: pathToString(itemPath), reason_code: 'C5_CLASS_C_BLOCKED', priority: inheritedPriority, field_code: rec.field_code.trim() });
+            options.drops.push({ path: pathToString(itemPath), reason_code: 'C5_CLASS_C_BLOCKED', priority: inheritedPriority, field_code: fieldCode });
             return;
           }
           if (options.isCloud && (rec.is_external_send === false || rec.is_external_send === 0)) {
-            options.drops.push({ path: pathToString(itemPath), reason_code: 'C5_NOT_AUTHORIZED_FOR_EXTERNAL_SEND', priority: inheritedPriority, field_code: rec.field_code.trim() });
+            options.drops.push({ path: pathToString(itemPath), reason_code: 'C5_NOT_AUTHORIZED_FOR_EXTERNAL_SEND', priority: inheritedPriority, field_code: fieldCode });
             return;
           }
         }

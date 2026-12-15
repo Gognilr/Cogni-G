@@ -1,12 +1,17 @@
 import { net } from 'electron';
+import { isDeepStrictEqual } from 'node:util';
+import { constraintCompilerService } from './constraint-compiler-service';
+import { constraintSetSha256, type ConstraintSet } from '../shared/contracts/constraint-set';
+import { classifyWindowFeatureKey } from '../shared/ml/window-feature-schema';
 import { processRepository } from '../repositories/process-repository';
 import { resolveActiveQualifiedModel } from './ml-model-eligibility';
-import { isProductionMode, classifyTrainingEvidence } from './runtime-mode-service';
+import { getActiveMode, isProductionMode, classifyTrainingEvidence } from './runtime-mode-service';
 import { getDatabase } from '../main/database';
 import { DATA_ENGINE_USER_ID, DATA_ENGINE_DISPLAY_NAME } from '../main/data-engine-identity';
 import { predictionObservationService, parsePredictionTargets } from './prediction-observation-service';
-import { NON_EVIDENCE_DATA_ORIGINS } from '../shared/demo-provenance';
 import { isEngineAdmittedOrigin, ShadowPredictionRefusedError } from './ml-engine-contract';
+import { predictionContextForTask } from './ml-task-feature-context';
+import { readTrainingConfig, trainingConfigRequest, trainingValidationForSamples, TrainingConfigError, type TrainingConfig } from './ml-training-config';
 
 // 端口 17765：避开 Windows 动态/Hyper-V 保留端口段（6944–8380 等会令 bind 报 WinError 10013），
 // 落在 8381–41702 的空闲区间。与 bootstrap.ts 注入的 ML_PORT、server.py 默认值保持一致。
@@ -259,7 +264,103 @@ export interface ReconciliationEngineResult {
   localization_capable?: boolean;
 }
 
+export interface ExcelTrainingConfig {
+  feature_cols: string[];
+  label_cols: string[];
+  config_revision: number;
+  model_type: string;
+}
+
+type ExcelTrainingOutcome = {
+  status: 'training' | 'done' | 'failed' | 'unknown';
+  process_code: string;
+  training_run_id: string;
+  metrics?: Record<string, unknown>;
+  message: string;
+};
+
+/** Q209: the archived generation, not the process-wide most recent status. */
+interface ArchivedTrainingReceipt {
+  process_code: string;
+  training_run_id: string;
+  version_id: number;
+  sample_count: number;
+  target_count: number;
+  validation_mode: string;
+  model_generation: { contract_version: number; generation_id: string; process_code: string;
+    schema_revision: number; schema_hash: string };
+  metrics: Record<string, Record<string, unknown>>;
+  interval_calibration: Record<string, Record<string, unknown>>;
+  artifacts: { snapshot_path: string; model_meta: string; scaler: string; models: string[] };
+}
+
+function isArchivedTrainingReceipt(value: unknown, processCode: string, run: string): value is ArchivedTrainingReceipt {
+  const record = (item: unknown): item is Record<string, unknown> =>
+    !!item && typeof item === 'object' && !Array.isArray(item);
+  const positive = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
+  const present = (path: unknown) => typeof path === 'string' && !!path && path.trim() === path;
+  if (!record(value) || value.process_code !== processCode || value.training_run_id !== run ||
+      !positive(value.version_id) || !positive(value.sample_count) || !positive(value.target_count)) return false;
+  const {model_generation: identity, validation_mode: mode, metrics, interval_calibration: intervals, artifacts} = value;
+  if (!record(identity) || identity.contract_version !== 2 || identity.generation_id !== run ||
+      identity.process_code !== processCode || typeof identity.schema_hash !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(identity.schema_hash) || typeof identity.schema_revision !== 'number' ||
+      !Number.isSafeInteger(identity.schema_revision) || identity.schema_revision < 0) return false;
+  if (!record(artifacts) || !present(artifacts.snapshot_path) || !present(artifacts.model_meta) ||
+      !present(artifacts.scaler) || !Array.isArray(artifacts.models) ||
+      artifacts.models.length !== value.target_count || !artifacts.models.every(present)) return false;
+  if (typeof mode !== 'string' || !['random_kfold','group_batch','time_rolling','time_rolling_batch'].includes(mode) ||
+      !record(metrics) || !record(intervals) || Object.keys(metrics).length !== value.target_count ||
+      Object.keys(intervals).length !== value.target_count) return false;
+  return Object.entries(metrics).every(([key, metric]) => {
+    const interval = intervals[key];
+    if (!record(interval) || typeof interval.calibration_n !== 'number' || !Number.isSafeInteger(interval.calibration_n)
+        || interval.calibration_n < 0 || typeof interval.evaluation_n !== 'number'
+        || !Number.isSafeInteger(interval.evaluation_n) || interval.evaluation_n < 0) return false;
+    const coverage = interval.empirical_coverage;
+    if (interval.calibrated === true) {
+      if (interval.status !== 'available' || typeof coverage !== 'number' || !Number.isFinite(coverage) ||
+          coverage < 0 || coverage > 1) return false;
+    } else if (interval.calibrated !== false || interval.status !== 'unavailable' || coverage !== null) return false;
+    return !!key && key.trim() === key && !['status','version','__proto__'].includes(key)
+      && Object.prototype.hasOwnProperty.call(intervals, key) && record(metric)
+      && metric.validation_mode === mode && interval.split_mode === mode
+      && (metric.r2 === null || (typeof metric.r2 === 'number' && Number.isFinite(metric.r2)));
+  });
+}
+
 export class MLBridgeService {
+  private trainingSubmissions = 0;
+  private lifecycleBusy = false;
+
+  /** 发起写请求和手动启停不交叉；真正训练中的作业仍由侧车清点。 */
+  private async submitTraining<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.lifecycleBusy) throw new Error('ML 服务正在启停，请稍后训练。');
+    this.trainingSubmissions++;
+    try { return await operation(); } finally { this.trainingSubmissions--; }
+  }
+
+  async withManualLifecycle<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.lifecycleBusy || this.trainingSubmissions) {
+      throw Object.assign(new Error('ML 服务正在启停或接收训练请求，请稍后再试。'), { code: 'ML_LIFECYCLE_BUSY' });
+    }
+    this.lifecycleBusy = true;
+    try { return await operation(); } finally { this.lifecycleBusy = false; }
+  }
+
+  async assertNoActiveTraining(): Promise<void> {
+    let result: { ok?: boolean; active?: boolean };
+    try { result = await this.callMLService('/training_activity', {}, 3000); }
+    catch {
+      throw Object.assign(new Error('无法确认侧车是否正在训练，本次未中断服务。'), { code: 'ML_TRAINING_STATE_UNKNOWN' });
+    }
+    if (result?.ok !== true || typeof result.active !== 'boolean') {
+      throw Object.assign(new Error('无法确认侧车是否正在训练，本次未中断服务。'), { code: 'ML_TRAINING_STATE_UNKNOWN' });
+    }
+    if (result.active) {
+      throw Object.assign(new Error('仍有训练进行中，请等待该训练结束后重试。'), { code: 'ML_TRAINING_ACTIVE' });
+    }
+  }
   private readonly serviceUrl = resolveMlServiceUrl();
   private healthChecked = false;
   private healthAvailable = false;
@@ -415,7 +516,7 @@ export class MLBridgeService {
 
     const payload: Record<string, unknown> = {
       task_id: context.task_id,
-      task_context: context.context_json,
+      task_context: predictionContextForTask(getDatabase(), context.task_id, context.context_json, processCode),
       // #18/#25 P4：按任务所属工艺路由到对应工艺模型（缺省→默认工艺 needle_coke）
       process_code: processCode,
     };
@@ -453,7 +554,8 @@ export class MLBridgeService {
    * **绝不调用 saveMLPrediction**，避免把非生产参考覆盖进任务的生产预测缓存。
    * 健康检查失败时抛错，由调用方记录未使用并继续可选 ML 之外的分析链。
    */
-  async predictEphemeral(context: { task_id: number; context_json: Record<string, unknown> }): Promise<MLPredictionOutput> {
+  async predictEphemeral(context: { task_id: number; context_json: Record<string, unknown> },
+    expected?: {processCode:string;trainingRunId:string;confirm():void}): Promise<MLPredictionOutput> {
     this.assertProcessCodeForPredict(context.task_id, 'predictEphemeral');
     const processCode = this.processCodeForTask(context.task_id);
     if (processCode) this.assertProductionModelEligible(processCode, 'predictEphemeral');
@@ -461,14 +563,20 @@ export class MLBridgeService {
     if (!healthy) throw new Error('ML 服务不可用（健康检查失败）');
     await this.awaitProcessEngineReady(processCode);
     const modelRunId = await this.assertLoadedModelIsActive(processCode);
+    if (expected) {
+      expected.confirm();
+      if (!isProductionMode() || processCode !== expected.processCode || !modelRunId || modelRunId !== expected.trainingRunId)
+        throw new MlLoadedModelMismatchError('正式分析证据的工艺或上岗版本已变更');
+    }
     const output = await this.callVersionedPredict({
       task_id: context.task_id,
-      task_context: context.context_json,
+      task_context: predictionContextForTask(getDatabase(), context.task_id, context.context_json, processCode, true),
       process_code: processCode,
       ...(modelRunId ? { training_run_id: modelRunId } : {}),
     }, modelRunId, processCode);
     // V6.1 M9：反事实复算同样不得把阻断当成「预测出空结果」——调用方按异常降级为
     // unverifiable，而不是拿一份空对照去宣称「施加建议后无变化」。
+    expected?.confirm();
     this.assertFeatureContractNotBlocked(output);
     this.assertPredictionNotAbstained(output);
     return output;
@@ -534,10 +642,14 @@ export class MLBridgeService {
     const db = getDatabase();
     const modelId = Number(modelRegistryId);
     const row = Number.isSafeInteger(modelId) && modelId > 0 ? db.prepare(`SELECT r.id, r.status, r.process_code, r.training_run_id,
-        run.created_by_user_id, run.source_type, run.status AS run_status, run.data_origin, run.source_reference,
+        r.training_run_evidence_id,r.dataset_sha256,run.created_by_user_id, run.source_type, run.status AS run_status, run.data_origin, run.source_reference,
         run.dataset_snapshot_json, run.training_config_json
-      FROM ml_model_registry r JOIN model_training_runs run ON run.id=r.training_run_evidence_id WHERE r.id=?`).get(modelId) as {
+      FROM ml_model_registry r JOIN model_training_runs run ON run.id=r.training_run_evidence_id
+        AND run.training_run_id=r.training_run_id AND run.process_code=r.process_code
+        AND run.dataset_sha256=r.dataset_sha256 AND run.lineage_status='active'
+      WHERE r.id=?`).get(modelId) as {
         id: number; status: string; process_code: string; training_run_id: string | null; created_by_user_id: number | null;
+        training_run_evidence_id: number; dataset_sha256: string;
         source_type: string | null; run_status: string; data_origin: string | null; source_reference: string | null;
         dataset_snapshot_json: string; training_config_json: string | null;
       } | undefined : undefined;
@@ -558,11 +670,11 @@ export class MLBridgeService {
     }
     const taskId = Number(rawPackage?.task_id);
     const task = Number.isSafeInteger(taskId) && taskId > 0
-      ? db.prepare('SELECT process_code, data_origin FROM analysis_tasks WHERE id=?').get(taskId) as { process_code: string | null; data_origin: string | null } | undefined
+      ? db.prepare('SELECT process_code, data_origin, production_batch_id FROM analysis_tasks WHERE id=?').get(taskId) as
+        { process_code: string | null; data_origin: string | null; production_batch_id: string | null } | undefined
       : undefined;
-    if (!task || String(task.process_code || '').trim() !== row.process_code
-      || (NON_EVIDENCE_DATA_ORIGINS as readonly string[]).includes(String(task.data_origin || ''))) {
-      throw new ShadowPredictionRefusedError('SHADOW_TASK_NOT_OBSERVABLE', '影子预测拒绝：任务不存在、不属于该模型的工艺，或其数据来源是演示 / 测试');
+    if (!task || task.process_code !== row.process_code || !isEngineAdmittedOrigin(task.data_origin)) {
+      throw new ShadowPredictionRefusedError('SHADOW_TASK_NOT_OBSERVABLE', '影子预测拒绝：任务不存在、工艺不匹配或没有可核验的导入或生产来源');
     }
     let targets: string[] = [];
     try {
@@ -571,8 +683,12 @@ export class MLBridgeService {
     } catch { targets = []; }
     if (targets.length === 0) throw new ShadowPredictionRefusedError('SHADOW_MODEL_NOT_FOUND', '影子预测拒绝：训练收据没有声明预测目标');
 
-    if (!(await this.isHealthy())) throw new Error('ML 服务不可用（健康检查失败）');
-    await this.awaitProcessEngineReady(row.process_code);
+    // The global health endpoint describes the default bundle, not this candidate.
+    // Wait for this process and still require an exact loadable training version.
+    const health = await this.awaitProcessEngineReady(row.process_code);
+    if (!health || health.status !== 'ok' || !['ready','degraded'].includes(health.service_state)) {
+      throw new Error('当前候选工艺的 ML 服务未就绪');
+    }
     // H10：显式请求候选自己的版本；侧车不能加载该版本（不存在 / 工件不全 / 校验失败）就拒绝，绝不回退到别的版本。
     const candidateRunId = String(row.training_run_id || '').trim();
     if (!candidateRunId) {
@@ -589,7 +705,9 @@ export class MLBridgeService {
     let modelFailure = false;
     try {
       output = await this.callVersionedPredict({
-        task_id: taskId, task_context: rawPackage.context_json, process_code: row.process_code, training_run_id: candidateRunId,
+        task_id: taskId,
+        task_context: predictionContextForTask(db, taskId, rawPackage.context_json, row.process_code),
+        process_code: row.process_code, training_run_id: candidateRunId,
       }, candidateRunId, row.process_code);
       this.assertFeatureContractNotBlocked(output);
       this.assertModelBackedPrediction(output, row.process_code);
@@ -603,6 +721,19 @@ export class MLBridgeService {
     const oodFlag = oodStatus === 'out_of_dist' ? true : (oodStatus === 'in_dist' || oodStatus === 'near_boundary' ? false : null);
     const parsed = modelFailure || !output ? [] : parsePredictionTargets(output.prediction_json);
     const byField = new Map(parsed.map(item => [item.field_code, item] as const));
+    // An awaited sidecar request must not relabel an old prediction with a newer batch.
+    // Recheck the epoch and task owner before recording even a failed attempt.
+    const live = db.prepare(`SELECT 1 FROM ml_model_registry m
+      JOIN model_training_runs train ON train.id=m.training_run_evidence_id AND train.process_code=m.process_code
+        AND train.training_run_id=m.training_run_id AND train.dataset_sha256=m.dataset_sha256
+      JOIN analysis_tasks t ON t.id=? AND t.process_code=m.process_code
+      WHERE m.id=? AND m.status IN ('candidate','validated') AND m.process_code=? AND m.training_run_id=?
+        AND m.training_run_evidence_id=? AND m.dataset_sha256=? AND train.status=?
+        AND train.lineage_status='active' AND train.data_origin=? AND train.created_by_user_id=?
+        AND t.data_origin=? AND t.production_batch_id IS ?`).get(taskId,modelId,row.process_code,candidateRunId,
+          row.training_run_evidence_id,row.dataset_sha256,row.run_status,row.data_origin,DATA_ENGINE_USER_ID,
+          task.data_origin,task.production_batch_id);
+    if (!live) throw new ShadowPredictionRefusedError('SHADOW_TASK_NOT_OBSERVABLE', '预测等待期间模型、来源或任务批次已变化，本次不登记');
     const result = { model_registry_id: modelId, task_id: taskId, written: 0, duplicated: 0, failed: 0, ood_status: oodStatus as string | null };
     for (const target of targets) {
       const item = byField.get(target);
@@ -797,12 +928,14 @@ export class MLBridgeService {
 
   /** C4s：严格离线批次检索；缺 SHAP 或轨迹时 ML 端会显式降级，不生成伪完整证据。 */
   async similarBatches(payload: {
-    query: { features: Record<string, number>; trajectory?: number[] };
-    candidates: Array<{ batch_id?: string | number; id?: string | number; features: Record<string, number | null>; trajectory?: number[] }>;
+    process_code: string;
+    query: { process_code: string; batch_id: string | number; features: Record<string, number>; trajectory?: number[] };
+    candidates: Array<{ process_code: string; batch_id: string | number; id?: string | number; features: Record<string, number | null>; trajectory?: number[] }>;
     shap_importance?: Record<string, number>;
     top_k?: number;
   }): Promise<{
-    ok: boolean; available?: boolean; matches?: Array<{
+    ok: boolean; process_code?: string; available?: boolean; matches?: Array<{
+      process_code: string;
       batch_id: string | number; similarity: number; static_mahalanobis_distance: number | null;
       trajectory_dtw_distance: number | null; evidence_status: 'COMPLETE' | 'PARTIAL'; evidence_reasons: string[];
     }>; feature_count?: number; warnings?: string[]; reason?: string; error?: string;
@@ -810,34 +943,125 @@ export class MLBridgeService {
     return this.callMLService('/similar_batches', payload);
   }
 
-  /**
-   * P5-4/G4/C2b：主进程提供安全边界；ML 端先以硬极值、步限、机制区间约束
-   * 收缩候选域，再计算 EI/探索评分。新增字段均可选，保持既有调用方兼容。
-   */
-  async suggestSampling(payload: {
-    bounds: Record<string, [number, number]>;
-    limits: Record<string, [number, number]>;
-    max_step_change?: Record<string, number>;
-    current_values?: Record<string, number>;
-    uncertainty?: Record<string, number>;
-    mechanism_constraints?: Array<{ id: number; name: string; expr: unknown; criterion_type: 'ratio' | 'range' | 'boolean'; deviation_pct?: number | null; range_lo?: number | null; range_hi?: number | null; invalid_reason?: string }>;
-    acquisition?: 'ei' | 'explore' | 'auto';
-    top_k?: number;
+  /** GP-BO 只消费主进程在任务授权后编译的约束集，不接受裸请求。正式版自动核对上岗模型，调试必须显式选版。 */
+  async suggestSampling(request: {
+    process_code: string;
+    task_id: number;
+    training_run_id?: string;
+    acquisition: 'explore' | 'auto';
+    top_k: number;
     target?: string;
-    process_code?: string;
-    constraint_set_sha256?: string;
-    /**
-     * EI 优化方向。独立主动采样入口历史上固定按最小化计算，故缺省仍为
-     * minimize；DOE 战役必须传入其 objective_sense，避免“最大化”被反向推荐。
-     */
-    sense?: 'maximize' | 'minimize';
-  }): Promise<{
+    measured: string[];
+    uncertainty: Record<string, number>;
+  }, set: ConstraintSet, confirmAccess?: () => void): Promise<{
+    served_training_run_id?: string; process_code?: string; task_id?: number; constraint_set_sha256?: string;
     ok: boolean;
     suggestions?: Array<{ optimizer_generated: true; combo: Record<string, number>; score: number; predicted_value: number | null; interval_width: number | null; gp_mean: number | null; gp_std: number | null; interval_validation?: { passed: boolean; checks: Array<Record<string, unknown>> } }>;
     acquisition_used?: string; fallback_reason?: string | null; target?: string | null; available_targets?: string[]; n_candidates?: number; adjustable?: string[]; note?: string; error?: string; code?: string; constraint_blocked?: boolean; constraint_reason?: string;
   }> {
-    const runId = await this.resolveEndpointVersion(payload.process_code, (payload as { training_run_id?: unknown }).training_run_id, true);
-    return this.callVersionedEndpoint('/suggest_sampling', payload as unknown as Record<string, unknown>, undefined, runId, payload.process_code);
+    if (!set || set.operation !== 'GPBO' || !request?.process_code?.trim() || set.process_code !== request.process_code ||
+        !Number.isSafeInteger(request.task_id) || request.task_id <= 0 || set.task_id !== request.task_id ||
+        !Array.isArray(request.measured) || !['auto', 'explore'].includes(request.acquisition) ||
+        !Number.isSafeInteger(request.top_k) || request.top_k < 1 || request.top_k > 10) {
+      throw new Error('采样缺少主进程编译的同任务约束');
+    }
+    const { process_code, task_id, acquisition, top_k, target, uncertainty } = request;
+    const opt = constraintCompilerService.toOptimizerPayload(set);
+    const { content_sha256: digest, ...source } = set;
+    const { bounds, max_step_change, mechanism_constraints } = set.adapters.gpbo;
+    // 摘要格式不是身份证明；重新计算源码集，再逐项核对优化器投影，缺一项也不能降级到旧协议。
+    if (constraintSetSha256(source) !== digest || opt.constraint_set_sha256 !== digest ||
+        !['READY', 'DEGRADED'].includes(set.status) || opt.constraint_status !== set.status ||
+        set.failure_codes.length || !isDeepStrictEqual(opt.constraint_failures, []) ||
+        !isDeepStrictEqual(opt.mv_whitelist, set.mv_whitelist) || !isDeepStrictEqual(opt.current_values, set.current_values) ||
+        !isDeepStrictEqual(opt.bounds, bounds) || !isDeepStrictEqual(opt.limits, set.adapters.what_if.limits) ||
+        !isDeepStrictEqual(opt.max_step_change, max_step_change) || !isDeepStrictEqual(opt.mechanism_constraints, mechanism_constraints)) {
+      throw new Error('采样约束编译失败或证据不一致');
+    }
+    const mv = new Set(set.mv_whitelist);
+    // 三层任务值共用同一摘要，但仅发送前置核对过的本任务过程实测。非 MV 可作基准，不能进入搜索框。
+    const current_values = Object.fromEntries(request.measured.map(code => [code, set.current_values[code]]));
+    if (!mv.size || mv.size !== set.mv_whitelist.length ||
+        Object.values(current_values).some(value => !Number.isFinite(value)) ||
+        set.mv_whitelist.some(code => !code || classifyWindowFeatureKey(code).entryId !== 'window.mean' ||
+          !Number.isFinite(current_values[code]) || !bounds[code] || !bounds[code].every(Number.isFinite) ||
+          bounds[code][0] >= bounds[code][1])) {
+      throw new Error('可调参数白名单、实测工况或安全边界无效');
+    }
+    const rules = mechanism_constraints.map((item, index) => ({
+      id: index + 1, name: item.constraint_id, expr: item.expr, criterion_type: 'boolean', range_lo: null, range_hi: null,
+    }));
+    const payload = {
+      process_code, task_id, acquisition, top_k, ...(target ? { target } : {}), uncertainty,
+      bounds: Object.fromEntries(set.mv_whitelist.map(code => [code, bounds[code]])),
+      limits: Object.fromEntries(set.adapters.what_if.limits.map(row => [row.field_code, [row.min, row.max]])),
+      max_step_change: opt.max_step_change, mechanism_constraints: rules, current_values,
+      mv_whitelist: opt.mv_whitelist, constraint_set_sha256: opt.constraint_set_sha256,
+      constraint_status: opt.constraint_status, constraint_failures: opt.constraint_failures,
+    };
+    // 通用 resolveEndpointVersion 遇到显式版本会跳过预检；采样不能走那个分支。
+    const mode = getActiveMode();
+    const explicit = Object.hasOwn(request, 'training_run_id');
+    let runId: string;
+    if (mode === 'PRODUCTION') {
+      if (explicit) throw new MlLoadedModelMismatchError('生产模式只能使用本工艺已上岗版本，不接受自选模型版本');
+      const active = await this.resolveEndpointVersion(process_code, undefined, true);
+      if (!active) throw new MlLoadedModelMismatchError('主动采样需要本工艺已核验的上岗版本');
+      runId = active;
+    } else {
+      // 与 TrainingEngine.normalize_version_id 一致：不得 trim、补全或把空值解释为最近版本。
+      const selected = request.training_run_id;
+      if (mode !== 'DEVELOPMENT' || !explicit || typeof selected !== 'string' ||
+          !/^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?$/.test(selected)) {
+        throw new MlLoadedModelMismatchError('调试采样必须明确选择本工艺的模型版本');
+      }
+      runId = selected;
+      // 用版本引擎实际加载后的身份核对工艺与版本，不用最近训练或生产上岗指针代替。
+      const status = await this.callMLService<Record<string, unknown>>(
+        '/model_version_status', { process_code, training_run_id: runId }, 60000,
+      ).catch(() => { throw new MlLoadedModelMismatchError('调试所选版本无法加载，请核对工艺和版本'); });
+      if (status?.ok !== true || status.loadable !== true || status.process_code !== process_code || status.training_run_id !== runId) {
+        throw new MlLoadedModelMismatchError('调试版本与侧车已加载的工艺或模型版本不一致');
+      }
+    }
+    if (getActiveMode() !== mode) throw new MlLoadedModelMismatchError('采样预检期间运行模式已切换');
+    confirmAccess?.();
+    type Result = Awaited<ReturnType<MLBridgeService['suggestSampling']>>;
+    const result = await this.callVersionedEndpoint<Result>('/suggest_sampling', payload, undefined, runId, process_code);
+    if (getActiveMode() !== mode || result?.served_training_run_id !== runId) {
+      throw new MlLoadedModelMismatchError('采样期间运行模式或模型版本已变化');
+    }
+    const blocked = (reason: string): Result => ({
+      ok: false, suggestions: [], constraint_blocked: true, constraint_reason: reason, code: reason,
+    });
+    if (result.suggestions === undefined || (Array.isArray(result.suggestions) && !result.suggestions.length)) return result;
+
+    // 不发布无同任务回执、冒用旧版或越权的结果。整批拒绝而非只摘掉越界键，避免改变预测点。
+    const adjustable = result.adjustable;
+    if (result.ok !== true || result.constraint_blocked || !Array.isArray(result.suggestions) ||
+        result.suggestions.length > top_k || result.process_code !== process_code || result.task_id !== task_id ||
+        result.constraint_set_sha256 !== digest || (target && result.target !== target) ||
+        (result.acquisition_used !== 'interval_ood' && !(acquisition === 'explore' && result.acquisition_used === 'explore')) ||
+        !Array.isArray(adjustable) || !adjustable.length || new Set(adjustable).size !== adjustable.length ||
+        adjustable.some(code => !mv.has(code)) || (mode === 'PRODUCTION' && await this.resolveEndpointVersion(process_code) !== runId)) {
+      return blocked('SAMPLING_RECEIPT_MISMATCH');
+    }
+    for (const item of result.suggestions) {
+      const checks = item?.interval_validation?.checks;
+      if (item?.interval_validation?.passed !== true || !Array.isArray(checks) || checks.length !== rules.length ||
+          rules.some((rule, i) => checks[i]?.id !== rule.id || checks[i]?.name !== rule.name || checks[i]?.passed !== true)) {
+        return blocked('MECHANISM_INTERVAL_VALIDATION_MISSING');
+      }
+      const point = item.combo;
+      if (item.optimizer_generated !== true || !Number.isFinite(item.score) || !Number.isFinite(item.predicted_value) ||
+          !point || typeof point !== 'object' || Array.isArray(point) || Object.keys(point).length !== adjustable.length ||
+          adjustable.some(code => !Object.hasOwn(point, code) || !Number.isFinite(point[code]) ||
+            point[code] < bounds[code][0] || point[code] > bounds[code][1]) ||
+          !constraintCompilerService.evaluateCandidate(set, point).passed) {
+        return blocked('SAMPLING_COMBO_REJECTED');
+      }
+    }
+    return result;
   }
 
   /**
@@ -867,6 +1091,37 @@ export class MLBridgeService {
   }
 
   /**
+   * 侧车 schema 是缓存。必须回显同一工艺和配置版本；连接通但用了其他 schema 也拒绝入池。
+   */
+  async publishTrainingConfig(config: TrainingConfig) {
+    const result = await this.callMLService<{
+      ok: boolean; process_code?: string; config_revision?: number; error?: string; code?: string;
+    }>('/set_schema', trainingConfigRequest(config));
+    if (result?.ok !== true || result.process_code !== config.processCode || result.config_revision !== config.revision) {
+      throw new TrainingConfigError(result?.code || 'TRAINING_CONFIG_ACK_MISMATCH',
+        result?.error || '侧车未确认当前工艺与配置版本，已停止入池。');
+    }
+    return result;
+  }
+
+  async trainConfiguredSamples(
+    config: TrainingConfig,
+    samples: Record<string, unknown>[],
+    trainingRunId: string,
+    replacePool: boolean,
+    featureSchemaHash: string,
+  ) {
+    if (readTrainingConfig(getDatabase(), config.processCode)?.revision !== config.revision) {
+      throw new TrainingConfigError('TRAINING_CONFIG_REVISION_MISMATCH', '训练配置已变化，请按新版本重新发起。');
+    }
+    await this.publishTrainingConfig(config);
+    const { validation, override } = trainingValidationForSamples(config, samples);
+    const result = await this.trainFromSamples(samples, config.processCode, trainingRunId, replacePool, featureSchemaHash,
+      { revision: config.revision, validationOverride: override });
+    return { result, validation };
+  }
+
+  /**
    * 从 JSON 样本列表训练模型（异步，立即返回）
    */
   async trainFromSamples(
@@ -879,6 +1134,7 @@ export class MLBridgeService {
      * 侧车据此拒收与池内不同口径的样本——升版后同名列换语义，混训出的指标不可解释。
      */
     featureSchemaHash?: string,
+    contract?: { revision: number; validationOverride?: { mode?: string; group_field: string | null; time_field: string | null; folds: number } },
   ): Promise<{ ok: boolean; added?: number; total?: number; error?: string; code?: string }> {
     // #18/#25 P4b：按工艺路由训练池（缺省 → Python 端默认 needle_coke 引擎束）
     const payload: Record<string, unknown> = { samples };
@@ -886,27 +1142,58 @@ export class MLBridgeService {
     if (trainingRunId) payload.training_run_id = trainingRunId;
     if (replacePool) payload.replace_pool = true;
     if (featureSchemaHash) payload.window_feature_schema_hash = featureSchemaHash;
-    return this.callMLService('/train', payload, ML_SERVICE_TIMEOUT);
+    if (contract) {
+      payload.config_revision = contract.revision;
+      if (contract.validationOverride) payload.validation_override = contract.validationOverride;
+    }
+    return this.submitTraining(() => this.callMLService<{ ok: boolean; added?: number; total?: number; error?: string; code?: string }>('/train', payload, ML_SERVICE_TIMEOUT));
   }
 
   /**
    * 从 Excel 文件路径训练模型（异步，立即返回）
    */
-  async trainFromExcel(filePath: string): Promise<{ ok: boolean; message?: string; error?: string }> {
-    return this.callMLService('/train_from_excel', { file_path: filePath }, ML_SERVICE_TIMEOUT);
+  async trainFromExcel(filePath: string, processCode: string, fileSha: string,
+    config: ExcelTrainingConfig, trainingRunId: string): Promise<{
+    ok: boolean; message?: string; error?: string; process_code?: string; training_run_id?: string;
+  }> {
+    return this.submitTraining(() => this.callMLService('/train_from_excel', {
+      file_path: filePath, process_code: processCode, expected_sha256: fileSha, excel_config: config,
+      training_run_id: trainingRunId,
+    }, ML_SERVICE_TIMEOUT));
+  }
+
+  async awaitExcelTrainingOutcome(processCode: string, trainingRunId: string, budgetMs = 30 * 60_000): Promise<ExcelTrainingOutcome> {
+    const until = Date.now() + budgetMs;
+    let missing = 0;
+    while (Date.now() < until) {
+      try {
+        const outcome = await this.callMLService<ExcelTrainingOutcome>('/excel_training_outcome',
+          { process_code: processCode, training_run_id: trainingRunId }, ML_STATUS_REQUEST_TIMEOUT_MS);
+        if (outcome.process_code === processCode && outcome.training_run_id === trainingRunId) {
+          if (outcome.status === 'done' || outcome.status === 'failed') return outcome;
+          missing = outcome.status === 'training' ? 0 : missing + 1;
+        } else missing++;
+      } catch { missing++; }
+      if (missing >= 8) break; // 服务退出或无本作业；不能用旧模型代替。
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    return { status: 'unknown', process_code: processCode, training_run_id: trainingRunId,
+      message: '未能确认本次 Excel 训练已结束；请核对该工艺的训练历史。' };
   }
 
   /**
    * 训练前只读预检：返回列匹配 / 行级有效性 / 与池内重复统计（不写数据池、不触发训练）。
    */
-  async validateExcel(filePath: string): Promise<{
-    ok: boolean; error?: string;
+  async validateExcel(filePath: string, processCode: string, fileSha: string, config: ExcelTrainingConfig): Promise<{
+    ok: boolean; error?: string; process_code?: string; file_sha256?: string;
     total?: number; trainable?: number; missing_label_rows?: number; missing_feature_rows?: number;
     dup_in_file?: number; dup_in_pool?: number; new_trainable?: number;
     feat_cols?: string[]; label_cols?: string[]; missing_features?: string[]; missing_labels?: string[];
     fuzzy_applied?: string[]; pool_size?: number; enough?: boolean;
   }> {
-    return this.callMLService('/validate_excel', { file_path: filePath }, 30000);
+    return this.callMLService('/validate_excel', {
+      file_path: filePath, process_code: processCode, expected_sha256: fileSha, excel_config: config,
+    }, 30000);
   }
 
   /**
@@ -1038,13 +1325,19 @@ export class MLBridgeService {
    * P2-T6：Pareto 多目标，num_pareto_solutions >= 2 时返回 pareto_solutions 数组
    */
   async reverseInfer(payload: {
+    task_id?: number;
+    training_run_id?: string;
+    prediction_context?: Record<string, unknown>;
+    current_values?: Record<string, number>;
+    mv_whitelist?: string[];
+    constraint_set_sha256?: string;
     target_values: Record<string, number>;
     feature_bounds?: Record<string, [number, number]>;
     fixed_features?: Record<string, number>;
     method?: 'differential_evolution' | 'minimize';
     /** P2-T3：物理约束 */
     physical_constraints?: {
-      mass_balance?: { indices: number[]; total: number; tolerance: number };
+      mass_balance?: { indices: number[]; total: number; tolerance: number } | Array<{ features:string[]; total:number; tolerance:0 }>;
       monotone_pairs?: Array<[number, number]>;
     };
     /** P2-T6：Pareto 方案数量（>= 2 时启用多目标模式，返回 pareto_solutions） */
@@ -1060,6 +1353,9 @@ export class MLBridgeService {
     process_code?: string;
   }): Promise<{
     ok: boolean;
+    contract?: string; diagnostic_only?: boolean; process_code?: string; served_training_run_id?: string;
+    task_id?: number; constraint_set_sha256?: string; in_domain?: boolean; reached?: boolean;
+    reference_ranges?: Array<{feature:string; lower:number; upper:number}>;
     /** 单目标模式字段 */
     converged?: boolean;
     refinement_converged?: boolean;
@@ -1241,6 +1537,26 @@ export class MLBridgeService {
     }, 10000);
   }
 
+  /** No public IPC. The monitor's unversioned cluster centers are not evidence. */
+  async clusterInfoForTask(taskId:number,context:Record<string,unknown>,
+    expected:{processCode:string;trainingRunId:string;confirm():void}) {
+    expected.confirm();
+    const pc=this.processCodeForTask(taskId), run=expected.trainingRunId;
+    if (!pc || pc!==expected.processCode || !run || !isProductionMode()) return null;
+    this.assertProductionModelEligible(pc,'predictEphemeral');
+    if(await this.assertLoadedModelIsActive(pc)!==run) return null;
+    expected.confirm();
+    if(!isProductionMode() || this.processCodeForTask(taskId)!==pc) return null;
+    const prediction_context={...predictionContextForTask(getDatabase(),taskId,context,pc),task_id:taskId,process_code:pc};
+    const result=await this.callVersionedEndpoint<Record<string,unknown>>('/cluster_info',
+      {task_id:taskId,process_code:pc,prediction_context},5000,run,pc);
+    expected.confirm();
+    const count=result.n_clusters, id=result.cluster_id;
+    if (!isProductionMode()||result.ok!==true||result.task_id!==taskId||result.process_code!==pc||result.served_training_run_id!==run||
+        typeof count!=='number'||!Number.isSafeInteger(count)||typeof id!=='number'||!Number.isSafeInteger(id)||id<0||id>=count) return null;
+    return {id,count};
+  }
+
   /**
    * ADV-4：获取 K-Means 工况分群信息（簇数量、样本分布、簇中心向量）
    */
@@ -1302,24 +1618,18 @@ export class MLBridgeService {
    * 按 `training_run_id` 匹配而不是取最后一条：并发/重试时"最后一条"可能是别人的训练，
    * 那样注册证据会指向另一次训练的工件，比拿不到更糟。
    */
-  async trainingVersionFor(trainingRunId: string, processCode?: string): Promise<{
-    version_id?: number; training_run_id?: string; sample_count?: number; target_count?: number;
-    artifacts?: { snapshot_path?: string; model_meta?: string; scaler?: string; models?: string[] };
-  } | null> {
-    const wanted = String(trainingRunId || "").trim();
-    if (!wanted) return null;
+  async trainingVersionFor(trainingRunId: string, processCode?: string): Promise<ArchivedTrainingReceipt | null> {
+    if (typeof trainingRunId !== 'string' || !trainingRunId || trainingRunId.trim() !== trainingRunId ||
+        typeof processCode !== 'string' || !processCode || processCode.trim() !== processCode) return null;
     try {
-      const payload: Record<string, unknown> = {};
-      if (processCode) payload.process_code = processCode;
-      const res = await this.callMLService<{ ok?: boolean; versions?: Array<Record<string, unknown>> }>('/training_versions', payload);
-      const versions = Array.isArray(res?.versions) ? res.versions : [];
-      for (let i = versions.length - 1; i >= 0; i -= 1) {
-        const row = versions[i];
-        if (String(row?.training_run_id || "").trim() === wanted) return row as never;
-      }
-      return null;
+      const res = await this.callMLService<{ ok?: boolean; versions?: unknown[] }>('/training_versions', {
+        process_code: processCode, training_run_id: trainingRunId,
+      });
+      // Legacy sidecars return a list without frozen per-target evidence. Never use it as a receipt.
+      if (res?.ok !== true || !Array.isArray(res.versions) || res.versions.length !== 1) return null;
+      const row = res.versions[0];
+      return isArchivedTrainingReceipt(row, processCode, trainingRunId) ? row : null;
     } catch {
-      // 取不到就返回 null：调用方据此如实落"没有工件清单"，由注册闸阻断，不编造路径。
       return null;
     }
   }
@@ -1345,17 +1655,32 @@ export class MLBridgeService {
         last = await this.getTrainStatus(processCode);
         everReachable = true;
         consecutiveUnreachable = 0;
-        if (String(last.status || '').toLowerCase() !== 'training') {
-          const failed = String(last.status || '').toLowerCase() === 'failed'
-            || last.training_code === 'TRAINING_FAILED';
+        const failed = last?.status === 'failed' || last?.training_code === 'TRAINING_FAILED';
+        if (failed || last?.status !== 'training') {
+          // A loaded model by itself is not a successful status. This is a
+          // transport check only; version ownership is checked separately.
+          const ack = last as (MLTrainStatus & { ok?: unknown }) | null;
+          const sampleCount = Number.isSafeInteger(ack?.sample_count) && ack && ack.sample_count > 0
+            ? ack.sample_count : 0;
+          const loaded = ack?.model_loaded === true;
+          const metrics = ack?.metrics && typeof ack.metrics === 'object' && !Array.isArray(ack.metrics)
+            ? ack.metrics : null;
+          const complete = (ack?.status === 'idle' || ack?.status === 'done') &&
+            ack.training_code === 'TRAINING_IDLE' && ack.service_state === 'ready' &&
+            ack.ml_available === true && (ack.ok === undefined || ack.ok === true) &&
+            loaded && sampleCount > 0 && metrics !== null;
+          if (!failed && !complete) {
+            return { trained:false, timedOut:false, status:'unconfirmed', metrics:{}, modelLoaded:loaded, sampleCount,
+              message:'训练状态缺少完整、一致的完成回执，请核对本次训练记录。' };
+          }
           return {
-            trained: !failed && !!last.model_loaded,
+            trained: complete,
             timedOut: false,
-            status: String(last.status || ''),
+            status: failed ? 'failed' : last.status,
             message: String(last.message || ''),
-            metrics: (last.metrics || {}) as Record<string, unknown>,
-            modelLoaded: !!last.model_loaded,
-            sampleCount: Number(last.sample_count || 0),
+            metrics: metrics ?? {},
+            modelLoaded: loaded,
+            sampleCount,
           };
         }
       } catch (error) {
@@ -1389,8 +1714,8 @@ export class MLBridgeService {
       status: last ? String(last.status || '') : 'unknown',
       message: last ? String(last.message || '') : '训练状态未知（状态查询始终未返回）',
       metrics: (last?.metrics || {}) as Record<string, unknown>,
-      modelLoaded: !!last?.model_loaded,
-      sampleCount: Number(last?.sample_count || 0),
+      modelLoaded: last?.model_loaded === true,
+      sampleCount: last && Number.isSafeInteger(last.sample_count) && last.sample_count > 0 ? last.sample_count : 0,
     };
   }
 

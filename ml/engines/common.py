@@ -113,7 +113,7 @@ def _predict_model(model, X_scaled, model_type: str, xgb_module=None):
     else:
         # sklearn RandomForestRegressor 和 LightGBM 均支持 numpy array 直接预测
         return model.predict(X_scaled)
-def _select_pls_components(np, PLSRegression, KFold, mae_fn, X_t, y_t):
+def _select_pls_components(np, PLSRegression, KFold, mae_fn, X_t, y_t, prepared=None):
     """G1：CV 自动选 PLS 成分数（候选 2~min(10, n/5, n_features)，KFold CV-MAE 最小者）。
     样本/特征过少时退化为 1~2 成分。"""
     n, d = X_t.shape
@@ -128,14 +128,15 @@ def _select_pls_components(np, PLSRegression, KFold, mae_fn, X_t, y_t):
     best_k, best_mae = candidates[0], float('inf')
     for k in candidates:
         maes = []
-        for tr, vl in kf.split(X_t):
+        splits=([(p.train_indices,p.valid_indices,p) for p in prepared] if prepared is not None else [(tr,vl,None) for tr,vl in kf.split(X_t)])
+        for tr, vl, fold in splits:
             if len(tr) <= k:   # 成分数不能超过训练样本
                 continue
             try:
                 m = PLSRegression(n_components=k)
-                m.fit(X_t[tr], y_t[tr])
-                p = np.asarray(m.predict(X_t[vl])).ravel()
-                maes.append(float(mae_fn(y_t[vl], p)))
+                m.fit(fold.train_x if fold else X_t[tr], fold.train_y if fold else y_t[tr])
+                p = np.asarray(m.predict(fold.valid_x if fold else X_t[vl])).ravel()
+                maes.append(float(mae_fn(fold.valid_y if fold else y_t[vl], p)))
             except Exception:
                 pass
         if maes:
@@ -217,7 +218,7 @@ def _spearman_rho(np, a, b):
 
 def _search_xgb_hyperparams(np, xgb, X_t, y_t, kf, mae_fn, base_params,
                              mono_constraints=None, n_trials=30, time_budget_s=60.0, seed=42,
-                             sample_weight=None, num_boost_round=200):
+                             sample_weight=None, num_boost_round=200, prepared=None):
     """P6-3 超参轻量搜索：random search + KFold CV-MAE 选优（仅 XGBoost）。
 
     复用调用方传入的 kf（KFold(shuffle=True, random_state=整数) 在重复 .split()
@@ -263,12 +264,13 @@ def _search_xgb_hyperparams(np, xgb, X_t, y_t, kf, mae_fn, base_params,
         if mono_constraints is not None:
             params['monotone_constraints'] = mono_constraints
         fold_maes = []
-        for tr_idx, vl_idx in kf.split(X_t):
-            _dtr = xgb.DMatrix(X_t[tr_idx], label=y_t[tr_idx],
+        splits=([(p.train_indices,p.valid_indices,p) for p in prepared] if prepared is not None else [(tr,vl,None) for tr,vl in kf.split(X_t)])
+        for tr_idx, vl_idx, fold in splits:
+            _dtr = xgb.DMatrix(fold.train_x if fold else X_t[tr_idx], label=fold.train_y if fold else y_t[tr_idx],
                                weight=None if sample_weight is None else sample_weight[tr_idx])
-            _dvl = xgb.DMatrix(X_t[vl_idx], label=y_t[vl_idx])
+            _dvl = xgb.DMatrix(fold.valid_x if fold else X_t[vl_idx], label=fold.valid_y if fold else y_t[vl_idx])
             _b = xgb.train(params, _dtr, num_boost_round=num_boost_round, verbose_eval=False)
-            fold_maes.append(float(mae_fn(y_t[vl_idx], _b.predict(_dvl))))
+            fold_maes.append(float(mae_fn(fold.valid_y if fold else y_t[vl_idx], _b.predict(_dvl))))
         n_evaluated += 1
         trial_mae = float(np.mean(fold_maes))
         if best_mae is None or trial_mae < best_mae:
@@ -295,6 +297,12 @@ def _extract_feature_row(context: dict) -> dict:
          layer4 的键是 result_code + current_value，layer5 是 field_code + actual_value/current_value。
     与训练样本的扁平 key 命名空间一致，保证训练/预测特征列可对齐。
     """
+    # The desktop host builds task rows once from database facts. The empty
+    # dictionary is meaningful; do not refill it with synthetic post-prediction flags.
+    if 'feature_row' in context:
+        raw = context.get('feature_row')
+        if not isinstance(raw, dict): return {}
+        return {k:float(v) for k,v in raw.items() if isinstance(k,str) and _num_finite(v) is not None}
     row = {}
     # 原料指标：扁平字典（旧/Excel 路径）
     rm_flat = context.get('raw_material', {})

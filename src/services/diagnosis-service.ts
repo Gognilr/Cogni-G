@@ -193,19 +193,8 @@ export class DiagnosisService {
     });
   }
 
-  /**
-   * 反向诊断：从每个选中症状沿 child→parent BFS（深度≤4，已访问集防环），
-   * 记录到每个可达祖先节点的"最强路径"（p_value 连乘取 max）。
-   * 根因得分 = 各症状最强路径强度之和；命中路径逐边 sample_count 总和 < 5 → weak_evidence。
-   */
-  async diagnose(symptoms: string[]): Promise<DiagnoseResult> {
-    const db = getDatabase();
-    const clean = Array.from(new Set((symptoms || []).map(s => String(s || '').trim()).filter(Boolean)));
-
-    const edges = db.prepare(
-      `SELECT parent, child, p_value, sample_count FROM causal_edges`
-    ).all() as CausalEdgeRow[];
-
+  /** 只用调用方筛出的同工艺边；不写诊断会话，不读案例或调用侧车。 */
+  rankScopedSymptoms(clean:string[],edges:CausalEdgeRow[]):DiagRoot[] {
     // 反向邻接表：child → [该 child 的所有父边]
     const parentsOf = new Map<string, CausalEdgeRow[]>();
     for (const e of edges) {
@@ -304,6 +293,23 @@ export class DiagnosisService {
     // 主排序按相对怀疑度，并列再按原始路径强度（保留可解释性）。
     roots.sort((a, b) => b.relative_suspicion - a.relative_suspicion || b.score - a.score);
 
+    return roots;
+  }
+
+  /**
+   * 反向诊断：从每个选中症状沿 child→parent BFS（深度≤4，已访问集防环），
+   * 记录到每个可达祖先节点的"最强路径"（p_value 连乘取 max）。
+   * 根因得分 = 各症状最强路径强度之和；命中路径逐边 sample_count 总和 < 5 → weak_evidence。
+   */
+  async diagnose(symptoms: string[]): Promise<DiagnoseResult> {
+    const db = getDatabase();
+    const clean = Array.from(new Set((symptoms || []).map(s => String(s || '').trim()).filter(Boolean)));
+
+    const edges = db.prepare(
+      `SELECT parent, child, p_value, sample_count FROM causal_edges`
+    ).all() as CausalEdgeRow[];
+
+    const roots = this.rankScopedSymptoms(clean,edges);
     const pathsFound = roots.length > 0;
     const method: DiagnoseResult['method'] = pathsFound ? 'noisy_or' : 'none';
     const degradedReason = pathsFound ? null : '因果网暂无相关边，仅供参考案例检索';

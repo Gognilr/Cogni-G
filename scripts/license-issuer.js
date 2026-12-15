@@ -2,15 +2,9 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const TIER_FEATURES = require('../src/shared/license-tier-features.json');
 // 与当前客户端生产公钥及全量特性表由专项交叉核验，禁止在注册机内换钥。
 const PRODUCTION_PUBLIC_KEY_B64 = 'MCowBQYDK2VwAyEAAX4qtSeqIoOJx/vfR5mlCtjsrl5SxVKUsvaZ7pZQDOU=';
-const TIER_FEATURES = {
-  standard: ['ml.train', 'offline.cdp'],
-  enterprise: ['ml.train', 'offline.cdp', 'multi.model.dispatch', 'econ.advanced'],
-  flagship: ['ml.train', 'offline.cdp', 'multi.model.dispatch', 'causal.dag',
-    'cognigraph.edit', 'graphrag.inference', 'dxf.import', 'active.sampling',
-    'econ.advanced', 'scaleup', 'doe', 'graph.retire'],
-};
 function integer(value, label, min, max) {
   if (!/^\d+$/.test(String(value))) throw new Error(label + '必须是整数');
   const n = parseInt(String(value), 10);

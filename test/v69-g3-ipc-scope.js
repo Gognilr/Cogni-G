@@ -7,7 +7,7 @@ const Module = require('node:module');
 const { app, ipcMain } = require('electron');
 
 const ROOT = path.resolve(__dirname, '..');
-const SCRATCH_ROOT = 'E:/CogniG-scratch/v69-g3-ipc-scope-20261018';
+const SCRATCH_ROOT = require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g3-ipc-scope-20261018');
 const SCRATCH = fs.mkdtempSync(path.join(SCRATCH_ROOT, 'run-'));
 process.env.TEMP = SCRATCH;
 process.env.TMP = SCRATCH;

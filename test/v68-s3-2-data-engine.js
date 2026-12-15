@@ -5,7 +5,7 @@
  *
  * 夹具说明（门的诚实边界）：侧车（Python）不在隔离库里起，所以只替换**与侧车通信**的那几个方法——
  *   historianImportService.pairLabelsWithFeatures（样本配对 + 训练，替身按真实形状伪造训练收据）与
- *   mlBridgeService 的 isHealthy / awaitProcessEngineReady / callMLService（H10 起按版本：/model_version_status、/predict、/prune_versions）。
+ *   mlBridgeService 的 isHealthy / callMLService（按工艺 /health；H10 起按版本：/model_version_status、/predict、/prune_versions）。
  * 其余全部走真实服务：预注册、治理、冻结、验证记录、资格评估、批准、激活、退回、预测台账、单飞、状态表。
  *
  *   1 合成 / 测试 / 随包来源不能上岗      2 随机 k 折好看但时间切分输给朴素基准不能上岗
@@ -147,12 +147,21 @@ app.whenReady().then(async () => {
         training_runs: [{ process_code: owner, run_db_id: run.runId, training_run_id: run.trainingRunId, trained: true, failure_reason: null }] };
     };
     bridge.isHealthy = async () => true;
-    bridge.awaitProcessEngineReady = async () => null;
     // H10：侧车按 training_run_id 加载版本。unloadable 里的版本侧车回 409 ML_VERSION_UNAVAILABLE；servedOverride 模拟「服务了别的版本」。
     state.unloadable = new Set(); state.servedOverride = null; state.versionCalls = []; state.pruneCalls = [];
     const versionGone = () => new Error('ML Service error 409: {"error":"模型版本不存在","code":"ML_VERSION_UNAVAILABLE","reason_code":"VERSION_NOT_FOUND"}');
     bridge.callMLService = async (route, payload) => {
+      if (route === '/health') {
+        // 保留真实 awaitProcessEngineReady，只有夹具中登记的工艺可以就绪。
+        const pc = payload?.process_code;
+        state.healthPc = pc;
+        if (!pc || pc === state.notReady || !db.prepare('SELECT 1 FROM process_defs WHERE process_code=?').get(pc)) {
+          return { status: 'error', service_state: 'failed' };
+        }
+        return { status: 'ok', service_state: 'ready', process_code: pc };
+      }
       if (route === '/model_version_status') {
+        state.versionPc = payload.process_code;
         state.versionCalls.push(payload.training_run_id);
         if (state.statusDown) throw new Error('ML Service connection error: 侧车不可达');
         if (state.unloadable.has(payload.training_run_id)) throw versionGone();
@@ -170,13 +179,44 @@ app.whenReady().then(async () => {
     };
     const countAnalysisResults = () => db.prepare('SELECT COUNT(*) AS n FROM ml_prediction_results').get().n;
 
-    /** 把某模型的影子期跑满：n 个任务、每目标一行、回填实绩（落在区间内）。 */
+    const reviewedMeasurement = require('./reviewed-measurement-fixture');
+    // Use the clocks of this isolated SQLite database and the real producer.
+    // A timestamp equal to a prediction is not a later measurement.
+    const afterForecast = async () => {
+      const last = Date.now();
+      for (let i=0; i<20 && Date.now()<=last; i++) await sleep(2);
+      assert.ok(Date.now()>last);
+      return new Date().toISOString();
+    };
+    const analysis = (modelId,task,field,value,low,high) => {
+      const result = obs.autoRegisterTaskPrediction({
+        task_id:task, computed_at:new Date().toISOString(),
+        prediction_json:JSON.stringify({predictions:[{field_code:field,predicted_value:value,conf_lo:low,conf_hi:high}]}),
+      },'synthetic analysis');
+      assert.deepStrictEqual(result.registered,[field]);
+      assert.strictEqual(result.model_registry_id,modelId);
+    };
+    /** 把某模型的影子期跑满：n 个任务、每目标一行、每行独立的合成测量来源。 */
     const shadowPhase = async (modelId, pc, tasks, targets, { actual = 10.2 } = {}) => {
       state.shadowTargets = targets;
+      const before = obs.shadowStats(modelId,targets);
       for (const taskId of tasks) {
-        await bridge.predictShadow(modelId, { task_id: taskId, context_json: { layer: 'raw' } });
-        for (const t of targets) obs.backfillActualFromTask({ task_id: taskId, field_code: t, actual_value: actual }, '化验员');
+        const result = await bridge.predictShadow(modelId, { task_id: taskId, context_json: { layer: 'raw' } });
+        assert.strictEqual(state.lastPredictPayload.process_code,pc);
+        assert.strictEqual(result.written,targets.length);
       }
+      const observedAt = await afterForecast();
+      for (const taskId of tasks) for (const field of targets) {
+        reviewedMeasurement(db,obs,taskId,field,actual,observedAt);
+      }
+      await afterForecast();
+      const stats = obs.shadowStats(modelId,targets);
+      assert.strictEqual(stats.length,targets.length);
+      stats.forEach((item,i) => {
+        assert.strictEqual(item.observed,before[i].observed+tasks.length);
+        assert.strictEqual(item.with_interval,item.observed);
+        assert.strictEqual(item.covered,item.observed);
+      });
     };
 
     // ══ 迁移 v110 四类证据 ══════════════════════════════════════════════════
@@ -223,14 +263,36 @@ app.whenReady().then(async () => {
       const run = forgeRun(pcShadow, shadowTargets); state.loadedTrainingRun = run.trainingRunId; state.shadowTargets = shadowTargets;
       shadowModel = regEngine(run);
       const before = countAnalysisResults();
-      const res = await bridge.predictShadow(shadowModel.id, { task_id: shadowTasks[0], context_json: { layer: 'raw' } });
+      const input = { task_id: shadowTasks[0], context_json: { layer: 'raw' } };
+      state.notReady = pcShadow;
+      try {
+        await assert.rejects(bridge.predictShadow(shadowModel.id, input), /当前候选工艺的 ML 服务未就绪/);
+        assert.strictEqual(state.healthPc, pcShadow);
+        assert.strictEqual(state.versionCalls.length, 0);
+        assert.strictEqual(state.predictCalls, 0);
+        assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM prediction_observations WHERE model_registry_id=?").get(shadowModel.id).n, 0);
+      } finally { state.notReady = null; }
+      state.healthPc = null;
+      const res = await bridge.predictShadow(shadowModel.id, input);
+      assert.strictEqual(state.healthPc, pcShadow);
+      assert.strictEqual(state.versionPc, pcShadow);
+      assert.deepStrictEqual(state.versionCalls, [run.trainingRunId]);
+      assert.strictEqual(state.lastPredictPayload.process_code, pcShadow);
+      assert.strictEqual(state.lastPredictPayload.training_run_id, run.trainingRunId);
       assert.strictEqual(res.written, 1);
       assert.strictEqual(countAnalysisResults(), before, '不得写 ml_prediction_results');
       const rows = db.prepare('SELECT purpose, ood_flag, predicted_lower FROM prediction_observations WHERE model_registry_id=?').all(shadowModel.id);
       assert.deepStrictEqual(rows.map(r => r.purpose), ['SHADOW']);
       assert.strictEqual(rows[0].ood_flag, 0);
       assert.strictEqual(obs.coverage(shadowModel.id).total, 0, 'coverage() 缺省口径只数分析台账，影子行不进');
-      assert.strictEqual(obs.coverage(shadowModel.id, null, 'SHADOW').total, 1);
+      // 首次预测只增加尝试；尚无独立核验的实绩，不能报成已测覆盖。
+      const [attempt] = obs.shadowStats(shadowModel.id, shadowTargets);
+      assert.strictEqual(attempt.attempts, 1);
+      assert.strictEqual(attempt.observed, 0);
+      assert.strictEqual(attempt.failed, 0);
+      assert.deepStrictEqual(obs.coverage(shadowModel.id, null, 'SHADOW'), {
+        total: 0, with_interval: 0, covered: 0, coverage: null,
+      });
       assert.strictEqual(obs.summaryForTask(shadowTasks[0]).observations, 0, '任务级汇总不含影子行');
       const dup = await bridge.predictShadow(shadowModel.id, { task_id: shadowTasks[0], context_json: {} });
       assert.strictEqual(dup.duplicated, 1, '同一 (模型, 任务, 目标) 只留一行');
@@ -275,6 +337,8 @@ app.whenReady().then(async () => {
       const servedMismatch = await bridge.predictShadow(shadowModel.id, { task_id: shadowTasks[3], context_json: {} }).then(() => null, e => e);
       assert.ok(servedMismatch && servedMismatch.code === 'ML_LOADED_MODEL_MISMATCH', '侧车回传的服务版本对不上 → 拒绝（不记失败行、不当成该候选的预测）：' + (servedMismatch && servedMismatch.message));
       state.servedOverride = null;
+      assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM prediction_observations WHERE model_registry_id=? AND task_id=?")
+        .get(shadowModel.id, shadowTasks[3]).n, 0, '不可加载或错版均不得写入影子台账');
       assert.strictEqual(db.prepare("SELECT COUNT(*) AS n FROM prediction_observations WHERE model_registry_id IN (?,?,?,?)").get(syn.id, legacy.id, marker.id, manual.id).n, 0, '被拒的模型不留任何台账行');
     });
 
@@ -329,6 +393,12 @@ app.whenReady().then(async () => {
     });
 
     await test('影子期未满：观测不足 → 状态 SHADOW 写人话进度，不上岗；不弹窗不进待办', async () => {
+      // Isolated negative control: a successful untraced write is not evidence.
+      const unknown = obs.backfillActualFromTask({task_id:shadowTasks[0],field_code:shadowTargets[0],actual_value:10.2},'legacy fixture');
+      assert.strictEqual(unknown.filled,true);
+      assert.strictEqual(obs.get(unknown.observation_id).actual_capture_method,'UNKNOWN');
+      assert.strictEqual(obs.shadowStats(shadowModel.id,shadowTargets)[0].observed,0);
+      assert.strictEqual(obs.coverage(shadowModel.id,null,'SHADOW').total,0);
       await shadowPhase(candidate.id, PC, mainTasks.slice(0, 5), TARGETS);
       const outcome = await orchestrator.runOnce(PC, 'gate');
       assert.strictEqual(outcome.reason_code, 'SHADOW_ACCUMULATING');
@@ -339,7 +409,8 @@ app.whenReady().then(async () => {
 
     await test('#8 全部客观门通过 → 自动激活；旧模型 retired；分析改引用新模型；验证记录挂引擎收据；审计「数据引擎自动」', async () => {
       await shadowPhase(candidate.id, PC, mainTasks.slice(5), TARGETS);
-      assert.strictEqual(obs.recentCoverage(candidate.id, 10).n, 10);
+      assert.deepStrictEqual(obs.recentCoverage(candidate.id,10),{n:10,covered:10,coverage:1});
+      assert.ok(obs.shadowStats(candidate.id,TARGETS).every(r=>r.observed===30 && r.batches===6));
       db.prepare("UPDATE ml_model_registry SET status='active' WHERE id=?").run(oldModel.id);   // 旧（人工训练的）上岗模型：自动激活时应被 retired
       const outcome = await orchestrator.runOnce(PC, 'gate');
       assert.strictEqual(outcome.reason_code, 'ACTIVATED', JSON.stringify(outcome));
@@ -419,27 +490,38 @@ app.whenReady().then(async () => {
       assert.strictEqual(countAnalysisResults(), 0, '被拒的预测不得写 ml_prediction_results');
     });
 
-    await test('回填分层：同一任务同一字段的分析行与影子行各自回填、互不串（各按自己的预测算误差）', () => {
-      const t = mainTasks[1]; const target = TARGETS[0];
+    await test('回填分层：同一任务同一字段的分析行与影子行各自回填、互不串（各按自己的预测算误差）', async () => {
+      const target = TARGETS[0];
       const active = eligibility.resolveActiveQualifiedModel(PC).model;
-      const a = obs.recordPrediction({ model_registry_id: active.id, task_id: t, target_field_code: target, predicted_value: 5, predicted_lower: 4, predicted_upper: 6 }, 'gate');
-      const shadowRow = db.prepare("SELECT id, predicted_value FROM prediction_observations WHERE task_id=? AND target_field_code=? AND purpose='SHADOW'").get(t, target);
-      const fresh = db.prepare("SELECT id FROM prediction_observations WHERE task_id=? AND target_field_code=? AND purpose='SHADOW' AND actual_value IS NULL").all(t, target);
-      assert.strictEqual(fresh.length, 0, '前置：该任务的影子行已在影子期回填过');
-      // 再造一条未回填的影子行（另一个候选）与上面的分析行并存
-      const otherRun = forgeRun(PC, TARGETS); const otherModel = regEngine(otherRun);
+      const previous = db.prepare("SELECT * FROM prediction_observations WHERE task_id=? AND target_field_code=? AND purpose='SHADOW'").get(mainTasks[1],target);
+      assert.strictEqual(previous.actual_value,10.2,'前置：原影子行已在影子期回填过');
+      // A fresh task avoids overwriting the earlier measured cell. Manual
+      // predictions stay open and must not absorb either of the two captures.
+      const t = Number(db.prepare(`INSERT INTO analysis_tasks
+        (task_code,task_name,task_type,creator_name,target_summary,process_code,production_batch_id,data_origin)
+        VALUES ('AT-S3C-DUAL','dual','current_optimization','S3c','dual',?,?,'IMPORTED')`).run(PC,PC+'-b1').lastInsertRowid);
+      const manual = obs.recordPrediction({model_registry_id:active.id,task_id:t,target_field_code:target,predicted_value:1},'gate');
+      analysis(active.id,t,target,5,4,6);
+      const otherRun = forgeRun(PC,TARGETS); const otherModel = regEngine(otherRun);
       state.loadedTrainingRun = otherRun.trainingRunId;
-      return bridge.predictShadow(otherModel.id, { task_id: t, context_json: {} }).then(() => {
-        const res = obs.backfillActualFromTask({ task_id: t, field_code: target, actual_value: 7 }, '化验员');
-        assert.strictEqual(res.filled, true);
-        const rows = db.prepare("SELECT purpose, predicted_value, actual_value, error_value FROM prediction_observations WHERE task_id=? AND target_field_code=? AND actual_value=7").all(t, target);
-        const byPurpose = Object.fromEntries(rows.map(r => [r.purpose, r]));
+      try {
+        await bridge.predictShadow(otherModel.id,{task_id:t,context_json:{}});
+        const lineage = reviewedMeasurement(db,obs,t,target,7,await afterForecast());
+        const rows = db.prepare(`SELECT purpose,model_registry_id,predicted_value,actual_value,error_value,actual_lineage_id
+          FROM prediction_observations WHERE task_id=? AND target_field_code=? AND actual_value=7`).all(t,target);
+        assert.strictEqual(rows.length,2);
+        const byPurpose = Object.fromEntries(rows.map(r => [r.purpose,r]));
         assert.ok(byPurpose.ANALYSIS && byPurpose.SHADOW, '两种用途各回填一条：' + JSON.stringify(rows));
+        assert.strictEqual(byPurpose.ANALYSIS.model_registry_id,active.id);
+        assert.strictEqual(byPurpose.SHADOW.model_registry_id,otherModel.id);
+        assert.ok(rows.every(r => r.actual_lineage_id===lineage));
         assert.strictEqual(byPurpose.ANALYSIS.error_value, 2, '分析行按它自己的预测 5 算误差');
         assert.strictEqual(byPurpose.SHADOW.error_value, -3, '影子行按它自己的预测 10 算误差');
-        void a; void shadowRow;
-        db.prepare("UPDATE ml_model_registry SET status='retired' WHERE id=?").run(otherModel.id);   // 清理夹具
-      });
+        assert.strictEqual(obs.get(manual.id).actual_value,null);
+        assert.deepStrictEqual(db.prepare('SELECT * FROM prediction_observations WHERE id=?').get(previous.id),previous);
+      } finally {
+        db.prepare("UPDATE ml_model_registry SET status='retired' WHERE id=?").run(otherModel.id);
+      }
     });
 
     await test('#5 已上岗模型 OOD 仍触发 A-01 L1：L1 禁令函数照旧、分析链的 L1 分支原样保留', () => {
@@ -478,12 +560,24 @@ app.whenReady().then(async () => {
       readinessConfig.freeze(model.id, { reason: '门：覆盖率退回', min_effective_samples: 30, min_independent_batches: 6, min_time_span_days: 30, min_raw_material_domains: 2, min_operating_domains: 2,
         min_verified_labels_per_target: 30, max_ood_rate: 0.1, min_interval_coverage: 0.75, target_fields: [t], engineering_tolerance_by_target: { [t]: 0.5 } }, human, CAP);
       db.prepare("UPDATE ml_model_registry SET status='active' WHERE id=?").run(model.id);
-      const record = (taskId, actual) => { const o = obs.recordPrediction({ model_registry_id: model.id, task_id: taskId, target_field_code: t, predicted_value: 10, predicted_lower: 9, predicted_upper: 11 }, 'gate'); obs.recordActual(o.id, { actual_value: actual }, 'gate'); };
-      for (const id of tasks.slice(0, 9)) record(id, 50);      // 9 条全不在区间
+      // Manual notes cannot force retirement, even when every interval misses.
+      for (const task of tasks) {
+        const manual = obs.recordPrediction({model_registry_id:model.id,task_id:task,target_field_code:t,
+          predicted_value:10,predicted_lower:9,predicted_upper:11},'gate');
+        obs.recordActual(manual.id,{actual_value:50},'gate');
+      }
+      assert.deepStrictEqual(obs.recentCoverage(model.id,10),{n:0,covered:0,coverage:null});
+      for (const task of tasks) analysis(model.id,task,t,10,9,11);
+      const sampled = await afterForecast();
+      for (const id of tasks.slice(0,9)) reviewedMeasurement(db,obs,id,t,50,sampled);
+      await afterForecast();
+      assert.deepStrictEqual(obs.recentCoverage(model.id,10),{n:9,covered:0,coverage:null});
       let outcome = await orchestrator.runOnce(pc, 'gate');
       assert.notStrictEqual(outcome.reason_code, 'COVERAGE_BELOW_THRESHOLD', '不足 10 条证据不退回');
       assert.strictEqual(db.prepare('SELECT status FROM ml_model_registry WHERE id=?').get(model.id).status, 'active');
-      record(tasks[9], 50);
+      reviewedMeasurement(db,obs,tasks[9],t,50,await afterForecast());
+      await afterForecast();
+      assert.deepStrictEqual(obs.recentCoverage(model.id,10),{n:10,covered:0,coverage:0});
       outcome = await orchestrator.runOnce(pc, 'gate');
       assert.strictEqual(outcome.reason_code, 'COVERAGE_BELOW_THRESHOLD', JSON.stringify(outcome));
       assert.strictEqual(db.prepare('SELECT status FROM ml_model_registry WHERE id=?').get(model.id).status, 'retired');
@@ -624,7 +718,7 @@ app.whenReady().then(async () => {
     await test('触发点：historian:importFile / LIMS 导入 / 反馈保存成功后 nudge（只排队）', () => {
       const read = (...p) => fs.readFileSync(path.join(root, 'src', ...p), 'utf8');
       assert.ok(/mlEngineOrchestrator\.nudge\(opts\.processCode \|\| '', 'historian_import'\)/.test(read('main', 'ipc', 'historian.ts')));
-      assert.ok(/mlEngineOrchestrator\.nudge\(data\.process_code \|\| '', 'lims_import'\)/.test(read('main', 'ipc', 'lims-import.ts')));
+      assert.ok(/mlEngineOrchestrator\.nudge\(parsed\.data\.process_code, 'lims_import'\)/.test(read('main', 'ipc', 'lims-import.ts')));
       assert.ok(/mlEngineOrchestrator\.nudge\(row\.process_code, 'feedback_saved'\)/.test(read('main', 'ipc', 'rule.ts')));
       assert.ok(/queueShadowObservation\(taskId, _taskProcCode/.test(read('services', 'external-model-call-service.ts')));
       assert.ok(!/model-queue/.test(read('services', 'ml-engine-orchestrator.ts').replace(/\/\*[\s\S]*?\*\//g, '')), '训练在侧车里跑，不占用大模型调用队列');
@@ -717,39 +811,95 @@ app.whenReady().then(async () => {
 
     await test('B 级自动准入（真实 confirmWindows）：系统自动准入写审计、备注「R22 系统自动准入（B 级）」；不带准入则照旧被拦；C 级仍被拒', async () => {
       const pc = mkProcess('bgrade', [['q', 0.5]]);
-      const mkWindow = (code, grade) => {
-        db.prepare('INSERT INTO field_dictionary (field_code, field_name, field_category, process_code, is_steady_key) VALUES (?,?,?,?,1)').run(code, code, 'process', pc);
-        db.prepare("INSERT INTO data_quality_assessments (id,entity_type,entity_id,grade,overall_score,gate_status,rule_version,assessed_at,assessed_by) VALUES (?,?,?,?,0.9,?,'H1-v1',?, 'S3c')")
-          .run('s3c-qa-' + code, 'field_series', code, grade, grade === 'D' ? 'blocked' : 'passed', new Date(Date.now() + (++clock) * 1000).toISOString());
-        return Number(db.prepare("INSERT INTO steady_state_windows(batch_id,win_start,win_end,stats_json,status,process_code,data_origin) VALUES(NULL,?,?,?,'candidate',?, 'IMPORTED')")
-          .run('2026-03-01T01:00:00.000Z', '2026-03-01T02:00:00.000Z', JSON.stringify({ [code]: { mean: 1, std: 0.1, slope: 0, n: 30 } }), pc).lastInsertRowid);
+      const feature = pc+'_x', label = pc+'_q';
+      field(feature,'B input','process',pc,null);
+      const mkWindow = (code, grade, labelled=true) => {
+        const stamp = new Date().toISOString();
+        const values = { [feature]: {mean:1,std:0.1,slope:0,n:30} };
+        // H1 assesses receipt × field; an unlabeled window never reaches R22.
+        const sha = crypto.createHash('sha256').update(JSON.stringify({code,values,labels:labelled?{[label]:10}:{}})).digest('hex');
+        const receipt = Number(db.prepare(`INSERT INTO historian_import_batches
+          (file_name,file_sha256,row_count,imported_by,imported_at) VALUES (?,?,30,'S3c',?)`)
+          .run(code+'.csv',sha,stamp).lastInsertRowid);
+        for (const key of labelled?[feature,label]:[feature]) {
+          db.prepare(`INSERT INTO data_quality_assessments
+            (id,entity_type,entity_id,grade,overall_score,gate_status,rule_version,assessed_at,assessed_by)
+            VALUES (?,'import_receipt_field',?,?,0.9,?,'H1-v1',?,'S3c')`)
+            .run('s3c-qa-'+code+'-'+key,receipt+'#'+key,grade,grade==='B'?'WARN':'RESTRICTED',stamp);
+        }
+        const id = Number(db.prepare(`INSERT INTO steady_state_windows
+          (batch_id,win_start,win_end,stats_json,status,process_code,data_origin) VALUES (?,?,?,?,'candidate',?,'IMPORTED')`)
+          .run(receipt,'2026-03-01T01:00:00.000Z','2026-03-01T02:00:00.000Z',JSON.stringify(values),pc).lastInsertRowid);
+        return {id,receipt,labels:labelled?{[id]:{[label]:10}}:{}};
       };
-      const stubs = { trainFromSamples: bridge.trainFromSamples, awaitTrainingOutcome: bridge.awaitTrainingOutcome, getTrainStatus: bridge.getTrainStatus, setSchema: bridge.setSchema, trainingVersionFor: bridge.trainingVersionFor };
-      bridge.trainFromSamples = async (s) => ({ ok: true, added: s.length, total: s.length });
+      const stubs = { trainFromSamples: bridge.trainFromSamples, awaitTrainingOutcome: bridge.awaitTrainingOutcome,
+        getTrainStatus: bridge.getTrainStatus, callMLService: bridge.callMLService, trainingVersionFor: bridge.trainingVersionFor };
+      let published=0, submitted=0;
+      bridge.callMLService = async (route,payload) => {
+        assert.strictEqual(route,'/set_schema');
+        assert.strictEqual(payload.process_code,pc);
+        assert.ok(payload.feature_cols.includes(feature));
+        assert.deepStrictEqual(payload.label_cols,[label]);
+        published++;
+        return {ok:true,process_code:pc,config_revision:payload.config_revision};
+      };
+      bridge.trainFromSamples = async (samples,processCode) => {
+        assert.strictEqual(processCode,pc);
+        assert.strictEqual(samples.length,1);
+        assert.strictEqual(samples[0][label],10);
+        submitted++;
+        return {ok:true,added:samples.length,total:samples.length};
+      };
       bridge.awaitTrainingOutcome = async () => ({ trained: false, timedOut: false, status: 'idle', message: '样本不足', metrics: {}, modelLoaded: false, sampleCount: 1 });
       bridge.getTrainStatus = async () => ({ status: 'idle', service_state: 'ready' });
-      bridge.setSchema = async () => ({ ok: true });
       bridge.trainingVersionFor = async () => null;
       const approval = { approvedBy: identity.DATA_ENGINE_DISPLAY_NAME, note: 'R22 系统自动准入（B 级）' };
       const extra = { operatorName: identity.DATA_ENGINE_DISPLAY_NAME, operatorUserId: SYS };
+      const status = win => db.prepare('SELECT status FROM steady_state_windows WHERE window_id=?').get(win.id).status;
+      const auditCount = () => db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_code='TRAINING_ADMISSION_APPROVED'").get().n;
+      const runs = () => db.prepare('SELECT candidate_id,status FROM model_training_runs WHERE process_code=?').all(pc);
+      const confirm = (win,withApproval=false) => hist.confirmWindows([win.id],'ml_pool',
+        {...extra,labels:win.labels,...(withApproval?{trainingApproval:approval}:{})});
       try {
-        const b1 = mkWindow('s3c_b_one', 'B');
+        const auditBefore = auditCount();
+        const plain = mkWindow('s3c_b_plain','B',false);
+        const held = await confirm(plain);
+        assert.strictEqual(held.confirmed,1);
+        assert.strictEqual(held.mlTotal,0);
+        assert.match(held.warning,/没有产品质量标签/);
+        assert.strictEqual(status(plain),'confirmed');
+        assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM model_training_candidates WHERE process_code=?').get(pc).n,0);
+        assert.deepStrictEqual([published,submitted,auditCount()],[0,0,auditBefore]);
+        const b1 = mkWindow('s3c_b_one','B');
         let blocked = null;
-        try { await hist.confirmWindows([b1], 'ml_pool', extra); } catch (e) { blocked = e; }
+        try { await confirm(b1); } catch (e) { blocked = e; }
         assert.ok(blocked && blocked.code === 'TRAINING_ADMISSION_BLOCKED' && blocked.decision === 'PENDING_APPROVAL', '不带准入 → B 级照旧被拦：' + (blocked && blocked.message));
-        assert.strictEqual(db.prepare('SELECT status FROM steady_state_windows WHERE window_id=?').get(b1).status, 'candidate');
-        const auditBefore = db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action_code='TRAINING_ADMISSION_APPROVED'").get().n;
-        const ok = await hist.confirmWindows([b1], 'ml_pool', { ...extra, trainingApproval: approval });
-        assert.strictEqual(ok.confirmed, 1);
-        assert.strictEqual(db.prepare('SELECT status FROM steady_state_windows WHERE window_id=?').get(b1).status, 'confirmed');
-        const audits = db.prepare("SELECT operator_name, detail_json FROM audit_logs WHERE action_code='TRAINING_ADMISSION_APPROVED' ORDER BY id DESC").all();
-        assert.strictEqual(audits.length, auditBefore + 1, 'B 级自动准入必须写审计');
-        assert.strictEqual(audits[0].operator_name, identity.DATA_ENGINE_DISPLAY_NAME);
-        assert.strictEqual(JSON.parse(audits[0].detail_json).note, 'R22 系统自动准入（B 级）');
-        const c1 = mkWindow('s3c_c_one', 'C');
-        let refused = null;
-        try { await hist.confirmWindows([c1], 'ml_pool', { ...extra, trainingApproval: approval }); } catch (e) { refused = e; }
-        assert.ok(refused, 'C 级即使带准入也被拒'); assert.strictEqual(db.prepare('SELECT status FROM steady_state_windows WHERE window_id=?').get(c1).status, 'candidate');
+        assert.strictEqual(status(b1),'candidate');
+        assert.deepStrictEqual(db.prepare('SELECT status,reviewed_by,reviewed_at FROM model_training_candidates WHERE id=?').get(blocked.candidateId),
+          {status:'ready',reviewed_by:null,reviewed_at:null});
+        assert.deepStrictEqual(runs(),[]);
+        assert.deepStrictEqual([published,submitted,auditCount()],[0,0,auditBefore]);
+        const ok = await confirm(b1,true);
+        assert.strictEqual(ok.confirmed,1);
+        assert.strictEqual(status(b1),'confirmed');
+        assert.strictEqual(ok.mlTotal,1);
+        assert.deepStrictEqual([published,submitted],[1,1]);
+        // Pool admission is not validation, training success or activation.
+        assert.deepStrictEqual(runs(),[{candidate_id:blocked.candidateId,status:'failed'}]);
+        const audits = db.prepare("SELECT operator_name,action_target_id,detail_json FROM audit_logs WHERE action_code='TRAINING_ADMISSION_APPROVED' ORDER BY id DESC").all();
+        assert.strictEqual(audits.length,auditBefore+1,'B 级自动准入必须写审计');
+        assert.strictEqual(audits[0].operator_name,identity.DATA_ENGINE_DISPLAY_NAME);
+        assert.strictEqual(Number(audits[0].action_target_id),blocked.candidateId);
+        const detail = JSON.parse(audits[0].detail_json);
+        assert.strictEqual(detail.note,'R22 系统自动准入（B 级）');
+        assert.strictEqual(detail.grade,'B');
+        assert.strictEqual(detail.decision,'ALLOWED');
+        assert.deepStrictEqual(detail.entities.map(r=>r.id).sort(),[feature,label].map(f=>b1.receipt+'#'+f).sort());
+        const c1 = mkWindow('s3c_c_one','C');
+        await assert.rejects(confirm(c1,true),e=>e.errorCode==='APPROVAL_NOT_ALLOWED' && /等级 C/.test(e.message));
+        assert.strictEqual(status(c1),'candidate');
+        assert.deepStrictEqual([published,submitted,auditCount(),runs().length],[1,1,auditBefore+1,1]);
+        assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM ml_model_registry WHERE process_code=?').get(pc).n,0);
       } finally { Object.assign(bridge, stubs); }
     });
 

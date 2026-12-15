@@ -63,17 +63,31 @@ assert(/当前授权范围内暂无可见的文件导入回执/.test(pipelineShe
 assert(/当前授权范围内暂无可用的已确认生产批次/.test(taskCenter)
   && /核对工艺授权或任务分派/.test(taskCenter),
 '无可见批次必须说明授权/分派缺口');
-// V6.4 O64-3 收口时修：与 v61-t2 同一处令牌失效——U4 把已确认批次改存 `_ctConfirmedBatchesCache`，
-// 断言硬编码旧局部变量名 `confirmedBatches` 后恒红（且本文件在 assert 抛错后 Electron 不退出，
-// 表现为整条 verify 卡住而不是失败，比单纯的红更难归因）。判据改为守能力，不锁变量名。
-assert(/runtimeMode === 'PRODUCTION' && !\w*[Cc]onfirmedBatch\w*\.length[\s\S]{0,900}showModal/.test(taskCenter),
-  'PRODUCTION 无可见批次时必须在创建表单前阻断');
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cogni-v61-r4-'));
   let database;
   try {
     app.setPath('userData', dir);
+    // 无已确认批次时只能回到文件来源路径，不能伪造生产批次或直接进入提交。
+    for(const reply of [{ok:true,data:[]},{ok:true,data:[{id:7,status:'draft'}]},{ok:false}]){
+      let reads=0;
+      const ui = require('./helpers/renderer-vm').loadRenderer(['src/renderer/pages/page-task-center.js'],{
+        currentPage:'page-task-center',currentUserInfo:{id:1,role:'operator'},
+        document:{getElementById:()=>null},window:{api:{
+          runtime:{getMode:async()=>({ok:true,data:{mode:'PRODUCTION'}})},
+          batchLineage:{list:async()=>{reads++; return reply;}},
+        }},
+      });
+      await ui.call('showCreateTaskModal','production_batch');
+      assert.strictEqual(reads,1);
+      assert.strictEqual(ui.modals.length,1);
+      const {body,footer}=ui.modals[0];
+      assert.match(body,/当前授权范围内暂无可用的已确认生产批次/);
+      assert.match(footer,/task\.createFileSourceTask/);
+      assert.doesNotMatch(body+footer,/ctProductionBatch|ctCreateSubmit|data-act="task\.createTask"/);
+    }
+
     database = require(path.join(root, 'dist', 'main', 'database'));
     database.initDatabase(path.join(dir, 'r4.db'));
     const db = database.getDatabase();

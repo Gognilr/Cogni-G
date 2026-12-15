@@ -293,9 +293,14 @@ it('SGW-4.3 多模型：单个模型失败不影响其余（Promise.all 语义�
 
 section('[SGW-5] 真实主程序导出与导入');
 it('SGW-5.1 别名化 CDP 真实往返（graph_mode 0/1），错误工艺与来源仍拒收', () => {
-  const env = { ...process.env };
+  // 子进程退出后由本套件统一清理隔离数据库和 CDP，单跑子测仍保留取证目录。
+  const env = { ...process.env, TEMP: TMP, TMP: TMP, TMPDIR: TMP };
   delete env.NODE_ENV;
-  execFileSync(require('electron'), ['--no-sandbox', path.join(ROOT, 'test/v68-installed-offline-roundtrip.js')],
+  const args = ['--no-sandbox'];
+  if (process.platform === 'linux' && !env.DISPLAY && !env.WAYLAND_DISPLAY) {
+    args.push('--ozone-platform=headless', '--disable-gpu');
+  }
+  execFileSync(require('electron'), [...args, path.join(ROOT, 'test/v68-installed-offline-roundtrip.js')],
     { cwd: ROOT, env, stdio: 'pipe', timeout: 120000 });
 });
 

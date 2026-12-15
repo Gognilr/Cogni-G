@@ -1,6 +1,11 @@
 # W2-2 拆分自 server.py（2026-07-02 逐字搬运，行为不变）。
 # 反向推理引擎：目标→操作参数反算（DE/Pareto）。
+import copy
 import math
+import re
+import baselines
+from engines.training_contract import valid_process
+from engines.window_feature_schema import classify_feature_key
 import time
 import threading
 import traceback
@@ -66,6 +71,232 @@ def compute_economic_cvar(np, predicted_by_target, q10_by_target, q90_by_target,
     }
 
 
+# 正式提供者的任何一个身份键都足以禁止退回旧的离线诊断协议。
+_FORMAL_KEYS = frozenset({
+    'task_id', 'current_values', 'mv_whitelist', 'prediction_context',
+    'constraint_set_sha256', 'constraint_status', 'constraint_failures',
+    'mechanism_constraints', 'max_step_change', 'limits', 'contract',
+})
+
+
+class _ReverseRefusal(Exception):
+    """结构化拒绝；不回传原始上下文、底层异常或未通过审核的建议。"""
+
+
+def _require(condition, reason):
+    if not condition:
+        raise _ReverseRefusal(reason)
+
+
+def _scoped_contract(te, payload):
+    """主进程核验许可、原始任务与编译回执；此处交叉检查同版只读投影。"""
+    pc, run = payload.get('process_code'), payload.get('training_run_id')
+    _require(valid_process(pc) and pc == te._process_code, 'PROCESS_CODE_MISMATCH')
+    _require(isinstance(run, str) and run.strip() == run and run
+             and run == te._loaded_training_run_id == te._version_run_id
+             and te._model_load_failure is None, 'MODEL_VERSION_UNAVAILABLE')
+    tid, digest = payload.get('task_id'), payload.get('constraint_set_sha256')
+    _require(type(tid) is int and 0 < tid < 2**53 and isinstance(digest, str)
+             and re.fullmatch('[a-f0-9]{64}', digest), 'CONSTRAINT_IDENTITY_MISSING')
+    _require(type(payload.get('num_pareto_solutions', 1)) is int
+             and payload.get('objective_kind', 'target') == 'target'
+             and payload.get('method', 'differential_evolution') == 'differential_evolution'
+             and payload.get('contract', 'reverse_range.v1') == 'reverse_range.v1'
+             and payload.get('num_pareto_solutions', 1) == 1,
+             'UNSUPPORTED_REVERSE_MODE')
+    # 上游须把安全范围和最大步长取交集；不能悄悄忽略未编译的规则。
+    _require(payload.get('constraint_status', 'READY') in ('READY', 'DEGRADED')
+             and payload.get('constraint_failures', []) == []
+             and not any(payload.get(k) for k in ('mechanism_constraints', 'max_step_change',
+                                                    'limits', 'constraints')),
+             'UNSUPPORTED_CONSTRAINT')
+    targets = payload.get('target_values')
+    _require(isinstance(targets, dict) and targets and all(
+        k in te._models and k in te._target_cols and _num_finite(v) is not None
+        for k, v in targets.items()), 'TARGET_NOT_IN_MODEL')
+    error = {k: _num_finite((te._last_metrics.get(k) or {}).get('mae')) for k in targets}
+    _require(all(v is not None and v > 0 for v in error.values()), 'TARGET_ERROR_UNAVAILABLE')
+    ctx, current = payload.get('prediction_context'), payload.get('current_values')
+    cols, mv = te._feature_cols, payload.get('mv_whitelist')
+    _require(isinstance(ctx, dict) and isinstance(ctx.get('feature_row'), dict)
+             and ctx.get('process_code', pc) == pc and type(ctx.get('task_id', tid)) is int
+             and ctx.get('task_id', tid) == tid
+             and isinstance(current, dict) and len(cols) == len(set(cols))
+             and all(_num_finite(current.get(c)) is not None
+                     and _num_finite(ctx['feature_row'].get(c)) == current[c] for c in cols),
+             'CURRENT_CONTEXT_MISMATCH')
+    _require(isinstance(mv, list) and mv and all(
+        isinstance(c, str) and c and c == c.strip() and c in cols and c not in targets
+        and classify_feature_key(c)['entry_id'] == 'window.mean' for c in mv)
+        and len(set(mv)) == len(mv), 'MV_WHITELIST_INVALID')
+    fixed, box = payload.get('fixed_features', {}), payload.get('feature_bounds')
+    _require(isinstance(fixed, dict) and all(
+        c not in mv and _num_finite(v) is not None and _num_finite(current.get(c)) == v
+        for c, v in fixed.items()), 'FIXED_FEATURE_MISMATCH')
+    _require(isinstance(box, dict) and set(box) == set(mv), 'MV_BOUNDS_MISMATCH')
+    for c, pair in box.items():
+        _require(isinstance(pair, list) and len(pair) == 2
+                 and all(_num_finite(v) is not None for v in pair)
+                 and pair[0] < pair[1] and pair[0] <= current[c] <= pair[1]
+                 and math.isfinite(pair[1] - pair[0]), 'MV_BOUNDS_MISMATCH')
+    return targets, error, ctx, current, mv, box
+
+
+def _constraint_margins(spec, current):
+    """表达式只引用任务内的已知字段，不推定总量、单位或容差。"""
+    _require(isinstance(spec, dict) and set(spec) <= {'mass_balance', 'monotone_pairs'}
+             and all(isinstance(group, list) for group in spec.values()), 'UNSUPPORTED_CONSTRAINT')
+    margins = []
+
+    def known(key):
+        return isinstance(key, str) and _num_finite(current.get(key)) is not None
+
+    for item in spec.get('mass_balance', []):
+        _require(isinstance(item, dict) and set(item) == {'features', 'total', 'tolerance'},
+                 'INVALID_MASS_BALANCE')
+        fields, total, tol = item['features'], item['total'], item['tolerance']
+        _require(isinstance(fields, list) and fields and all(map(known, fields))
+                 and len(set(fields)) == len(fields) and _num_finite(total) is not None
+                 and _num_finite(tol) is not None and tol >= 0, 'INVALID_MASS_BALANCE')
+        margins.extend((
+            lambda r, f=fields, b=total-tol: sum(r[k] for k in f) - b,
+            lambda r, f=fields, b=total+tol: b - sum(r[k] for k in f)))
+    for item in spec.get('monotone_pairs', []):
+        _require(isinstance(item, dict) and set(item) == {'greater', 'less'}
+                 and all(map(known, item.values())) and item['greater'] != item['less'],
+                 'INVALID_MONOTONE_PAIR')
+        margins.append(lambda r, a=item['greater'], b=item['less']: r[a] - r[b])
+    return margins
+
+
+def _formal_predictions(te, ctx, row, targets):
+    # feature_row 是主进程生成的正式读源；同步更新嵌套层，不能原地改用户任务。
+    overlay = copy.deepcopy(ctx)
+    overlay['feature_row'].update({c: row[c] for c in te._feature_cols})
+    for area in overlay.get('layer3_process_dynamic') or []:
+        for stage in area.get('stages') or []:
+            for unit in stage.get('units') or []:
+                for metric in unit.get('metrics') or []:
+                    c = metric.get('field_code')
+                    if c in te._feature_cols:
+                        metric['actual_value'] = row[c]
+    result = te.predict_with_model(overlay)
+    _require(isinstance(result, dict) and not result.get('blocked'), 'PREDICTION_BLOCKED')
+    domain = result.get('applicability_domain') or {}
+    _require(domain.get('level') == 'IN_DOMAIN'
+             and domain.get('formal_recommendation_allowed') is True, 'APPLICATION_DOMAIN_UNPROVEN')
+    _require(result.get('uncertainty_decision') == 'PREDICT'
+             and (result.get('uncertainty') or {}).get('formal_recommendation_allowed') is True
+             and not result.get('baseline_dominant'), 'PREDICTION_ABSTAINED')
+    pred = {c: _num_finite((result.get('predictions', {}).get(c) or {}).get('value')) for c in targets}
+    _require(all(v is not None for v in pred.values()), 'TARGET_PREDICTION_UNAVAILABLE')
+    return pred
+
+
+def _scoped_reverse(te, payload, progress):
+    """已授权任务的目标反推。只产出已逐点核验的参考点，不把整个安全框伪装成可达范围。"""
+    targets, error, ctx, current, mv, box = _scoped_contract(te, payload)
+    margins = _constraint_margins(payload.get('physical_constraints', {}), current)
+    np, xgb, opt = (te._ml_modules[k] for k in ('np', 'xgb', 'sp_optimize'))
+    initial = _formal_predictions(te, ctx, current, targets)
+
+    def predict(row):
+        raw = np.asarray([[row[c] for c in te._feature_cols]], dtype=float)
+        scaled = te._append_cluster_feature(te._scaler.transform(raw))
+        values = {}
+        for target in targets:
+            data = (te._chain_augment_batch(scaled, target, raw_unscaled=raw)
+                    if te._chained_enabled else scaled)
+            base = te._baselines.get(target)
+            baseline = (baselines.eval_baseline_row(base, {c: row[c] for c in te._feature_cols})
+                        if base else 0.0)
+            values[target] = baseline + float(_predict_model(te._models[target], data, te._model_type, xgb)[0])
+            _require(math.isfinite(values[target]), 'TARGET_PREDICTION_UNAVAILABLE')
+        return values
+
+    # 保守局部可辨识检查：沿各自授权区间独立探测，不可分辨者固定，不向其分配随机动作。
+    origin = predict(current)
+    movable, frozen = [], []
+    for code in mv:
+        lo, hi = box[code]
+        progress(5, '核对可调变量…')
+        distinguishable = False
+        for probe in (lo, hi, lo + (hi-lo)/2, lo + (hi-lo)/4, hi - (hi-lo)/4):
+            value = predict({**current, code: probe})
+            if any(not math.isclose(value[t], origin[t], rel_tol=1e-12, abs_tol=1e-12) for t in targets):
+                distinguishable = True
+                break
+        (movable if distinguishable else frozen).append(code)
+    if not movable:
+        return {'ok': False, 'errorCode': 'NO_IDENTIFIABLE_MV', 'error': '没有可辨识的可调变量',
+                'unidentifiable_features': frozen, 'reference_ranges': []}
+
+    bounds = [tuple(box[c]) for c in movable]
+
+    def expand(point):
+        _require(len(point) == len(movable) and all(math.isfinite(float(v)) for v in point),
+                 'INVALID_SOLUTION')
+        return {**current, **{c: float(v) for c, v in zip(movable, point)}}
+
+    calls = 0
+
+    def objective(point):
+        nonlocal calls
+        calls += 1
+        if calls % 16 == 0:
+            progress(8 + 75 * (1 - math.exp(-calls / 25000)), '求解已约束的目标…')
+        row = expand(point)
+        estimate = predict(row)
+        loss = sum(((estimate[t] - targets[t]) / error[t])**2 for t in targets)
+        deviation = sum(((row[c] - current[c]) / (box[c][1] - box[c][0]))**2 for c in movable)
+        distances = [fn(row) for fn in margins]
+        _require(all(map(math.isfinite, distances)), 'INVALID_CONSTRAINT')
+        penalty = sum(min(0.0, d)**2 for d in distances)
+        value = loss + 0.01 * deviation / len(movable) + 1e6 * penalty
+        _require(math.isfinite(value), 'INVALID_SOLUTION')
+        return value
+
+    # 禁用 scipy 的默认 L-BFGS-B polish；约束参与全局搜索，之后必须精化并复核。
+    de = opt.differential_evolution(objective, bounds, maxiter=300, tol=1e-6, seed=42,
+                                    popsize=10, workers=1, polish=False,
+                                    x0=[current[c] for c in movable])
+    _require(de.success and math.isfinite(float(de.fun)), 'GLOBAL_SOLVER_FAILED')
+    constraints = [{'type': 'ineq', 'fun': lambda point, f=fn: f(expand(point))} for fn in margins]
+    refined = opt.minimize(objective, de.x, method='SLSQP', bounds=bounds, constraints=constraints,
+                           options={'maxiter': 400, 'ftol': 1e-8})
+    _require(refined.success and math.isfinite(float(refined.fun)), 'REFINEMENT_FAILED')
+    row = expand(refined.x)
+    _require(all(box[c][0] <= row[c] <= box[c][1] for c in movable)
+             and all(math.isfinite(fn(row)) and fn(row) >= 0 for fn in margins),
+             'INFEASIBLE_SOLUTION')
+    global_row = expand(de.x)
+    if all(fn(global_row) >= 0 for fn in margins):
+        _require(refined.fun <= de.fun or math.isclose(refined.fun, de.fun, rel_tol=1e-7, abs_tol=1e-8),
+                 'REFINEMENT_DEGRADED')
+    progress(94, '复核终点与预测证据…')
+    final = _formal_predictions(te, ctx, row, targets)
+    # 一倍该目标独立验证 MAE 是分辨率，不用组合损失或求解器状态代替逐目标判定。
+    gaps = {}
+    for name, requested in targets.items():
+        gap = abs(final[name] - requested)
+        ratio = gap / error[name]
+        _require(math.isfinite(ratio), 'TARGET_GAP_NONFINITE')
+        gaps[name] = {'gap': gap, 'gap_over_mae': ratio, 'mae': error[name],
+                      'within_mae': ratio <= 1, 'below_resolution': abs(requested-initial[name]) < error[name]}
+    reached = all(g['within_mae'] for g in gaps.values())
+    result = {'ok': reached, 'converged': True, 'refinement_converged': True, 'in_domain': True,
+              'reached': reached, 'target_gaps': gaps, 'predicted_at_optimum': final,
+              'target_requested': targets, 'unidentifiable_features': frozen,
+              'reference_ranges': [], 'warnings': [
+                  {'target': name, 'code': 'TARGET_CHANGE_BELOW_MAE'}
+                  for name, g in gaps.items() if g['below_resolution']]}
+    if not reached:
+        result.update(errorCode='TARGET_UNREACHABLE', error='本次未找到误差范围内的可达解')
+        return result
+    result['reference_ranges'] = [{'feature': c, 'lower': row[c], 'upper': row[c]} for c in movable]
+    return result
+
+
 class ReverseInferenceEngine:
     """
     给定目标产品质量指标，通过全局优化反推原料配方和工艺参数。
@@ -88,10 +319,13 @@ class ReverseInferenceEngine:
                         'error': '已有反算任务进行中，请等待其完成或先取消'}
             import uuid as _uuid
             job_id = _uuid.uuid4().hex[:12]
+            pinned=self._training.pin_for_inference()
+            served=pinned._loaded_training_run_id
             num_pareto = int(payload.get('num_pareto_solutions', 1) or 1)
             mode = 'pareto' if num_pareto >= 2 else (payload.get('method') or 'differential_evolution')
             self._job = {
                 'id': job_id,
+                'served_training_run_id':served,
                 'status': 'running',          # running / done / failed / cancelled
                 'progress': 0,
                 'message': '正在排队…',
@@ -106,10 +340,10 @@ class ReverseInferenceEngine:
                 'started_at': time.time(),
                 'finished_at': None,
             }
-        threading.Thread(target=self._job_worker, args=(job_id, payload), daemon=True).start()
-        return {'ok': True, 'job_id': job_id, 'status': 'running'}
+        threading.Thread(target=self._job_worker, args=(job_id,payload,pinned), daemon=True).start()
+        return {'ok': True, 'job_id': job_id, 'status': 'running','served_training_run_id':served}
 
-    def _job_worker(self, job_id: str, payload: dict):
+    def _job_worker(self, job_id: str, payload: dict, pinned):
         def _prog(pct, msg):
             with self._job_lock:
                 j = self._job
@@ -126,7 +360,8 @@ class ReverseInferenceEngine:
             if cons and 'feature_bounds' not in payload:
                 payload = dict(payload)
                 payload['feature_bounds'] = cons
-            res = self.infer(payload, progress_cb=_prog)
+            res=self._infer_pinned(pinned,payload,progress_cb=_prog)
+            res['served_training_run_id']=pinned._loaded_training_run_id
             with self._job_lock:
                 j = self._job
                 if not j or j.get('id') != job_id:
@@ -158,9 +393,9 @@ class ReverseInferenceEngine:
         with self._job_lock:
             j = self._job
             if not j:
-                return {'ok': True, 'status': 'idle'}
+                return {'ok': True, 'status': 'idle','served_training_run_id':None}
             out = {
-                'ok': True, 'job_id': j['id'], 'status': j['status'],
+                'ok': True, 'job_id': j['id'], 'status': j['status'],'served_training_run_id':j['served_training_run_id'],
                 'progress': j['progress'], 'message': j['message'], 'mode': j['mode'],
                 'target_values': j['target_values'], 'constraints': j['constraints'],
             }
@@ -177,12 +412,17 @@ class ReverseInferenceEngine:
         with self._job_lock:
             j = self._job
             if not j or j.get('status') != 'running':
-                return {'ok': True, 'status': (j or {}).get('status', 'idle')}
+                return {'ok': True, 'status': (j or {}).get('status', 'idle'),'served_training_run_id':(j or {}).get('served_training_run_id')}
             j['cancel'] = True; j['message'] = '正在取消…'
-            return {'ok': True, 'status': 'cancelling'}
+            return {'ok': True, 'status': 'cancelling','served_training_run_id':j['served_training_run_id']}
 
     def infer(self, payload: dict, progress_cb=None) -> dict:
-        te = self._training
+        te=self._training.pin_for_inference()
+        result=self._infer_pinned(te,payload,progress_cb)
+        result['served_training_run_id']=te._loaded_training_run_id
+        return result
+
+    def _infer_pinned(self, te, payload: dict, progress_cb=None) -> dict:
         # #24：进度回调（同步路径下 progress_cb 为 None → 静默空操作；异步任务下用于刷新进度/响应取消）
         def _prog(pct, msg=''):
             if progress_cb is not None:
@@ -203,6 +443,20 @@ class ReverseInferenceEngine:
         if sp_optimize is None:
             return {'ok': False, 'error': 'scipy 未安装，请执行: pip install scipy'}
 
+        if _FORMAL_KEYS.intersection(payload):
+            try:
+                response = _scoped_reverse(te, payload, _prog)
+            except _ReverseCancelled:
+                raise
+            except _ReverseRefusal as exc:
+                response = {'ok': False, 'errorCode': str(exc), 'error': '反推条件或证据不足'}
+            except Exception:
+                response = {'ok': False, 'errorCode': 'REVERSE_COMPUTATION_FAILED', 'error': '反推计算未完成'}
+            return {**response, 'contract': 'reverse_range.v1', 'diagnostic_only': False,
+                    'process_code': te._process_code, 'task_id': payload.get('task_id'),
+                    'constraint_set_sha256': payload.get('constraint_set_sha256')}
+
+        # 原裸请求仅供历史诊断，绝不产生正式区间或任务证据。经济目标协议保持原状。
         target_values        = payload.get('target_values', {}) or {}
         feature_bounds_input = payload.get('feature_bounds', {})
         fixed_features       = payload.get('fixed_features', {})
@@ -523,6 +777,7 @@ class ReverseInferenceEngine:
                     'target_requested': valid_targets,
                     'method_used': method,
                     'objective_kind': objective_kind,
+                    **({'diagnostic_only': True} if objective_kind == 'target' else {}),
                 }
             else:
                 # ── 原有单方案模式 ──
@@ -541,6 +796,7 @@ class ReverseInferenceEngine:
                     **sol,
                     'iterations': int(getattr(result, 'nit', 0) or getattr(result, 'nfev', 0)),
                     'objective_kind': objective_kind,
+                    **({'diagnostic_only': True} if objective_kind == 'target' else {}),
                 }
 
         except _ReverseCancelled:

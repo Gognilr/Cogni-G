@@ -60,6 +60,8 @@ const ListEventsSchema = z.object({
   resolved: z.boolean().optional().nullable(),
   severities: z.array(z.string().trim().min(1).max(32)).max(10).optional().nullable(),
   limit: z.number().int().min(1).max(500).optional(),
+  batchIds: z.array(z.string().trim().min(1).max(128)).max(500).optional(),
+  processCode: z.string().trim().min(1).max(128).optional(),
 }).optional().default({});
 
 const ResolveEventsSchema = z.object({
@@ -149,6 +151,8 @@ export function registerDataQualityHandlers(ctx: IpcContext): void {
         resolved: opts.resolved ?? undefined,
         severities: opts.severities ?? undefined,
         limit: opts.limit,
+        batchIds: opts.batchIds,
+        processCode: opts.processCode,
       }));
     } catch (e) {
       return ipcErr('QUALITY_EVENT_LIST_FAILED', (e as Error).message);

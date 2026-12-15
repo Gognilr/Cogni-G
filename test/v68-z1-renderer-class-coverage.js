@@ -24,7 +24,7 @@ const RENDERER = path.resolve(__dirname, '..', 'src', 'renderer');
 const BASELINE = new Set(('attn-sev- audit-seg-bar auth-mini-btn btn- '
   + 'cls- col- dash-family-row dash-num-roll decision-authorized-selector device-pane dg-pair-cb dmc-group-head ed-rail- '
   + 'ed-rail-muted edge-child edge-count edge-p-value edge-parent editor-section-card ema-q-row error-state ev-kv-row ewz- '
-  + 'expr-operand flow- graph-import-area-toggle gw-three-tier-disclosure ldKbChk log-action-code log-created-at log-operator '
+  + 'expr-operand flow- graph-import-area-toggle gw-three-tier-disclosure log-action-code log-created-at log-operator '
   + 'log-target-id log-target-type mbc-fill mbc-spin mbc-sub panel-box production-status- rec-card-body '
   + 'rec-card-header rec-operation-target rec-priority-badge rejection-category-body rejection-evidence-panel '
   + 'rejection-tag-field-select report-toolbar sb-dot-- sm wc-max wc-min').split(/\s+/).filter(Boolean));

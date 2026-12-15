@@ -41,7 +41,11 @@ export function registerOcrHandlers(ctx: IpcContext): void {
    * 读取图像文件 → base64 → ML OCR → 字段名匹配 → 候选列表
    * 调用方：任务数据编辑器「📷 拍照识别」按钮
    */
-  ipcMain.handle('ocr:extractFromImage', async (event, imagePath: string) => {
+  ipcMain.handle('ocr:extractFromImage', async (event, imagePath: string, taskId: number) => {
+    ctx.assertPositiveInt(taskId, 'taskId');
+    if (!Number.isSafeInteger(taskId)) return ipcErr('INVALID_TASK_ID', 'taskId 无效');
+    const requestUser = ctx.currentUser();
+    ctx.assertEntityAccess('task', taskId, 'read');
     if (!ctx.sensitiveIpcLimiter.tryRemoveTokens(1)) return ipcErr('IPC_RATE_LIMIT_EXCEEDED', 'OCR 请求过于频繁，请稍后重试');
     if (!imagePath || typeof imagePath !== 'string') {
       return ipcErr('INVALID_PATH', '图像路径无效');
@@ -78,18 +82,20 @@ export function registerOcrHandlers(ctx: IpcContext): void {
       return ipcErr('ML_ERROR', `ML 服务调用失败: ${(e as Error).message}`);
     }
 
+    if (ctx.currentUser() !== requestUser) return ipcErr('UNAUTHORIZED', '会话已切换，请重新选择图片');
+    ctx.assertEntityAccess('task', taskId, 'read');
     if (!ocrResult.available) {
-      return ipcOk({ available: false, error: ocrResult.error, candidates: [] });
+      return ipcOk({ available: false, reason: ocrResult.error === 'ML 服务离线' ? 'SIDE_CAR_OFFLINE' : 'OCR_UNAVAILABLE', candidates: [] });
     }
 
-    // 字段名模糊匹配
+    // 匹配只读当前任务的实际字段；失败区别于没有结果，不记录识别正文。
     const blocks = ocrResult.results ?? [];
-    let candidates: ReturnType<typeof matchOcrBlocks> = [];
+    let candidates: ReturnType<typeof matchOcrBlocks>;
     try {
-      candidates = matchOcrBlocks(blocks);
-    } catch (e) {
-      // 匹配失败不阻断——返回空候选，不丢弃已识别的原始文本
-      log.warn(`[OCR] matchOcrBlocks error:: ${e}`);
+      candidates = matchOcrBlocks(blocks, taskId);
+    } catch (_error) {
+      log.warn('[OCR] 未能构建当前任务的识别预览');
+      return ipcErr('OCR_MATCH_FAILED', '无法核对当前任务的识别结果，请重新打开任务后重试');
     }
 
     // 审计：仅记录操作元数据，不含图像内容
@@ -108,7 +114,6 @@ export function registerOcrHandlers(ctx: IpcContext): void {
 
     return ipcOk({
       available: true,
-      raw_blocks: blocks,
       candidates,
     });
   });

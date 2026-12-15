@@ -505,47 +505,75 @@ export interface FinishedTrainingRun {
  * `src/` 下没有任何地方产出过 status/version 这两层 —— 于是注册永远断在
  * 「训练收据缺少可验证的目标指标」。这个形状此前**只有测试夹具造过**（同 J35）。
  *
- * 这里只做搬运与摆放，不产生新事实：逐目标指标来自侧车训练结果，
- * 版本号/工件路径来自侧车的版本条目（J36 回传），样本数/目标数按实际条目数算。
- * 任何一样缺失就**不摆这个形状**——让注册闸如实报缺，不拿半份证据蒙混过关。
+ * Q209：/train_status 只表示工艺当前状态，可能已被下一轮覆盖。它可用于发现
+ * 口径冲突，但不能给正式回执提供任何目标值。双证、目标声明与工件仅采纳
+ * trainingVersionFor 对本轮返回的同一份归档。缺证时只留非指标型诊断信息。
  */
 export function registrableMetrics(input: {
   targetMetrics: Record<string, unknown>;
-  version?: { version_id?: number; training_run_id?: string; sample_count?: number; target_count?: number;
-    artifacts?: { snapshot_path?: string; model_meta?: string; scaler?: string; models?: string[] } } | null;
+  version?: Awaited<ReturnType<import('./ml-bridge-service').MLBridgeService['trainingVersionFor']>>;
   trainingRunId: string;
   sampleCount: number;
 }): { metrics: Record<string, unknown>; artifactPaths: Record<string, unknown> | null } {
-  const targets: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(input.targetMetrics || {})) {
-    if (v && typeof v === 'object' && !Array.isArray(v) && 'r2' in (v as Record<string, unknown>)) {
-      targets[k] = v;
+  const ver = input.version;
+  const diagnostics: Record<string, unknown> = {};
+  const present = (s: unknown): s is string => typeof s === 'string' && !!s && s.trim() === s;
+  const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+  const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  const own = (v: object, key: string) => Object.prototype.hasOwnProperty.call(v, key);
+  const flat = input.targetMetrics || {};
+  for (const key of ['added', 'total', 'sample_count']) {
+    if (flat[key] === null || count(flat[key])) diagnostics[key] = flat[key];
+  }
+  if (present(flat.snapshot_id)) diagnostics.snapshot_id = flat.snapshot_id;
+  const refused = { metrics: diagnostics, artifactPaths: null };
+  if (!ver || !present(input.trainingRunId) || ver.training_run_id !== input.trainingRunId
+      || !count(ver.version_id) || !ver.version_id || !count(ver.sample_count) || !ver.sample_count
+      || !count(ver.target_count) || !ver.target_count || !present(ver.process_code)) return refused;
+
+  const { model_generation: generation, metrics, interval_calibration: intervals,
+    validation_mode: mode, artifacts: art } = ver;
+  if (!generation || generation.contract_version !== 2 || generation.generation_id !== input.trainingRunId
+      || generation.process_code !== ver.process_code || !count(generation.schema_revision)
+      || !present(generation.schema_hash) || !/^[a-f0-9]{64}$/.test(generation.schema_hash)
+      || !['random_kfold', 'group_batch', 'time_rolling', 'time_rolling_batch'].includes(mode)
+      || !art || !present(art.snapshot_path) || !present(art.model_meta) || !present(art.scaler)
+      || !Array.isArray(art.models) || art.models.length !== ver.target_count || !Array.from(art.models).every(present)
+      || !record(metrics) || !record(intervals) || Object.keys(metrics).length !== ver.target_count
+      || Object.keys(intervals).length !== ver.target_count) return refused;
+
+  // Preserve the old count, reserved-key and split conflict guards. Never copy these unbound values.
+  const reported = Object.entries(flat).filter(([, value]) => record(value) && own(value, 'r2'));
+  if (reported.length !== ver.target_count || reported.some(([key, value]) => !own(metrics, key)
+      || !record(value) || !Number.isFinite(value.r2)
+      || (value.validation_mode !== undefined && value.validation_mode !== mode))) return refused;
+  for (const [key, metric] of Object.entries(metrics)) {
+    const interval = intervals[key];
+    if (!present(key) || ['status', 'version', '__proto__'].includes(key)
+        || !record(metric) || !Number.isFinite(metric.r2) || metric.validation_mode !== mode
+        || !own(intervals, key) || !record(interval) || interval.split_mode !== mode
+        || !count(interval.calibration_n) || !count(interval.evaluation_n)) return refused;
+    const coverage = interval.empirical_coverage;
+    if (interval.calibrated === true) {
+      if (interval.status !== 'available' || typeof coverage !== 'number' || !Number.isFinite(coverage)
+          || coverage < 0 || coverage > 1) return refused;
+    } else if (interval.calibrated !== false || interval.status !== 'unavailable' || coverage !== null) {
+      return refused;
     }
   }
-  const flat: Record<string, unknown> = { ...(input.targetMetrics || {}) };
-  const ver = input.version;
-  const art = ver?.artifacts;
-  const hasArtifacts = !!(art && art.snapshot_path && art.model_meta && art.scaler
-    && Array.isArray(art.models) && art.models.length > 0);
-  if (Object.keys(targets).length === 0 || !ver || !Number.isInteger(ver.version_id) || !hasArtifacts) {
-    // 证据不齐：保持平铺指标原样落库（训练结果本身不丢），但不伪造 status/version 两层。
-    return { metrics: flat, artifactPaths: null };
-  }
+
+  const artifactPaths = { snapshot_path: art.snapshot_path,
+    artifact_paths: { model_meta: art.model_meta, scaler: art.scaler, models: art.models } };
   return {
     metrics: {
-      ...flat,
-      status: targets,
+      ...diagnostics, ...metrics, status: metrics,
       version: {
-        version_id: ver.version_id,
-        training_run_id: input.trainingRunId,
-        sample_count: Number.isInteger(ver.sample_count) ? ver.sample_count : input.sampleCount,
-        target_count: Object.keys(targets).length,
-        snapshot_path: art!.snapshot_path,
-        artifact_paths: { model_meta: art!.model_meta, scaler: art!.scaler, models: art!.models },
+        version_id: ver.version_id, training_run_id: ver.training_run_id, process_code: ver.process_code,
+        validation_mode: mode, sample_count: ver.sample_count, target_count: ver.target_count,
+        model_generation: generation, interval_calibration: intervals, ...artifactPaths,
       },
     },
-    artifactPaths: { snapshot_path: art!.snapshot_path,
-      artifact_paths: { model_meta: art!.model_meta, scaler: art!.scaler, models: art!.models } },
+    artifactPaths,
   };
 }
 export function datasetValidationReceipt(

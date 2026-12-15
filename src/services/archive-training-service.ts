@@ -1,3 +1,4 @@
+import { analysisEnrichmentService } from './analysis-enrichment-service';
 /**
  * V6.8 S3-2（S3-b）：从已归档 / 已完成任务训练——由 `ml:trainFromArchived` 的 IPC 处理函数抽出的服务。
  *
@@ -6,23 +7,23 @@
  * 编排器日后能在主进程内以系统身份调用同一条训练链，而不是复制 400 行。
  * 现有守这条链的测试（J28 / J29 / M2 / Z1 验证口径）按「读 ml.ts + 本文件」继续守同一批断言。
  *
- * ⚠ 本文件直接取 `ipc/ml-training` 的按工艺验证口径与单调约束（与 IPC 共享同一份进程内配置，不能复制一份）。
+ * 配置从主库按工艺读，侧车接收同一版本，不再由本批样本覆盖。
  */
 import { makeLogger } from '../main/logger';
-import { WINDOW_FEATURE_SCHEMA_VERSION, WINDOW_FEATURE_SCHEMA_CURRENT_HASH } from '../shared/ml/window-feature-schema';
+import { WINDOW_FEATURE_SCHEMA_CURRENT_HASH } from '../shared/ml/window-feature-schema';
 import { openGatedTrainingRun, finishTrainingRun, isTrainingAdmissionBlocked, assessableEntitiesForFeatureKeys, datasetValidationReceipt,
   mergeTrainingDataOrigins, importReceiptIdsForTask, registrableMetrics,
 } from './formal-training-run-service';
-import { sampleTimeForTask, effectiveValidationForSamples } from './ml-validation-policy';
+import { sampleTimeForTask, validationReceiptFields, type EffectiveValidation } from './ml-validation-policy';
 import { mlBridgeService } from './ml-bridge-service';
 import { taskRepository } from '../repositories/task-repository';
-import { cycleRepository } from '../repositories/cycle-repository';
-import { recommendationRepository } from '../repositories/recommendation-repository';
+import { contentSha256 } from '../shared/contracts/canonical-hash';
 import { getDatabase } from '../main/database';
-import { biasCorrectionService } from './bias-correction-service';
+import { feedbackSamplePolicy, matchingTaskSamples, readTaskFeedback } from './task-feedback-evidence';
 import { reconciliationService } from './reconciliation-service';
 import { rebuildMlPoolFromSqlite, recordTrainingSnapshot } from './ml-lineage-invalidation-service';
-import { buildMonotonicMap, getConfiguredMlValidation } from '../main/ipc/ml-training';
+import { commitTrainingConfig, prepareTrainingConfig, requireMlProcessCode, trainingConfigFacts } from './ml-training-config';
+import { TASK_FEATURE_CONTEXT_VERSION, type TaskFeatureContext } from './ml-task-feature-context';
 import { isTaskExcludedFromTrainingByBatchAmbiguity } from './task-batch-alignment-service';
 import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
 
@@ -54,23 +55,22 @@ export interface ArchiveTrainingParams {
 export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
   const trainingPurpose = params.purpose;
   const excludeTaskIds = params.excludeTaskIds;
-  // #18/#25 P4b：每条样本随附其工艺归属 + 自身特征/标签列，供按工艺分组各自派生 schema。
-  // sample 本身保持洁净（仅 features+labels+_meta），工艺路由经 setSchema/train 的 process_code 透传。
-  const DEFAULT_PC = 'needle_coke';
-  type BuiltSample = { sample: Record<string, unknown>; pc: string; featKeys: string[]; labelKeys: string[] };
+  // 样本只在有可信工艺和当前特征契约时参与训练。
+  type BuiltSample = { sample: Record<string, unknown>; pc: string; recheck: () => boolean };
   const built: BuiltSample[] = [];
   let balanceDowngradedCount = 0;
 
   // 方案 A 解耦：归档路径与"活跃已完成任务"路径共用同一样本装配器，
   // 保证 features/labels/dq/周期相位/权重 特征契约逐字一致（杜绝两路径漂移）。
-  const buildSampleFromContext = (
-    fc: { features?: unknown; labels?: unknown; dq_flag_count?: unknown },
+  const buildSampleFromContext = async (
+    fc: TaskFeatureContext,
     taskId: number,
     taskType: string,
     processCode: string | null | undefined,
-  ): BuiltSample | null => {
-    const features = (fc.features && typeof fc.features === 'object') ? fc.features as Record<string, number> : {};
-    const labels = (fc.labels && typeof fc.labels === 'object') ? fc.labels as Record<string, number> : {};
+  ): Promise<BuiltSample | null> => {
+    if (!processCode || fc.process_code !== processCode || fc.contract_version !== TASK_FEATURE_CONTEXT_VERSION) return null;
+    const pc = requireMlProcessCode(processCode);
+    const { features, labels } = fc;
     // 必须同时有特征与标签才是有效训练样本
     if (Object.keys(features).length === 0 || Object.keys(labels).length === 0) return null;
     // V6.8 S3-3（R22 / R28）：批次对齐有歧义（多个候选 / 原料批号冲突等）的任务，样本归属不明，不进训练；
@@ -78,26 +78,37 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
     if (isTaskExcludedFromTrainingByBatchAmbiguity(getDatabase(), taskId)) return null;
     // V6.8 S4-2a（§3.6）：放大推演任务的数值是起始规模基准值贴着目标级字段名，一律不进训练（归档快照与现场构建两路共用本装配器）。
     if (isScaleupDeductionTask(getDatabase(), taskId)) return null;
-    // P2-T9: 读取该任务的样本权重（由 completeReview 写入 execution_feedbacks；未复盘默认 1.0）
-    let sampleWeight = 1.0;
-    let sampleClass: 'A' | 'B' | 'C' | null = null;
-    try {
-      const feedbacks = recommendationRepository.getExecutionFeedbacksByTask(taskId);
-      const fb = feedbacks.length > 0 ? (feedbacks[0] as unknown as Record<string, unknown>) : null;
-      if (fb && typeof fb['sample_weight'] === 'number') sampleWeight = fb['sample_weight'] as number;
-      if (fb && (fb['sample_class'] === 'A' || fb['sample_class'] === 'B' || fb['sample_class'] === 'C')) sampleClass = fb['sample_class'];
-    } catch { /* 权重读取失败退化为 1.0 */ }
-    // V6.0 I2：A 类反馈还必须通过其绑定批次的所有启用装置平衡配置。
-    // 不改写专家反馈事实，而是在训练池入口将不合格 A 样本降为 B 权重，确保其绝不以 A 级入池。
-    if (sampleClass === 'A') {
-      const task = taskRepository.getTaskById(taskId);
-      const balance = reconciliationService.assessBatchTrainingEligibility(processCode, task?.production_batch_id);
-      if (!balance.eligible_for_a) {
-        sampleClass = 'B';
-        sampleWeight = 0.5;
-        balanceDowngradedCount++;
+    // Q028：复盘 A/B/C 是历史决策分类，既不是训练质量，也不是标签核验。
+    // 两条路径只使用本轮定稿、采纳和完整实绩，任务/批次的领域权限及正式准入另由原闸门核定。
+    const dbNow = getDatabase();
+    const check = () => {
+      const feedback = readTaskFeedback(dbNow,taskId,pc);
+      if (!feedback || isTaskExcludedFromTrainingByBatchAmbiguity(dbNow,taskId) || isScaleupDeductionTask(dbNow,taskId)) return null;
+      const current = taskRepository.buildFeatureContextForTask(taskId);
+      if (!current || contentSha256(current) !== contentSha256(fc)) return null;
+      // 特征构造器可能以 current_value_number 兜底；训练目标不能使用该兜底。
+      const read = dbNow.prepare(`SELECT v.actual_value_number AS observed FROM task_product_result_values v
+        JOIN field_dictionary d ON d.field_code=v.field_code AND d.field_category='product'
+          AND (d.process_code=? OR d.process_code IS NULL)
+        WHERE v.task_id=? AND v.field_code=? AND trim(COALESCE(v.unit,''))=trim(COALESCE(d.unit,''))`);
+      for (const [field,value] of Object.entries(fc.labels)) {
+        const matches = read.all(pc,taskId,field) as Array<{observed:number|null}>;
+        if (matches.length !== 1 || matches[0].observed !== value) return null;
       }
-    }
+      const balanceEligible = fc.data_quality.grade !== 'A' ||
+        reconciliationService.assessBatchTrainingEligibility(pc,feedback.batch,
+          trainingPurpose === 'FORMAL' ? taskId : undefined).eligible_for_a;
+      return feedbackSamplePolicy(fc,feedback,balanceEligible);
+    };
+    if (!readTaskFeedback(dbNow,taskId,pc) || (fc.data_quality.grade === 'C' && trainingPurpose !== 'RESEARCH')) return null;
+    if (fc.data_quality.grade === 'A' && trainingPurpose === 'FORMAL') await analysisEnrichmentService.ensure(taskId);
+    const policy = check();
+    if (!policy) return null;
+    if (fc.data_quality.grade === 'A' && policy._sample_class === 'B') balanceDowngradedCount++;
+    const recheck = () => {
+      const now = check();
+      return now !== null && contentSha256(now) === contentSha256(policy);
+    };
     const task = taskRepository.getTaskById(taskId);
     let taskWindow: { id: string; window_start: string; window_end: string } | undefined;
     let taskLineageIds: string[] = [];
@@ -122,7 +133,7 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
     // Z1 D1 第六堵墙：不绑生产批次的任务（文件导入）也要有样本时间，供时间滚动留出验证
     const sampleTime = sampleTimeForTask(getDatabase(), taskId, taskWindow);
     // M2：身份元数据只作血缘、去重和 group_batch 切分；所有字段以下划线
-    // 开头，且不进入 featKeys/labelKeys，绝不可成为模型特征。
+    // 开头，不可成为模型特征。
     const sample: Record<string, unknown> = {
       ...features,
       ...labels,
@@ -131,6 +142,7 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
       _production_batch_id: task?.production_batch_id ?? null,
       _process_code: processCode ?? null,
       _source_kind: 'task_context',
+      _task_feature_contract_version: TASK_FEATURE_CONTEXT_VERSION,
       _source_lineage_ids: taskLineageIds,
       _source_import_receipt_ids: taskImportReceiptIds,
       _steady_state_window_id: taskWindow?.id ?? null,
@@ -138,47 +150,34 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
       _sampled_at_source: sampleTime.source,
       _window_start: sampleTime.start,
       _window_end: sampleTime.end,
-      _quality_grade: task?.data_quality_grade ?? null,
+      _quality_grade: fc.data_quality.grade,
       // J86：归档训练沿用任务实体的来源；旧任务无标记时才如实保留 LEGACY_EXISTING。
       _data_origin: task?.data_origin ?? 'LEGACY_EXISTING',
-      _label_verification_status: sampleClass === 'A' ? 'VERIFIED' : 'UNVERIFIED',
-      _sample_weight: sampleWeight,
-      _sample_class: sampleClass,
+      _sample_class: policy._sample_class,
+      _sample_weight: policy._sample_weight,
+      _label_verification_status: policy._label_verification_status,
+      _quality_rule_version: policy._quality_rule_version,
+      _feedback_id: policy._feedback_id,
+      _feedback_payload_sha256: policy._feedback_payload_sha256,
     };
-    const featKeys = [...Object.keys(features)];
-    const labelKeys = [...Object.keys(labels)];
-    // Item 2：数据质量标记计数作为特征（与运行时 _extract_features_from_context 对齐）
-    if (typeof fc.dq_flag_count === 'number') {
-      sample.dq_flag_count = fc.dq_flag_count;
-      featKeys.push('dq_flag_count');
-    }
-    // P0-A3：工况相位特征（与预测侧 task-context-builder→_extract_feature_row 严格同列名）。
-    // 由任务的 cycle_id/cycle_phase_hours 经 getCycleContext 派生（单一事实来源）。
-    try {
-      const liveTask = taskRepository.getTaskById(taskId);
-      if (liveTask && (liveTask.cycle_id != null || liveTask.cycle_phase_hours != null)) {
-        const cc = cycleRepository.getCycleContext(liveTask.cycle_id, liveTask.cycle_phase_hours);
-        if (typeof cc.cycle_phase_hours === 'number') { sample.cycle_phase_hours = cc.cycle_phase_hours; featKeys.push('cycle_phase_hours'); }
-        if (typeof cc.run_length_days === 'number')  { sample.run_length_days  = cc.run_length_days;  featKeys.push('run_length_days'); }
-      }
-    } catch { /* 周期特征派生失败退化为无该特征，不阻断训练 */ }
-    // #18/#25 P4b：工艺归属（NULL → needle_coke 兼容存量）
-    const pc = (typeof processCode === 'string' && processCode) ? processCode : DEFAULT_PC;
-    return { sample, pc, featKeys, labelKeys };
+    return { sample, pc, recheck };
   };
 
-  // 数据源①：已归档任务——使用归档时持久化的【原始】扁平特征 context（旧版归档无此字段则跳过）。
+  // 数据源①：仅复用新版不可变归档特征；旧快照须从仍存的任务事实重算，不能混用两套取值。
   const archivedResult = taskRepository.listArchivedTasks({ limit: 500, offset: 0 });
   for (const archivedTask of archivedResult.tasks) {
     try {
-      const snapshot = archivedTask.snapshot_json ? JSON.parse(archivedTask.snapshot_json as string) : null;
-      if (!snapshot || !snapshot.feature_context || typeof snapshot.feature_context !== 'object') continue;
-      const b = buildSampleFromContext(
-        snapshot.feature_context,
-        archivedTask.original_task_id as number,
-        archivedTask.task_type as string,
-        archivedTask.process_code as string | null,
-      );
+      const taskId = archivedTask.original_task_id as number;
+      const task = taskRepository.getTaskById(taskId);
+      const processCode = (archivedTask.process_code as string | null) ?? task?.process_code;
+      if (!processCode || task?.process_code !== processCode) continue;
+      let snapshot: { feature_context?: TaskFeatureContext } | null = null;
+      try { snapshot = archivedTask.snapshot_json ? JSON.parse(archivedTask.snapshot_json as string) : null; }
+      catch { /* 归档历史 JSON 不可用时只允许从同工艺的现存事实重算。 */ }
+      const fc = snapshot?.feature_context?.contract_version === TASK_FEATURE_CONTEXT_VERSION
+        ? snapshot.feature_context : taskRepository.buildFeatureContextForTask(taskId);
+      if (!fc) continue;
+      const b = await buildSampleFromContext(fc, taskId, archivedTask.task_type as string, processCode);
       if (b) built.push(b);
     } catch {
       // 忽略解析失败的归档任务
@@ -186,13 +185,13 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
   }
 
   // 数据源②（方案 A 解耦）：未归档但已"反馈完成/复盘完成"的活跃任务——现场即时构建特征。
-  // 使 ML 飞轮不再依赖人工归档：专家完成反馈后任务即进入训练集，归档回归"回收站/结案"语义。
+  // 未归档不代表自动可训练；与归档路径复用同一份定稿、实绩和质量核验。
   // 已归档任务（is_archived=1）天然被 listTrainableLiveTasks 排除，与数据源①不重叠。
   for (const lt of taskRepository.listTrainableLiveTasks()) {
     try {
       const fc = taskRepository.buildFeatureContextForTask(lt.id);
       if (!fc) continue;
-      const b = buildSampleFromContext(fc, lt.id, lt.task_type, lt.process_code);
+      const b = await buildSampleFromContext(fc, lt.id, lt.task_type, lt.process_code);
       if (b) built.push(b);
     } catch {
       // 忽略单任务构建失败，不阻断整体训练
@@ -215,7 +214,7 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
   const dedupedBuilt: BuiltSample[] = [];
   for (const b of builtAfterExclusion) {
     const s = b.sample;
-    const key = Object.keys(s)
+    const key = b.pc + '\u0000' + Object.keys(s)
       .filter(k => !k.startsWith('_'))   // 排除 _task_id/_task_type/_sample_weight 等元字段
       .sort()
       .map(k => {
@@ -230,7 +229,7 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
       dedupedBuilt.push(b);
     }
   }
-  // 同一生产批次的重复任务不得增加该物理批次的训练权重；保留反馈权重较高的一条。
+  // 同一生产批次的重复任务不得增加该物理批次的训练权重；保留样本质量权重较高的一条。
   const byProductionBatch = new Map<string, BuiltSample>();
   const batchDedupedBuilt: BuiltSample[] = [];
   let batchDedupeCount = 0;
@@ -254,7 +253,7 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
   if (balanceDowngradedCount > 0) log.warn(`[I2] ${balanceDowngradedCount} 条 A 类样本因装置平衡未达要求降为 B 类训练权重`);
 
   if (batchDedupedBuilt.length === 0) {
-    return { ok: false, error: '未找到含特征的训练数据。请确认已有"反馈完成/复盘完成/已归档"的任务且包含工艺参数与产品质量数据' };
+    return { ok: false, error: '未找到含特征的训练数据。请检查任务定稿、实际反馈、实测标签及质量依据' };
   }
 
   // #18/#25 P4b：按工艺分组——FCC 样本只进 FCC 池、各组各自派生 schema 训练，互不混池。
@@ -279,29 +278,16 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
   }> = [];
   const actor = params.actor;
   for (const [pc, groupBuilt] of groups) {
-    const featureColSet = new Set<string>();
-    const labelColSet = new Set<string>();
-    for (const b of groupBuilt) {
-      b.featKeys.forEach(k => featureColSet.add(k));
-      b.labelKeys.forEach(k => labelColSet.add(k));
-    }
     const groupSamples = groupBuilt.map(b => b.sample);
-    // Z1 D1 第六堵墙（负责人裁定）：按批次留出遇到无批次样本时本次改用时间滚动留出，原因进收据
-    const validation = effectiveValidationForSamples(getConfiguredMlValidation(pc), groupSamples);
-    // 方案①：动态设定本工艺 schema（特征=工艺+原料+数据质量；标签=产品质量），再训练。
-    // P6-2：携带单调约束（按本组 feature/label 列从 field_dictionary 装配）。
+    let config;
     try {
-      const featureColsArr = [...featureColSet];
-      const labelColsArr = [...labelColSet];
-      await mlBridgeService.setSchema(
-        featureColsArr, labelColsArr, buildMonotonicMap(featureColsArr, labelColsArr),
-        undefined, undefined, undefined, pc, validation,
-        // V6.1 M9：训练侧声明本次特征契约（winfeat.v1）。Python 把它写进模型工件，
-        // 预测运行时按它判定"模型要求的特征与 payload 契约是否一致"（缺失显式降级）。
-        { version: WINDOW_FEATURE_SCHEMA_VERSION, hash: WINDOW_FEATURE_SCHEMA_CURRENT_HASH }
-      );
-    } catch (e) {
-      log.warn(`[ml:trainFromArchived] 工艺 ${pc} setSchema 失败，将回退默认 schema: ${e}`);
+      if (!groupBuilt.every(b => b.recheck())) throw new Error('任务反馈或数据质量依据已变化，未创建训练候选');
+      config = prepareTrainingConfig(getDatabase(), pc, groupSamples);
+    } catch (error) {
+      const message = (error as Error).message;
+      perProcess.push({ process_code: pc, sample_count: groupSamples.length, ok: false, error: message });
+      lastError = message;
+      continue;
     }
     // V6.1 M6：正式训练闸门——冻结数据集 candidate → 质量准入 → 原子消费 → 收据。
     // 这条入口此前直接调 ML：不冻结、不过准入、不写 model_training_runs，
@@ -313,15 +299,16 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
         sourceKind: 'task_archive',
         sourceReference: `task_archive:${groupBuilt.map(b => b.sample._task_id).filter(v => typeof v === 'number').sort((a, b2) => (a as number) - (b2 as number)).join(',')}`,
         // J21：归档任务样本若带来源回执，按回执 × 字段查质量等级（与导入链落库口径一致）。
-        entities: assessableEntitiesForFeatureKeys(getDatabase(), [...featureColSet],
+        entities: assessableEntitiesForFeatureKeys(getDatabase(), config.featureCols,
           [...new Set(groupBuilt.flatMap(b => {
             const ids = (b.sample as Record<string, unknown>)._source_import_receipt_ids;
             return Array.isArray(ids) ? ids.map(id => Number(id)) : [];
           }).filter(id => Number.isSafeInteger(id) && id > 0))].sort((a, b) => a - b)),
         facts: {
           sample_count: groupSamples.length,
-          feature_cols: [...featureColSet].sort(),
-          label_cols: [...labelColSet].sort(),
+          task_sample_sha256: groupSamples.map(row => contentSha256(row)).sort(),
+          feature_cols: config.featureCols,
+          label_cols: config.labelCols,
           task_ids: groupBuilt.map(b => b.sample._task_id).filter(v => typeof v === 'number').sort((a, b2) => (a as number) - (b2 as number)),
         },
         createdBy: actor.name,
@@ -331,10 +318,7 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
         // Z1 D1 装机实测：收据必须声明本次训练的特征列与目标列（与上面送给侧车 setSchema 的同一份）。
         // J34 只给数据接入的两条入池路径补了这两项，本入口漏了 ⇒ 注册闸第一步即拒
         // 「训练配置未声明特征/目标字段，注册已阻断」——从已完成任务训练出来的模型永远注册不了。
-        trainingConfig: {
-          validation, entry: 'ml:trainFromArchived',
-          feature_field_codes: [...featureColSet].sort(), target_field_codes: [...labelColSet].sort(),
-        },
+        trainingConfig: { entry: 'ml:trainFromArchived', ...trainingConfigFacts(config) },
       });
     } catch (error) {
       const message = isTrainingAdmissionBlocked(error)
@@ -346,6 +330,7 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
     }
     let recorded;
     try {
+      commitTrainingConfig(getDatabase(), config, actor);
       const qualityVersions = Array.from(new Set(groupSamples.map(sample =>
         typeof sample._quality_rule_version === 'string' && sample._quality_rule_version.trim()
           ? sample._quality_rule_version.trim()
@@ -354,11 +339,11 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
       recorded = recordTrainingSnapshot({
         processCode: pc,
         samples: groupSamples,
-        featureFieldCodes: [...featureColSet],
-        targetFieldCodes: [...labelColSet],
+        featureFieldCodes: config.featureCols,
+        targetFieldCodes: config.labelCols,
         qualityRuleVersion: `quality-rules:${qualityVersions.join(',')}`,
-        codeVersion: 'ml-snapshot-builder:v1',
-        modelSchemaVersion: `features:${[...featureColSet].sort().join(',')}|targets:${[...labelColSet].sort().join(',')}`,
+        codeVersion: 'ml-snapshot-builder:v2',
+        modelSchemaVersion: `config:${config.revision}|features:${config.featureCols.join(',')}|targets:${config.labelCols.join(',')}`,
         createdByName: actor.name,
         // J86：训练收据、不可变快照、池样本与血缘消费必须共享同一来源判定，
         // 否则候选/运行层虽标为 IMPORTED，底层训练证据仍会默认成 LEGACY_EXISTING。
@@ -376,10 +361,20 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
     }
     // Python data_pool.json 仅作为运行缓存：每次从 SQLite 有效快照重建完整工艺池，
     // 并 replace_pool，确保 stale/revoked 样本不会在 Python 进程中残留。
-    const sqlitePool = rebuildMlPoolFromSqlite(pc);
-    // M6：同一 training_run_id 贯穿 ML 调用与收据，Python 侧据此关联本次训练。
-    const r = await mlBridgeService.trainFromSamples(sqlitePool, pc, gate.run.trainingRunId, true,
-      WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
+    let sqlitePool: Record<string, unknown>[] = [];
+    let validation: EffectiveValidation | null = null;
+    let r: Awaited<ReturnType<typeof mlBridgeService.trainFromSamples>>;
+    try {
+      // 保留原全量哈希校验，之后只接纳本次核准的任务行。历史驳回率权重不能借重建池复活。
+      if (!groupBuilt.every(b => b.recheck())) throw new Error('任务反馈或数据质量依据已变化，未启动训练');
+      sqlitePool = matchingTaskSamples(rebuildMlPoolFromSqlite(pc),groupSamples);
+      const trained = await mlBridgeService.trainConfiguredSamples(config, sqlitePool, gate.run.trainingRunId,
+        true, WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
+      r = trained.result;
+      validation = trained.validation;
+    } catch (error) {
+      r = { ok: false, error: (error as Error).message };
+    }
     const pooled = !!(r && typeof r === 'object' && (r as any).status !== 'error' && (r as any).ok !== false);
     // V6.7 J28：`/train` 只保证**入池**成功，训练在侧车后台线程里跑。
     // 拿入池结果当训练结果，"样本不足/未配置 Schema 根本没训"会被记成 validated。
@@ -398,7 +393,7 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
         // 这条入口原先同样过不了注册；验证口径并进收据一起写，两件事都不丢。
         validation: {
           ...datasetValidationReceipt(getDatabase(), gate.run.runId, gate.run.admission),
-          mode: validation.mode,
+          ...validationReceiptFields(validation),
         },
         failureReason: ok ? null : failureDetail,
       });
@@ -414,15 +409,6 @@ export async function trainFromArchivedTasks(params: ArchiveTrainingParams) {
       error: ok ? undefined : failureDetail,
     });
     if (ok) anyStarted = true; else lastError = failureDetail || lastError;
-  }
-
-  // G2：训练成功后清零 EWMA 偏差状态，重新积累
-  if (anyStarted) {
-    try {
-      biasCorrectionService.clearBiasForTargets(); // 清全部目标字段
-    } catch (e) {
-      log.warn(`[G2] 清零 EWMA 偏差失败（忽略）: ${e}`);
-    }
   }
 
   if (!anyStarted) {

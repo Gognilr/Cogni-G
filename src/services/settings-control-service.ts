@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
+import type { SecurityProfile } from '../main/ipc-capabilities';
 import type { IpcActor } from '../main/ipc-context';
 import { auditRepository } from '../repositories/audit-repository';
 import { getSharedUiPreference, setSharedUiPreference } from '../main/sandbox-mode';
@@ -11,6 +12,12 @@ function enumValue(values: readonly string[]): PreferenceValidator {
     if (!values.includes(value)) throw new Error(`偏好值必须是 ${values.join('/')}`);
     return value;
   };
+}
+
+// 历史版本允许格式字面量；只在读写边界归一，不批量改写已有记录。
+function formatPreference(values: readonly string[], aliases: ReadonlyMap<string, string>): PreferenceValidator {
+  const check = enumValue(values);
+  return value => check(aliases.get(value) ?? value);
 }
 
 function boundedText(maxLength: number, allowEmpty = true): PreferenceValidator {
@@ -44,7 +51,8 @@ const PUBLIC_PREFERENCES: Readonly<Record<string, PreferenceValidator>> = Object
   tray_on_close: enumValue(['minimize', 'exit']),
   desktop_notifications: enumValue(['0', '1']),
   page_size: boundedInteger(10, 200),
-  date_format: enumValue(['YYYY-MM-DD', 'YYYY/MM/DD', 'DD/MM/YYYY']),
+  date_format: formatPreference(['iso', 'cn', 'short', 'YYYY/MM/DD', 'DD/MM/YYYY'],
+    new Map([['YYYY-MM-DD', 'iso']])),
   auto_lock_minutes: boundedInteger(0, 240),
   default_api_timeout: boundedInteger(5, 600),
   data_retention_days: boundedInteger(1, 3_650),
@@ -53,12 +61,14 @@ const PUBLIC_PREFERENCES: Readonly<Record<string, PreferenceValidator>> = Object
   steady_slope_tol: boundedText(32, false),
   steady_std_tol: boundedText(32, false),
   watermark_text: boundedText(200),
-  watermark_date_format: enumValue(['YYYY-MM-DD', 'YYYY/MM/DD', 'YYYY年MM月DD日']),
+  watermark_date_format: formatPreference(['cn_short', 'iso', 'slash', 'compact', 'full_cn'],
+    new Map([['YYYY-MM-DD', 'iso'], ['YYYY/MM/DD', 'slash'], ['YYYY年MM月DD日', 'full_cn']])),
   graph_flow_animation: enumValue(['0', '1']),
   graph_default_process_code: boundedText(128),
 });
 
 const FORBIDDEN_CONTROL_KEYS = new Set([
+  'security_profile',
   'collab_machine_signing_key_v1', 'desens_hmac_key', 'backup_password_encrypted',
   'super_dev_password_hash', 'dp_budget_daily_limit', 'dp_budget_used_today', 'dp_budget_last_date',
   'active_strategy_template_id', 'corpus_quality_weights', 'dag_topology_fusion_enabled', 'node_code_rule_json',
@@ -80,6 +90,13 @@ function validatorFor(key: string, actor: IpcActor): PreferenceValidator {
   return validator;
 }
 
+// 仅作用于存量读：与主进程 Number + K5 的有效正整数相同，保留较短的旧时限。
+function readIdlePreference(raw: string): string | null {
+  if (raw === '0') return raw;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 && n <= 240 ? String(n) : null;
+}
+
 function readSetting(db: Database.Database, key: string): string | null {
   const row = db.prepare('SELECT setting_value FROM app_settings WHERE setting_key=?').get(key) as { setting_value: string } | undefined;
   return row?.setting_value ?? null;
@@ -96,15 +113,73 @@ function requireAdmin(actor: IpcActor): void {
   if (actor.role !== 'admin') throw new Error('权限不足：受控系统参数仅限管理员');
 }
 
+export class SecurityProfileChangeError extends Error {
+  constructor(readonly errorCode: 'UNAUTHORIZED' | 'PROFILE_CONFLICT' | 'PROFILE_BUSY' | 'PROFILE_READ_GRANTS', message: string) {
+    super(message);
+  }
+}
+
 export class SettingsControlService {
+  /** 仅供主进程具名控制面在消费独立二验、确认当前会话及编排器空闲后同步调用。 */
+  setSecurityProfile(actor: IpcActor, expectedProfile: SecurityProfile, profile: SecurityProfile) {
+    requireAdmin(actor);
+    // 仅切档需要加载能力策略；普通偏好读写不初始化能力管理器及其定时器。
+    const { DEFAULT_SECURITY_PROFILE, SECURITY_PROFILE_SETTING_KEY } =
+      require('../main/ipc-capabilities') as typeof import('../main/ipc-capabilities');
+    const db = getDatabase();
+    return db.transaction(() => {
+      const admin = db.prepare(`SELECT display_name,username FROM users
+        WHERE id=? AND username=? AND account_kind='human' AND is_active=1 AND role='admin'`)
+        .get(actor.userId, actor.username) as { display_name: string; username: string } | undefined;
+      if (!admin) throw new SecurityProfileChangeError('UNAUTHORIZED', '当前账号不具备管理员权限');
+      // 只有缺行使用安装默认。未知旧值不能当成受控档，也不能借切换直接覆盖。
+      const row = db.prepare('SELECT setting_value FROM app_settings WHERE setting_key=?')
+        .get(SECURITY_PROFILE_SETTING_KEY) as { setting_value: string } | undefined;
+      const before = row ? row.setting_value : DEFAULT_SECURITY_PROFILE;
+      if ((profile !== 'single_user' && profile !== 'controlled') ||
+          (before !== 'single_user' && before !== 'controlled') || expectedProfile !== before || before === profile) {
+        throw new SecurityProfileChangeError('PROFILE_CONFLICT', '安全档位不一致或无效，请重新核对');
+      }
+      if (db.prepare("SELECT 1 FROM ml_engine_runs WHERE status='RUNNING' LIMIT 1").get()) {
+        throw new SecurityProfileChangeError('PROFILE_BUSY', '数据引擎尚有运行记录，请稍后重试');
+      }
+      // 不替管理员更改任何具名授权，也不能通过切回单机档使旧的读表授权重新生效。
+      if (profile === 'single_user' && db.prepare(
+        "SELECT 1 FROM app_settings WHERE setting_key GLOB 'security.workbook_read.v1.*' LIMIT 1").get()) {
+        throw new SecurityProfileChangeError('PROFILE_READ_GRANTS', '请先核对并撤销已有的本机读表授权');
+      }
+      const detail = JSON.stringify({ actorId: actor.userId, before, after: profile, previousDefault: !row });
+      const last = db.prepare('SELECT MAX(id) AS id FROM audit_logs').get() as { id: number | null };
+      writeSetting(db, SECURITY_PROFILE_SETTING_KEY, profile);
+      const audit = auditRepository.writeAuditLog({
+        action_code: 'SECURITY_PROFILE_CHANGED', action_target_type: 'system', action_target_id: 0,
+        operator_name: admin.display_name || admin.username, detail_json: detail,
+      }, db);
+      if (!audit?.entry_hash || !(audit.id > (last.id ?? 0)) ||
+          audit.action_code !== 'SECURITY_PROFILE_CHANGED' || audit.detail_json !== detail ||
+          readSetting(db, SECURITY_PROFILE_SETTING_KEY) !== profile) {
+        throw new Error('安全档位或审计未写入');
+      }
+      return { profile, auditId: audit.id };
+    }).immediate();
+  }
+
   listPublicPreferences(actor: IpcActor): Record<string, string> {
     const db = getDatabase();
     const rows = db.prepare('SELECT setting_key,setting_value FROM app_settings ORDER BY setting_key').all() as Array<{ setting_key: string; setting_value: string }>;
-    const result: Record<string, string> = {};
+    // 两项成功读库且确实缺行时返回有效默认；损坏行不冒充默认，也不回写。
+    const result: Record<string, string> = { auto_lock_minutes: '30', desktop_notifications: '1' };
     const sharedTheme = getSharedUiPreference('theme');
     for (const row of rows) {
       try {
         const validator = validatorFor(row.setting_key, actor);
+        if (row.setting_key === 'auto_lock_minutes') {
+          const minutes = readIdlePreference(row.setting_value);
+          if (minutes === null) delete result.auto_lock_minutes;
+          else result.auto_lock_minutes = minutes;
+          continue;
+        }
+        if (row.setting_key === 'desktop_notifications') delete result.desktop_notifications;
         result[row.setting_key] = validator(row.setting_value);
       } catch { /* 非公开键和畸形旧值都不向 renderer 返回。 */ }
     }
@@ -113,10 +188,19 @@ export class SettingsControlService {
   }
 
   getPublicPreference(actor: IpcActor, key: string): string | null {
-    validatorFor(key, actor);
+    const validate = validatorFor(key, actor);
     const value = readSetting(getDatabase(), key);
+    if (key === 'auto_lock_minutes') return value === null ? '30' : readIdlePreference(value);
+    if (key === 'desktop_notifications') {
+      if (value === null) return '1';
+      return value === '1' || value === '0' ? value : null;
+    }
     if (value === null) return null;
-    return validatorFor(key, actor)(value);
+    // 畸形格式与列表读取一致，按未设置处理；保留原值，不影响其他偏好。
+    if (key === 'date_format' || key === 'watermark_date_format') {
+      try { return validate(value); } catch { return null; }
+    }
+    return validate(value);
   }
 
   setPublicPreference(actor: IpcActor, key: string, value: string): true {

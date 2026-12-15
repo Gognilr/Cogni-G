@@ -173,6 +173,7 @@
     CASE_REVIEW_MARKED_GOLDEN: '标记黄金案例',
     PROMPT_DOMAIN_BLOCK_UPDATED: '更新领域提示词块',
     STRATEGY_TEMPLATE_ACTIVATED: '激活策略模板', STRATEGY_TEMPLATE_DEACTIVATED: '停用策略模板',
+    STRATEGY_TEMPLATE_UPDATED: '修改策略模板', STRATEGY_TEMPLATE_DELETED: '删除策略模板',
     // ── 图谱 ──
     GRAPH_NODE_ADDED: '新增图谱节点', GRAPH_NODE_DELETED: '删除图谱节点',
     GRAPH_EDGE_ADDED: '新增图谱连线', GRAPH_EDGE_DELETED: '删除图谱连线',
@@ -796,6 +797,93 @@
     }
   }
 
+  // Each resolver translates only the requested label, at read time (including after a live locale switch).
+  // ENUMS remains the original Chinese metadata contract for the dictionary extractor and external callers.
+  var deferredEnums = {
+    rcaDirection: {
+      UPSTREAM: [t => t("上游追溯"), "Upstream trace"],
+      DOWNSTREAM: [t => t("下游传播"), "Downstream propagation"],
+      POSITIVE: [t => t("正向")],
+      NEGATIVE: [t => t("负向")],
+      NEUTRAL: [t => t("无方向"), "No direction"],
+      UNKNOWN: [t => t("未知")],
+    },
+    rcaClaimLevel: {
+      VALIDATED: [t => t("已验证因果")],
+      INFERRED: [t => t("模型推断·未验证")],
+      RELATED: [t => t("仅关联·未验证")],
+      OBSERVED: [t => t("事件观察")],
+      STRUCTURAL: [t => t("物理流向·不是因果")],
+    },
+    rcaEvidenceType: {
+      PHYSICAL_FLOW: [t => t("物料/能量流向")],
+      CONTROL_RELATION: [t => t("控制回路关系")],
+      MECHANISM_ASSERTION: [t => t("机理断言")],
+      STATISTICAL_ASSOCIATION: [t => t("统计关联")],
+      CAUSAL_HYPOTHESIS: [t => t("因果假设·待验证")],
+      CAUSAL_VALIDATED: [t => t("因果·已验证")],
+      EVENT_OBSERVATION: [t => t("事件观察")],
+      MODEL_ATTRIBUTION: [t => t("SHAP 模型归因")],
+    },
+    rcaStatus: {
+      AVAILABLE: [t => t("可用"), "Available"],
+      PARTIAL: [t => t("部分可用"), "Partial"],
+      BLOCKED: [t => t("已阻断"), "Blocked"],
+    },
+    measureGate: {
+      MEASURE_FIELD_NOT_FOUND: [t => t("字段不存在"), "Field not found"],
+      MEASURE_PROCESS_MISMATCH: [t => t("字段不属于当前工艺"), "Field does not belong to this process"],
+      MEASURE_MAPPING_NOT_APPROVED: [t => t("映射未确认"), "Mapping not confirmed"],
+      MEASURE_LOW_CONFIDENCE: [t => t("映射置信度偏低"), "Low mapping confidence"],
+      MEASURE_INSTRUMENT_ROLE_MISSING: [t => t("未声明仪表角色"), "Instrument role not specified"],
+      MEASURE_INSTALLATION_MISSING: [t => t("缺安装位置"), "Installation location missing"],
+      MEASURE_RANGE_MISSING: [t => t("缺仪表量程"), "Instrument range missing"],
+      MEASURE_RANGE_INVALID: [t => t("仪表量程无效"), "Invalid instrument range"],
+      MEASURE_SAMPLING_PERIOD_MISSING: [t => t("缺采样周期"), "Sampling interval missing"],
+      MEASURE_CALIBRATION_MISSING: [t => t("缺标定信息"), "Calibration information missing"],
+      MEASURE_CALIBRATION_NOT_YET_VALID: [t => t("标定尚未生效"), "Calibration not yet valid"],
+      MEASURE_CALIBRATION_EXPIRED: [t => t("标定已过期"), "Calibration expired"],
+      MEASURE_STATUS_NOT_ACTIVE: [t => t("仪表未在用"), "Instrument not in service"],
+      MEASURE_SOURCE_POLICY_MISSING: [t => t("缺来源优先级策略"), "Source priority policy missing"],
+      MEASURE_SOURCE_POLICY_INVALID: [t => t("来源优先级策略无效"), "Invalid source priority policy"],
+      MEASURE_QUALITY_MISSING: [t => t("缺质量码"), "Quality code missing"],
+      MEASURE_QUALITY_BAD: [t => t("质量码为坏值"), "Bad quality code"],
+      MEASURE_QUALITY_UNKNOWN: [t => t("质量码未知"), "Unknown quality code"],
+      MEASURE_SOURCE_CONFLICT_OPEN: [t => t("多来源冲突未处理"), "Unresolved conflict between sources"],
+      MEASURE_STALE: [t => t("数据已过期"), "Stale data"],
+      MEASURE_FUTURE: [t => t("数据时间在未来"), "Data timestamp is in the future"],
+      MEASURE_VALUE_INVALID: [t => t("数值无效"), "Invalid value"],
+      MEASURE_VALUE_OUT_OF_RANGE: [t => t("数值超出量程"), "Value outside the instrument range"],
+      MEASURE_ABSENT: [t => t("无观测值"), "No observation"],
+    },
+    processEventType: {
+      drum_switch: [t => t("换塔"), "Drum switch"],
+      feed_change: [t => t("进料切换"), "Feed change"],
+      steam_adjust: [t => t("蒸汽调整"), "Steam adjustment"],
+      quench: [t => t("急冷")],
+      power_dip: [t => t("电压骤降"), "Power dip"],
+      shutdown: [t => t("停车")],
+      startup: [t => t("开车")],
+      instrument_fault: [t => t("仪表故障")],
+      mode_change: [t => t("模式切换"), "Mode change"],
+      grade_change: [t => t("牌号切换"), "Grade change"],
+      other: [t => t("其他")],
+    },
+  };
+  var originalKey = key => key;
+  Object.keys(deferredEnums).forEach(function (domain) {
+    var table = ENUMS[domain] = {};
+    Object.entries(deferredEnums[domain]).forEach(function (pair) {
+      var code = pair[0], spec = pair[1], zh = spec[0](originalKey);
+      table[code] = zh;
+      if (spec[1]) EN[zh] = spec[1];
+    });
+  });
+  function localizedEnum(domain, code, table) {
+    var lazy = Object.prototype.hasOwnProperty.call(deferredEnums,domain) && deferredEnums[domain][code];
+    return lazy ? lazy[0](_t) : _t(table[code]);
+  }
+
   function _t(zh) { return (typeof root.t === 'function') ? root.t(zh) : zh; }
 
   var api = {
@@ -815,10 +903,10 @@
       var raw = String(value == null ? '' : value);
       var table = ENUMS[domain];
       if (!table) return raw;
-      if (table[raw]) return _t(table[raw]);
+      if (Object.prototype.hasOwnProperty.call(table, raw)) return localizedEnum(domain, raw, table);
       var upper = raw.toUpperCase(), lower = raw.toLowerCase();
-      if (table[upper]) return _t(table[upper]);
-      if (table[lower]) return _t(table[lower]);
+      if (Object.prototype.hasOwnProperty.call(table, upper)) return localizedEnum(domain, upper, table);
+      if (Object.prototype.hasOwnProperty.call(table, lower)) return localizedEnum(domain, lower, table);
       return raw;
     },
     /**

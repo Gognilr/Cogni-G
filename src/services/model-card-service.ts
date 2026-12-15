@@ -139,10 +139,12 @@ export class ModelCardService {
     const thresholdRow = getDatabase().prepare(`SELECT thresholds_json FROM ml_readiness_configuration
       WHERE process_code=? AND model_registry_id=? AND capability='model_qualification' AND active=1
       ORDER BY created_at DESC,id DESC LIMIT 1`).get(registry.process_code, registry.id) as { thresholds_json?: string } | undefined;
-    let minIntervalCoverage: unknown = null;
-    try { minIntervalCoverage = parseObject(thresholdRow?.thresholds_json || '{}', 'thresholds_json').min_interval_coverage ?? null; }
-    catch { minIntervalCoverage = null; }
-    const productionBacktest = assessProductionBacktest(evidence.metrics, config.target_field_codes, minIntervalCoverage);
+    let thresholds: JsonObject = {};
+    try { thresholds = parseObject(thresholdRow?.thresholds_json || '{}', 'thresholds_json'); }
+    catch { thresholds = {}; }
+    const minIntervalCoverage = thresholds.min_interval_coverage ?? null;
+    const productionBacktest = assessProductionBacktest(evidence.metrics, config.target_field_codes, minIntervalCoverage,
+      { registeredTargets: thresholds.target_fields });
     const hasIndustrialEvidence = Object.keys(industrialValidation).length > 0;
     const limitations = [
       '功能测试、训练收据或本地回归测试不能替代独立验证集或现场工况回放。',

@@ -1,3 +1,4 @@
+import { evidenceRuleScopeSql } from '../shared/contracts/evidence-rule-scope';
 /**
  * V6.2 G3 · 版本化工件的注册、依赖登记与失效传播。
  *
@@ -119,18 +120,26 @@ function resolveScopeKey(kind: ArtifactKind, raw: string | null | undefined): st
  * 只取影响下游语义的列，不取坐标（`x`/`y`）与时间戳——挪动一个节点的画布位置
  * 不应该让历史决策全部过期。这是刻意的取舍，改动它必须升本契约版本。
  */
+function definitionEpoch(db: Database.Database, kind: ArtifactKind, scope: string): number {
+  // 旧只读数据库/根锚单元夹具没有 v125；历史内容不因读取而被改写。
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evidence_definition_epochs'").get()) return 0;
+  return (db.prepare('SELECT COUNT(*) AS n FROM evidence_definition_epochs WHERE kind=? AND scope_key=?')
+    .get(kind, scope) as { n: number }).n;
+}
+
 export function computeGraphRevisionContent(db: Database.Database, processCode: string): Record<string, unknown> {
   const pc = nonEmpty(processCode, 'processCode');
   const nodes = db.prepare(`
-    SELECT node_id, node_type, node_code, display_name, unit, linked_field_code,
-           equipment_class, parent_area_code, physical_constraints_json, class_attrs_json
+    SELECT node_id, node_type, node_code, display_name, z, unit, linked_field_code,
+           equipment_class, parent_area_code, parent_stage_code, physical_constraints_json, class_attrs_json
       FROM cp_graph_nodes
      WHERE is_active = 1 AND process_code = ?
      ORDER BY node_id`).all(pc) as Array<Record<string, unknown>>;
   const nodeIds = nodes.map(n => String(n.node_id));
   const edges = nodeIds.length === 0 ? [] : db.prepare(`
     SELECT e.edge_id, e.from_node, e.to_node, e.edge_type, e.from_port, e.to_port,
-           e.medium, e.flow_quantity, e.flow_unit, e.linked_flow_field_code, e.is_feedback_loop
+           e.medium, e.flow_quantity, e.flow_unit, e.linked_flow_field_code, e.is_feedback_loop,
+           e.design_temperature, e.design_pressure, e.design_params_json
       FROM cp_graph_edges e
      WHERE e.is_active = 1
        AND e.from_node IN (${nodeIds.map(() => '?').join(',')})
@@ -142,11 +151,13 @@ export function computeGraphRevisionContent(db: Database.Database, processCode: 
      WHERE node_id IN (${nodeIds.map(() => '?').join(',')})
      ORDER BY node_id, field_code`).all(...nodeIds) as Array<Record<string, unknown>>;
   return {
-    contract: 'graph_revision.v1',
+    contract: 'graph_revision.v2', definition_epoch: definitionEpoch(db, 'GRAPH_REVISION', pc),
     process_code: pc,
     nodes: nodes.map(normalizeRow),
     edges: edges.map(normalizeRow),
     field_bindings: bindings.map(normalizeRow),
+    areas: (db.prepare('SELECT area_code,area_name,area_segment FROM cp_graph_area_defs WHERE process_code=? ORDER BY area_code').all(pc) as Array<Record<string,unknown>>).map(normalizeRow),
+    stages: (db.prepare('SELECT stage_code,stage_name,area_code FROM cp_graph_stage_defs WHERE process_code=? ORDER BY stage_code').all(pc) as Array<Record<string,unknown>>).map(normalizeRow),
   };
 }
 
@@ -154,7 +165,8 @@ export function computeGraphRevisionContent(db: Database.Database, processCode: 
 export function computeFieldSemanticSetContent(db: Database.Database, processCode: string): Record<string, unknown> {
   const pc = nonEmpty(processCode, 'processCode');
   const rows = db.prepare(`
-    SELECT field_code, semantic_id, semantic_revision, quantity_kind, canonical_unit,
+    SELECT field_code, unit, variable_role, is_manipulable, can_ml_input, normal_range_min, normal_range_max, max_step_change,
+           semantic_id, semantic_revision, quantity_kind, canonical_unit,
            value_semantics, instrument_role, decision_role, medium, phase,
            basis_mass_or_molar, basis_dry_or_wet, basis_actual_or_standard,
            basis_ref_temperature_c, basis_ref_pressure_kpa,
@@ -162,7 +174,11 @@ export function computeFieldSemanticSetContent(db: Database.Database, processCod
       FROM field_dictionary
      WHERE process_code = ?
      ORDER BY field_code`).all(pc) as Array<Record<string, unknown>>;
-  return { contract: 'field_semantic_set.v1', process_code: pc, fields: rows.map(normalizeRow) };
+  const classes = db.prepare(`SELECT c.field_code,c.classification,c.enabled,c.restore_whitelist,c.external_send_allowed
+    FROM field_classification c JOIN field_dictionary d ON d.field_code=c.field_code AND d.process_code=?
+    ORDER BY c.field_code`).all(pc) as Array<Record<string,unknown>>;
+  return { contract: 'field_semantic_set.v2', definition_epoch: definitionEpoch(db, 'FIELD_SEMANTIC_SET', pc),
+    process_code: pc, fields: rows.map(normalizeRow), classifications: classes.map(normalizeRow) };
 }
 
 /** 单位与量纲集内容（全局）。 */
@@ -174,7 +190,8 @@ export function computeUnitSetContent(db: Database.Database): Record<string, unk
     SELECT standard_field_type, m_exp, l_exp, t_exp, theta_exp, dimensionless, pack_id
       FROM field_type_dimensions ORDER BY standard_field_type, pack_id`).all() as Array<Record<string, unknown>>;
   return {
-    contract: 'unit_set.v1',
+    contract: 'unit_set.v2', definition_epoch: definitionEpoch(db, 'UNIT_SET', GLOBAL_SCOPE_KEY),
+    units: (db.prepare('SELECT unit_code,dimension,convertible,pack_id FROM units ORDER BY unit_code,pack_id').all() as Array<Record<string,unknown>>).map(normalizeRow),
     conversions: conversions.map(normalizeRow),
     dimensions: dimensions.map(normalizeRow),
   };
@@ -188,13 +205,34 @@ export function computeUnitSetContent(db: Database.Database): Record<string, unk
 export function computeConstraintSetContent(db: Database.Database, processCode: string): Record<string, unknown> {
   const pc = nonEmpty(processCode, 'processCode');
   const rows = db.prepare(`
-    SELECT rule_code, rule_type, target_scope_type, target_scope_code, trigger_expression,
+    SELECT rule_code, rule_name, rule_type, target_scope_type, target_scope_code, trigger_expression, binding_form, binding_json,
            lower_bound, upper_bound, priority_level, hit_action, pack_id, source
-      FROM constraint_rules
-     WHERE enabled = 1
-       AND (target_scope_type = 'global' OR target_scope_code = ? OR target_scope_code = '')
+      FROM constraint_rules r CROSS JOIN (SELECT ? AS pc) p
+     WHERE r.enabled=1 AND ${evidenceRuleScopeSql('r','p.pc')}
      ORDER BY rule_code`).all(pc) as Array<Record<string, unknown>>;
-  return { contract: 'constraint_set.v1', process_code: pc, rules: rows.map(normalizeRow) };
+  const limits = db.prepare(`SELECT l.param_code,l.min_value,l.max_value,l.unit FROM industrial_limits l
+    JOIN field_dictionary d ON d.field_code=l.param_code AND d.process_code=?
+    WHERE l.enabled=1 ORDER BY l.param_code`).all(pc) as Array<Record<string,unknown>>;
+  // C1 的约束根锚，不是求解用的 Compiled ConstraintSet。旧锚没有下列来源，
+  // 不能再证明今天的约束；保留其内容与历史快照，不把旧摘要改写成新摘要。
+  // 与 compileForProcess 的 activeScope 一致：空归属为共享，剔除停用/异工艺。
+  const belongs = (row: Record<string, unknown>): boolean => {
+    const scope = String(row.process_code ?? '').trim();
+    return !scope || scope === pc;
+  };
+  const expressions = db.prepare(`SELECT id,name,process_code,expr_json,severity
+    FROM expression_rules WHERE enabled=1 ORDER BY id`).all() as Array<Record<string,unknown>>;
+  // 占位符标签可携带目标单位，内置公式还按名称、builtin、pack_id 选用单位契约。
+  const mechanisms = db.prepare(`SELECT id,name,process_code,expr_json,binding_json,placeholder_labels_json,
+      criterion_type,deviation_pct,range_lo,range_hi,severity,builtin,pack_id
+    FROM mechanism_correlations WHERE enabled=1 ORDER BY id`).all() as Array<Record<string,unknown>>;
+  const ranges = db.prepare(`SELECT field_code,process_code,unit,standard_field_type,safe_range_min,safe_range_max,constraint_type
+    FROM field_dictionary WHERE (process_code=? OR process_code IS NULL)
+      AND (safe_range_min IS NOT NULL OR safe_range_max IS NOT NULL) ORDER BY field_code`).all(pc) as Array<Record<string,unknown>>;
+  return { contract: 'constraint_set.v3', definition_epoch: definitionEpoch(db, 'CONSTRAINT_SET', pc),
+    process_code: pc, rules: rows.map(normalizeRow), limits: limits.map(normalizeRow),
+    expressions: expressions.filter(belongs).map(normalizeRow), mechanisms: mechanisms.filter(belongs).map(normalizeRow),
+    field_ranges: ranges.map(normalizeRow) };
 }
 
 /** 特征契约身份沿用 M9 已冻结的哈希，本服务不另算一份。 */
@@ -470,7 +508,7 @@ export class ArtifactVersionService {
       return uid;
     };
     const units = register('UNIT_SET', GLOBAL_SCOPE_KEY, computeUnitSetContent(db));
-    const mechanism = register('MECHANISM_SCHEMA', GLOBAL_SCOPE_KEY, buildMechanismSchemaContent(), [units]);
+    const mechanism = register('MECHANISM_SCHEMA', GLOBAL_SCOPE_KEY, { ...buildMechanismSchemaContent(), unit_artifact_uid: units }, [units]);
     return {
       graph: register('GRAPH_REVISION', pc, computeGraphRevisionContent(db, pc)),
       semantics: register('FIELD_SEMANTIC_SET', pc, computeFieldSemanticSetContent(db, pc)),

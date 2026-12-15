@@ -1,4 +1,4 @@
-import { getDatabase, getArchiveDatabase, AUDIT_CHAIN_GENESIS, computeAuditEntryHash, appendChainedAuditRow } from '../main/database';
+import { getDatabase, getArchiveDatabase, AUDIT_CHAIN_GENESIS, computeAuditEntryHash, appendChainedAuditRow, latestAuditArchiveAnchor } from '../main/database';
 import { AuditLog, ExternalCallAudit, DesensitizationRule, DesensitizationStrategyTemplate, TaskFieldMapping } from '../shared/types';
 import { AuditActionCode, CallStatus, DesensitizationStrategyType, TargetFieldCategory, TaskType } from '../shared/enums';
 import type Database from 'better-sqlite3';
@@ -13,7 +13,8 @@ export type AuditChainBreakReason =
   | 'MISSING_CHAIN_FIELDS'
   | 'FORKED_FROM_GENESIS'
   | 'PREV_HASH_MISMATCH'
-  | 'ENTRY_HASH_MISMATCH';
+  | 'ENTRY_HASH_MISMATCH'
+  | 'ARCHIVE_ANCHOR_MISMATCH';
 
 export interface AuditChainVerification {
   ok: boolean;
@@ -27,14 +28,38 @@ export interface AuditChainVerification {
   broken_detail?: string;
 }
 
-const auditSelectCache = new WeakMap<object, Database.Statement>();
+const auditReadStatements = new WeakMap<Database.Database, Map<string, Database.Statement>>();
 
-function getAuditSelect(db: Database.Database): Database.Statement {
-  const cached = auditSelectCache.get(db);
-  if (cached) return cached;
-  const stmt = db.prepare('SELECT * FROM audit_logs WHERE id = ?');
-  auditSelectCache.set(db, stmt);
-  return stmt;
+function auditStatement(db: Database.Database, sql: string): Database.Statement {
+  let statements = auditReadStatements.get(db);
+  if (!statements) {
+    statements = new Map();
+    auditReadStatements.set(db, statements);
+  }
+  let statement = statements.get(sql);
+  if (!statement) {
+    statement = db.prepare(sql);
+    statements.set(sql, statement);
+  }
+  return statement;
+}
+
+const AUDIT_COLUMNS = 'id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash';
+
+/** 归档自愈完成前可能存在重叠，对用户查询以主库原件为准。 */
+function auditReadSources() {
+  const main = getDatabase();
+  const archive = getArchiveDatabase();
+  const firstMain = (auditStatement(main, 'SELECT MIN(id) AS id FROM audit_logs').get() as { id: number | null }).id;
+  return [
+    { db: main, table: 'audit_logs', conditions: [] as string[], parameters: [] as unknown[] },
+    { db: archive, table: 'archived_audit_logs', conditions: firstMain === null ? [] : ['id < ?'],
+      parameters: firstMain === null ? [] : [firstMain] },
+  ];
+}
+
+function orderAuditLogs(left: AuditLog, right: AuditLog): number {
+  return left.created_at === right.created_at ? right.id - left.id : left.created_at < right.created_at ? 1 : -1;
 }
 
 export class AuditRepository {
@@ -75,7 +100,7 @@ export class AuditRepository {
       detail_json: params.detail_json || null,
       created_at: params.created_at,
     });
-    return getAuditSelect(db).get(written.id) as AuditLog;
+    return auditStatement(db, 'SELECT * FROM audit_logs WHERE id = ?').get(written.id) as AuditLog;
   }
 
   /** H2：全链校验，返回首个断裂点（正常则 first_broken_id = null）
@@ -84,9 +109,10 @@ export class AuditRepository {
   verifyChain(): AuditChainVerification {
     const db = getDatabase();
     const archiveDb = getArchiveDatabase();
-    const SELECT_COLS = 'SELECT id, action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json, created_at, prev_hash, entry_hash FROM';
-    const archiveTotal = (archiveDb.prepare('SELECT COUNT(*) AS c FROM archived_audit_logs').get() as { c: number }).c;
-    const mainTotal = (db.prepare('SELECT COUNT(*) AS c FROM audit_logs').get() as { c: number }).c;
+    const SELECT_COLS = 'SELECT ' + AUDIT_COLUMNS + ' FROM';
+    const { c: archiveTotal, lastId } = archiveDb.prepare('SELECT COUNT(*) AS c, COALESCE(MAX(id), 0) AS lastId FROM archived_audit_logs')
+      .get() as { c: number; lastId: number };
+    const mainTotal = (db.prepare('SELECT COUNT(*) AS c FROM audit_logs WHERE id > ?').get(lastId) as { c: number }).c;
     const total = archiveTotal + mainTotal;
     let prevHash = AUDIT_CHAIN_GENESIS;
     let verified = 0;
@@ -111,6 +137,17 @@ export class AuditRepository {
     const classify = (row: AuditLog): AuditChainBreakReason => (
       row.prev_hash === AUDIT_CHAIN_GENESIS ? 'FORKED_FROM_GENESIS' : 'PREV_HASH_MISMATCH');
 
+    const archivedById = archiveDb.prepare(SELECT_COLS + ' archived_audit_logs WHERE id=?');
+    const anchor = latestAuditArchiveAnchor(db);
+    if (anchor) {
+      const archived = archivedById.get(anchor.archive_last_id) as AuditLog | undefined;
+      if (!archived || archived.entry_hash !== anchor.archive_last_hash) {
+        return {
+          ok: false, first_broken_id: anchor.archive_last_id, total, verified,
+          broken_reason: 'ARCHIVE_ANCHOR_MISMATCH', broken_detail: '主库记录的归档锚点在归档库中缺失或哈希不一致',
+        };
+      }
+    }
     for (const row of archiveDb.prepare(`${SELECT_COLS} archived_audit_logs ORDER BY id ASC`).iterate() as unknown as Iterable<AuditLog>) {
       if (!row.prev_hash || !row.entry_hash) {
         return broken(row, 'MISSING_CHAIN_FIELDS', { legacy_unverifiable: archiveTotal - verified });
@@ -121,6 +158,13 @@ export class AuditRepository {
       prevHash = row.entry_hash; verified++;
     }
     for (const row of db.prepare(`${SELECT_COLS} audit_logs ORDER BY id ASC`).iterate() as unknown as Iterable<AuditLog>) {
+      if (row.id <= lastId) {
+        const archived = archivedById.get(row.id) as AuditLog | undefined;
+        if (!archived || (Object.keys(archived) as Array<keyof AuditLog>).some(key => archived[key] !== row[key])) {
+          return broken(row, 'ARCHIVE_ANCHOR_MISMATCH', { broken_detail: '归档与主库中的重叠记录内容不一致' });
+        }
+        continue;
+      }
       if (!row.prev_hash || !row.entry_hash) return broken(row, 'MISSING_CHAIN_FIELDS');
       // prev_hash 字段本身也需要一致
       if (row.prev_hash !== prevHash) return broken(row, classify(row));
@@ -136,10 +180,58 @@ export class AuditRepository {
   }
 
   listAuditLogsByTask(taskId: number): AuditLog[] {
-    const db = getDatabase();
-    return db.prepare(
-      "SELECT * FROM audit_logs WHERE action_target_type = 'analysis_task' AND action_target_id = ? ORDER BY created_at DESC"
-    ).all(taskId) as AuditLog[];
+    // 归档先追加连续前缀，再从主库删除。分界和主库明细必须在同一读事务内；
+    // 已在结案或导出事务内时沿用它，不另取时点。仍只读 analysis_task：
+    // task 同时承载拒绝访问、管理员直通等不属于任务明细的审计。
+    const main = getDatabase();
+    const read = () => auditReadSources().flatMap(({ db, table, conditions, parameters }) => {
+      if (table === 'archived_audit_logs' && !conditions.length &&
+          auditStatement(main, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'").get()) {
+        // 主库已全部搬空时没有 MIN(id)。以本次快照的自增高水位为界，不能带入
+        // 快照之后新写入又被搬走的行；老库无高水位时保留原有历史可见性。
+        const last = auditStatement(main, "SELECT seq FROM sqlite_sequence WHERE name='audit_logs'").get() as { seq: number } | undefined;
+        if (last) {
+          conditions.push('id <= ?');
+          parameters.push(last.seq);
+        }
+      }
+      conditions.push("action_target_type = 'analysis_task'", 'action_target_id = ?');
+      return auditStatement(db, `SELECT ${AUDIT_COLUMNS} FROM ${table} WHERE ${conditions.join(' AND ')}`)
+        .all(...parameters, taskId) as AuditLog[];
+    });
+    return (main.inTransaction ? read() : main.transaction(read)()).sort(orderAuditLogs);
+  }
+
+  countHighRiskAuditActions(from: string, to: string): Record<string, number> {
+    const counts: Record<string, number> = {};
+    for (const { db, table, conditions, parameters } of auditReadSources()) {
+      conditions.push('created_at >= ?', 'created_at <= ?', `(action_code LIKE 'capability!_%' ESCAPE '!'
+        OR action_code IN ('GRAPH_NODE_ADDED','GRAPH_NODE_DELETED','GRAPH_EDGE_ADDED','GRAPH_EDGE_DELETED',
+                          'HISTORIAN_IMPORT','HISTORIAN_DELETE','INDUSTRY_PACK_IMPORTED',
+                          'CONSTRAINT_RULE_DELETED','DESEN_RULE_DELETED','DATABASE_BACKUP_RESTORED',
+                          'DATABASE_CLEARED','OFFLINE_CDP_EXPORTED','LAB_REPORT_WRITE_TASK','execution_feedback_submitted',
+                          'HANDOVER_FACTS_IMPORTED','SOURCE_MAPPING_REVISION_PUBLISHED'))`);
+      const rows = auditStatement(db, `SELECT action_code, COUNT(*) AS n FROM ${table}
+        WHERE ${conditions.join(' AND ')} GROUP BY action_code`)
+        .all(...parameters, from, to) as Array<{ action_code: string; n: number }>;
+      for (const { action_code, n } of rows) counts[action_code] = (counts[action_code] ?? 0) + n;
+    }
+    return counts;
+  }
+
+  hasConfirmedOutboundForTaskProcess(taskId: number): boolean {
+    const ids = new Set((auditStatement(getDatabase(), `SELECT id FROM analysis_tasks
+      WHERE process_code = (SELECT process_code FROM analysis_tasks WHERE id = ?)`)
+      .all(taskId) as Array<{ id: number }>).map(task => task.id));
+    if (!ids.size) return false;
+    for (const { db, table, conditions, parameters } of auditReadSources()) {
+      conditions.push("action_code = 'OUTBOUND_PREVIEW_CONFIRMED'", "action_target_type = 'analysis_task'");
+      for (const row of auditStatement(db, `SELECT DISTINCT action_target_id FROM ${table} WHERE ${conditions.join(' AND ')}`)
+        .iterate(...parameters) as Iterable<{ action_target_id: number }>) {
+        if (ids.has(row.action_target_id)) return true;
+      }
+    }
+    return false;
   }
 
   listAuditLogs(params: {
@@ -147,8 +239,9 @@ export class AuditRepository {
     offset?: number;
     action_code?: string;
     operator_name?: string;
+    from?: string;
+    to?: string;
   }): { logs: AuditLog[]; total: number } {
-    const db = getDatabase();
     const conditions: string[] = [];
     const values: unknown[] = [];
     if (params.action_code) { conditions.push('action_code = ?'); values.push(params.action_code); }
@@ -156,12 +249,20 @@ export class AuditRepository {
       conditions.push('operator_name LIKE ?');
       values.push('%' + params.operator_name.trim() + '%');
     }
-    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const limit = params.limit || 30;
-    const offset = params.offset || 0;
-    const countRow = db.prepare(`SELECT COUNT(*) as count FROM audit_logs ${where}`).get(...values) as { count: number };
-    const rows = db.prepare(`SELECT * FROM audit_logs ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...values, limit, offset) as AuditLog[];
-    return { logs: rows, total: countRow.count };
+    if (params.from) { conditions.push('julianday(created_at) >= julianday(?)'); values.push(params.from); }
+    if (params.to) { conditions.push('julianday(created_at) < julianday(?)'); values.push(params.to); }
+    const limit = Math.max(1, params.limit || 30);
+    const offset = Math.max(0, params.offset || 0);
+    let total = 0;
+    const rows = auditReadSources().flatMap(source => {
+      const filters = [...source.conditions, ...conditions];
+      const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+      const args = [...source.parameters, ...values];
+      total += (auditStatement(source.db, `SELECT COUNT(*) AS count FROM ${source.table} ${where}`).get(...args) as { count: number }).count;
+      return auditStatement(source.db, `SELECT ${AUDIT_COLUMNS} FROM ${source.table} ${where} ORDER BY created_at DESC, id DESC LIMIT ?`)
+        .all(...args, limit + offset) as AuditLog[];
+    });
+    return { logs: rows.sort(orderAuditLogs).slice(offset, offset + limit), total };
   }
 
   /**
@@ -192,24 +293,24 @@ export class AuditRepository {
    * id 单调自增，插入晚于标记的行 id 必更大，边界稳健不受时钟粒度影响。
    */
   private getBackupHistoryCutoffId(): number | null {
-    const db = getDatabase();
-    const row = db.prepare(
-      "SELECT MAX(id) AS cutoff_id FROM audit_logs WHERE action_code = 'BACKUP_HISTORY_CLEARED'"
-    ).get() as { cutoff_id: number | null } | undefined;
-    return row?.cutoff_id ?? null;
+    return Math.max(0, ...auditReadSources().map(({ db, table, conditions, parameters }) => {
+      conditions.push("action_code = 'BACKUP_HISTORY_CLEARED'");
+      const row = auditStatement(db, `SELECT MAX(id) AS cutoff_id FROM ${table} WHERE ${conditions.join(' AND ')}`)
+        .get(...parameters) as { cutoff_id: number | null };
+      return row.cutoff_id ?? 0;
+    })) || null;
   }
 
   listBackupHistory(limit = 1000): Array<{ event: string; file: string; operator: string; created_at: string }> {
-    const db = getDatabase();
     // 取全量备份事件（按时间倒序），再在内存里施加保留策略，避免 SQL LIMIT 过早截断手动备份。
     // QW1：早于最近一次清除标记的事件不再展示（审计行本身仍在链上，仅不展示）。
     const cutoffId = this.getBackupHistoryCutoffId();
-    const rows = db.prepare(
-      `SELECT operator_name, detail_json, created_at FROM audit_logs
-        WHERE action_target_type = 'system' AND detail_json LIKE '%database_backup%'
-          AND (? IS NULL OR id > ?)
-        ORDER BY id DESC LIMIT ?`
-    ).all(cutoffId, cutoffId, limit) as Array<{ operator_name: string; detail_json: string; created_at: string }>;
+    const rows = auditReadSources().flatMap(({ db, table, conditions, parameters }) => {
+      conditions.push("action_target_type = 'system'", "detail_json LIKE '%database_backup%'", 'id > ?');
+      return auditStatement(db, `SELECT id, operator_name, detail_json, created_at FROM ${table}
+        WHERE ${conditions.join(' AND ')} ORDER BY id DESC LIMIT ?`)
+        .all(...parameters, cutoffId ?? 0, limit) as AuditLog[];
+    }).sort((left, right) => right.id - left.id).slice(0, limit);
     const mapped = rows.map(r => {
       try {
         const d = JSON.parse(r.detail_json || '{}');
@@ -800,6 +901,7 @@ export class AuditRepository {
     diagnosis_json?: string | null;
     // G7：LLM 工具调用轨迹 JSON（每轮调了什么工具、回了什么，供决策中心审查）
     tool_trace_json?: string | null;
+    completion_json?: string | null;
   }): void {
     const db = getDatabase();
     db.prepare(`
@@ -807,8 +909,8 @@ export class AuditRepository {
         (snapshot_id, task_id, desens_version, prompt_template_code, prompt_version_no,
          rule_version, ml_model_version, ood_status, confidence_score,
          raw_input_hash, physics_corrected_value, triggered_rules, llm_explanation,
-         diagnosis_json, tool_trace_json, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+         diagnosis_json, tool_trace_json, completion_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
     `).run(
       params.snapshot_id,
       params.task_id,
@@ -825,6 +927,7 @@ export class AuditRepository {
       params.llm_explanation ?? null,
       params.diagnosis_json ?? null,
       params.tool_trace_json ?? null,
+      params.completion_json ?? null,
     );
   }
 
@@ -876,7 +979,7 @@ export class AuditRepository {
   listDecisionSnapshotsByTask(taskId: number): Array<Record<string, unknown>> {
     const db = getDatabase();
     return db.prepare(
-      'SELECT * FROM decision_snapshots WHERE task_id = ? ORDER BY created_at DESC'
+      'SELECT * FROM decision_snapshots WHERE task_id = ? ORDER BY created_at DESC, id DESC'
     ).all(taskId) as Array<Record<string, unknown>>;
   }
 

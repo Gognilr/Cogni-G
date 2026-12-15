@@ -88,6 +88,14 @@ function run() {
       'customUnInit 必须把 $GzcWipeChoice 显式置 "0"；靠"空串恰好不等于 1"是脆的');
   });
 
+  check('Q232 覆盖升级不可沿用清数据意图，环境变量仅限独立静默卸载', () => {
+    const init = nshCode.split('!macro customUnInit')[1].split('!macroend')[0];
+    const wipe = nshCode.split('!macro customUnInstall')[1].split('!macroend')[0];
+    assert.match(init, /\$\{if\}\s+\$\{Silent\}\s+\$\{andifnot\}\s+\$\{isUpdated\}\s+ReadEnvStr\s+\$R9\s+"COGNIG_UNINSTALL_DELETE_DATA"/i);
+    assert.match(wipe, /\$\{if\}\s+\$GzcWipeChoice\s+==\s+"1"\s+\$\{andifnot\}\s+\$\{isUpdated\}/i);
+    assert.match(wipe, /\$\{andif\}\s+\$R4\s+!=\s+""/i, '无法确定当前用户目录时不得清理重定向目录');
+  });
+
   check('R66-B③ 所有删除动作都被"用户确实选了"这一条件包住', () => {
     const body = nsh.slice(nsh.indexOf('!macro customUnInstall'));
     const macroBody = body.slice(0, body.indexOf('!macroend'));
@@ -106,6 +114,9 @@ function run() {
     assert.ok(/RMDir\s+\/r\s+"\$R0"/.test(nsh),
       '必须对提示文件解析出的路径执行删除，否则 A2 重定向后的真实数据不会被清理');
     assert.ok(/\$R0\s+!=\s+""/.test(nsh), '提示文件为空时必须跳过，避免把空路径当目标');
+    assert.match(nshCode, /FileReadUTF16LE\s+\$R1\s+\$R0/, '中文路径须按 UTF-16LE 读取');
+    assert.match(nshCode, /\$R0\s+!=\s+"\$R3"[\s\S]*?\$R0\s+!=\s+"\$R4"[\s\S]*?\$R0\\chemical-decision\.db"[\s\S]*?RMDir\s+\/r\s+"\$R0"/,
+      '重定向目录的删除须排除盘符根与用户主目录，并确认工智策主库存在');
   });
 
   check('R66-C② 提示文件名在应用侧与卸载脚本里是同一个字面量', () => {
@@ -136,18 +147,21 @@ function run() {
       require(path.join(REPO, 'dist/main/data-location.js'));
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'r66-'));
     const defaultDir = path.join(base, 'default');
-    const dataDir = path.join(base, 'elsewhere');
+    const dataDir = path.join(base, '工智策数据');
     fs.mkdirSync(dataDir, { recursive: true });
     writeUninstallDataDirHint(defaultDir, dataDir);
-    const written = fs.readFileSync(path.join(defaultDir, UNINSTALL_DATA_DIR_HINT_FILE), 'utf8');
-    assert.strictEqual(written, path.resolve(dataDir), '内容必须是解析后的绝对路径');
+    const hint = path.join(defaultDir, UNINSTALL_DATA_DIR_HINT_FILE);
+    const raw = fs.readFileSync(hint);
+    assert.deepStrictEqual([...raw.subarray(0, 2)], [0xff, 0xfe], '卸载器要求 UTF-16LE BOM');
+    const written = raw.subarray(2).toString('utf16le');
+    assert.strictEqual(written, path.resolve(dataDir), '中文路径须可完整解码');
     assert.ok(!/[\r\n]/.test(written), '不得带换行——卸载器按整行读，多一个换行就会拼出不存在的路径');
     // 幂等：配置改过之后重写必须覆盖成新路径，不能追加
     const moved = path.join(base, 'moved');
     fs.mkdirSync(moved, { recursive: true });
     writeUninstallDataDirHint(defaultDir, moved);
-    assert.strictEqual(fs.readFileSync(path.join(defaultDir, UNINSTALL_DATA_DIR_HINT_FILE), 'utf8'),
-      path.resolve(moved), '重写必须覆盖，否则卸载器读到的是旧路径');
+    assert.strictEqual(fs.readFileSync(hint, 'utf16le'),
+      '\uFEFF' + path.resolve(moved), '重写必须覆盖，否则卸载器读到的是旧路径');
     fs.rmSync(base, { recursive: true, force: true });
   });
 

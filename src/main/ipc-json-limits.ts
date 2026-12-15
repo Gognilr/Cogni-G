@@ -39,7 +39,7 @@ function inspectJson(
 
 /** IPC 用受限 JSON 对象：在业务序列化、diff 或持久化之前拒绝资源炸弹与危险键。 */
 export function boundedJsonRecord(options: JsonLimitOptions): z.ZodType<Record<string, unknown>> {
-  return z.record(z.unknown()).superRefine((value, ctx) => {
+  return z.record(z.string(), z.unknown()).superRefine((value, ctx) => {
     const issue = inspectJson(value, options, 1, { keys: 0 });
     if (issue) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue });

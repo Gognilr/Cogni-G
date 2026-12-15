@@ -150,11 +150,11 @@ export function canonicalBindingJson(binding: RuleBinding): string {
   return JSON.stringify({ form: binding.form, field_a: binding.field_a, field_b: binding.field_b, max_deviation: binding.max_deviation, unit: binding.unit });
 }
 
-export interface ProposedRange { lo: number | null; hi: number | null }
+export interface ProposedRange { lo: number | null; hi: number | null; magnitude_unknown?: boolean }
 export interface BindingEvalInput {
   /** 当前值（任务实测值 / 候选基线）。 */
   current: Record<string, number>;
-  /** 建议值：字段 → 区间。两端皆空视为没有建议。 */
+  /** 建议值：字段 → 区间。只有缺键才表示没有建议；显式目标若无可信端点，不得拿当前值或 0 代替。 */
   proposed: Record<string, ProposedRange>;
 }
 export type BindingViolationKind = 'FORBIDDEN_PRESENT' | 'STEP_EXCEEDED' | 'AGGREGATE_BELOW' | 'AGGREGATE_ABOVE' | 'DEVIATION_EXCEEDED';
@@ -162,7 +162,7 @@ export interface BindingViolation {
   kind: BindingViolationKind;
   /** 违规归因到的字段（聚合 / 偏差取第一个被建议的字段）。 */
   field_code: string;
-  value: number;
+  value: number | null;
   limit: number | null;
 }
 export type BindingState = 'not_applicable' | 'passed' | 'violated' | 'undetermined';
@@ -187,20 +187,25 @@ export function evaluateBinding(binding: RuleBinding, input: BindingEvalInput): 
   const missing: string[] = [];
   const done = (state: BindingState): BindingEvalResult => ({ state, violations, missing: Array.from(new Set(missing)) });
 
+  const targeted = (code: string) => Object.prototype.hasOwnProperty.call(input.proposed, code);
+  const incomplete = (code: string) => targeted(code) && (input.proposed[code].magnitude_unknown === true || !pointRange(input.proposed[code]));
   if (binding.form === 'forbidden') {
     let involved = false;
     for (const code of binding.fields) {
       const range = pointRange(input.proposed[code]);
-      if (!range) continue;
+      if (!targeted(code)) continue;
       involved = true;
       if (binding.max_change === null) {
-        violations.push({ kind: 'FORBIDDEN_PRESENT', field_code: code, value: range.lo, limit: null });
+        violations.push({ kind: 'FORBIDDEN_PRESENT', field_code: code, value: range?.lo ?? null, limit: null });
         continue;
       }
+      if (incomplete(code)) missing.push(code);
+      if (!range) continue;
       const current = input.current[code];
       if (!finite(current)) { missing.push(code); continue; }
       for (const end of Array.from(new Set([range.lo, range.hi]))) {
         const delta = end - current;
+        if (!finite(delta)) { missing.push(code); continue; }
         const up = delta > binding.max_change && binding.direction !== 'decrease';
         const down = -delta > binding.max_change && binding.direction !== 'increase';
         if (up || down) violations.push({ kind: 'STEP_EXCEEDED', field_code: code, value: end, limit: binding.max_change });
@@ -212,17 +217,19 @@ export function evaluateBinding(binding: RuleBinding, input: BindingEvalInput): 
   }
 
   if (binding.form === 'aggregate') {
-    const proposedFields = binding.fields.filter(code => pointRange(input.proposed[code]) !== null);
+    const proposedFields = binding.fields.filter(targeted);
     if (proposedFields.length === 0) return done('not_applicable');
     let low = 0;
     let high = 0;
     for (const code of binding.fields) {
       const range = pointRange(input.proposed[code]);
+      if (incomplete(code)) { missing.push(code); continue; }
       if (range) { low += range.lo; high += range.hi; continue; }
       const current = input.current[code];
       if (!finite(current)) { missing.push(code); continue; }
       low += current; high += current;
     }
+    if (!finite(low) || !finite(high)) missing.push(...binding.fields);
     if (missing.length) return done('undetermined');
     if (binding.method === 'mean') { low /= binding.fields.length; high /= binding.fields.length; }
     if (binding.lower !== null && low < binding.lower) violations.push({ kind: 'AGGREGATE_BELOW', field_code: proposedFields[0], value: low, limit: binding.lower });
@@ -232,8 +239,9 @@ export function evaluateBinding(binding: RuleBinding, input: BindingEvalInput): 
 
   const rangeA = pointRange(input.proposed[binding.field_a]);
   const rangeB = pointRange(input.proposed[binding.field_b]);
-  if (!rangeA && !rangeB) return done('not_applicable');
+  if (!targeted(binding.field_a) && !targeted(binding.field_b)) return done('not_applicable');
   const resolve = (code: string, range: { lo: number; hi: number } | null): { lo: number; hi: number } | null => {
+    if (incomplete(code)) { missing.push(code); return null; }
     if (range) return range;
     const current = input.current[code];
     if (!finite(current)) { missing.push(code); return null; }
@@ -243,6 +251,7 @@ export function evaluateBinding(binding: RuleBinding, input: BindingEvalInput): 
   const b = resolve(binding.field_b, rangeB);
   if (!a || !b) return done('undetermined');
   const worst = Math.max(Math.abs(a.lo - b.hi), Math.abs(a.hi - b.lo));
+  if (!finite(worst)) {missing.push(binding.field_a,binding.field_b);return done('undetermined');}
   if (worst > binding.max_deviation) {
     violations.push({ kind: 'DEVIATION_EXCEEDED', field_code: rangeA ? binding.field_a : binding.field_b, value: worst, limit: binding.max_deviation });
   }

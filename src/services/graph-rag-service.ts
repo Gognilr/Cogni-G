@@ -16,6 +16,7 @@ import { auditRepository } from '../repositories/audit-repository';
 import { settingsRepository } from '../repositories/settings-repository';
 import { getDatabase } from '../main/database';
 import { contextRetrievalService } from './context-retrieval-service';
+import { normalizeUnitCode } from './industrial-quantity-service';
 
 // ─── 类型定义 ─────────────────────────────────────────────────────────────────
 
@@ -46,6 +47,12 @@ export interface PhysicsValidationResult {
   diagnostic_codes: ['BAL_GRAPH_ADVISORY_ONLY'];
   mass_violations: MassBalanceViolation[];
   head_warnings: HydraulicHeadWarning[];
+  /** Q-148：实际参与守恒判断的中间节点数（有物料入边+出边、均带流量且单位一致）；为 0 表示「没有可检查的节点」，不是通过。 */
+  mass_checked_nodes: number;
+  /** Q-148：入出边流量单位不一致、无法比较的节点（不得相加）。 */
+  mass_incomparable_nodes: Array<{ node_id: string; display_name: string; units: string[] }>;
+  /** 当前检查所用的工艺；null 表示全库预览。 */
+  process_code: string | null;
 }
 
 // ─── P0-D4 DVR 衡算校正（逐样本任务数据校验）──────────────────────────────────
@@ -174,19 +181,44 @@ export class GraphRagService {
    * 端点节点（纯源头或纯终点）跳过校验，避免误报。
    */
   validateMassBalance(nodes: GraphNode[], edges: GraphEdge[]): MassBalanceViolation[] {
+    return this.analyzeMassBalance(nodes, edges).violations;
+  }
+
+  /**
+   * Q-148：只对「物料边、非反馈回路、同单位」求和；入出边单位不一致的节点单列为无法比较；
+   * 同时返回实际检查的节点数，调用方据此区分「全部守恒」与「没有可检查的节点」。
+   */
+  analyzeMassBalance(nodes: GraphNode[], edges: GraphEdge[]): {
+    violations: MassBalanceViolation[];
+    checked: number;
+    incomparable: Array<{ node_id: string; display_name: string; units: string[] }>;
+  } {
     const violations: MassBalanceViolation[] = [];
+    const incomparable: Array<{ node_id: string; display_name: string; units: string[] }> = [];
+    let checked = 0;
+    const usable = (e: GraphEdge): boolean =>
+      e.flow_quantity !== null && Number.isFinite(e.flow_quantity)
+      && (!e.edge_type || String(e.edge_type).toLowerCase() === 'material') && !e.is_feedback_loop;
+    const unitOf = (e: GraphEdge): string => normalizeUnitCode(e.flow_unit);
 
     for (const node of nodes) {
-      const inEdges  = edges.filter(e => e.to_node   === node.node_id && e.flow_quantity !== null);
-      const outEdges = edges.filter(e => e.from_node  === node.node_id && e.flow_quantity !== null);
+      const inEdges  = edges.filter(e => e.to_node   === node.node_id && usable(e));
+      const outEdges = edges.filter(e => e.from_node  === node.node_id && usable(e));
 
       // 只验证有完整入/出流量数据的中间节点
       if (inEdges.length === 0 || outEdges.length === 0) continue;
+
+      const units = Array.from(new Set([...inEdges, ...outEdges].map(unitOf)));
+      if (units.length !== 1) {
+        incomparable.push({ node_id: node.node_id, display_name: node.display_name, units: units.filter(Boolean) });
+        continue;
+      }
 
       const fIn  = inEdges.reduce((s, e)  => s + (e.flow_quantity as number), 0);
       const fOut = outEdges.reduce((s, e) => s + (e.flow_quantity as number), 0);
 
       if (fIn <= 0) continue; // 分母为零，跳过
+      checked++;
 
       const imbalanceRatio = Math.abs(fIn - fOut) / fIn;
       if (imbalanceRatio > 0.05) {
@@ -202,7 +234,7 @@ export class GraphRagService {
       }
     }
 
-    return violations;
+    return { violations, checked, incomparable };
   }
 
   // ── 液压头单调性验证器 ────────────────────────────────────────────────────
@@ -512,17 +544,22 @@ export class GraphRagService {
    * 纯计算版验证，返回结果供 UI 展示使用，不写审计日志。
    * 供 IPC graph:validatePhysics 调用。
    */
-  runValidationPreview(): PhysicsValidationResult {
-    // 无任务上下文的 IPC 预览明确标注为全库组态预览；上下文/外发路径不允许走此分支。
-    const scoped = contextRetrievalService.retrieve({ allowConfigurationPreview: true });
+  runValidationPreview(processCode?: string | null): PhysicsValidationResult {
+    // 组态预览：带当前工艺时只取该工艺；不带时才是全库预览。上下文/外发路径不允许走此分支。
+    const pc = typeof processCode === 'string' && processCode.trim() ? processCode.trim() : null;
+    const scoped = contextRetrievalService.retrieve({ allowConfigurationPreview: true, ...(pc ? { processCode: pc } : {}) });
     const nodes = scoped.nodes;
     const edges = scoped.edges;
+    const mass = this.analyzeMassBalance(nodes, edges);
     return {
       scope: 'CONFIGURATION_ADVISORY',
       formal_balance_status: 'NOT_CHECKED',
       diagnostic_codes: ['BAL_GRAPH_ADVISORY_ONLY'],
-      mass_violations: this.validateMassBalance(nodes, edges),
+      mass_violations: mass.violations,
       head_warnings:   this.validateHydraulicHead(nodes, edges),
+      mass_checked_nodes: mass.checked,
+      mass_incomparable_nodes: mass.incomparable,
+      process_code: pc,
     };
   }
 

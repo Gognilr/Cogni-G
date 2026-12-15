@@ -68,20 +68,17 @@ function mapRow(row: RoutingConfigRow): RoutingConfig {
 }
 
 export class RoutingPolicyRepository {
-  /**
-   * 获取当前路由配置。若表为空则自动写入默认配置。
-   */
-  getConfig(): RoutingConfig {
-    const db = getDatabase();
-    const row = db.prepare(
+  /** 预览不得在空库初始化活动行。 */
+  readExistingConfig(): RoutingConfig | null {
+    const row = getDatabase().prepare(
       `SELECT * FROM ai_routing_config WHERE config_key = 'active'`
     ).get() as RoutingConfigRow | undefined;
+    return row ? mapRow(row) : null;
+  }
 
-    if (!row) {
-      // 首次访问：写入默认配置（cloud_only，与现有模式 A 完全一致）
-      return this.setConfig({}, 'system_init');
-    }
-    return mapRow(row);
+  /** 常规读口保持首次访问初始化 cloud_only 的语义。 */
+  getConfig(): RoutingConfig {
+    return this.readExistingConfig() ?? this.setConfig({}, 'system_init');
   }
 
   /**

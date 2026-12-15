@@ -11,6 +11,7 @@
  *   task_product_result_values.actual_value_number（回退 current_value_number）。
  *   本模块是该读取口径的唯一实现，不得在别处另写一份。
  */
+import type Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
 
 interface TaskValueRow {
@@ -26,8 +27,7 @@ function toFiniteNumber(value: unknown): number | null {
 }
 
 /** 读取一个任务的全部数值型事实，键为 `field_code`。 */
-export function readTaskValueMap(taskId: number): Map<string, number> {
-  const db = getDatabase();
+export function readTaskValueMap(taskId: number, db: Database.Database = getDatabase()): Map<string, number> {
   const rows = db.prepare(`
     SELECT field_code, actual_value AS v
       FROM task_process_metric_values
@@ -50,9 +50,9 @@ export function readTaskValueMap(taskId: number): Map<string, number> {
 }
 
 /** 同 `readTaskValueMap`，返回普通对象形态。 */
-export function readTaskNumericValues(taskId: number): Record<string, number> {
+export function readTaskNumericValues(taskId: number, db: Database.Database = getDatabase()): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const [fieldCode, value] of readTaskValueMap(taskId).entries()) out[fieldCode] = value;
+  for (const [fieldCode, value] of readTaskValueMap(taskId, db).entries()) out[fieldCode] = value;
   return out;
 }
 

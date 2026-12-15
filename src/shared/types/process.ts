@@ -251,8 +251,10 @@ export interface RuleCheckResult {
     rule_description: string;
     /** 英文界面的结构化描述，业务字段名保留原文。 */
     rule_description_en?: string;
-    actual_value: number;
-    limit_value: number;
+    actual_value: number | null;
+    limit_value: number | null;
+    /** Local expert evidence only. Omit when the compared coordinate has no proven unit. */
+    unit?: string | null;
     /** H5：第二道规则的区间违规落在哪一端：lower=下端、upper=上端、range=区间自相矛盾、field=任务外字段、clamped=还原时被夹到安全边界、unrestored=数值未还原无法核对、unverifiable=还原失败无法核对、structured=违反约束规则的结构化绑定（禁调 / 合计上下限 / 偏差上限，H18）。 */
     range_end?: 'lower' | 'upper' | 'range' | 'field' | 'clamped' | 'unrestored' | 'unverifiable' | 'point' | 'structured';
     /**

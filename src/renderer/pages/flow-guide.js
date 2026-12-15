@@ -33,12 +33,18 @@
   window.flowStageOf = flowStageOf;
   window.FLOW_STAGES = FLOW_STAGES;
 
+  var guideGeneration = 0;
   window.renderFlowGuide = async function () {
+    var generation = ++guideGeneration;
+    var visit = window._pageVisit;
+    var actor = window.currentUserInfo;
     var bar = document.getElementById('flowGuideBar');
     if (!bar) return;
     // 三个作业页显示（编辑器全屏、配置页不显示）；不再按角色过滤
     if (FLOW_GUIDE_PAGES.indexOf(currentPage) === -1) { bar.style.display = 'none'; return; }
 
+    bar.style.display = 'none';
+    bar.innerHTML = '';
     var focus = null;
     try {
       var res = await window.api.task.list({ task_statuses: FLOW_TRACKED_STATUSES, limit: 50, offset: 0 });
@@ -47,6 +53,8 @@
       focus = tasks[0] || null;
     } catch (e) { /* 离线/失败：退化为导入或录入数据引导 */ }
 
+    if (generation !== guideGeneration || actor !== window.currentUserInfo || visit !== window._pageVisit ||
+        (visit && !_isPageVisit(visit)) || bar !== document.getElementById('flowGuideBar')) return;
     var curStage, nextLabel, act, taskId, taskName, waiting;
     if (!focus) {
       curStage = 1; nextLabel = t('导入或录入数据'); act = 'import'; taskId = 0; taskName = ''; waiting = false;
@@ -82,7 +90,7 @@
       case 'start':    if (typeof window.startTaskAnalysis === 'function') window.startTaskAnalysis(taskId); else switchPage('page-task-center'); break;
       case 'retry':    if (typeof window.retryCallModel === 'function') window.retryCallModel(taskId); else switchPage('page-task-center'); break;
       case 'offline':  if (typeof window.showReceiveOfflineResultModal === 'function') window.showReceiveOfflineResultModal(taskId); else switchPage('page-task-center'); break;
-      case 'decision': if (typeof openExpertDecision === 'function') openExpertDecision(taskId); else switchPage('page-decision-center'); break;
+      case 'decision': window.openDecisionForTask(taskId); break;
       case 'feedback': switchPage('page-feedback-center'); break;
       default: break;
     }

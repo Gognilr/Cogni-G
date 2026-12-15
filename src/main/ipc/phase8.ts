@@ -141,7 +141,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
     }
   });
 
-  /** 人工验证语料条目（validated=1，允许进训练集）。 */
+  /** 仅记录已达标语料的复核人，不能覆盖准入条件。 */
   ipcMain.handle('corpus:validate', (event, corpusUuid: string, _operator: string) => {
     if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
       return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
@@ -150,7 +150,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
     try {
       const operator = actorName();
       const ok = distillationCorpusRepository.validate(corpusUuid, operator || '未知');
-      if (!ok) return ipcErr('CORPUS_VALIDATE_FAILED', '语料条目不存在');
+      if (!ok) return ipcErr('CORPUS_VALIDATE_FAILED', '语料不存在或未满足采纳定稿和执行反馈要求，不能人工放行');
       auditRepository.writeAuditLog({
         action_code: 'CORPUS_VALIDATED',
         action_target_type: 'distillation_corpus',
@@ -164,7 +164,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
     }
   });
 
-  /** 导出 SFT 训练集（validated=1 的 instruction-response 格式）。
+  /** 导出 SFT 训练集（达标的 instruction-response 格式）。
    * #20①：改用系统保存对话框（取代渲染层手填路径文本框），用户取消时返回 {canceled:true}。 */
   ipcMain.handle('corpus:exportSFT', async (_event, minScore?: number) => {
     ctx.requireAuth();
@@ -220,7 +220,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
     }
   });
 
-  /** 导出 DPO 偏好对（validated=1 的 chosen/rejected 格式）。
+  /** 导出 DPO 偏好对（达标的 chosen/rejected 格式）。
    * #20①：改用系统保存对话框（取代渲染层手填路径文本框），用户取消时返回 {canceled:true}。 */
   ipcMain.handle('corpus:exportDPO', async (_event, minScore?: number) => {
     ctx.requireAuth();
@@ -415,33 +415,6 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
     }
   });
 
-  /**
-   * 应用路由决策：将选定 provider 设为活跃 provider。
-   * 调用后下一次 model:enqueue / callExternalModel 将使用该 provider。
-   * 写审计日志。
-   */
-  ipcMain.handle('orchestrator:applyDecision', (event, decision: unknown, _operator: string) => {
-    if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
-      return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
-    }
-    ctx.requireAuth();
-    try {
-      const operator = actorName();
-      const { aiOrchestratorService } = require('../../services/ai-orchestrator-service') as typeof import('../../services/ai-orchestrator-service');
-      const d = decision as Parameters<typeof aiOrchestratorService.applyDecision>[0];
-      const result = aiOrchestratorService.applyDecision(d);
-      auditRepository.writeAuditLog({
-        action_code: 'ORCHESTRATOR_DECISION_APPLIED',
-        action_target_type: 'system',
-        action_target_id: 0,
-        operator_name: operator || '系统',
-        detail_json: JSON.stringify({ decision, result }),
-      });
-      return ipcOk(result);
-    } catch (e) {
-      return ipcErr('ORCHESTRATOR_APPLY_FAILED', (e as Error).message);
-    }
-  });
 
   // ════════════════════════════════════════════════════════════════════════
   // localReport:* — Stage 2 · 8.6 本地化二次报告生成（hybrid 模式后处理）
@@ -525,80 +498,38 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
     } catch (e) { return ipcErr('DPO_JUDGE_FAILED', (e as Error).message); }
   });
 
-  /** 获取已存储的 DPO 偏好对列表。 */
-  ipcMain.handle('dpo:listPairs', (_event, taskType?: string, limit?: number) => {
+
+
+  /** 只读模拟交互槽选择，不更改全局路由或启动服务。 */
+  ipcMain.handle('finetune:verifyHotswap', (event, providerId: string) => {
+    if (ctx.mainWindowId === null || event.sender.id !== ctx.mainWindowId) {
+      return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
+    }
     try {
-      const { dpoJudgeService } = require('../../services/dpo-judge-service') as typeof import('../../services/dpo-judge-service');
-      return ipcOk(dpoJudgeService.getDPOPairs(taskType, limit || 50));
-    } catch (e) { return ipcErr('DPO_LIST_FAILED', (e as Error).message); }
-  });
+      ctx.requireAuth();
+      ctx.requireAdmin();
+      const user = ctx.currentUser();
+      const { getDatabase } = require('../database') as typeof import('../database');
+      const active = getDatabase().prepare(
+        "SELECT 1 FROM users WHERE id=? AND username=? AND role='admin' AND account_kind='human' AND is_active=1"
+      ).get(user.id, user.username);
+      if (!active) return ipcErr('UNAUTHORIZED', '请以在用管理员账号重新登录');
+    } catch { return ipcErr('UNAUTHORIZED', '无法确认当前管理员身份'); }
 
-  // ════════════════════════════════════════════════════════════════════════
-  // finetune:* — Stage 4 · 8.13 微调热插拔（GD-7 验证）
-  // ════════════════════════════════════════════════════════════════════════
-
-  /** 获取 provider 的微调元数据（GD-7 字段）。 */
-  ipcMain.handle('finetune:getProviderInfo', (_event, providerId: string) => {
-    try {
-      const { aiOrchestratorService } = require('../../services/ai-orchestrator-service') as typeof import('../../services/ai-orchestrator-service');
-      return ipcOk(aiOrchestratorService.getFinetuneInfo(providerId));
-    } catch (e) { return ipcErr('FINETUNE_INFO_FAILED', (e as Error).message); }
-  });
-
-  /** 验证 GD-7 热插拔链路：注册微调 provider → 编排器决策 → 血缘标注。 */
-  ipcMain.handle('finetune:verifyHotswap', (_event, providerId: string) => {
     try {
       const { modelConfigService: mcs } = require('../../services/model-config-service') as typeof import('../../services/model-config-service');
-      const { routingPolicyRepository: rpr } = require('../../repositories/routing-policy-repository') as typeof import('../../repositories/routing-policy-repository');
       const { aiOrchestratorService: orch } = require('../../services/ai-orchestrator-service') as typeof import('../../services/ai-orchestrator-service');
-
-      const provider = mcs.getProvider(providerId);
-      if (!provider) return ipcErr('PROVIDER_NOT_FOUND', `Provider ${providerId} 不存在`);
-      if (provider.provider_type !== 'local') return ipcErr('NOT_LOCAL', '热插拔验证仅适用于 local provider');
-
-      // 模拟路由：将此 provider 设为 interactive_provider_id，执行编排器决策
-      const origConfig = rpr.getConfig();
-      rpr.setConfig({ interactive_provider_id: providerId }, '热插拔验证');
-      const decision = orch.decide({ task_id: 0, interactive: true, trust_score: 0.9, ood_status: 'in_dist' });
-      const finetuneInfo = orch.getFinetuneInfo(providerId);
-      rpr.setConfig({ interactive_provider_id: origConfig.interactive_provider_id }, '恢复原配置');
-
+      const provider = mcs.peekFinetunePreview(providerId);
+      if (!provider) return ipcErr('PROVIDER_NOT_READY', '请刷新并核对本地微调配置');
+      const decision = orch.previewInteractiveProvider(providerId);
+      if (!decision) return ipcErr('HOTSWAP_VERIFY_FAILED', '当前路由配置无法核实');
       return ipcOk({
-        provider_id: providerId,
-        provider_name: provider.name,
-        is_finetuned: !!provider.is_finetuned,
-        finetune_info: finetuneInfo,
+        simulation_only: true,
+        ...provider,
         decision_will_escalate: decision.will_escalate,
         decision_selected_provider: decision.selected_local_provider_id,
-        gd7_verification: {
-          hot_swap_works: decision.selected_local_provider_id === providerId,
-          lineage_tracks_finetune: finetuneInfo !== null,
-          zero_code_change_required: true,
-        },
       });
-    } catch (e) { return ipcErr('HOTSWAP_VERIFY_FAILED', (e as Error).message); }
-  });
-
-  // ════════════════════════════════════════════════════════════════════════
-  // rag:* — Stage 3 · 8.9 RAG 规则蒸馏（代理 Python ML 服务）
-  // ════════════════════════════════════════════════════════════════════════
-
-  /** 将规则文本嵌入 Python 向量库并更新 T4。 */
-  ipcMain.handle('rag:distillRule', async (_event, corpusUuid: string, ruleText: string, category?: string) => {
-    ctx.requireAuth();
-    try {
-      const { ruleDistillationService } = require('../../services/rule-distillation-service') as typeof import('../../services/rule-distillation-service');
-      return ipcOk(await ruleDistillationService.distillRule(corpusUuid, ruleText, (category as 'safety'|'process'|'economic') || 'process'));
-    } catch (e) { return ipcErr('RAG_DISTILL_FAILED', (e as Error).message); }
-  });
-
-  /** 语义检索最相近规则（结合 T4 语料 + T2 本地文档）。 */
-  ipcMain.handle('rag:retrieve', async (_event, query: string, topK?: number) => {
-    ctx.requireAuth();
-    try {
-      const { ruleDistillationService } = require('../../services/rule-distillation-service') as typeof import('../../services/rule-distillation-service');
-      return ipcOk(await ruleDistillationService.retrieveRules(query, topK || 5));
-    } catch (e) { return ipcErr('RAG_RETRIEVE_FAILED', (e as Error).message); }
+    } catch { return ipcErr('HOTSWAP_VERIFY_FAILED', '无法模拟当前路由'); }
   });
 
   /** 从 T4 + T2 重建完整 RAG 索引。 */
@@ -618,31 +549,7 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
     } catch (e) { return ipcErr('RAG_STATUS_FAILED', (e as Error).message); }
   });
 
-  // ════════════════════════════════════════════════════════════════════════
-  // fewShot:* — Stage 3 · 8.10 Few-Shot 范例银行
-  // ════════════════════════════════════════════════════════════════════════
 
-  /** 检索与当前任务类型匹配的 Few-Shot 示例。 */
-  ipcMain.handle('fewShot:retrieve', (_event, taskType: string, topK?: number) => {
-    try {
-      const { fewShotBankService } = require('../../services/few-shot-bank-service') as typeof import('../../services/few-shot-bank-service');
-      return ipcOk(fewShotBankService.retrieve(taskType, topK || 3));
-    } catch (e) { return ipcErr('FEWSHOT_RETRIEVE_FAILED', (e as Error).message); }
-  });
-
-  /** 验证语料条目（使其进入 Few-Shot + SFT 候选池）。 */
-  ipcMain.handle('fewShot:validate', (event, corpusUuid: string, _operator: string) => {
-    if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
-      return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源');
-    }
-    ctx.requireAuth();
-    try {
-      const operator = actorName();
-      const { fewShotBankService } = require('../../services/few-shot-bank-service') as typeof import('../../services/few-shot-bank-service');
-      const ok = fewShotBankService.validateEntry(corpusUuid, operator);
-      return ipcOk({ validated: ok });
-    } catch (e) { return ipcErr('FEWSHOT_VALIDATE_FAILED', (e as Error).message); }
-  });
 
   // ════════════════════════════════════════════════════════════════════════
   // local:* — Stage 1 · 8.2 本地模型健康检查
@@ -662,16 +569,6 @@ export function registerPhase8Handlers(ctx: IpcContext): void {
     }
   });
 
-  /** 清除本地健康检查缓存（配置变更后调用）。 */
-  ipcMain.handle('local:clearHealthCache', (_event, providerId?: string) => {
-    try {
-      const { localModelHealthService } = require('../../services/local-model-health-service') as typeof import('../../services/local-model-health-service');
-      localModelHealthService.clearCache(providerId);
-      return ipcOk(undefined);
-    } catch (e) {
-      return ipcErr('LOCAL_CACHE_CLEAR_FAILED', (e as Error).message);
-    }
-  });
 
   // 消除未使用变量的 TS 警告
   void crypto;

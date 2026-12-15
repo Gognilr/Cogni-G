@@ -8,231 +8,144 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <a class="gw-skip" href="#gwMain">跳到工作区</a>
   <div id="app">
-    <!-- 顶栏 -->
-    <div class="gw-header">
+    <aside class="gw-sidebar" aria-label="外发网关导航">
       <div class="gw-brand">
-        <!-- Cogni-G SVG Logo — 必须内联以支持神经突触联动 CSS 动画 -->
-        <svg id="gwLogoSvg" class="gw-logo-svg" width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-          <!-- 外围绿色折线六边形 — 沿边游走光流动效载体 -->
-          <polygon class="gw-logo-path"
-            points="14,2 23,7 23,21 14,26 5,21 5,7"
-            stroke="#22c55e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-          <!-- G 型臂线 — 工业标识 -->
-          <polyline
-            points="14,7 18,7 18,14 14,14"
-            stroke="#22c55e" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.65"/>
-          <!-- 中心橘黄色靶心圆点 — 1Hz 心脏搏动 -->
-          <circle class="gw-logo-dot" cx="14" cy="14" r="2.6" fill="#f59e0b"/>
+        <svg id="gwLogoSvg" class="gw-logo-svg" width="34" height="34" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+          <path d="M96.4 39 60 18 23.6 39v42L60 102l36.4-21-18.2-10.5" stroke="var(--gw-brand)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="56" cy="60" r="9.5" fill="var(--gw-warning)"/>
         </svg>
-        <span class="gw-brand-name">工智策·外发网关</span>
-        <span class="gw-brand-sub">CDP PROXY</span>
+        <span class="gw-brand-stack"><strong class="gw-brand-name">工智策</strong><small>外发网关</small></span>
       </div>
-      <div class="gw-tabs">
-        <button class="gw-tab active" data-tab="send" data-action="switch-tab">📤 发送分析</button>
-        <button class="gw-tab" data-tab="config" data-action="switch-tab">⚙️ 模型配置</button>
-        <button class="gw-tab" data-tab="prompt" data-action="switch-tab">📝 Prompt 模板</button>
-        <button class="gw-tab" data-tab="audit" data-action="switch-tab">📜 出网台账</button>
-      </div>
-      <label class="gw-theme-toggle" for="gwLanguage">语言 <select id="gwLanguage" aria-label="语言"><option value="zh">中文</option><option value="en">English</option></select></label>
-      <label class="gw-theme-toggle" for="gwTheme">主题 <select id="gwTheme" aria-label="主题"><option value="system">跟随系统</option><option value="dark">深色</option><option value="light">浅色</option></select></label>
-    </div>
-
-    <!-- 主内容区 -->
-    <div class="gw-main">
-      <!-- Tab: 发送分析 -->
-      <div id="tab-send" class="gw-tab-content active">
-        <!-- 步骤一：加载文件 -->
-        <div class="gw-card" id="cardLoad">
-          <div class="gw-card-title">1️⃣ 步骤一：加载脱敏数据包 (.cdp)</div>
-          <div id="dropZone" class="gw-dropzone" data-action="load-cdp">
-            <div class="gw-dropzone-icon">📂</div>
-            <div class="gw-dropzone-text">点击选择 .cdp 文件</div>
-            <div class="gw-dropzone-hint">由工智策主程序导出的 .cdp 数据包（已脱敏、带完整性校验，文件本身不加密）</div>
-          </div>
-          <div id="fileInfo" style="display:none"></div>
+      <span class="gw-nav-label">网关工作区</span>
+      <nav class="gw-tabs" role="tablist" aria-label="网关工作区">
+      <button type="button" class="gw-tab active" id="gw-nav-send" role="tab" aria-selected="true" aria-controls="tab-send" tabindex="0" data-tab="send" data-action="switch-tab"><svg class="gw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 7 17m15-15-6.5 20-4-9.5L2 8.5 22 2Z"/></svg><span>发送分析</span></button>
+      <button type="button" class="gw-tab" id="gw-nav-config" role="tab" aria-selected="false" aria-controls="tab-config" tabindex="-1" data-tab="config" data-action="switch-tab"><svg class="gw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4v16M12 4v16M19 4v16M3 9h4m3 6h4m3-7h4"/></svg><span>模型配置</span></button>
+      <button type="button" class="gw-tab" id="gw-nav-prompt" role="tab" aria-selected="false" aria-controls="tab-prompt" tabindex="-1" data-tab="prompt" data-action="switch-tab"><svg class="gw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5m-9 5h4m-4 4h4"/></svg><span>提示词说明</span></button>
+      <button type="button" class="gw-tab" id="gw-nav-audit" role="tab" aria-selected="false" aria-controls="tab-audit" tabindex="-1" data-tab="audit" data-action="switch-tab"><svg class="gw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4m8-4v4m-8 7h3m-3 3h6"/></svg><span>出网台账</span></button>
+      </nav>
+      <div class="gw-sidebar-note"><svg class="gw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22c5-2 8-5.3 8-11V5l-8-3-8 3v6c0 5.7 3 9 8 11Z"/><path d="m9 12 2 2 4-4"/></svg><span>确认后才发送</span></div>
+    </aside>
+    <div class="gw-shell">
+      <header class="gw-header">
+        <div class="gw-header-context"><span class="gw-eyebrow">外发网关</span><h1 id="gwPageTitle">发送分析</h1></div>
+        <div class="gw-header-controls">
+          <label class="gw-theme-toggle" for="gwLanguage"><span>语言</span><select id="gwLanguage"><option value="zh">中文</option><option value="en">English</option></select></label>
+          <label class="gw-theme-toggle" for="gwTheme"><span>主题</span><select id="gwTheme"><option value="system">跟随系统</option><option value="dark">深色</option><option value="light">浅色</option></select></label>
         </div>
-
-        <!-- 步骤二：选择模型并发送 -->
-        <div class="gw-card" id="cardSend" style="display:none">
-          <div class="gw-card-title">2️⃣ 步骤二：并行目标模型分发</div>
-          <!-- 模型选择区 -->
-          <div id="modelSelectArea" style="margin-bottom:14px">
-            <div style="font-size:12px;color:var(--gw-text-muted);margin-bottom:8px">
-              勾选要调用的模型（可多选，并行发送）。未配置模型请先前往「模型配置」Tab。
+      </header>
+      <main class="gw-main" id="gwMain" tabindex="-1">
+        <section id="tab-send" class="gw-tab-content active" role="tabpanel" aria-labelledby="gw-nav-send">
+          <p class="gw-page-intro">加载主程序导出的脱敏包，核对发往哪些模型、发送哪些内容，再导出分析回包。</p>
+          <ol class="gw-workflow" aria-label="外发流程">
+            <li data-stage="load" aria-current="step"><b>01</b><span>核验数据包</span></li>
+            <li data-stage="review"><b>02</b><span>核对并发送</span></li>
+            <li data-stage="result"><b>03</b><span>查看及导出</span></li>
+          </ol>
+          <p class="gw-notice gw-notice-danger" id="gatewayUnavailable" hidden role="alert">无法连接网关的本地接口。请从桌面版启动网关。</p>
+          <div class="gw-send-layout">
+            <div class="gw-card gw-load-card" id="cardLoad">
+              <div class="gw-card-header"><div><p class="gw-section-kicker">01 / .cdp</p><h2 class="gw-card-title">加载脱敏数据包</h2></div><span class="gw-pill" id="gwFileState" role="status">待选择</span></div>
+              <button type="button" id="dropZone" class="gw-dropzone" data-action="load-cdp" aria-describedby="gwFileHelp">
+                <span class="gw-dropzone-icon"><svg class="gw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M12 11v6m-3-3h6"/></svg></span><span class="gw-dropzone-text">选择 .cdp 文件</span><span class="gw-dropzone-hint" id="gwFileHelp">仅使用系统文件选择器，不支持拖放。</span>
+              </button>
+              <div id="fileInfo" style="display:none"></div>
+              <p class="gw-inline-feedback" id="gwFileFeedback" role="status" hidden></p>
             </div>
-            <div id="modelCheckList" style="display:flex;flex-direction:column;gap:6px"></div>
-            <div id="noModelHint" style="display:none;font-size:12px;color:var(--gw-danger)">
-              ⚠ 尚未配置任何模型，请先前往「模型配置」Tab 添加。
+            <aside class="gw-card gw-boundary-card" aria-label="外发边界">
+              <div class="gw-boundary-title"><svg class="gw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22c5-2 8-5.3 8-11V5l-8-3-8 3v6c0 5.7 3 9 8 11Z"/><path d="m9 12 2 2 4-4"/></svg><h2 class="gw-card-title">外发边界</h2></div>
+              <ul class="gw-boundary-list">
+                <li><b>文件本身不加密</b><span>文件由主程序生成，网关核验完整性。</span></li>
+                <li><b>先核对，再发送</b><span>确认界面逐项展示目标、请求体和校验值。</span></li>
+                <li><b>保留去向，不留正文</b><span>出网台账只记录调用信息和结果。</span></li>
+              </ul>
+            </aside>
+          </div>
+          <section class="gw-card" id="cardSend" style="display:none">
+            <div class="gw-card-header"><div><p class="gw-section-kicker">02</p><h2 class="gw-card-title">选择目标模型</h2></div><span id="modelSelectionCount" class="gw-pill" role="status"></span></div>
+            <fieldset id="modelSelectArea" class="gw-fieldset">
+              <legend class="gw-sr-only">目标模型</legend>
+              <p class="gw-section-desc">可选多个模型并行分析；发送前会再次显示完整请求。</p>
+              <div id="modelCheckList" class="gw-choice-list"></div>
+              <div id="noModelHint" class="gw-empty-hint" style="display:none"></div>
+            </fieldset>
+            <div id="previewToggle" class="gw-button-row">
+              <button class="gw-btn gw-btn-outline gw-btn-sm" type="button" id="btnTogglePreview" data-action="toggle-preview" aria-expanded="false" aria-controls="dataPreview">展开脱敏数据预览</button>
             </div>
-          </div>
-          <div id="previewToggle" style="margin-bottom:12px">
-            <button class="gw-btn gw-btn-outline gw-btn-sm" id="btnTogglePreview" data-action="toggle-preview">▾ 展开脱敏数据预览</button>
-          </div>
-          <div id="dataPreview" style="display:none;margin-bottom:16px"></div>
-          <div style="display:flex;gap:12px;align-items:center">
-            <button class="gw-btn gw-btn-primary" id="btnSend" data-action="send-analysis"><span id="btnSendIcon">▶</span> 发送分析</button>
-            <button class="gw-btn gw-btn-outline" id="btnAbort" data-action="abort-send" style="display:none">⏹ 中止</button>
-            <span id="sendStatus" style="font-size:12px;color:var(--gw-text-muted)"></span>
-          </div>
-          <div id="progressBar" style="display:none;margin-top:12px">
-            <div class="gw-progress-track"><div class="gw-progress-fill" id="progressFill"></div></div>
-          </div>
-          <!-- 多模型并行进度列表 -->
-          <div id="multiProgressList" style="display:none;margin-top:12px;flex-direction:column;gap:6px"></div>
-        </div>
-
-        <!-- 步骤三：结果 -->
-        <div class="gw-card" id="cardResult" style="display:none">
-          <div class="gw-card-header">
-            <div class="gw-card-title">3️⃣ 步骤三：多路分析结果合并</div>
-            <div style="display:flex;gap:8px">
-              <button class="gw-btn gw-btn-outline gw-btn-sm" id="btnRawResp" data-action="show-raw-response" style="display:none">查看原始响应</button>
-              <button class="gw-btn gw-btn-outline gw-btn-sm" id="btnExportSingle" data-action="export-result" style="display:none">📤 导出单个文件</button>
-              <button class="gw-btn gw-btn-primary" id="btnExportMulti" data-action="export-multi" style="display:none">📤 批量导出（每模型一个文件）</button>
+            <div id="dataPreview" class="gw-preview-box" style="display:none"></div>
+            <div class="gw-toolbar">
+              <button class="gw-btn gw-btn-primary" type="button" id="btnSend" data-action="send-analysis"><svg class="gw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 7 17m15-15-6.5 20-4-9.5L2 8.5 22 2Z"/></svg><span>核对并发送</span></button>
+              <button class="gw-btn gw-btn-outline" type="button" id="btnAbort" data-action="abort-send" style="display:none">中止</button>
+              <span id="sendStatus" class="gw-section-desc" role="status" aria-live="polite"></span>
             </div>
-          </div>
-          <div id="resultSummary" class="gw-result-summary"></div>
-          <div id="resultList"></div>
-        </div>
-      </div>
-
-      <!-- Tab: 模型配置 -->
-      <div id="tab-config" class="gw-tab-content">
-
-        <!-- 供应商预设快速添加 -->
-        <div class="gw-card">
-          <div class="gw-card-header">
-            <div class="gw-card-title">供应商快速添加</div>
-            <span style="font-size:11px;color:var(--gw-text-muted)">点击卡片预填配置，再填入 API Key 即可</span>
-          </div>
-          <div id="presetGrid" class="gw-preset-grid"></div>
-        </div>
-
-        <!-- 已配置模型列表 -->
-        <div class="gw-card">
-          <div class="gw-card-header">
-            <div class="gw-card-title">已配置模型
-              <span id="modelCountBadge" class="gw-model-count-badge" style="display:none"></span>
+            <div id="progressBar" class="gw-progress-block" style="display:none" aria-hidden="true"><div class="gw-progress-track"><div class="gw-progress-fill" id="progressFill"></div></div></div>
+            <div id="multiProgressList" class="gw-progress-list" style="display:none"></div>
+          </section>
+          <section class="gw-card" id="cardResult" style="display:none">
+            <div class="gw-card-header">
+              <div><p class="gw-section-kicker">03</p><h2 class="gw-card-title">分析结果与回包</h2></div>
+              <div class="gw-button-row">
+                <button class="gw-btn gw-btn-outline gw-btn-sm" type="button" id="btnRawResp" data-action="show-raw-response" style="display:none">查看原始响应</button>
+                <button class="gw-btn gw-btn-outline gw-btn-sm" type="button" id="btnExportSingle" data-action="export-result" style="display:none"><svg class="gw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 16v4h16v-4"/></svg><span>导出回包</span></button>
+                <button class="gw-btn gw-btn-primary gw-btn-sm" type="button" id="btnExportMulti" data-action="export-multi" style="display:none"><svg class="gw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m-4 4 4-4 4 4M4 16v4h16v-4"/></svg><span>批量导出回包</span></button>
+              </div>
             </div>
-            <button class="gw-btn gw-btn-outline gw-btn-sm" data-action="show-add-model">＋ 自定义</button>
-          </div>
-          <div id="modelList" class="gw-model-list-wrap">
-            <div class="gw-empty-hint">暂无配置，点击上方供应商卡片或「自定义」按钮添加</div>
-          </div>
-        </div>
+            <div id="resultSummary" class="gw-result-summary"></div><div id="resultList"></div>
+          </section>
+        </section>
 
-        <!-- 添加/编辑模型表单 -->
-        <div class="gw-card gw-model-form-card" id="modelFormCard" style="display:none">
-          <div class="gw-card-header">
-            <div class="gw-card-title" id="modelFormTitle">添加模型</div>
-            <button class="gw-btn gw-btn-outline gw-btn-sm" data-action="hide-model-form">✕ 取消</button>
-          </div>
-
-          <input type="hidden" id="cfgEditIndex" value="-1">
-
-          <!-- 供应商预设下拉 -->
-          <div class="gw-form-row">
-            <label class="gw-label">供应商预设</label>
-            <select class="gw-input" id="cfgPreset">
-              <option value="">— 选择预设自动填充接口与模型名 —</option>
-            </select>
-          </div>
-
-          <div class="gw-form-two-col">
-            <div class="gw-form-row">
-              <label class="gw-label">显示名称 <span class="gw-label-hint">（自定义）</span></label>
-              <input class="gw-input" id="cfgLabel" type="text" placeholder="如：DeepSeek V4 Pro / 千问Plus">
+        <section id="tab-config" class="gw-tab-content" role="tabpanel" aria-labelledby="gw-nav-config" hidden>
+          <p class="gw-page-intro">管理外发模型连接。保存配置不代表连接通过，请用「测试连接」确认。</p>
+          <section class="gw-card">
+            <div class="gw-card-header"><h2 class="gw-card-title">已配置模型 <span id="modelCountBadge" class="gw-model-count-badge" style="display:none"></span></h2>
+              <button class="gw-btn gw-btn-primary gw-btn-sm" type="button" data-action="show-add-model">添加自定义模型</button></div>
+            <div id="modelList" class="gw-model-list-wrap" aria-live="polite"><div class="gw-empty-hint">正在读取模型配置…</div></div>
+          </section>
+          <section class="gw-card">
+            <div class="gw-card-header"><div><h2 class="gw-card-title">供应商预设</h2><p class="gw-section-desc">预填接口与模型名，再加入自己的密钥。</p></div></div>
+            <div id="presetGrid" class="gw-preset-grid" aria-live="polite">正在读取供应商预设…</div>
+          </section>
+          <section class="gw-card gw-model-form-card" id="modelFormCard" style="display:none">
+            <div class="gw-card-header"><h2 class="gw-card-title" id="modelFormTitle" tabindex="-1">添加模型</h2><button class="gw-btn gw-btn-outline gw-btn-sm" type="button" data-action="hide-model-form">取消</button></div>
+            <input type="hidden" id="cfgEditIndex" value="-1">
+            <div class="gw-form-row"><label class="gw-label" for="cfgPreset">供应商预设</label><select class="gw-input" id="cfgPreset"><option value="">选择预设或手动填写</option></select></div>
+            <div class="gw-form-two-col">
+              <div class="gw-form-row"><label class="gw-label" for="cfgLabel">显示名称</label><input class="gw-input" id="cfgLabel" type="text" placeholder="如：团队默认模型"></div>
+              <div class="gw-form-row"><label class="gw-label" for="cfgModel">模型名称 <span class="gw-label-hint">API model</span></label><input class="gw-input" id="cfgModel" type="text" placeholder="deepseek-chat / gpt-4o"></div>
             </div>
-            <div class="gw-form-row">
-              <label class="gw-label">模型名称 <span class="gw-label-hint">（API model 参数）</span></label>
-              <input class="gw-input" id="cfgModel" type="text" placeholder="deepseek-chat / gpt-4o">
+            <div class="gw-form-row"><label class="gw-label" for="cfgBaseUrl">接口地址 <span class="gw-label-hint">OpenAI 兼容 API</span></label><input class="gw-input" id="cfgBaseUrl" type="text" placeholder="https://api.deepseek.com/chat/completions" spellcheck="false"></div>
+            <div class="gw-form-row"><label class="gw-label" for="cfgApiKey">API Key</label><div class="gw-api-key-row"><input class="gw-input" id="cfgApiKey" type="password" autocomplete="off" spellcheck="false"><button class="gw-btn gw-btn-outline gw-key-eye" type="button" data-action="toggle-key-visible" aria-label="显示或隐藏密钥" aria-pressed="false"><svg class="gw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2"/></svg></button></div></div>
+            <div class="gw-form-two-col"><div class="gw-form-row"><label class="gw-label" for="cfgTimeout">连续无输出超时（秒）</label><input class="gw-input" id="cfgTimeout" type="number" value="120" min="10" max="600"></div><div id="testResult" class="gw-test-result" role="status" style="display:none"></div></div>
+            <div class="gw-form-actions"><button class="gw-btn gw-btn-primary" type="button" data-action="save-model-form">保存配置</button><button class="gw-btn gw-btn-outline" type="button" id="btnTest" data-action="test-connection">测试连接</button><button class="gw-btn gw-btn-ghost" type="button" data-action="hide-model-form">取消</button></div>
+          </section>
+        </section>
+        <section id="tab-prompt" class="gw-tab-content" role="tabpanel" aria-labelledby="gw-nav-prompt" hidden>
+          <p class="gw-page-intro">提示词随脱敏包下发，网关只转发，不另存模板。</p>
+          <section class="gw-card gw-prompt-card">
+            <div class="gw-card-header"><div><h2 class="gw-card-title">提示词来源</h2><p class="gw-section-desc">用同一份主程序提示词，让不同外发模型的输入可核对。</p></div><span class="gw-pill">只读说明</span></div>
+            <div class="gw-prompt-steps">
+              <div><b>01</b><span>在主程序维护提示词</span></div><div><b>02</b><span>重新导出 .cdp</span></div><div><b>03</b><span>网关核对后按包发送</span></div>
             </div>
-          </div>
-
-          <div class="gw-form-row">
-            <label class="gw-label">接口地址 <span class="gw-label-hint">（Base URL，OpenAI 兼容格式）</span></label>
-            <input class="gw-input" id="cfgBaseUrl" type="text" placeholder="https://api.deepseek.com/chat/completions">
-          </div>
-
-          <div class="gw-form-row">
-            <label class="gw-label">API Key</label>
-            <div class="gw-api-key-row">
-              <input class="gw-input" id="cfgApiKey" type="password" placeholder="sk-...">
-              <button class="gw-btn gw-btn-outline gw-btn-sm gw-key-eye" data-action="toggle-key-visible" title="显示/隐藏 Key">👁</button>
-            </div>
-          </div>
-
-          <div class="gw-form-two-col">
-            <div class="gw-form-row">
-              <label class="gw-label">无输出超时（秒，连续这么久收不到任何输出才中止）</label>
-              <input class="gw-input" id="cfgTimeout" type="number" value="120" min="10" max="600">
-            </div>
-            <div class="gw-form-row" style="align-self:flex-end">
-              <div id="testResult" class="gw-test-result" style="display:none"></div>
-            </div>
-          </div>
-
-          <div class="gw-form-actions">
-            <button class="gw-btn gw-btn-primary" data-action="save-model-form">💾 保存配置</button>
-            <button class="gw-btn gw-btn-outline" id="btnTest" data-action="test-connection">🔍 测试连接</button>
-            <button class="gw-btn gw-btn-ghost" data-action="hide-model-form">取消</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Tab: 出网台账（J59）——每一次外发都要查得到目标、模型、结果 -->
-      <div id="tab-audit" class="gw-tab-content">
-        <div class="gw-card">
-          <div class="gw-card-header">
-            <div class="gw-card-title">统一出网台账</div>
-            <button class="gw-btn gw-btn-outline gw-btn-sm" data-action="refresh-audit">刷新</button>
-          </div>
-          <div style="font-size:11px;color:var(--gw-text-muted);margin-bottom:8px">
-            本机每一次外发调用的目标、模型、耗时与结果。<strong>只记形态，不记正文</strong>——
-            请求消息、模型回答与 API Key 一律不落盘。台账为追加式，不可在界面上修改。
-            <br>文件位置：<code id="auditPath">—</code>
-          </div>
-          <div id="auditTableHost" style="max-height:520px;overflow:auto"></div>
-        </div>
-      </div>
-
-      <!-- Tab: Prompt 模板 -->
-      <div id="tab-prompt" class="gw-tab-content">
-        <div class="gw-card">
-          <div class="gw-card-header">
-            <div class="gw-card-title">系统 Prompt 模板</div>
-            <button class="gw-btn gw-btn-outline gw-btn-sm" data-action="reset-prompt">恢复默认</button>
-          </div>
-          <div style="font-size:11px;color:var(--gw-text-muted);margin-bottom:8px">
-            此模板将作为 system 消息发送给模型，指导其返回标准 JSON 格式的推荐结果。
-            <br>⚠️ <strong>action_direction</strong> 必须使用：<code>increase / decrease / hold / replace / optimize_combination</code>（与主程序枚举对齐，<strong>禁止使用 maintain</strong>）
-          </div>
-          <textarea class="gw-input" id="promptEditor" style="min-height:400px;font-family:monospace;font-size:12px;line-height:1.6"></textarea>
-          <div style="margin-top:12px">
-            <button class="gw-btn gw-btn-primary" data-action="save-prompt">保存模板</button>
-          </div>
-        </div>
-      </div>
+            <div id="promptEditor" class="gw-notice"></div>
+          </section>
+        </section>
+        <section id="tab-audit" class="gw-tab-content" role="tabpanel" aria-labelledby="gw-nav-audit" hidden>
+          <p class="gw-page-intro">核对每次外发的目标、模型、耗时和结果。台账只追加，不记录请求正文、模型回答与 API Key。</p>
+          <section class="gw-card">
+            <div class="gw-card-header"><div><h2 class="gw-card-title">最近外发记录</h2><p class="gw-section-desc">本机台账 · 最多显示 200 条</p></div><button class="gw-btn gw-btn-outline gw-btn-sm" type="button" data-action="refresh-audit"><svg class="gw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5"/><path d="M4 11a8 8 0 0 1 13-6l3 3M4 16l3 3a8 8 0 0 0 13-6"/></svg><span>刷新</span></button></div>
+            <div id="auditTableHost" class="gw-table-host" aria-live="polite"></div>
+            <p class="gw-evidence-path"><span>台账位置：</span><code id="auditPath">—</code></p>
+          </section>
+        </section>
+      </main>
     </div>
   </div>
-
-  <!-- 原始响应弹窗 -->
-  <div id="rawModal" class="gw-modal-overlay" style="display:none" data-action="close-raw-overlay">
-    <div class="gw-modal">
-      <div class="gw-modal-header">
-        <span>模型原始响应</span>
-        <button class="gw-modal-close" data-action="close-raw">✕</button>
-      </div>
-      <div class="gw-modal-body">
-        <pre id="rawContent" data-gw-user style="font-size:11px;white-space:pre-wrap;word-break:break-all;max-height:500px;overflow:auto"></pre>
-      </div>
-    </div>
-  </div>
-
-  <!-- Toast -->
-  <div id="toastContainer" style="position:fixed;bottom:20px;right:20px;z-index:9999;display:flex;flex-direction:column;gap:8px"></div>
-
+  <dialog id="rawModal" closedby="any" class="gw-modal" aria-labelledby="gwRawTitle">
+    <header class="gw-modal-header"><h2 id="gwRawTitle">模型原始响应</h2><button type="button" class="gw-modal-close" data-action="close-raw" aria-label="关闭"><svg class="gw-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
+    <div class="gw-modal-body"><pre id="rawContent" data-gw-user></pre></div>
+  </dialog>
+  <div id="toastContainer" role="status" aria-live="polite"></div>
   <script src="i18n.js"></script>
   <script src="app.js"></script>
 </body>

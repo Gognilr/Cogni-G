@@ -89,15 +89,15 @@ app.whenReady().then(async () => {
         document: doc,
         window: {
           api: {
-            dict: { listFields: async () => ({ data: [
+            dict: { listFields: async () => ({ ok:true, data: [
               { field_code: 'F_FREE', field_name: '反应温度' },
               { field_code: 'F_BOUND', field_name: '已被占用的字段' },
               { field_code: 'F_FREE2', field_name: '反应压力' },
             ] }) },
             graph: {
-              listAllBoundMetrics: async () => ({ data: [{ field_code: 'F_BOUND', node_id: 'n1' }] }),
-              listAreaDefs: async () => ({ data: [{ area_code: 'AREA_A', area_name: '反应区' }] }),
-              listStageDefs: async () => ({ data: [] }),
+              listAllBoundMetrics: async () => ({ ok:true, data: [{ field_code: 'F_BOUND', node_id: 'n1' }] }),
+              listAreaDefs: async () => ({ ok:true, data: [{ area_code: 'AREA_A', area_name: '反应区' }] }),
+              listStageDefs: async () => ({ ok:true, data: [] }),
             },
           },
         },

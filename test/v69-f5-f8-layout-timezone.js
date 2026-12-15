@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
-const scratch='E:/CogniG-scratch/v69-f5-f8-20261018';fs.mkdirSync(scratch,{recursive:true});
+const scratch=require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-f5-f8-20261018');fs.mkdirSync(scratch,{recursive:true});
 if(!process.versions.electron){
   const {spawnSync}=require('node:child_process');let failed=0;
   for(const zone of ['UTC','Asia/Tokyo','America/New_York','Asia/Kolkata']){

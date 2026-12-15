@@ -22,18 +22,19 @@ import { collectLongTableEvidence } from './file-adapters/long-table-evidence';
  */
 
 import { isCorrectedWindow } from './rebind-downstream';
-import { effectiveValidationForSamples, validationReceiptFields, type EffectiveValidation } from './ml-validation-policy';
+import { validationReceiptFields, type EffectiveValidation } from './ml-validation-policy';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import { Worker } from 'worker_threads';
 import { semanticHashRef } from '../shared/contracts/canonical-hash';
 import * as os from 'os';
 import Database from 'better-sqlite3';
 import { getDatabase } from '../main/database';
 import { createDemoHistorianReader, createProcessHistorianReader, type HistorianReader } from './authorized-historian-reader';
 import { assertDemoSeedAllowed } from './runtime-mode-service';
-import { WINDOW_FEATURE_SCHEMA_CURRENT_HASH, WINDOW_FEATURE_SCHEMA_VERSION } from '../shared/ml/window-feature-schema';
-import { splitTrainingSchemaColumns } from './training-schema-columns';
+import { WINDOW_FEATURE_SCHEMA_CURRENT_HASH } from '../shared/ml/window-feature-schema';
+import { commitTrainingConfig, prepareTrainingConfig, trainingConfigFacts, requireMlProcessCode } from './ml-training-config';
 import { SteadyWindowSampleIndex, type LabelFeatureAggregation } from './label-window-feature-service';
 import { makeLogger } from '../main/logger';
 import { duplicateImportPreview, type DuplicateImportPreview } from './duplicate-import-preview';
@@ -43,8 +44,9 @@ import { batchTraceService } from './batch-trace-service';
 import { validateIndustrialDataContract, type IndustrialDataContract, type IndustrialDataContractInput } from './industrial-data-contract-service';
 import type { ServiceMessageItem } from './service-messages';
 import {
-  isSteadySeries, peltChangePoints, segmentOperatingRegimes, regimeIndexAt,
+  isSteadySeries, isSteadySeriesDensityInvariant, steadyChangeTimesByField, segmentOperatingRegimes, regimeIndexAt,
   CR_LAMBDA1, CR_LAMBDA2, CR_LAMBDA3, CR_R_CRITICAL,
+  MIN_STEADY_SERIES_POINTS,
   STEADY_METHOD_ID, SEGMENT_METHOD_ID, LEGACY_METHOD_ID, STEADY_META_KEY,
   type OperatingRegime, type SteadyWindowMeta,
 } from './steady-state-detector';
@@ -58,7 +60,7 @@ import {
   type TagMappingEntry,
   type UnmappedSampleRow,
 } from './file-adapters';
-import { normalizeTimestamp, parseCsvLine, IMPORT_BUDGET, type DateOrder } from './file-adapters/shared';
+import { formatLocalIso, normalizeTimestamp, parseCsvLine, IMPORT_BUDGET, type DateOrder } from './file-adapters/shared';
 import {
   describeRecipe,
   recipeProblem,
@@ -305,6 +307,7 @@ export interface ImportReport {
   insertedSamples: number;   // 新建 canonical observation 的样本点数
   duplicateSamples: number;  // 同键同值复用（追加来源）的样本点数
   conflictSamples: number;   // M7：同键异值进入冲突队列的样本点数（人工裁决，不静默吞）
+  collapsedSamples: number;  // 同位号列同一秒保留文件末值，合并的原值数
   unmappedTags: { tag: string; count: number }[];
   unmappedRowsStored: number;
   badRows: number;           // 时间戳/数值解析失败的行（计数不静默丢弃）
@@ -602,7 +605,7 @@ const MAX_DATA_ROWS = 500_000;
  * 与流式解析 worker 的 chunkReadings 同量级：主进程任一时刻只驻留一页。
  */
 const STAGE_PAGE_ROWS = 5_000;
-export const MIN_WINDOW_POINTS = 5;   // 窗内最少样本点数（少于此判定数据不足，非稳态）
+export const MIN_WINDOW_POINTS = MIN_STEADY_SERIES_POINTS;
 const TEMPORAL_TOLERANCE_MS = 15 * 60 * 1000; // queryTemporal 最近邻容差 ±15min
 
 /** 最近邻命中的历史样本身份（样本 id + 所属导入回执），任务回填据此挂血缘。 */
@@ -682,26 +685,6 @@ export function summarizeSteadyLinks(results: readonly SteadyWindowLinkResult[])
   };
 }
 
-/**
- * V6.7 J34：把"本次训练的特征列/目标列"算成收据里的事实。
- *
- * 角色判定**不在这里做**——它只有 `splitTrainingSchemaColumns` 一个入口（J29 收的），
- * 这里只负责取值和摆成注册闸要的形状。两边同源，收据与送给侧车的 schema 才不会说两套话。
- * 判不出角色（没有标签或没有特征）时返回空对象：宁可让注册闸如实报"未声明"，
- * 也不编一个看起来合规的空列表糊过去。
- */
-function trainingSchemaFacts(
-  db: ReturnType<typeof getDatabase>,
-  samples: Record<string, unknown>[],
-): { feature_field_codes?: string[]; target_field_codes?: string[] } {
-  try {
-    const { featureCols, labelCols } = splitTrainingSchemaColumns(db, samples.flatMap(s => Object.keys(s)));
-    if (featureCols.length === 0 || labelCols.length === 0) return {};
-    return { feature_field_codes: featureCols, target_field_codes: labelCols };
-  } catch {
-    return {};
-  }
-}
 /**
  * V6.8 Z1 ㉑：同一文件（同 SHA-256）已导入过。带上原回执编号，让界面直接接回那份回执的
  * 完成页（建任务 / 补进已有任务），而不是只闪一条提示、把人晾在原地。
@@ -1203,7 +1186,11 @@ export class HistorianImportService {
         const processCode = fieldProcesses.get(field.fieldCode) ?? null;
         if (processCode) batchProcesses.add(processCode);
       }
-      const batchProcessCode = batchProcesses.size === 1 ? [...batchProcesses][0] : null;
+      const selectedProcess = opts.processCode?.trim() || null;
+      if (selectedProcess && [...batchProcesses].some(processCode => processCode !== selectedProcess)) {
+        throw Object.assign(new Error('映射后的部分参数不属于本次所选工艺，未创建导入回执'), { errorCode: 'HISTORIAN_IMPORT_PROCESS_MISMATCH' });
+      }
+      const batchProcessCode = selectedProcess ?? (batchProcesses.size === 1 ? [...batchProcesses][0] : null);
       const attachment = `hist_stage_${crypto.randomBytes(6).toString('hex')}`;
       db.prepare(`ATTACH DATABASE ? AS ${attachment}`).run(stagePath);
       let report: ImportReport;
@@ -1301,9 +1288,10 @@ export class HistorianImportService {
           for (const tag of ignoredTags) binding.ignored.add(tag.normalize('NFKC').trim().toUpperCase());
           const ingest = deriveReceiptFields(db, batchId, binding);
           // 推导结果必须与工作线程按同一对应关系的统计一致；不一致说明两边对应口径分家了，整份回滚
-          if (ingest.created + ingest.reused + ingest.conflicts + ingest.rejected !== result.mappedReadings
+          const accountedReadings = ingest.created + ingest.reused + ingest.conflicts + ingest.rejected + ingest.collapsed;
+          if (accountedReadings !== result.mappedReadings
             || ingest.unmappedStored !== result.unmappedReadings) {
-            throw Object.assign(new Error(`原值推导与解析统计不一致（推导 ${ingest.created + ingest.reused + ingest.conflicts + ingest.rejected} / 统计 ${result.mappedReadings}；`
+            throw Object.assign(new Error(`原值推导与解析统计不一致（推导 ${accountedReadings} / 统计 ${result.mappedReadings}；`
               + `未映射 ${ingest.unmappedStored} / ${result.unmappedReadings}），已整份回滚`), { errorCode: 'HISTORIAN_DERIVE_MISMATCH' });
           }
           db.prepare(`INSERT INTO historian_receipt_bindings
@@ -1341,6 +1329,7 @@ export class HistorianImportService {
             insertedSamples: inserted,
             duplicateSamples: ingest.reused,
             conflictSamples: ingest.conflicts,
+            collapsedSamples: ingest.collapsed,
             unmappedTags: result.unmappedTagCounts,
             unmappedRowsStored: result.unmappedReadings,
             badRows: result.badRows,
@@ -1516,15 +1505,17 @@ export class HistorianImportService {
    * 列出仍未建立映射的 DCS 位号（来自导入暂存 historian_unmapped_rows，去重 + 计数）。
    * 供「位号映射」录入时快速下拉选择，免去逐字手敲。已建过映射的位号自动排除。
    */
-  listUnmappedTags(): { tag_name: string; count: number }[] {
+  listUnmappedTags(processCode?: string | null): { tag_name: string; count: number }[] {
     const db = getDatabase();
+    // Q-105：选定工艺时只算该工艺回执暂存的位号，不再把其它工艺的计入
+    const scope = processCode ? 'AND u.batch_id IN (SELECT batch_id FROM historian_import_batches WHERE process_code = ?)' : '';
     return db.prepare(`
       SELECT u.tag_name AS tag_name, COUNT(*) AS count
       FROM historian_unmapped_rows u
-      WHERE u.tag_name NOT IN (SELECT tag_name FROM historian_tag_mappings)
+      WHERE u.tag_name NOT IN (SELECT tag_name FROM historian_tag_mappings) ${scope}
       GROUP BY u.tag_name
       ORDER BY count DESC, u.tag_name
-    `).all() as { tag_name: string; count: number }[];
+    `).all(...(processCode ? [processCode] : [])) as { tag_name: string; count: number }[];
   }
 
   upsertMapping(params: { tag_name: string; field_code: string; scale_factor?: number; offset_value?: number; enabled?: number }): TagMapping {
@@ -1595,6 +1586,43 @@ export class HistorianImportService {
    * 重跑幂等：先删除该批次既有 candidate 窗（confirmed/rejected 保留）。
    */
   detectSteadyWindows(batchId: number, opts?: SteadyWindowOptions, processScope?: string | null): { windows: SteadyWindow[]; keyFields: string[]; diagnostics: SteadyDiagnostics } {
+    const context = this.prepareSteadyDetection(batchId, opts, processScope);
+    return this.saveSteadyDetection(batchId, context, steadyChangeTimesByField(context.keySeries));
+  }
+
+  async detectSteadyWindowsInBackground(batchId: number, opts?: SteadyWindowOptions, processScope?: string | null) {
+    const context = this.prepareSteadyDetection(batchId, opts, processScope);
+    const stamp = (db: Database.Database) => (
+      `${(db.prepare('SELECT total_changes() AS n').get() as { n: number }).n}:${db.pragma('data_version', { simple: true })}`
+    );
+    const initial = stamp(context.db);
+    const changes = await new Promise<Map<string, number[]>>((resolve, reject) => {
+      const worker = new Worker(path.join(__dirname, 'steady-change-worker.js'), { workerData: context.keySeries });
+      const timer = setTimeout(() => {
+        void worker.terminate();
+        reject(new Error('稳态变点检测超时，当前回执没有产生新稳态窗'));
+      }, 60_000);
+      worker.once('message', resolve);
+      worker.once('error', reject);
+      worker.once('exit', code => {
+        clearTimeout(timer);
+        reject(new Error(`稳态变点线程没有返回结果（退出码 ${code}）`));
+      });
+    });
+    if (getDatabase() !== context.db) throw new Error('数据库位置已更换，请重新检测稳态窗');
+    if (stamp(context.db) === initial) return this.saveSteadyDetection(batchId, context, changes);
+
+    // 后台等候期间可能有其他回执或档案改动。更新读取结果，只有关键序列实际改变才重做变点分析。
+    const current = this.prepareSteadyDetection(batchId, opts, processScope);
+    const sameSeries = context.keySeries.size === current.keySeries.size && [...context.keySeries].every(([field, before]) => {
+      const after = current.keySeries.get(field);
+      return after?.length === before.length && before.every((point, index) => point.tMs === after[index].tMs && point.v === after[index].v);
+    });
+    if (!sameSeries) throw new Error('回执的关键字段读数已变化，请重新检测稳态窗');
+    return this.saveSteadyDetection(batchId, current, changes);
+  }
+
+  private prepareSteadyDetection(batchId: number, opts?: SteadyWindowOptions, processScope?: string | null) {
     const db = getDatabase();
     const receiptProcess = db.prepare('SELECT process_code FROM historian_import_batches WHERE batch_id=?').get(batchId) as
       { process_code: string | null } | undefined;
@@ -1610,8 +1638,6 @@ export class HistorianImportService {
     // 工艺隔离根治：识别按工艺分区。每个字段经 field_dictionary.process_code 归属唯一工艺，
     //   process_code IS NULL 的字段视作「共享」（如全厂公用仪表），并入每个工艺桶的判稳门 + stats。
     const fpMap = this.fieldProcessMap(); // field_code → process_code|null
-    const procOf = (f: string): string | null => fpMap.get(f) ?? null;
-
     // 1. 关键字段集 K（为空 → 阻断提示，不静默全选）
     const configuredProfiles = alignmentService.listProfiles();
     const profileRequiredFields = configuredProfiles.flatMap(profile => profile.required_fields);
@@ -1621,7 +1647,7 @@ export class HistorianImportService {
       ...profileRequiredFields,
     ])].sort();
     if (allKeyFields.length === 0) {
-      throw new Error('尚未指定任何稳态判定关键字段。请先在「工艺组态中心 → 字典管理 → 字段字典」中勾选参与稳态判定的关键字段（is_steady_key）');
+      throw new Error('尚未指定任何稳态判定关键字段。请先在「工艺组态 → 字典管理 → 字段字典」中勾选参与稳态判定的关键字段（is_steady_key）');
     }
     // M7：按工艺必需稳态键（is_steady_required=1）。缺任一必需键 → 该工艺桶状态为
     //   INSUFFICIENT_DATA，不得生成 candidate 稳态窗（PLAN §8.3-12）。
@@ -1631,30 +1657,26 @@ export class HistorianImportService {
     // 2. 加载该批次全部样本（按字段分组，时间升序）
     // Fresh detection consumes current receipt facts; the old confirmed window remains excluded downstream.
     const reader = createProcessHistorianReader(db, { processCode: receiptProcess.process_code, purpose: 'receipt' });
-    const allSamples: Array<{field_code:string;sampled_at:string;value:number}> = [];
-    for(const point of iterateHistorianReceiptPages(reader,batchId))
-      if(point.receiptContributions?.some(item=>item.receiptId===batchId&&item.supportsCanonical))
-        allSamples.push({field_code:point.fieldCode,sampled_at:point.sampledAt,value:point.value});
-    if (allSamples.length === 0) {
+    const byField = new Map<string, { tMs: number; v: number }[]>();
+    let tMinMs = Infinity, tMaxMs = -Infinity;
+    for (const point of iterateHistorianReceiptPages(reader, batchId)) {
+      if (!point.receiptContributions?.some(item => item.receiptId === batchId && item.supportsCanonical)) continue;
+      const tMs = new Date(point.sampledAt).getTime();
+      if (!Number.isFinite(tMs)) continue;
+      const series = byField.get(point.fieldCode);
+      if (series) series.push({ tMs, v: point.value });
+      else byField.set(point.fieldCode, [{ tMs, v: point.value }]);
+      if (tMs < tMinMs) tMinMs = tMs;
+      if (tMs > tMaxMs) tMaxMs = tMs;
+    }
+    if (byField.size === 0) {
       // #17：区分"位号尚未映射"与"已映射但确无数据"，给可执行引导（已在上方自动回灌过一次）。
       const unmappedN = (db.prepare('SELECT COUNT(*) AS n FROM historian_unmapped_rows WHERE batch_id = ?')
         .get(batchId) as { n: number }).n;
       if (unmappedN > 0) {
-        throw new Error(`批次 #${batchId} 仍有 ${unmappedN} 行数据的 DCS 位号未建立映射。请先在「位号映射」Tab 为这些位号绑定字段，系统会自动入库后再识别稳态窗。`);
+        throw new Error(`批次 #${batchId} 仍有 ${unmappedN} 行数据的 DCS 位号未建立映射。请在「数据接入 → 导入流水线」打开本次回执，处理待对应位号；对应生效后重新识别稳态窗。`);
       }
-      throw new Error(`批次 #${batchId} 没有任何已映射样本数据。请确认该批次已成功导入数据，且位号已在「位号映射」Tab 完成绑定。`);
-    }
-
-    const byField = new Map<string, { tMs: number; v: number }[]>();
-    let tMinMs = Infinity, tMaxMs = -Infinity;
-    for (const s of allSamples) {
-      const tMs = new Date(s.sampled_at).getTime();
-      if (isNaN(tMs)) continue;
-      let arr = byField.get(s.field_code);
-      if (!arr) { arr = []; byField.set(s.field_code, arr); }
-      arr.push({ tMs, v: s.value });
-      if (tMs < tMinMs) tMinMs = tMs;
-      if (tMs > tMaxMs) tMaxMs = tMs;
+      throw new Error(`批次 #${batchId} 没有任何已映射样本数据。请在「数据接入 → 导入流水线」核对本次回执是否已成功导入并完成位号对应，再重新识别稳态窗。`);
     }
 
     const missingKeys = allKeyFields.filter(k => !byField.has(k));
@@ -1662,30 +1684,26 @@ export class HistorianImportService {
       throw new Error(`批次 #${batchId} 不含任何关键字段（${allKeyFields.join('、')}）的数据，无法做稳态判定`);
     }
 
-    // 3. A3s：全批次逐关键字段跑 PELT 变点（工况切换点），变点时刻用于
-    //    ①窗判据的第二条（窗内含变点 → 非稳）②工况自动分段（供 Wave 4 Mondrian 分组）。
-    //    惩罚项由数据自估（见 peltChangePoints），无用户可调阈值。
-    const cpMsByField = new Map<string, number[]>();
-    for (const k of allKeyFields) {
-      const arr = byField.get(k);
-      if (!arr || arr.length < 2 * MIN_WINDOW_POINTS) { cpMsByField.set(k, []); continue; }
-      const idx = peltChangePoints(arr.map(p => p.v), { minSegment: MIN_WINDOW_POINTS });
-      cpMsByField.set(k, idx.map(i => arr[i].tMs));
-    }
+    const keySeries = new Map(allKeyFields.flatMap(key => {
+      const series = byField.get(key);
+      return series ? [[key, series] as const] : [];
+    }));
+    return { db, alignmentService, configuredProfiles, windowHours, stepMinutes, fpMap, allKeyFields,
+      requiredKeyFields, byField, keySeries, missingKeys, tMinMs, tMaxMs, scope: receiptProcess.process_code };
+  }
 
+  private saveSteadyDetection(batchId: number, context: ReturnType<HistorianImportService['prepareSteadyDetection']>, cpMsByField: Map<string, number[]>) {
+    const { db, alignmentService, configuredProfiles, windowHours, stepMinutes, fpMap, allKeyFields,
+      requiredKeyFields, byField, missingKeys, tMinMs, tMaxMs, scope } = context;
+    const procOf = (f: string): string | null => fpMap.get(f) ?? null;
     const winMs = windowHours * 3_600_000;
     const stepMs = stepMinutes * 60_000;
-    const toLocalIso = (ms: number) => {
-      const d = new Date(ms);
-      const p = (n: number) => String(n).padStart(2, '0');
-      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-    };
+    const toLocalIso = (ms: number) => formatLocalIso(new Date(ms));
 
     // 4. 解析目标工艺桶。共享键（process IS NULL）并入每个工艺桶门。
     const sharedKeys = allKeyFields.filter(k => procOf(k) === null);
     const procKeyMap = new Map<string, string[]>(); // process → 该工艺的关键字段
     for (const k of allKeyFields) { const p = procOf(k); if (p) { const a = procKeyMap.get(p) ?? []; a.push(k); procKeyMap.set(p, a); } }
-    const scope: string | null = receiptProcess.process_code;
     let targets: Array<string | null>;
     if (scope) targets = [scope];
     else {
@@ -1826,7 +1844,7 @@ export class HistorianImportService {
         //   供 Wave 4 Mondrian 分组 conformal 与模型资格门的"工况覆盖"证据取用。
         const bucketSeries = new Map<string, { tMs: number; v: number }[]>();
         for (const k of gatePresent) bucketSeries.set(k, byField.get(k)!);
-        const regimes = segmentOperatingRegimes(bucketSeries, { minSegment: MIN_WINDOW_POINTS });
+        const regimes = segmentOperatingRegimes(bucketSeries, { changesByField: cpMsByField });
         regimesByBucket.set(P, regimes);
         const blockedSegments: Array<{ startMs: number; endMs: number; assessment: ReturnType<SteadyAlignmentService['assessWindow']> }> = [];
         for (const seg of merged) {
@@ -1855,7 +1873,7 @@ export class HistorianImportService {
             const st: FieldWindowStats = linregStats(pts);
             if (gatePresent.includes(field)) {
               // 判稳门字段附带 R 统计量证据（三层披露 L2 用；非门字段不重复算）
-              const v = isSteadySeries(pts.map(p => p.v));
+              const v = isSteadySeriesDensityInvariant(pts.map(p => p.v));
               st.r_stat = v.r_norm !== null ? Math.round(v.r_norm * 1000) / 1000 : null;
               st.r_steady = v.steady;
             }
@@ -2013,12 +2031,7 @@ export class HistorianImportService {
    * 跨工艺 → 每工艺一桶，仅纳入本工艺字段 + 未分类(NULL)字段（NULL 视作共享，并入各桶）。
    * 桶 key=undefined → ML 默认 needle_coke 池（沿用既有兜底）。
    */
-  private splitSampleByProcess(
-    sample: Record<string, unknown>,
-    fp: Map<string, string | null>
-  ): Map<string | undefined, Record<string, unknown>> {
-    return splitSampleByProcessForTest(sample, fp);
-  }
+
 
   listWindows(batchId?: number, status?: string, processCode?: string | null): SteadyWindow[] {
     const db = getDatabase();
@@ -2048,43 +2061,6 @@ export class HistorianImportService {
    *   分组写入六层任务表（importSubgraph 同构），actual=mean；无绑定字段归入
    *   "历史导入"兜底装置区域。
    */
-
-  /**
-   * V6.7 J29：**入池训练前必须声明特征/标签列。**
-   *
-   * G0 行业包平台化时删掉了 Python 侧"无 schema 就按针状焦硬编码列猜"的回退（那是对的），
-   * 但删掉之后只有「从归档任务训练」那条路补上了 `setSchema`；
-   * 数据接入这两条入池路径（稳态窗确认、化验时滞配对）**一条都没有**。
-   * 于是首客真机上 1351 条配对样本入池后训练直接失败：
-   *   「未配置 Schema（特征/标签列）。请先在「ML 服务监控 → 指标角色配置」中选择…」
-   * ——而客户点的是数据接入里的「提交配对入池」，界面上从未提过还要先去另一个页面配 Schema，
-   * 「指标角色配置」卡片本身还写着"不手动配置就会自动检测"（那句话已经不成立）。
-   *
-   * 角色判定不靠猜：标签 = 字段字典里 `field_category` 为 product/intermediate 的字段
-   * （与 `pairLabelsWithFeatures` 选标签的口径同源），其余入选字段为特征。
-   * 下划线开头的血缘/治理键不是测点，一律不进 schema。
-   */
-  private async declareTrainingSchema(
-    db: ReturnType<typeof getDatabase>,
-    processCode: string | undefined,
-    samples: Record<string, unknown>[],
-  ): Promise<EffectiveValidation | null> {
-    const keys = samples.flatMap(sample => Object.keys(sample));
-    const { featureCols, labelCols } = splitTrainingSchemaColumns(db, keys);
-    // 说不清角色（没有标签或没有特征）就不声明：让下游如实报"未配置 Schema"，
-    // 而不是随便凑一个 schema 把训练糊过去。
-    if (labelCols.length === 0 || featureCols.length === 0) return null;
-    const { buildMonotonicMap, getConfiguredMlValidation } =
-      require('../main/ipc/ml-training') as typeof import('../main/ipc/ml-training');
-    // Z1 D1 第六堵墙（负责人裁定）：按批次留出遇到无批次样本（文件导入不绑批次）时本次改用时间滚动留出
-    const validation = effectiveValidationForSamples(getConfiguredMlValidation(processCode), samples);
-    await mlBridgeService.setSchema(
-      featureCols, labelCols, buildMonotonicMap(featureCols, labelCols),
-      undefined, undefined, undefined, processCode, validation,
-      { version: WINDOW_FEATURE_SCHEMA_VERSION, hash: WINDOW_FEATURE_SCHEMA_CURRENT_HASH },
-    );
-    return validation;
-  }
 
   async confirmWindows(
     windowIds: number[],
@@ -2116,14 +2092,14 @@ export class HistorianImportService {
     if (mode === 'ml_pool') {
       // #13：按字段所属工艺分桶路由（杜绝全部落默认 needle_coke 池 + 特征行跨工艺串味）
       const fp = this.fieldProcessMap();
-      // P2-03：标签字段集（产品/中间产物）。ml_pool 样本若无任一标签列 → 入池只有特征、训不出目标模型，
+      // P2-03：标签字段集（仅产品实测）。ml_pool 样本若无任一标签列 → 入池只有特征、训不出目标模型，
       //   形成「导入成功但训练样本为空（无目标）」的隐性缺口，确认后回传 warning 提示用户先做时滞配对。
       const labelFieldSet = new Set<string>(
-        (db.prepare("SELECT field_code FROM field_dictionary WHERE field_category IN ('product','intermediate')")
+        (db.prepare("SELECT field_code FROM field_dictionary WHERE field_category='product'")
           .all() as { field_code: string }[]).map(r => r.field_code)
       );
       let anyLabel = false;
-      const byProcess = new Map<string | undefined, Record<string, unknown>[]>();
+      const byProcess = new Map<string, Record<string, unknown>[]>();
       // J30：窗 → 所属生产批次。分组验证（group_batch）要的就是这个身份；
       // 没有它，稳态窗样本在分组列上是空值，而 Python 侧**只要有一条空分组就判整批验证不可用**
       //（那条严格是对的：空分组会让"同批次不得跨训练/验证集"的判定失效）。
@@ -2137,6 +2113,8 @@ export class HistorianImportService {
         windowBatchIds.set(w.window_id, findContainingProductionBatch(db, w).batchId);
       }
       for (const w of windows) {
+        const processCode = requireMlProcessCode(w.process_code);
+        const belongsToWindow = (field: string) => !fp.get(field) || fp.get(field) === processCode;
         const { fields: stats, meta } = parseWindowStats(w.stats_json); // A3s：剔除 __meta，老窗按 legacy 口径正常读
         const sample: Record<string, unknown> = {
           _sample_weight: 1,
@@ -2153,22 +2131,22 @@ export class HistorianImportService {
         // B1c：将 A3s 的 PELT 分段带入训练池，供 Mondrian CQR 逐工况校准。
         if (typeof meta?.regime_index === 'number') sample.regime_index = meta.regime_index;
         for (const [field, st] of Object.entries(stats)) {
+          if (!belongsToWindow(field)) continue;
           sample[field] = st.mean;
           sample[`${field}__std`] = st.std;
-          if (labelFieldSet.has(field)) anyLabel = true;
+          if (labelFieldSet.has(field) && Number.isFinite(st.mean)) anyLabel = true;
         }
         const labels = extra?.labels?.[w.window_id];
         if (labels) {
           for (const [k, v] of Object.entries(labels)) {
+            if (!labelFieldSet.has(k) || !belongsToWindow(k)) continue;
             const num = parseFloat(String(v));
-            if (!isNaN(num)) { sample[k] = num; anyLabel = true; }
+            if (Number.isFinite(num)) { sample[k] = num; anyLabel = true; }
           }
         }
-        for (const [pc, sub] of this.splitSampleByProcess(sample, fp)) {
-          let arr = byProcess.get(pc);
-          if (!arr) { arr = []; byProcess.set(pc, arr); }
-          arr.push(sub);
-        }
+        let rows = byProcess.get(processCode);
+        if (!rows) { rows = []; byProcess.set(processCode, rows); }
+        rows.push(sample);
       }
       // 逐工艺写入对应模型池；任一桶失败即抛错（不落 confirmed，可重试）
       // V6.1 M6：入池即训练（Python /train 收样本并训练），因此必须过统一正式训练闸门——
@@ -2177,8 +2155,12 @@ export class HistorianImportService {
       /** J28：入池成功但训练没成的如实记录，返回给界面提示下一步。 */
       const trainingShortfalls: Array<{ processCode: string | null; message: string; timedOut: boolean }> = [];
       for (const [pc, subs] of byProcess) {
+        // 确认未标注的窗仍用于后续化验时滞配对，但不因此写空 schema 或触发训练。
+        if (!subs.some(row => Object.keys(row).some(key => labelFieldSet.has(key)
+          && typeof row[key] === 'number' && Number.isFinite(row[key])))) continue;
+        const config = prepareTrainingConfig(db, pc, subs);
         const gate = openGateForConfirm(db, extra?.trainingApproval, {
-          processCode: pc || 'needle_coke',
+          processCode: pc,
           sourceKind: 'steady_window',
           sourceReference: `steady_window:${windows.map(w => w.window_id).sort((a, b) => a - b).join(',')}`,
           // J21：质量准入按**本数据集真正用到的导入回执**去查等级；稳态窗自带回执号。
@@ -2200,13 +2182,7 @@ export class HistorianImportService {
           // （训练者 ≠ 验证者）拿不到训练者，只能回退到**注册人**头上——判据对的不是真人。
           actorUserId: extra?.operatorUserId ?? null,
           purpose: 'FORMAL',
-          // V6.7 J34：收据必须声明**本次训练用的特征列与目标列**。
-          // 注册闸第一步就查它（`训练配置未声明特征/目标字段，注册已阻断`），
-          // 而数据接入的两条入池路径原先只写 entry/purpose/admission_*，
-          // ⇒ **走数据接入链训出来的模型永远注册不了**，M6 在真实客户环境不可达。
-          // 列表用 J29 那个唯一入口现算，和随后 declareTrainingSchema 送给侧车的是同一份，
-          // 免得收据说一套、侧车训另一套。
-          trainingConfig: { entry: "confirmWindows('ml_pool')", ...trainingSchemaFacts(db, subs) },
+          trainingConfig: { entry: "confirmWindows('ml_pool')", ...trainingConfigFacts(config) },
         });
         let res;
         // Z1 D1 第六堵墙：本次实际采用的验证口径（无批次样本时改用时间滚动留出），写进收据
@@ -2229,15 +2205,11 @@ export class HistorianImportService {
           } catch (warmError) {
             log.warn(`[J30] 工艺 ${pc || '-'} 预热状态探测失败，仍继续入池：${warmError instanceof Error ? warmError.message : String(warmError)}`);
           }
-          // J29：声明失败不得打断入池——与 ipc/ml.ts 同口径（log 后继续），
-          // 训练那一侧会如实报「未配置 Schema」，由 J28 的收据带给用户。
-          try {
-            effectiveValidation = await this.declareTrainingSchema(db, pc, subs);
-          } catch (schemaError) {
-            log.warn(`[J29] 工艺 ${pc || '-'} 声明训练 Schema 失败，继续入池：${schemaError instanceof Error ? schemaError.message : String(schemaError)}`);
-          }
-          res = await mlBridgeService.trainFromSamples(subs, pc, gate.run.trainingRunId, false,
-            WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
+          commitTrainingConfig(db, config, { name: extra?.operatorName || '系统', userId: extra?.operatorUserId ?? null });
+          const trained = await mlBridgeService.trainConfiguredSamples(config, subs, gate.run.trainingRunId,
+            false, WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
+          effectiveValidation = trained.validation;
+          res = trained.result;
         } catch (e) {
           finishTrainingRun(db, { runId: gate.run.runId, ok: false, actorName: extra?.operatorName || '系统',
             failureReason: e instanceof Error ? e.message : String(e) });
@@ -2279,7 +2251,7 @@ export class HistorianImportService {
         if (!outcome.trained) trainingShortfalls.push({ processCode: pc || null, message: outcome.message, timedOut: outcome.timedOut });
         mlTotal = res.total ?? mlTotal;
       }
-      // ML 写入成功后才落 confirmed 标记。
+      // 有标签时完成入池才确认；无标签时只留存这批证据供配对，不伪报写入训练池。
       // Q3：确认与"稳态窗 → 生产批次"链接必须同事务——链接是化验配对、六步状态、
       // 批次质量摘要和就绪度四条下游链的唯一依据，确认成功而链接丢失会让它们全部静默恒空。
       const links: SteadyWindowLinkResult[] = [];
@@ -2294,7 +2266,7 @@ export class HistorianImportService {
       // 因此优先提示，且**不**自动选一个批次了事。
       const shortfallTpl = '样本已入训练数据池，但本次没有训练出模型：{reason}。继续确认更多稳态窗或补做化验时滞配对，样本量达标后会自动训练。';
       const ambiguousTpl = '有稳态窗同时落在多个生产批次的生产周期内，已拒绝自动归属。请先在「批次组装」把生产周期边界改准，否则这些窗无法用于按批次分组的训练。';
-      const noLabelTpl = '这些稳态窗未包含任何产品质量标签（产品/中间产物字段），仅特征入池不会训练出预测目标。建议先在「化验时滞配对」补标签后再训练。';
+      const noLabelTpl = '这些稳态窗已确认，但没有产品质量标签，未进入训练池。请先做化验时滞配对，再训练模型。';
       // J28：训练没成是**最要紧**的一条，优先于归属歧义与无标签提示——
       // 用户点的就是"确认为训练样本"，结果没训出模型，这件事不能只写进日志。
       // H13：**没有任何产品质量标签时，训练没成的根因就是缺标签**——此时「样本不足 / 无目标」只是它的后果，
@@ -2520,6 +2492,7 @@ export class HistorianImportService {
     admittedDataOrigins?: readonly string[];
     /** V6.8 S3-c：只配这些标签字段（数据引擎只训练有化验方法重复性的目标）。人工路径不传 = 全部标签字段。 */
     restrictLabelFields?: readonly string[];
+    restrictProcessCode?: string;
     /** 数据引擎专用：可使用经唯一且置信确认的导入回执分组，不提供生产批次证据。 */
     allowImportReceiptGroups?: boolean;
     /** 仅服务端演示种子可传；标签与特征来源限定到该持久化演示包。 */
@@ -2546,10 +2519,10 @@ export class HistorianImportService {
       ? new Set(opts.selected.map(x => x.field_code + '|' + x.sampled_at))
       : null;
 
-    // 1. 标签字段（产品 + 中间产物；工艺/原料不作标签）→ {lag, name}
+    // 1. 标签字段仅产品；原料、工艺及中间产物不是预测标签。
     const labelFields = new Map<string, { lag: number; name: string }>();
     for (const r of db.prepare(
-      "SELECT field_code, field_name, lag_minutes FROM field_dictionary WHERE field_category IN ('product','intermediate')"
+      "SELECT field_code, field_name, lag_minutes FROM field_dictionary WHERE field_category='product'"
     ).all() as { field_code: string; field_name: string; lag_minutes: number }[]) {
       labelFields.set(r.field_code, { lag: Math.max(0, r.lag_minutes | 0), name: r.field_name || r.field_code });
     }
@@ -2589,11 +2562,25 @@ export class HistorianImportService {
     const labelContexts=db.prepare(`SELECT DISTINCT f.field_code,f.process_code FROM field_dictionary f WHERE f.process_code IS NOT NULL
       UNION SELECT DISTINCT m.field_code,n.process_code FROM cp_graph_node_metrics m JOIN cp_graph_nodes n ON n.node_id=m.node_id
         JOIN field_dictionary f ON f.field_code=m.field_code WHERE f.process_code IS NULL AND n.process_code IS NOT NULL`).all() as Array<{field_code:string;process_code:string}>;
+    // The historical pairing key has no process column. A shared dictionary code
+    // must not silently overwrite another process's (field, sampled_at) row.
+    const scopedLabels = new Set<string>();
+    if (opts?.restrictProcessCode !== undefined) {
+      const pc = opts.restrictProcessCode;
+      if (!pc || !pc.trim() || pc !== pc.trim()) throw new Error('PAIRING_PROCESS_SCOPE_INVALID');
+      for (const context of labelContexts) {
+        if (context.process_code === pc && labelFields.has(context.field_code)) scopedLabels.add(context.field_code);
+      }
+      if (labelContexts.some(c => scopedLabels.has(c.field_code) && c.process_code !== pc)) {
+        throw new Error('PAIRING_PROCESS_SCOPE_AMBIGUOUS');
+      }
+    }
     const originOf=db.prepare('SELECT data_origin FROM historian_import_batches WHERE batch_id=?');
     const labelLineage=db.prepare(`SELECT id,verification_status,current_value_json FROM data_lineage_records
       WHERE entity_type='historian_field_reading' AND entity_id=? AND field_code=? AND import_batch_id=? AND timestamp=? ORDER BY rowid`);
     const labelKeys=new Set<string>();
     for(const context of labelContexts){
+      if(opts?.restrictProcessCode !== undefined && context.process_code !== opts.restrictProcessCode)continue;
       if(!labelFields.has(context.field_code))continue;
       // Labels are current receipt facts; their admission is tied below to a specific
       // uncorrected confirmed window, not to another receipt's old time-range marker.
@@ -2650,10 +2637,18 @@ export class HistorianImportService {
       const row=db.prepare('SELECT data_origin FROM steady_state_windows WHERE window_id=?').get(windowId) as {data_origin:string|null}|undefined;
       return {window_origin:row?.data_origin??null,label_origin:labelOriginByKey.get(fieldCode+'|'+sampledAt)??null};
     }} : null;
+    const pairingOwner = opts?.restrictProcessCode === undefined ? null
+      : db.prepare('SELECT process_code FROM steady_state_windows WHERE window_id=?');
     for (const r of pairingRows as Array<{
       label_field_code: string; label_sampled_at: string; window_id: number;
       window_feature_schema_hash: string | null; data_origin: string | null;
     }>) {
+      // An unrelated stale contract must not request replacement of this model pool.
+      if (pairingOwner) {
+        if (!scopedLabels.has(r.label_field_code)) continue;
+        const owner = pairingOwner.get(r.window_id) as { process_code: string | null } | undefined;
+        if (!owner || owner.process_code !== opts?.restrictProcessCode) throw new Error('PAIRING_PROCESS_SCOPE_CONFLICT');
+      }
       let originCurrent = mergeTrainingDataOrigins([r.data_origin]);
       if (pairingOriginProbe) {
         const source = pairingOriginProbe.get(r.window_id, r.label_field_code, r.label_sampled_at) as {
@@ -2722,7 +2717,7 @@ export class HistorianImportService {
           label_value: s.value,
           label_sampled_at: s.sampled_at,
           lag_minutes: fallbackLag,
-          t_feat: new Date(fallbackTFeat).toISOString(),
+          t_feat: formatLocalIso(new Date(fallbackTFeat)),
           reason_code: alignment.reason_codes[0] ?? (ambiguous ? 'AMBIGUOUS_STEADY_WINDOW' : 'NO_STEADY_WINDOW'),
           reason_detail: alignment.reason_detail[0] ?? null,
           alignment_status: alignment.status,
@@ -2737,7 +2732,7 @@ export class HistorianImportService {
           label_value: s.value,
           label_sampled_at: s.sampled_at,
           lag_minutes: candidate.lagMinutes,
-          t_feat: new Date(tMs - candidate.lagMinutes * 60000).toISOString(),
+          t_feat: formatLocalIso(new Date(tMs - candidate.lagMinutes * 60000)),
           reason_code: 'STEADY_WINDOW_NOT_FOUND',
           reason_detail: `alignment candidate ${candidate.window_id} was not present in the loaded window set`,
           alignment_status: alignment.status,
@@ -2756,7 +2751,7 @@ export class HistorianImportService {
             label_value: s.value,
             label_sampled_at: s.sampled_at,
             lag_minutes: lagMinutes,
-            t_feat: new Date(tFeat).toISOString(),
+            t_feat: formatLocalIso(new Date(tFeat)),
             reason_code: 'DATA_ORIGIN_NOT_ADMITTED',
             reason_detail: `数据来源「${mergedOrigin}」不是本厂真实来源，不进数据引擎的训练样本`,
             alignment_status: alignment.status,
@@ -2781,7 +2776,7 @@ export class HistorianImportService {
           label_value: s.value,
           label_sampled_at: s.sampled_at,
           lag_minutes: lagMinutes,
-          t_feat: new Date(tFeat).toISOString(),
+          t_feat: formatLocalIso(new Date(tFeat)),
           reason_code: 'PRODUCTION_BATCH_SCOPE_REQUIRED',
           reason_detail: 'feature point must map to exactly one production batch before pairing',
           alignment_status: alignment.status,
@@ -2816,7 +2811,7 @@ export class HistorianImportService {
           label_value: s.value,
           label_sampled_at: s.sampled_at,
           lag_minutes: lagMinutes,
-          t_feat: new Date(tFeat).toISOString(),
+          t_feat: formatLocalIso(new Date(tFeat)),
           reason_code: 'NO_PROCESS_SAMPLE_IN_LAG_WINDOW',
           reason_detail: `时滞时段 ${featureRow.window.fromIso} ~ ${featureRow.window.toIso} 内没有任何过程采样点`,
           alignment_status: alignment.status,
@@ -2829,7 +2824,7 @@ export class HistorianImportService {
         label_value: s.value,
         label_sampled_at: s.sampled_at,
         lag_minutes: lagMinutes,
-        t_feat: new Date(tFeat).toISOString(),
+        t_feat: formatLocalIso(new Date(tFeat)),
         window_id: w.window_id,
         win_start: w.win_start,
         win_end: w.win_end,
@@ -2913,7 +2908,8 @@ export class HistorianImportService {
       // V6.1 M6：配对样本入池同样是训练入口，必须过统一闸门（冻结→准入→消费→收据）。
       let total = 0;
       for (const [pc, subs] of commitByProcess) {
-        const processCode = pc || 'needle_coke';
+        const processCode = requireMlProcessCode(pc);
+        const config = prepareTrainingConfig(db, processCode, subs);
         const sourceReference = `label_pairing:${commitRecords.map(r => `${r.field_code}@${r.sampled_at}`).sort().join(',')}`.slice(0, 512);
         // J21：配对样本横跨窗回执和标签回执两份来源，两份都要参与质量准入。
         const pairingReceiptIds = [...new Set(subs.flatMap(sample => {
@@ -2930,7 +2926,7 @@ export class HistorianImportService {
           excluded_feature_fields: [...excludedFeatureFields].sort(),
         };
         // V6.7 J34：同上——收据要自带特征/目标声明，否则注册闸第一步就把它挡死。
-        const trainingConfig = { entry: 'pairLabelsWithFeatures(commit)', ...trainingSchemaFacts(db, subs) };
+        const trainingConfig = { entry: 'pairLabelsWithFeatures(commit)', ...trainingConfigFacts(config) };
         const gate = opts?.trainingApproval
           ? (() => {
             const candidate = freezeTrainingCandidate(db, {
@@ -3002,15 +2998,11 @@ export class HistorianImportService {
           } catch (warmError) {
             log.warn(`[J30] 工艺 ${pc || '-'} 预热状态探测失败，仍继续入池：${warmError instanceof Error ? warmError.message : String(warmError)}`);
           }
-          // J29：声明失败不得打断入池——与 ipc/ml.ts 同口径（log 后继续），
-          // 训练那一侧会如实报「未配置 Schema」，由 J28 的收据带给用户。
-          try {
-            effectiveValidation = await this.declareTrainingSchema(db, pc, subs);
-          } catch (schemaError) {
-            log.warn(`[J29] 工艺 ${pc || '-'} 声明训练 Schema 失败，继续入池：${schemaError instanceof Error ? schemaError.message : String(schemaError)}`);
-          }
-          res = await mlBridgeService.trainFromSamples(subs, pc, gate.run.trainingRunId, replacePool,
-            WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
+          commitTrainingConfig(db, config, { name: actorName, userId: actorUserId ?? null });
+          const trained = await mlBridgeService.trainConfiguredSamples(config, subs, gate.run.trainingRunId,
+            replacePool, WINDOW_FEATURE_SCHEMA_CURRENT_HASH);
+          effectiveValidation = trained.validation;
+          res = trained.result;
         } catch (e) {
           finishTrainingRun(db, { runId: gate.run.runId, ok: false, actorName: '系统',
             failureReason: e instanceof Error ? e.message : String(e) });
@@ -3072,7 +3064,16 @@ export class HistorianImportService {
                    paired_at=datetime('now')`)
             : db.prepare('INSERT OR IGNORE INTO label_pairings (label_field_code, label_sampled_at, window_id) VALUES (?, ?, ?)');
       db.transaction(() => {
+        const previousPairing = pairingOwner
+          ? db.prepare('SELECT window_id FROM label_pairings WHERE label_field_code=? AND label_sampled_at=?') : null;
         for (const r of commitRecords) {
+          if (pairingOwner && previousPairing) {
+            const prior = previousPairing.get(r.field_code, r.sampled_at) as { window_id: number } | undefined;
+            for (const id of prior ? [prior.window_id, r.window_id] : [r.window_id]) {
+              const owner = pairingOwner.get(id) as { process_code: string | null } | undefined;
+              if (!owner || owner.process_code !== opts?.restrictProcessCode) throw new Error('PAIRING_PROCESS_SCOPE_CONFLICT');
+            }
+          }
           if (pairingHasSchemaColumn && pairingHasOriginColumn) {
             ins.run(r.field_code, r.sampled_at, r.window_id, WINDOW_FEATURE_SCHEMA_CURRENT_HASH, r.data_origin);
           } else if (pairingHasSchemaColumn) {
@@ -3271,7 +3272,7 @@ export class HistorianImportService {
                is_external_send, actual_value, current_value, average_value, fluctuation_value,
                sampled_at, data_source)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `).run(taskId, stageId, unitId, f.code, f.name, f.unit, f.ext, f.st.mean, f.st.mean, f.st.mean, f.st.std,
+          `).run(taskId, stageId, unitId, f.code, f.name, f.unit, f.ext, f.st.mean, f.st.mean, f.st.mean, f.st.n >= 2 ? f.st.std : null,
                  win.win_start, 'historian');
           aggregateFacts.push({ field_code: f.code, unit: f.unit, value: f.st.mean,
             sampled_at: win.win_start, sample_count: f.st.n, source_kind: 'PROCESS' });
@@ -3285,7 +3286,7 @@ export class HistorianImportService {
         // V6.7 J49：窗口标准差与均值同源落表。此前只有过程值表能放 std，原料/产品/中间产物
         // 三层没有列可放 ⇒ 这些字段的 `{field}__std` 在预测侧永远缺席，模型恒判特征缺失。
         db.prepare('INSERT INTO task_raw_material_metric_values (task_id, task_raw_material_id, field_code, field_name, value_number, fluctuation_value, unit, is_external_send, sampled_at, data_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(taskId, matId, code, node.field_name, st.mean, st.std, node.unit, node.is_external_send, win.win_start, 'historian');
+          .run(taskId, matId, code, node.field_name, st.mean, st.n >= 2 ? st.std : null, node.unit, node.is_external_send, win.win_start, 'historian');
         aggregateFacts.push({ field_code: code, unit: node.unit, value: st.mean,
           sampled_at: win.win_start, sample_count: st.n, source_kind: 'RAW_MATERIAL' });
       }
@@ -3293,7 +3294,7 @@ export class HistorianImportService {
       // sink 字段 → 产品质量结果
       for (const { node, code, st } of sinkFields) {
         db.prepare('INSERT INTO task_product_result_values (task_id, field_code, field_name, actual_value_number, current_value_number, fluctuation_value, unit, sampled_at, data_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(taskId, code, node.field_name, st.mean, st.mean, st.std, node.unit, win.win_start, 'historian');
+          .run(taskId, code, node.field_name, st.mean, st.mean, st.n >= 2 ? st.std : null, node.unit, win.win_start, 'historian');
         aggregateFacts.push({ field_code: code, unit: node.unit, value: st.mean,
           sampled_at: win.win_start, sample_count: st.n, source_kind: 'PRODUCT_RESULT' });
       }
@@ -3303,7 +3304,7 @@ export class HistorianImportService {
         const stageId = placement.sampleStage();
         for (const { node, code, st } of sampleFields) {
           db.prepare('INSERT INTO task_stage_result_values (task_id, task_process_stage_id, result_code, result_name, current_value_number, fluctuation_value, unit) VALUES (?, ?, ?, ?, ?, ?, ?)')
-            .run(taskId, stageId, code, node.field_name, st.mean, st.std, node.unit);
+            .run(taskId, stageId, code, node.field_name, st.mean, st.n >= 2 ? st.std : null, node.unit);
           // STAGE_RESULT 表没有 sampled_at 列，血缘时刻取窗口起点（C1 对该来源不校验时刻相等）。
           aggregateFacts.push({ field_code: code, unit: node.unit, value: st.mean,
             sampled_at: null, sample_count: st.n, source_kind: 'STAGE_RESULT' });

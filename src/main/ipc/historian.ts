@@ -10,8 +10,16 @@
  */
 import { mlEngineOrchestrator } from '../../services/ml-engine-orchestrator';
 import { ipcMain, dialog } from 'electron';
+import { randomUUID } from 'crypto';
+import { contentSha256 } from '../../shared/contracts/canonical-hash';
+import { execFileSync } from 'child_process';
+import * as path from 'path';
+import { WorkbookReviewAccess } from '../../services/workbook-review-access';
+import { WorkbookReviewError, WorkbookReviewReader, type ReviewInput } from '../../services/workbook-review-service';
+import { compareWorkbook } from '../../services/workbook-review-comparison';
 import { z } from 'zod';
-import { IpcContext } from '../ipc-context';
+import { getSessionEndSignal, type IpcContext } from '../ipc-context';
+import { referentialIntegrityService } from '../../services/referential-integrity-service';
 import { parseIpcInput } from '../ipc-policy';
 import { historianImportService, DuplicateImportError } from '../../services/historian-import-service';
 import type { ImportOptions, SteadyWindowOptions } from '../../services/historian-import-service';
@@ -26,6 +34,7 @@ import { productionBatchAccessService } from '../../services/production-batch-ac
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function registerHistorianHandlers(_ctx: IpcContext): void {
+  registerWorkbookReviewHandlers(_ctx);
   const actorName = (): string => {
     const user = _ctx.currentUser();
     return user.display_name || user.username;
@@ -164,6 +173,8 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
           adapter_kind: report.adapterKind,
           total_rows: report.totalDataRows,
           inserted: report.insertedSamples,
+          conflict_samples: report.conflictSamples,
+          collapsed_samples: report.collapsedSamples,
           unmapped_tags: report.unmappedTags.length,
           bad_rows: report.badRows,
           source_declared_by: report.sourceDeclaredBy,
@@ -214,7 +225,12 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
         return { ...row, field_name: meta?.field_name ?? '' };
       });
       const unmapped = (db.prepare('SELECT COUNT(*) AS n FROM historian_unmapped_rows WHERE batch_id = ?').get(id) as { n: number } | undefined)?.n ?? 0;
-      return ipcOk({ batch, fields, unmapped_count: unmapped });
+      const conflicts = (db.prepare(`SELECT COUNT(*) AS n FROM historian_observation_conflicts c
+        JOIN historian_import_batches a ON a.batch_id=c.existing_batch
+        JOIN historian_import_batches b ON b.batch_id=c.incoming_batch
+        WHERE c.status='OPEN' AND (c.existing_batch=? OR c.incoming_batch=?)
+          AND a.process_code=? AND b.process_code=?`).get(id, id, processCode, processCode) as { n: number }).n;
+      return ipcOk({ batch, fields, unmapped_count: unmapped, conflict_samples: conflicts });
     } catch (e) {
       return ipcErr('DETAIL_FAILED', (e as Error).message);
     }
@@ -252,9 +268,10 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     }
   });
 
-  ipcMain.handle('historian:listUnmappedTags', () => {
+  ipcMain.handle('historian:listUnmappedTags', (_event, processCode?: unknown) => {
     try {
-      return ipcOk(historianImportService.listUnmappedTags());
+      const scope = typeof processCode === 'string' && processCode.trim() ? processCode.trim().slice(0, 128) : null;
+      return ipcOk(historianImportService.listUnmappedTags(scope));
     } catch (e) {
       return ipcErr('LIST_FAILED', (e as Error).message);
     }
@@ -357,14 +374,14 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
 
   // ── 稳态窗 ────────────────────────────────────────────────────────────────
 
-  ipcMain.handle('historian:detectWindows', (_event, batchId: number, opts: SteadyWindowOptions | undefined, capabilityToken?: string, processScope?: string | null) => {
+  ipcMain.handle('historian:detectWindows', async (_event, batchId: number, opts: SteadyWindowOptions | undefined, capabilityToken?: string, processScope?: string | null) => {
     const authErr = requireImportToken(capabilityToken);
     if (authErr) return authErr;
     const id = parseInt(String(batchId), 10);
     if (!id || id <= 0) return ipcErr('INVALID_PARAM', 'batchId 无效');
     try {
       productionBatchAccessService.assertImportBatch(_ctx.currentUser(), id);
-      return ipcOk(historianImportService.detectSteadyWindows(id, opts, processScope ?? null));
+      return ipcOk(await historianImportService.detectSteadyWindowsInBackground(id, opts, processScope ?? null));
     } catch (e) {
       return ipcErr('DETECT_FAILED', (e as Error).message);
     }
@@ -494,29 +511,36 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     }
   });
 
-  /** 从越限摘要一键生成 review_diagnosis 草稿任务（不需要 token，仅创建 draft） */
+  const ViolationTaskInput = z.object({
+    task_name: z.string().trim().min(1).max(256),
+    target_summary: z.string().max(100_000).optional(),
+    process_code: z.string().trim().min(1).max(64),
+  }).strict();
+  /** 从已授权的工艺越限摘要创建复盘草稿。 */
   ipcMain.handle('historian:createViolationTask', (_event, params: unknown) => {
-    if (!params || typeof params !== 'object') return ipcErr('INVALID_PARAM', '参数不合法');
-    const p = params as { task_name?: string; target_summary?: string; creator_name?: string };
-    if (!p.task_name) return ipcErr('INVALID_PARAM', 'task_name 不能为空');
-    // P0-#2：归属一律服务端权威——user_id 主键 + display_name 展示（不信任渲染进程传入）
-    const cu = (() => { try { return _ctx.currentUser(); } catch { return null; } })();
+    const parsed = parseIpcInput(ViolationTaskInput, params);
+    if (!parsed.ok) return parsed.result;
     try {
+      _ctx.requireAuth();
+      const user = _ctx.currentUser();
+      productionBatchAccessService.assertProcessScope(user, parsed.data.process_code);
       const task = taskRepository.createTask({
-        task_name: String(p.task_name),
+        task_name: parsed.data.task_name,
         task_type: TaskType.REVIEW_DIAGNOSIS,
         task_source: TaskSource.MANUAL_CREATE,
         confidentiality_level: ConfidentialityLevel.SENSITIVE,
-        target_summary: p.target_summary ? String(p.target_summary) : '',
+        target_summary: parsed.data.target_summary ?? '',
         constraint_summary: '',
         expert_note: '',
-        creator_name: cu?.display_name || (p.creator_name ? String(p.creator_name) : 'system'),
-        creator_user_id: cu?.id ?? null,
+        creator_name: user.display_name || user.username,
+        creator_user_id: user.id,
+        process_code: parsed.data.process_code,
         forced_routing_policy: null,
       });
       return ipcOk(task);
     } catch (e) {
-      return ipcErr('CREATE_TASK_FAILED', (e as Error).message);
+      const error = e as Error & { errorCode?: string };
+      return ipcErr(error.errorCode ?? 'CREATE_TASK_FAILED', error.message);
     }
   });
 
@@ -532,7 +556,10 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
   });
 
   // 提交配对（写数据池 + label_pairings）：需 Capability Token（同历史导入写操作语义）
-  ipcMain.handle('historian:commitLabelPairing', async (_event, capabilityToken?: string, selected?: Array<{ field_code: string; sampled_at: string }>) => {
+  const PairingSelection = z.array(z.object({ field_code: z.string().trim().min(1).max(128), sampled_at: z.string().min(1).max(64) }).strict()).min(1);
+  ipcMain.handle('historian:commitLabelPairing', async (_event, capabilityToken?: string, selection?: unknown) => {
+    const parsed = parseIpcInput(PairingSelection, selection);
+    if (!parsed.ok) return parsed.result;
     const authErr = requireImportToken(capabilityToken);
     if (authErr) return authErr;
     try {
@@ -542,7 +569,7 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
       // 模型晋级的职责分离判据只好拿注册人顶替训练者。
       const cu = (() => { try { return _ctx.currentUser(); } catch { return null; } })();
       const res = await historianImportService.pairLabelsWithFeatures({
-        commit: true, selected,
+        commit: true, selected: parsed.data,
         actor: { userId: cu?.id ?? null, name: cu?.display_name || cu?.username || undefined },
       });
       auditRepository.writeAuditLog({
@@ -581,6 +608,231 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
       return ipcOk(await historianImportService.findSimilarEpisodes(parsed.data.processCode, parsed.data.fieldCode, parsed.data.tFrom, parsed.data.tTo, k));
     } catch (e) {
       return ipcErr('SIMILAR_FAILED', (e as Error).message);
+    }
+  });
+}
+
+const reviewColumn = z.number().int().min(0).max(255);
+const reviewRequest = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('status') }).strict(),
+  z.object({ op: z.literal('open') }).strict(),
+  z.object({ op: z.literal('close') }).strict(),
+  z.object({ op: z.literal('verify'), id: z.string().uuid() }).strict(),
+  z.object({ op: z.literal('compare'), id: z.string().uuid(), spec: z.object({
+    period: reviewColumn, metric: reviewColumn, batch: reviewColumn.optional(), group: reviewColumn.optional(),
+    before: z.string().trim().min(1).max(256), after: z.string().trim().min(1).max(256),
+    unit: z.enum(['percent', 'number']), sameDefinition: z.boolean(), sameCoverage: z.boolean(),
+    numerator: reviewColumn.optional(), denominator: reviewColumn.optional(), sameBasis: z.boolean().optional(),
+  }).strict() }).strict(),
+]);
+const reviewManagement = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('describe'), userId: z.number().int().positive() }).strict(),
+  z.object({ op: z.literal('change'), userId: z.number().int().positive(),
+    previousId: z.string().uuid().nullable(), token: z.string().min(1).max(256) }).strict(),
+]);
+
+/** 不接收 renderer 路径。Windows 映射盘也不得作为本机文件使用。 */
+function isReviewLocalPath(file: string): boolean {
+  if (!path.isAbsolute(file) || path.extname(file).toLowerCase() !== '.xlsx' ||
+      /^[\\/]{2}/.test(file)) return false;
+  if (process.platform !== 'win32') return false;
+  const drive = /^[A-Za-z]:[\\/]/.exec(file)?.[0].slice(0, 2);
+  if (!drive || !process.env.SystemRoot) return false;
+  // 仅传已经校验过的盘符；绝不把文件名、路径或工作簿内容交给子进程。
+  const result = execFileSync(path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    ['-NoProfile', '-NonInteractive', '-Command', "[IO.DriveInfo]::new('" + drive + "').DriveType.ToString()"],
+    { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+  return /^(Fixed|Removable)$/.test(result.trim());
+}
+
+async function nativeWorkbookPicker(): Promise<string | null> {
+  const result = await dialog.showOpenDialog({
+    title: '选择本机工作簿 / Open local workbook', properties: ['openFile', 'dontAddToRecent'],
+    filters: [{ name: 'Excel', extensions: ['xlsx'] }],
+  });
+  if (result.canceled || !result.filePaths.length) return null;
+  const file = result.filePaths[0];
+  if (!isReviewLocalPath(file)) throw new WorkbookReviewError('REVIEW_READ_FAILED', '仅支持本机工作簿');
+  return file;
+}
+
+async function chooseVisibleSheet(names: readonly string[], check: () => void): Promise<number | null> {
+  // 选项分屏，不把任何工作表名写入持久化状态。
+  const size = 5;
+  for (let first = 0; first < names.length; first += size) {
+    check();
+    const labels = names.slice(first, first + size).map((name, i) => (first + i + 1) + '. ' + name.replace(/&/g, '&&'));
+    const count = labels.length;
+    if (first + count < names.length) labels.push('下一页 / Next');
+    labels.push('取消 / Cancel');
+    const { response } = await dialog.showMessageBox({
+      message: '请选择一张明细表 / Choose a worksheet', buttons: labels, noLink: true,
+      defaultId: labels.length - 1, cancelId: labels.length - 1,
+    });
+    if (response < 0 || response === labels.length - 1) return null;
+    if (response < count) return first + response;
+  }
+  return null;
+}
+
+function reviewFailure(error: unknown) {
+  return error instanceof WorkbookReviewError
+    ? ipcErr(error.errorCode, error.message)
+    : ipcErr('REVIEW_UNAVAILABLE', '暂时无法核实本机核对权限');
+}
+
+export function registerWorkbookReviewHandlers(
+  ctx: IpcContext, access = new WorkbookReviewAccess(ctx),
+  pick = nativeWorkbookPicker, choose = chooseVisibleSheet, reader = new WorkbookReviewReader(),
+): void {
+  const roles = ['period', 'metric', 'group', 'batch', 'numerator', 'denominator'] as const;
+  type Role = typeof roles[number];
+  type ColumnHints = Partial<Record<Role, string>>;
+  let active: { id: string; input: ReviewInput; permit: ReturnType<typeof access.permit>; expiresAt: number;
+    hints?: ColumnHints } | undefined;
+
+  // Matching proposes positions, never definitions. Only unique, nonempty text labels are eligible.
+  function headerKeys(input: ReviewInput): Array<string | null> {
+    const headers = input.sheet.rows[0] || [];
+    const labels = headers.map(value => typeof value === 'string' ? value.trim() : '');
+    const seen = new Set<string>(), duplicates = new Set<string>();
+    for (const label of labels) {
+      if (seen.has(label)) duplicates.add(label);
+      seen.add(label);
+    }
+    return labels.map(label => !label || duplicates.has(label) ? null :
+      contentSha256(['review-column.v1', input.sheet.name, label]));
+  }
+
+  function positions(input: ReviewInput, hints: ColumnHints) {
+    const keys = headerKeys(input);
+    const result: Partial<Record<Role, number>> = {};
+    for (const role of roles) {
+      const key = hints[role];
+      if (key === undefined) continue;
+      const index = keys.indexOf(key);
+      if (index < 0) return null; // no partial carryover or substitution of a guessed column
+      result[role] = index;
+    }
+    return result;
+  }
+  const sessionMs = 15 * 60 * 1000;
+  const signature = (input: ReviewInput) => contentSha256(['review-sheet.v1', input.sha256, input.sheet.name]);
+  // Only the transient, authorized replacement compares the parsed review surface.
+  // Include locators and percentage flags. Never return the previous digest or row data.
+  const reviewDigest = ({sheet}: ReviewInput) => contentSha256([
+    'review-input.v1', sheet.name, sheet.review?.firstColumn, sheet.rowNumbers, sheet.rows, sheet.review?.percentCells,
+  ]);
+  let generation = 0;
+  let expiry: ReturnType<typeof setTimeout> | undefined;
+  let detach: (() => void) | undefined;
+  function clear(): void {
+    generation++;
+    active = undefined;
+    if (expiry) clearTimeout(expiry);
+    expiry = undefined;
+    detach?.();
+    detach = undefined;
+    reader.cancel();
+  }
+  function guard(initial: ReturnType<typeof access.permit>): void {
+    const current = access.permit();
+    if (current.grantId !== initial.grantId || current.session !== initial.session) {
+      throw new WorkbookReviewError('REVIEW_DENIED', '账号或授权已变化');
+    }
+    reader.assertReady();
+  }
+
+  ipcMain.handle('historian:manageWorkbookReview', (_event, input: unknown) => {
+    const parsed = parseIpcInput(reviewManagement, input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      const data = parsed.data;
+      if (data.op === 'describe') return ipcOk(access.describe(data.userId));
+      const result = access.change(data.userId, data.previousId, data.token);
+      clear();
+      return ipcOk(result);
+    } catch (error) { return reviewFailure(error); }
+  });
+
+  ipcMain.handle('historian:workbookReview', async (_event, input: unknown) => {
+    const parsed = parseIpcInput(reviewRequest, input);
+    if (!parsed.ok) return parsed.result;
+    const data = parsed.data;
+    if (data.op === 'close') { clear(); return ipcOk({ closed: true }); }
+    let seq = generation;
+    try {
+      if (data.op === 'status') { access.permit(); reader.assertReady(); return ipcOk({ allowed: true }); }
+      if (data.op === 'open') {
+        const permit = access.permit();
+        // Only scoped digests while replacing a live sheet. No previous values, method or authorization transferred.
+        const previous = active && active.expiresAt > Date.now() &&
+            active.permit.session === permit.session && active.permit.grantId === permit.grantId
+          ? { hash: signature(active.input), digest: reviewDigest(active.input), until: active.expiresAt,
+              sheetKey: contentSha256(['review-name.v1', active.input.sheet.name]), hints: active.hints } : null;
+        clear();
+        seq = generation;
+        // 锁屏与修复态会在全局闸挡下 close。先绑定退役，再等待选表与读取；
+        // 已排队的旧回调不得清除新会话或替换后的表。
+        const retire = () => { if (seq === generation) clear(); };
+        const boundaries = [getSessionEndSignal(), referentialIntegrityService.getRepairModeEntrySignal()];
+        detach = () => { for (const signal of boundaries) signal.removeEventListener('abort', retire); };
+        for (const signal of boundaries) {
+          if (signal.aborted) throw new WorkbookReviewError('REVIEW_CANCELLED', '核对已取消');
+          signal.addEventListener('abort', retire, { once: true });
+        }
+        const check = () => {
+          if (seq !== generation) throw new WorkbookReviewError('REVIEW_CANCELLED', '核对已取消');
+          guard(permit);
+        };
+        const opened = await reader.open({
+          authorize() {
+            try { check(); return permit.session; }
+            catch (e) {
+              if (e instanceof WorkbookReviewError && e.errorCode === 'REVIEW_DENIED') return null;
+              throw e;
+            }
+          },
+          pick, selectSheet: names => choose(names, check),
+        });
+        check();
+        const id = randomUUID();
+        const identical = previous !== null && previous.hash === signature(opened);
+        const equivalent = previous !== null && !identical && previous.until > Date.now() &&
+          previous.digest === reviewDigest(opened);
+        check();
+        const stillCurrent = previous !== null && previous.until > Date.now();
+        const sameInput = stillCurrent && identical;
+        const sameReviewData = stillCurrent && equivalent;
+        active = { id, input: opened, permit, expiresAt: Date.now() + sessionMs };
+        expiry = setTimeout(retire, sessionMs);
+        expiry.unref();
+        const matched = previous?.hints && previous.until > Date.now() &&
+          previous.sheetKey === contentSha256(['review-name.v1', opened.sheet.name])
+          ? { columnHints: positions(opened, previous.hints) } : {};
+        return ipcOk({ id, ...opened, sameInput, sameReviewData, ...matched });
+      }
+      if (!active || active.id !== data.id) return ipcErr('REVIEW_CHANGED', '本次核对已失效');
+      if (active.expiresAt <= Date.now()) {
+        clear();
+        return ipcErr('REVIEW_CHANGED', '本次核对已失效');
+      }
+      guard(active.permit);
+      if (data.op === 'verify') return ipcOk({ allowed: true });
+      active.hints = undefined;
+      const result = compareWorkbook(active.input, data.spec);
+      const keys = headerKeys(active.input);
+      const hints: ColumnHints = {};
+      for (const role of roles) {
+        const index = data.spec[role];
+        if (index !== undefined) hints[role] = keys[index] ?? ''; // ambiguous source: require reselection
+      }
+      active.hints = hints;
+      return ipcOk(result);
+    } catch (error) {
+      if (seq === generation && (data.op !== 'compare' || !(error instanceof WorkbookReviewError) ||
+          ['REVIEW_DENIED','REVIEW_UNAVAILABLE','REVIEW_HOST_UNAVAILABLE'].includes(error.errorCode))) clear();
+      return reviewFailure(error);
     }
   });
 }

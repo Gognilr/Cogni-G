@@ -11,6 +11,7 @@
  * 架构决议来源：2026-05-28《工智策·CogniGraph 架构重构决议与 Phase 5 演进令》
  * 白皮书来源：工智策工艺图谱与立体拓扑重构架构白皮书.md
  */
+import { invalidatedRepeatabilityNote } from '../services/repeatability-unit-change';
 import { setFieldRepeatability } from '../services/lab-repeatability-service';
 import { getDatabase } from '../main/database';
 import { v4 as uuidv4 } from 'uuid';
@@ -287,6 +288,43 @@ export interface UpsertFieldParams {
   normal_range_max?: number | null;
   /** V6.0 D1：单步最大允许变化量（供约束优化 max_step_change 裁剪，隔离更新） */
   max_step_change?: number | null;
+  /** Q-088：已有历史读数的字段改单位须显式确认（不是列，不落库） */
+  confirm_unit_change?: boolean;
+}
+
+/**
+ * Q-088：字段字典区间校验（产品入口 dict:upsertField 调用）。
+ * - 安全区间要么两端都填、要么都不填（约束编译器对单边区间一律判 FIELD_SAFE_RANGE_INVALID 并阻断），且下界必须小于上界；
+ * - 正常区间若两端都填须下界不大于上界，且落在安全区间之内；
+ * - 单步最大变化量必须是非负有限数，且不超过安全区间宽度；
+ * - 约束类型只能是 hard / soft。
+ * 返回人话错误串；通过返回 null。未出现在 params 里的列不校验（隔离更新语义）。
+ */
+export function validateFieldDictionaryRanges(params: UpsertFieldParams): string | null {
+  const num = (v: unknown): number | null | 'bad' => {
+    if (v === undefined || v === null || v === '') return null;
+    const n = typeof v === 'number' ? v : Number.NaN;
+    return Number.isFinite(n) ? n : 'bad';
+  };
+  const sMin = num(params.safe_range_min), sMax = num(params.safe_range_max);
+  const nMin = num(params.normal_range_min), nMax = num(params.normal_range_max);
+  const step = num(params.max_step_change);
+  if ([sMin, sMax, nMin, nMax, step].includes('bad')) return '区间和步长必须是有限数字';
+  if ((sMin === null) !== (sMax === null)) return '安全区间须同时填写下界和上界，或者都留空（只填一端会让该字段在流水线里被判为配置无效）';
+  if (sMin !== null && sMax !== null && !((sMin as number) < (sMax as number))) return '安全下界必须小于安全上界';
+  if ((nMin === null) !== (nMax === null)) return '正常区间须同时填写下界和上界，或者都留空';
+  if (nMin !== null && nMax !== null) {
+    if ((nMin as number) > (nMax as number)) return '正常区间下界不能大于上界';
+    if (sMin !== null && sMax !== null && ((nMin as number) < (sMin as number) || (nMax as number) > (sMax as number))) return '正常区间必须落在安全区间之内';
+  }
+  if (step !== null) {
+    if ((step as number) < 0) return '单步最大变化量不能为负数';
+    if (sMin !== null && sMax !== null && (step as number) > (sMax as number) - (sMin as number)) return '单步最大变化量不能超过安全区间的宽度';
+  }
+  if (params.constraint_type !== undefined && params.constraint_type !== null && !['hard', 'soft'].includes(params.constraint_type)) {
+    return '约束类型只能是「拦截（hard）」或「仅提示（soft）」';
+  }
+  return null;
 }
 
 /** V6.0 D1：variable_type 建议枚举（§4.1），非法值直接阻断（不仅警告）。 */
@@ -524,10 +562,16 @@ export class GraphRepository {
    */
   softDeleteNode(nodeId: string): boolean {
     const db = getDatabase();
-    const result = db.prepare(
-      "UPDATE cp_graph_nodes SET is_active = 0, updated_at = datetime('now') WHERE node_id = ?"
-    ).run(nodeId);
-    return result.changes > 0;
+    // Q-147：同事务清掉该节点的测点绑定，否则字段会永远显示「已被其他节点占用」且无处解绑
+    return db.transaction(() => {
+      const result = db.prepare(
+        "UPDATE cp_graph_nodes SET is_active = 0, updated_at = datetime('now') WHERE node_id = ?"
+      ).run(nodeId);
+      if (result.changes > 0) {
+        db.prepare('DELETE FROM cp_graph_node_metrics WHERE node_id = ?').run(nodeId);
+      }
+      return result.changes > 0;
+    })();
   }
 
   /**
@@ -650,6 +694,14 @@ export class GraphRepository {
       `UPDATE cp_graph_edges SET ${sets.join(', ')} WHERE edge_id = ? AND is_active = 1`
     ).run(...vals as Parameters<typeof db.prepare>);
     return result.changes > 0;
+  }
+
+  /** Q-150：查同端点同方向同类型的活动边（建线查重 / 改类型查重）。 */
+  findActiveEdge(fromNode: string, toNode: string, edgeType: string): GraphEdge | null {
+    const db = getDatabase();
+    return (db.prepare(
+      'SELECT * FROM cp_graph_edges WHERE from_node = ? AND to_node = ? AND edge_type = ? AND is_active = 1 LIMIT 1'
+    ).get(fromNode, toNode, edgeType) as GraphEdge | undefined) ?? null;
   }
 
   /**
@@ -910,6 +962,11 @@ export class GraphRepository {
    */
   upsertField(params: UpsertFieldParams): FieldDictionaryEntry {
     const db = getDatabase();
+    return db.transaction(() => this.upsertFieldAtomic(params))();
+  }
+
+  private upsertFieldAtomic(params: UpsertFieldParams): FieldDictionaryEntry {
+    const db = getDatabase();
     const now = new Date().toISOString();
     // V6.0 D1：非法枚举阻断式报错（不允许仅警告，同 field_code 全局唯一性口径 §规则8）。
     if (params.variable_type != null && params.variable_type !== '' && !(VARIABLE_TYPE_ENUM as readonly string[]).includes(params.variable_type)) {
@@ -928,21 +985,29 @@ export class GraphRepository {
     //   · 同工艺再次 upsert（既有.process_code==本工艺，或本就是 `${pc}__` 前缀码）→ 原地更新，无双前缀；
     //   · 既有为未分类(process_code IS NULL，共享/本厂自建)→ 沿用 Layer 1「编辑即认领」语义；
     //   · 本次不带工艺（quick-create / 属性编辑 upsert）→ 不命名空间化。
-    if (params.process_code) {
-      const existed = db.prepare(
-        'SELECT process_code FROM field_dictionary WHERE field_code = ?'
-      ).get(params.field_code) as { process_code: string | null } | undefined;
-      if (existed && existed.process_code && existed.process_code !== params.process_code) {
-        params = { ...params, field_code: `${params.process_code}__${params.field_code}` };
+    const owner = db.prepare('SELECT process_code FROM field_dictionary WHERE field_code = ?');
+    const existing = owner.get(params.field_code) as { process_code: string | null } | undefined;
+    if (params.process_code && existing?.process_code && existing.process_code !== params.process_code) {
+      const scopedCode = `${params.process_code}__${params.field_code}`;
+      const scoped = owner.get(scopedCode) as { process_code: string | null } | undefined;
+      // 自动生成的编码不是显式编辑目标，不可认领同名共享字段或覆盖第三方工艺。
+      if (scoped && scoped.process_code !== params.process_code) {
+        throw new Error(`字段编码冲突：${scopedCode} 已被占用，请更换字段编码`);
       }
+      params = { ...params, field_code: scopedCode };
     }
+    // Q203：首个行镜像即最终归属，避免触发器将暂态 NULL 误判为全局共享。
+    // 未传工艺时保留原值；显式 null 清空。发生命名空间切换时工艺必已显式指定。
+    const processCode = params.process_code === undefined ? existing?.process_code ?? null : params.process_code;
+    const invalidatedR = invalidatedRepeatabilityNote(db, params.field_code, params.unit ?? undefined);
     db.prepare(`
       INSERT INTO field_dictionary
         (field_code, field_name, unit, data_type, field_category, standard_field_type,
          sensitivity_level, masking_required, safe_range_min, safe_range_max,
-         constraint_type, description, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         constraint_type, description, process_code, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(field_code) DO UPDATE SET
+        process_code        = excluded.process_code,
         field_name          = excluded.field_name,
         unit                = COALESCE(excluded.unit,                field_dictionary.unit),
         field_category      = COALESCE(excluded.field_category,      field_dictionary.field_category),
@@ -969,6 +1034,7 @@ export class GraphRepository {
       params.safe_range_max ?? null,
       params.constraint_type ?? 'soft',
       params.description ?? null,
+      processCode,
       now, now,
     );
     // P0-B1：is_steady_key 不参与上方 upsert（避免"不带该参数的 upsert 把标记
@@ -988,7 +1054,9 @@ export class GraphRepository {
         .run(params.test_method ?? null, params.field_code);
     }
     // V6.8 S3-1：化验方法重复性同样隔离更新（不传不清零；只接受有限正数或 null，非法值抛错）。
-    if (params.repeatability_r !== undefined || params.repeatability_note !== undefined) {
+    if (invalidatedR !== null) {
+      setFieldRepeatability(db, params.field_code, null, invalidatedR);
+    } else if (params.repeatability_r !== undefined || params.repeatability_note !== undefined) {
       setFieldRepeatability(db, params.field_code, params.repeatability_r, params.repeatability_note);
     }
     if (params.aliases_json !== undefined) {
@@ -1022,12 +1090,6 @@ export class GraphRepository {
     if (params.compute_expr !== undefined) {
       db.prepare('UPDATE field_dictionary SET compute_expr = ? WHERE field_code = ?')
         .run(params.compute_expr ?? null, params.field_code);
-    }
-    // #38-A：所属工艺隔离更新（不传不清零，与上方各高级属性同语义）。
-    // 新建路径在 INSERT 后随即落 process_code；quick-create 不传则保留原值。
-    if (params.process_code !== undefined) {
-      db.prepare('UPDATE field_dictionary SET process_code = ? WHERE field_code = ?')
-        .run(params.process_code ?? null, params.field_code);
     }
     // 这四列带非空默认（见上 ON CONFLICT 注释），编辑时只在"显式传入"才更新，防止静默重置成默认值。
     if (params.data_type !== undefined) {
@@ -1126,6 +1188,17 @@ export class GraphRepository {
   }
 
   /** 删除字段字典条目（同时解绑所有节点的该字段）。 */
+  /** Q-088：字段的规范历史读数条数（改单位前判断「是否已有历史」）。 */
+  countFieldHistoryReadings(fieldCode: string): number {
+    const db = getDatabase();
+    try {
+      return Number((db.prepare(`
+        SELECT COUNT(*) AS n FROM historian_observations o
+        JOIN historian_field_keys k ON k.field_id = o.field_id WHERE k.field_code = ?
+      `).get(fieldCode) as { n: number } | undefined)?.n ?? 0);
+    } catch { return 0; }
+  }
+
   deleteField(fieldCode: string): boolean {
     const db = getDatabase();
     db.transaction(() => {
@@ -1146,21 +1219,30 @@ export class GraphRepository {
   bindMetric(params: BindMetricParams): GraphNodeMetric {
     const db = getDatabase();
     const now = new Date().toISOString();
-    db.prepare(`
-      INSERT INTO cp_graph_node_metrics (node_id, field_code, sort_order, is_external_send, calibration_date, created_at)
-      VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(node_id, field_code) DO UPDATE SET
-        sort_order       = excluded.sort_order,
-        is_external_send = excluded.is_external_send,
-        calibration_date = COALESCE(excluded.calibration_date, cp_graph_node_metrics.calibration_date)
-    `).run(
-      params.node_id,
-      params.field_code,
-      params.sort_order ?? 0,
-      params.is_external_send ?? 1,
-      params.calibration_date ?? null,
-      now,
-    );
+    // Q-146：覆盖写按「传了才改」处理——
+    //   · calibration_date：undefined=保留旧值，null/空串=显式清空，字符串=设置；
+    //   · sort_order / is_external_send：未传则保留旧值（旧写法把排序号悄悄改回 0、外发标记改回 1）。
+    db.transaction(() => {
+      const existing = db.prepare('SELECT id FROM cp_graph_node_metrics WHERE node_id = ? AND field_code = ?')
+        .get(params.node_id, params.field_code);
+      if (!existing) {
+        db.prepare(`
+          INSERT INTO cp_graph_node_metrics (node_id, field_code, sort_order, is_external_send, calibration_date, created_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(params.node_id, params.field_code, params.sort_order ?? 0, params.is_external_send ?? 1,
+          params.calibration_date || null, now);
+        return;
+      }
+      const sets: string[] = [];
+      const vals: unknown[] = [];
+      if (params.sort_order !== undefined) { sets.push('sort_order = ?'); vals.push(params.sort_order); }
+      if (params.is_external_send !== undefined) { sets.push('is_external_send = ?'); vals.push(params.is_external_send); }
+      if (params.calibration_date !== undefined) { sets.push('calibration_date = ?'); vals.push(params.calibration_date || null); }
+      if (sets.length === 0) return;
+      vals.push(params.node_id, params.field_code);
+      db.prepare(`UPDATE cp_graph_node_metrics SET ${sets.join(', ')} WHERE node_id = ? AND field_code = ?`)
+        .run(...vals as Parameters<typeof db.prepare>);
+    })();
     return this._getNodeMetricRow(params.node_id, params.field_code);
   }
 
@@ -1202,7 +1284,7 @@ export class GraphRepository {
   listAllBoundFieldCodes(): Array<{ field_code: string; node_id: string }> {
     const db = getDatabase();
     return db.prepare(
-      'SELECT field_code, node_id FROM cp_graph_node_metrics'
+      'SELECT m.field_code, m.node_id FROM cp_graph_node_metrics m JOIN cp_graph_nodes n ON n.node_id = m.node_id WHERE n.is_active = 1'
     ).all() as Array<{ field_code: string; node_id: string }>;
   }
 
@@ -1210,7 +1292,7 @@ export class GraphRepository {
   listNodesByField(fieldCode: string): string[] {
     const db = getDatabase();
     const rows = db.prepare(
-      'SELECT node_id FROM cp_graph_node_metrics WHERE field_code = ?'
+      'SELECT m.node_id FROM cp_graph_node_metrics m JOIN cp_graph_nodes n ON n.node_id = m.node_id WHERE m.field_code = ? AND n.is_active = 1'
     ).all(fieldCode) as Array<{ node_id: string }>;
     return rows.map(r => r.node_id);
   }

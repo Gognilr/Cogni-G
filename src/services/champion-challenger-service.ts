@@ -1,4 +1,6 @@
 import { randomUUID } from 'crypto';
+import { DATA_ENGINE_USER_ID } from '../main/data-engine-identity';
+import { mlReadinessConfigService } from './ml-readiness-config-service';
 import { getDatabase } from '../main/database';
 import { auditRepository } from '../repositories/audit-repository';
 import { modelValidationRunRepository } from '../repositories/model-validation-run-repository';
@@ -122,6 +124,62 @@ function targetMetrics(metrics: Record<string, unknown>, metricName: 'mae' | 'rm
   return {};
 }
 
+// Read-side comparison of stored facts. Never silently reduce a declared target
+// set to those rows that happened to have numbers in both records.
+function completeMae(raw: Record<string,unknown>, declared: readonly string[]): boolean {
+  const direct = raw.mae_by_target;
+  const alternative = raw.metrics_by_target;
+  const supplied = [direct,alternative].filter(value=>value!==undefined);
+  if (!declared.length || !supplied.length) return false;
+  const values = targetMetrics(raw,'mae');
+  return supplied.every(value=>{
+    if (!value || typeof value!=='object' || Array.isArray(value)) return false;
+    const map = value as Record<string,unknown>;
+    const source = map.mae && typeof map.mae==='object' && !Array.isArray(map.mae)
+      ? map.mae as Record<string,unknown> : map;
+    return Object.keys(source).length===declared.length && declared.every(key=>
+      Object.prototype.hasOwnProperty.call(source,key) &&
+      typeof source[key]==='number' && Number.isFinite(source[key]) &&
+      source[key]>=0 && values[key]===source[key]);
+  });
+}
+
+// A historical pass flag alone cannot repair an incomplete declaration or two
+// inconsistent names for the same metric. Evaluate recorded facts only.
+function coherentFact(kind: string, metrics: Record<string, unknown>, targets: readonly string[]): boolean {
+  const consistent = (...keys: string[]): boolean => {
+    const values = keys.filter(key => Object.hasOwn(metrics, key)).map(key => metrics[key]);
+    return values.every(value => value === values[0]);
+  };
+  if (kind === 'OOD') return consistent('observed_ood_rate', 'ood_rate');
+  if (kind === 'SHADOW') {
+    return consistent('sample_count', 'n', 'observations') && consistent('failure_rate', 'shadow_failure_rate') &&
+      consistent('constraint_violation_rate', 'constraint_violations_rate') && consistent('same_snapshot', 'snapshot_match') &&
+      consistent('recommendations_written', 'recommendation_writes');
+  }
+  if (kind === 'TIME_HOLDOUT' || kind === 'BATCH_HOLDOUT') {
+    const missing = metrics.d1_missing;
+    return (missing === undefined || (Array.isArray(missing) && missing.length === 0)) && completeMae(metrics, targets);
+  }
+  if (kind !== 'ENGINEERING_TOLERANCE') return false;
+  // P95 and legacy maximum error are distinct statistics, not aliases.
+  const errors = metrics.abs_error_p95_by_target ?? metrics.max_abs_error_by_target;
+  const missing = metrics.p95_missing_targets;
+  if (missing !== undefined && (!Array.isArray(missing) || missing.length)) return false;
+  if (!targets.length || !errors || typeof errors !== 'object' || Array.isArray(errors) ||
+      Object.keys(errors).length !== targets.length) return false;
+  const tolerance = metrics.tolerance_by_target;
+  return targets.every(target => {
+    if (!Object.hasOwn(errors, target)) return false;
+    const error = finiteNumber((errors as Record<string, unknown>)[target]);
+    if (error === null || error < 0) return false;
+    if (tolerance === undefined) return true;
+    if (!tolerance || typeof tolerance !== 'object' || Array.isArray(tolerance) || !Object.hasOwn(tolerance,target)) return false;
+    const limit = finiteNumber((tolerance as Record<string, unknown>)[target]);
+    return limit !== null && error <= limit;
+  });
+}
+
 function activeCriteria(): ChampionChallengerCriteria {
   // H6 thresholds are a versioned contract, not renderer-supplied knobs. A caller
   // cannot loosen a gate after seeing the candidate metrics.
@@ -144,6 +202,8 @@ export interface ValidationRunRecordInput {
   dataset_snapshot_id: unknown;
   metrics: unknown;
   pass: unknown;
+  supersedes_validation_id?: string;
+  correction_reason?: string;
 }
 
 export interface ValidationRunRecord {
@@ -170,6 +230,16 @@ export class ChampionChallengerService {
     return row?.created_by_user_id ?? model.created_by_user_id ?? null;
   }
 
+  private declaredTargets(model: RegistryRow): string[] {
+    const row = getDatabase().prepare(
+      'SELECT training_config_json FROM model_training_runs WHERE id=? AND process_code=?'
+    ).get(model.training_run_evidence_id,model.process_code) as { training_config_json:string } | undefined;
+    const fields = parseObject(row?.training_config_json).target_field_codes;
+    if (!Array.isArray(fields) || !fields.length || new Set(fields).size!==fields.length ||
+        fields.some(k=>typeof k!=='string' || !k || k.trim()!==k)) return [];
+    return fields;
+  }
+
   private latestQualification(modelId: number): QualificationRow | null {
     return getDatabase().prepare(`SELECT id,qualification_status,evidence_complete,updated_at
       FROM model_qualifications WHERE model_registry_id=? ORDER BY updated_at DESC,rowid DESC LIMIT 1`)
@@ -191,12 +261,14 @@ export class ChampionChallengerService {
     model: RegistryRow,
     fact: ValidationRow | null,
     reason: string,
+    targets: readonly string[] = [],
   ): { gate: ChampionGateResult; reasons: string[]; metrics: Record<string, unknown> } {
     const reasons: string[] = [];
     const metrics = parseObject(fact?.metrics_json);
     const reference = typeof fact?.dataset_snapshot_id === 'string' && fact.dataset_snapshot_id.trim()
       ? fact.dataset_snapshot_id.trim() : null;
     if (!fact || fact.pass !== 1 || !reference) reasons.push(reason);
+    else if (!coherentFact(fact.validation_type, metrics, targets)) reasons.push('VALIDATION_EVIDENCE_MISSING');
     // R13（2026-09-28 负责人裁定）：单机产品不设第二审批人——训练者本人登记的验证记录照样计入；
     // 执行人身份缺失的记录仍不计入（说不清谁做的验证，就不能当证据）。是否本人复核由界面按执行人 = 训练者推导标注。
     if (!fact?.executed_by_user_id || !Number.isSafeInteger(fact.executed_by_user_id)) {
@@ -269,7 +341,9 @@ export class ChampionChallengerService {
       metrics: { status: qualification?.qualification_status ?? null, evidence_complete: qualification?.evidence_complete === 1 },
     };
     if (!gateResults.qualification.passed) reasons.push('QUALIFICATION_NOT_QUALIFIED');
-    if (candidate.status !== 'approved') reasons.push('CANDIDATE_NOT_APPROVED');
+    gateResults.approval = { passed: candidate.status==='approved', evidence_reference:String(candidate.id),
+      metrics:{status:candidate.status} };
+    if (!gateResults.approval.passed) reasons.push('CANDIDATE_NOT_APPROVED');
     if (!champion) {
       gateResults.champion = { passed: false, evidence_reference: null, metrics: {} };
       reasons.push('NO_ACTIVE_CHAMPION');
@@ -277,17 +351,19 @@ export class ChampionChallengerService {
       gateResults.champion = { passed: true, evidence_reference: String(champion.id), metrics: { status: champion.status } };
     }
 
+    const candidateDeclared = this.declaredTargets(candidate);
+    const championDeclared = champion ? this.declaredTargets(champion) : [];
     const candidateFacts = this.validationFacts(candidate);
     const championFacts = champion ? this.validationFacts(champion) : null;
-    const batch = this.factGate(candidate, candidateFacts.BATCH_HOLDOUT, 'BATCH_HOLDOUT_EVIDENCE_MISSING');
-    const time = this.factGate(candidate, candidateFacts.TIME_HOLDOUT, 'TIME_HOLDOUT_EVIDENCE_MISSING');
-    const engineering = this.factGate(candidate, candidateFacts.ENGINEERING_TOLERANCE, 'ENGINEERING_TOLERANCE_EVIDENCE_MISSING');
+    const batch = this.factGate(candidate, candidateFacts.BATCH_HOLDOUT, 'BATCH_HOLDOUT_EVIDENCE_MISSING', candidateDeclared);
+    const time = this.factGate(candidate, candidateFacts.TIME_HOLDOUT, 'TIME_HOLDOUT_EVIDENCE_MISSING', candidateDeclared);
+    const engineering = this.factGate(candidate, candidateFacts.ENGINEERING_TOLERANCE, 'ENGINEERING_TOLERANCE_EVIDENCE_MISSING', candidateDeclared);
     gateResults.batch_holdout = batch.gate; gateResults.time_holdout = time.gate; gateResults.engineering_tolerance = engineering.gate;
     reasons.push(...batch.reasons, ...time.reasons, ...engineering.reasons);
 
     const oodFact = this.factGate(candidate, candidateFacts.OOD, 'OOD_EVIDENCE_MISSING');
     const oodRate = metricNumber(oodFact.metrics, 'observed_ood_rate', 'ood_rate');
-    const oodPassed = oodFact.gate.passed && oodRate !== null && oodRate <= criteria.max_ood_rate;
+    const oodPassed = oodFact.gate.passed && oodRate !== null && oodRate >= 0 && oodRate <= criteria.max_ood_rate;
     gateResults.ood = { ...oodFact.gate, passed: oodPassed, metrics: { ...oodFact.gate.metrics, observed_ood_rate: oodRate, max_ood_rate: criteria.max_ood_rate } };
     reasons.push(...oodFact.reasons);
     if (!oodPassed && oodFact.reasons.length === 0) reasons.push('OOD_LIMIT_EXCEEDED');
@@ -298,8 +374,8 @@ export class ChampionChallengerService {
     const constraintRate = metricNumber(shadowFact.metrics, 'constraint_violation_rate', 'constraint_violations_rate');
     const sameSnapshot = metricBoolean(shadowFact.metrics, 'same_snapshot', 'snapshot_match') === true;
     const recommendationsWritten = metricNumber(shadowFact.metrics, 'recommendations_written', 'recommendation_writes');
-    const shadowPassed = shadowFact.gate.passed && shadowSamples !== null && shadowSamples >= criteria.min_shadow_samples
-      && shadowFailureRate !== null && shadowFailureRate <= criteria.max_shadow_failure_rate && sameSnapshot
+    const shadowPassed = shadowFact.gate.passed && shadowSamples !== null && Number.isSafeInteger(shadowSamples) && shadowSamples >= criteria.min_shadow_samples
+      && shadowFailureRate !== null && shadowFailureRate >= 0 && shadowFailureRate <= criteria.max_shadow_failure_rate && sameSnapshot
       && recommendationsWritten === 0;
     gateResults.shadow = { ...shadowFact.gate, passed: shadowPassed, metrics: {
       ...shadowFact.gate.metrics, sample_count: shadowSamples, min_shadow_samples: criteria.min_shadow_samples,
@@ -307,12 +383,17 @@ export class ChampionChallengerService {
       same_snapshot: sameSnapshot, recommendations_written: recommendationsWritten,
     } };
     reasons.push(...shadowFact.reasons);
+    if (shadowFact.gate.passed && (shadowSamples===null || !Number.isSafeInteger(shadowSamples) || shadowSamples<0 ||
+        shadowFailureRate===null || shadowFailureRate<0 || shadowFailureRate>1 ||
+        recommendationsWritten===null || !Number.isSafeInteger(recommendationsWritten) || recommendationsWritten<0)) {
+      reasons.push('VALIDATION_EVIDENCE_MISSING');
+    }
     if (!sameSnapshot && shadowFact.reasons.length === 0) reasons.push('SHADOW_SNAPSHOT_MISMATCH');
     if (recommendationsWritten !== null && recommendationsWritten > 0) reasons.push('SHADOW_RECOMMENDATION_WRITE');
     if (!shadowPassed && shadowFact.reasons.length === 0 && shadowSamples !== null && shadowSamples < criteria.min_shadow_samples) reasons.push('SHADOW_SAMPLE_INSUFFICIENT');
     if (!shadowPassed && shadowFact.reasons.length === 0 && shadowFailureRate !== null && shadowFailureRate > criteria.max_shadow_failure_rate) reasons.push('SHADOW_FAILURE_RATE_EXCEEDED');
 
-    const constraintsPassed = constraintRate !== null && constraintRate <= criteria.max_constraint_violation_rate;
+    const constraintsPassed = constraintRate !== null && constraintRate >= 0 && constraintRate <= criteria.max_constraint_violation_rate;
     gateResults.constraints = { passed: shadowFact.gate.passed && constraintsPassed, evidence_reference: shadowFact.gate.evidence_reference, metrics: {
       constraint_violation_rate: constraintRate, max_constraint_violation_rate: criteria.max_constraint_violation_rate,
     } };
@@ -322,15 +403,25 @@ export class ChampionChallengerService {
     const championMae = championFacts ? targetMetrics(parseObject(championFacts.BATCH_HOLDOUT?.metrics_json), 'mae') : {};
     const comparedTargets = Object.keys(candidateMae).filter(target => Object.prototype.hasOwnProperty.call(championMae, target));
     const regressions = comparedTargets.filter(target => candidateMae[target] > championMae[target] * (1 + criteria.max_regression_ratio));
-    const comparisonPassed = !!champion && comparedTargets.length > 0 && regressions.length === 0;
+    const championBatch = champion && championFacts
+      ? this.factGate(champion,championFacts.BATCH_HOLDOUT,'BATCH_HOLDOUT_EVIDENCE_MISSING',championDeclared) : null;
+    const sameTargets = candidateDeclared.length>0 && candidateDeclared.length===championDeclared.length &&
+      candidateDeclared.every(code=>championDeclared.includes(code));
+    const sameHoldout = batch.gate.passed && championBatch?.gate.passed===true &&
+      candidateFacts.BATCH_HOLDOUT?.dataset_snapshot_id===championFacts?.BATCH_HOLDOUT?.dataset_snapshot_id;
+    const complete = sameTargets && completeMae(batch.metrics,candidateDeclared) &&
+      !!championBatch && completeMae(championBatch.metrics,championDeclared);
+    const comparisonPassed = !!champion && champion.id!==candidate.id && sameHoldout && complete &&
+      comparedTargets.length===candidateDeclared.length && regressions.length===0;
     gateResults.comparison = { passed: comparisonPassed, evidence_reference: batch.gate.evidence_reference, metrics: {
       candidate_mae_by_target: candidateMae, champion_mae_by_target: championMae,
+      declared_targets_match: sameTargets, batch_reference_matches: sameHoldout, complete_metrics: complete,
       compared_targets: comparedTargets, regressed_targets: regressions, max_regression_ratio: criteria.max_regression_ratio,
     } };
     if (!comparisonPassed) reasons.push(regressions.length > 0 ? 'CHALLENGER_REGRESSION' : 'COMPARISON_METRICS_MISSING');
 
     const uniqueReasons = [...new Set(reasons)];
-    const allGatesPassed = Object.values(gateResults).every(gate => gate.passed);
+    const allGatesPassed = uniqueReasons.length===0 && Object.values(gateResults).every(gate => gate.passed);
     const decision = allGatesPassed
       ? 'PROMOTE_ELIGIBLE'
       : uniqueReasons.some(reason => HARD_BLOCK_REASONS.has(reason)) ? 'BLOCKED' : 'HOLD';
@@ -474,6 +565,43 @@ export class ChampionChallengerService {
     if (recWritten === null || recWritten < 0) invalid('必须包含非负 recommendations_written/recommendation_writes');
   }
 
+  /** 人工录入不继承引擎身份；先核原始目标键，不能先过滤非法格再放行剩余值。 */
+  private assertReviewMetrics(modelId: number, type: typeof VALIDATION_TYPES[number], metrics: Record<string, unknown>, passed: boolean): void {
+    const invalid = (message: string): never => { throw new ChampionChallengerError('VALIDATION_METRICS_INVALID', message); };
+    if (['validation_origin', 'engine_run_id', 'supersedes_validation_id', 'correction_reason'].some(k => k in metrics)) {
+      invalid('人工记录不得指定引擎来源或更正链。');
+    }
+    if (type === 'SHADOW') {
+      const n = metricNumber(metrics, 'sample_count', 'n', 'observations');
+      const written = metricNumber(metrics, 'recommendations_written', 'recommendation_writes');
+      if (!Number.isSafeInteger(n) || !Number.isSafeInteger(written) || (passed && n === 0)) {
+        invalid('请填写整数样本数和写入次数；零样本不能判为通过。');
+      }
+    }
+    if (type !== 'BATCH_HOLDOUT' && type !== 'TIME_HOLDOUT' && type !== 'ENGINEERING_TOLERANCE') return;
+    const declared = new Set(mlReadinessConfigService.declaredTargets(modelId));
+    const nested = metrics.metrics_by_target;
+    if (nested !== undefined && (!nested || typeof nested !== 'object' || Array.isArray(nested))) invalid('验证指标结构无效。');
+    const obj = (nested || {}) as Record<string, unknown>;
+    const flat = nested !== undefined && !('mae' in obj) && !('rmse' in obj);
+    const primary = type === 'ENGINEERING_TOLERANCE' ? (metrics.abs_error_p95_by_target ?? metrics.max_abs_error_by_target)
+      : (metrics.mae_by_target ?? (flat ? nested : obj.mae));
+    for (const map of [primary, metrics.mae_by_target, metrics.rmse_by_target, metrics.abs_error_p95_by_target, metrics.max_abs_error_by_target,
+      ...(flat ? [nested] : [obj.mae, obj.rmse])]) {
+      if (map === undefined) continue;
+      if (!map || typeof map !== 'object' || Array.isArray(map)) invalid('验证指标结构无效。');
+      for (const [target, value] of Object.entries(map as Record<string, unknown>)) {
+        if (!declared.has(target)) {
+          throw new ChampionChallengerError('VALIDATION_TARGET_OUT_OF_SCOPE', '验证指标只能填写此模型训练收据声明的目标字段。');
+        }
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) invalid('目标误差须为有限非负数。');
+      }
+    }
+    if (passed && (!declared.size || !primary || Object.keys(primary as object).length !== declared.size)) {
+      invalid('通过前必须填写全部声明目标的误差。');
+    }
+  }
+
   /**
    * V6.3 O-3：把 `dataset_snapshot_id` 从"名义绑定"做实。
    *
@@ -507,11 +635,16 @@ export class ChampionChallengerService {
 
   /**
    * S5：`model_validation_runs` 的唯一应用层写入口。写入前重算训练者/验证者独立性与
-   * governance ACL（VALIDATE 动作、MODEL_VALIDATION 资源），拒绝训练者自验、跨工艺引用、
+   * governance ACL（VALIDATE 动作、MODEL_VALIDATION 资源），R13 允许本人复核；拒绝跨工艺引用、
    * 数据集快照未登记/哈希漂移（O-3 起为真实绑定，非格式校验）、metrics 结构非法与重复
    * 登记；写入与审计同一事务，审计失败则整条记录连同 id 一起回滚，不占用 id、不留半写状态。
    */
   recordValidationRun(input: ValidationRunRecordInput, actor: ModelRegistryActor): ValidationRunRecord {
+    // 拿写锁后再读职责、快照、资格与前项；并发更正不能看到同一前项。
+    return getDatabase().transaction(() => this.appendValidationRun(input, actor)).immediate();
+  }
+
+  private appendValidationRun(input: ValidationRunRecordInput, actor: ModelRegistryActor): ValidationRunRecord {
     const modelId = positiveId(input.model_registry_id, 'model_registry_id');
     const model = this.registry(modelId);
 
@@ -535,10 +668,12 @@ export class ChampionChallengerService {
     if (!input.metrics || typeof input.metrics !== 'object' || Array.isArray(input.metrics)) {
       throw new ChampionChallengerError('VALIDATION_METRICS_INVALID', 'metrics 必须是对象');
     }
-    const metrics = input.metrics as Record<string, unknown>;
+    const metrics: Record<string, unknown> = { ...(input.metrics as Record<string, unknown>) };
     this.assertMetricsShape(validationType, metrics);
 
     if (typeof input.pass !== 'boolean') throw new ChampionChallengerError('VALIDATION_PASS_INVALID', 'pass 必须是布尔值');
+
+    if (actor.userId !== DATA_ENGINE_USER_ID) this.assertReviewMetrics(modelId, validationType, metrics, input.pass);
 
     // 核验 governance ACL 是否授予验证职责（R13 起训练者本人也可登记验证记录）。
     // R13（2026-09-28 负责人裁定，R12 推广到模型治理）：单机产品不设第二审批人——训练者本人可做此步，不再拒绝；如实记录是否本人复核（审计 + 界面标注），客观质量门不变。
@@ -551,32 +686,71 @@ export class ChampionChallengerService {
     }
 
     const db = getDatabase();
-    if (modelValidationRunRepository.findDuplicate(modelId, validationType, snapshotId, db)) {
-      throw new ChampionChallengerError('VALIDATION_RUN_DUPLICATE', '相同模型、验证类型与数据集快照的验证记录已存在，禁止重复登记；如需修正请登记新的快照');
+    const now = new Date().toISOString();
+    const correcting = input.supersedes_validation_id !== undefined || input.correction_reason !== undefined;
+    if (correcting) {
+      const parent = typeof input.supersedes_validation_id === 'string' ? input.supersedes_validation_id.trim() : '';
+      const reason = typeof input.correction_reason === 'string' ? input.correction_reason.trim() : '';
+      if (!parent || !reason || reason.length > 500 || actor.userId === DATA_ENGINE_USER_ID ||
+          !db.prepare("SELECT 1 FROM users WHERE id=? AND is_active=1 AND role='admin' AND account_kind='human'").get(actor.userId)) {
+        throw new ChampionChallengerError('VALIDATION_CORRECTION_INVALID', '更正需要原记录、有效管理员身份和更正原因。');
+      }
+      const previous = this.listValidationRuns(modelId).find(row => row.validation_type === validationType);
+      if (!previous || previous.id !== parent || previous.dataset_snapshot_id !== snapshotId) {
+        throw new ChampionChallengerError('VALIDATION_CORRECTION_STALE', '原记录已变化，或不属于本次验证。请重新核对。');
+      }
+      if (!previous.can_correct) {
+        throw new ChampionChallengerError('VALIDATION_CORRECTION_LOCKED', '仅未审批且未经资格评估的人工候选可以追加更正。');
+      }
+      const prior = Date.parse(previous.executed_at);
+      if (!Number.isFinite(prior) || previous.executed_at !== new Date(prior).toISOString() || prior >= Date.parse(now)) {
+        throw new ChampionChallengerError('VALIDATION_CORRECTION_TIME', '登记顺序无法确认，请检查本机时间后重试。');
+      }
+      metrics.supersedes_validation_id = parent;
+      metrics.correction_reason = reason;
+    } else if (modelValidationRunRepository.findDuplicate(modelId, validationType, snapshotId, db)) {
+      throw new ChampionChallengerError('VALIDATION_RUN_DUPLICATE', '已存在相同模型、类型与快照的记录，不能重复登记。请核对原记录。');
     }
 
     const id = randomUUID();
-    const now = new Date().toISOString();
-    const tx = db.transaction(() => {
-      modelValidationRunRepository.insert({
-        id, model_registry_id: modelId, validation_type: validationType, dataset_snapshot_id: snapshotId,
-        metrics_json: JSON.stringify(metrics), pass: input.pass ? 1 : 0, executed_at: now,
-        executed_by: actor.name, executed_by_user_id: actor.userId,
-      }, db);
-      auditRepository.writeAuditLog({
-        action_code: 'MODEL_VALIDATION_RUN_RECORDED', action_target_type: 'model_validation_runs', action_target_uuid: id,
-        operator_name: actor.name,
-        detail_json: JSON.stringify({ model_registry_id: modelId, process_code: declaredProcess, validation_type: validationType, dataset_snapshot_id: snapshotId, pass: input.pass === true }),
-      }, db);
-    });
-    tx();
+    modelValidationRunRepository.insert({
+      id, model_registry_id: modelId, validation_type: validationType, dataset_snapshot_id: snapshotId,
+      metrics_json: JSON.stringify(metrics), pass: input.pass ? 1 : 0, executed_at: now,
+      executed_by: actor.name, executed_by_user_id: actor.userId,
+    }, db);
+    auditRepository.writeAuditLog({
+      action_code: 'MODEL_VALIDATION_RUN_RECORDED', action_target_type: 'model_validation_runs', action_target_uuid: id,
+      operator_name: actor.name,
+      detail_json: JSON.stringify({ model_registry_id: modelId, process_code: declaredProcess, validation_type: validationType,
+        dataset_snapshot_id: snapshotId, pass: input.pass === true, supersedes_validation_id: metrics.supersedes_validation_id }),
+    }, db);
     return { id, model_registry_id: modelId, validation_type: validationType, dataset_snapshot_id: snapshotId, pass: input.pass === true, executed_at: now, executed_by_user_id: actor.userId };
   }
 
-  listValidationRuns(modelIdRaw: unknown): ReturnType<typeof modelValidationRunRepository.listByModel> {
+  listValidationRuns(modelIdRaw: unknown) {
     const modelId = positiveId(modelIdRaw, 'model_registry_id');
-    this.registry(modelId);
-    return modelValidationRunRepository.listByModel(modelId);
+    const model = this.registry(modelId);
+    const db = getDatabase();
+    const editable = (model.status === 'candidate' || model.status === 'validated') && !this.latestQualification(modelId)
+      && !!db.prepare(`SELECT 1 FROM model_training_runs run JOIN users u ON u.id=run.created_by_user_id
+          WHERE run.id=? AND run.process_code=? AND u.account_kind='human' AND u.id<>?`)
+        .get(model.training_run_evidence_id, model.process_code, DATA_ENGINE_USER_ID);
+    const seenTypes = new Set<string>();
+    const seenSnapshots = new Set<string>();
+    const human = db.prepare("SELECT 1 FROM users WHERE id=? AND account_kind='human' AND id<>?");
+    return modelValidationRunRepository.listByModel(modelId).map(row => {
+      const currentType = !seenTypes.has(row.validation_type);
+      seenTypes.add(row.validation_type);
+      const key = JSON.stringify([row.validation_type, row.dataset_snapshot_id]);
+      const currentSnapshot = !seenSnapshots.has(key);
+      seenSnapshots.add(key);
+      const values = parseObject(row.metrics_json);
+      const manual = !!row.executed_by_user_id && row.executed_by_user_id !== DATA_ENGINE_USER_ID &&
+        !('engine_run_id' in values) && (!('validation_origin' in values) || values.validation_origin === 'MANUAL');
+      const canCorrect = editable && currentType && manual && !!row.dataset_snapshot_id &&
+        !!human.get(row.executed_by_user_id, DATA_ENGINE_USER_ID);
+      return { ...row, current_for_snapshot: currentSnapshot, can_correct: canCorrect };
+    });
   }
 }
 

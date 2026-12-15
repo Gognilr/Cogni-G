@@ -55,10 +55,10 @@ assert(/showCandidates \? '' : _remedyHtml\(decisions\)/.test(panel),
 
 // ── 3. 跨 tab 跳转必须同时展开高级工具 ─────────────────────────────────────
 {
-  const fn = /window\.dgSwitchTab = function \(key\) \{([\s\S]*?)\n\};/.exec(gateway);
+  const fn = /window\.dgSwitchTab\s*=\s*function\s*\(key(?:,\s*restoring)?\)\s*\{([\s\S]*?)\r?\n\};/.exec(gateway);
   assert(!!fn, 'K3-6 能定位 dgSwitchTab（定位不到说明结构变了，需重写本门）');
   if (fn) {
-    assert(/_dgAdvancedMode = true/.test(fn[1]),
+    assert(/key = _dgAllowedTab\(key\)/.test(fn[1]) && /if \(_dgIsAdmin\(\) && DG_BASIC_TABS\.indexOf\(key\) === -1\) _dgAdvancedMode = true/.test(fn[1]),
       'K3-7 切到高级 tab 时必须展开高级工具——否则内容换了而顶部 tab 条没有对应项，用户不知身在何处');
     assert(/DG_BASIC_TABS\.indexOf\(key\) === -1/.test(fn[1]),
       'K3-8 展开判据按「非基础 tab」而非写死某个 tab 名（新增高级 tab 时自动生效）');
@@ -75,7 +75,7 @@ assert(panel.includes('已标记 · 请联系管理员处理'),
 // ── 5. 新文案必须有英文（否则英文界面漏字） ────────────────────────────────
 {
   const needEn = [
-    '怎么解除这些阻断', '去登记来源档案', '去保存表头模板', '去补录位号映射',
+    '怎么解除这些阻断', '去登记来源档案', '去保存表头模板', '去补录位号映射', '认领当前表头', '去数据源接入配置补对应',
     '（需管理员配置）', '标记待管理员处理', '已标记 · 请联系管理员处理',
   ];
   const miss = needEn.filter((k) => !en.includes(`'${k}'`));

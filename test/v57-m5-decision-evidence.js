@@ -28,6 +28,11 @@ app.whenReady().then(async () => {
     const db = database.getDatabase();
     const svc = require(path.join(root, 'dist', 'services', 'external-model-call-service')).externalModelCallService;
     const cdp = require(path.join(root, 'dist', 'services', 'cdp-export-service')).cdpExportService;
+    const exportCdp = async taskId => {
+      const file = path.join(dir, 'task-' + taskId + '.cdp');
+      await cdp.exportTaskToPath(taskId, file, {}, 'M5 Test', true);
+      return fs.readFileSync(file);
+    };
     const taskRepo = require(path.join(root, 'dist', 'repositories', 'task-repository')).taskRepository;
     const promptRepo = require(path.join(root, 'dist', 'repositories', 'prompt-template-repository')).promptTemplateRepository;
     const graphRepo = require(path.join(root, 'dist', 'repositories', 'graph-repository')).graphRepository;
@@ -76,6 +81,7 @@ app.whenReady().then(async () => {
       db.prepare(`INSERT OR REPLACE INTO field_dictionary
         (field_code,field_name,data_type,safe_range_min,safe_range_max)
         VALUES (?,?,'number',?,?)`).run(values.fieldCode, values.fieldName, values.min, values.max);
+      db.prepare("INSERT OR IGNORE INTO field_classification (field_code,classification,external_send_allowed) VALUES (?,'B',1)").run(values.fieldCode);
       const areaId = Number(db.prepare(`INSERT INTO task_device_areas(task_id,area_code,area_name,area_index)
         VALUES (?,?,'M5规则区域',1)`).run(taskId, `M5-AREA-${values.fieldCode}`).lastInsertRowid);
       const stageId = Number(db.prepare(`INSERT INTO task_process_stages(task_id,task_device_area_id,stage_code,stage_name,stage_index)
@@ -187,7 +193,7 @@ app.whenReady().then(async () => {
 
     // A2：同一无模型任务走 CDP 时，通用决策状态、原因码和准入结论与直连一致；
     // 运输完整性另列 Hash/规则原因，且缺省 ML 不再伪装成 rule_check_passed=false。
-    const noModelCdp = await cdp.buildPayload(noModelTask, taskRepo.getTaskById(noModelTask), {}, 'M5 Test');
+    const noModelCdp = await exportCdp(noModelTask);
     const noModelCdpPayload = JSON.parse(noModelCdp.subarray(36).toString('utf8'));
     assert.strictEqual(noModelCdpPayload.assumptions.ml_status, noModel.decision_evidence.ml_status);
     assert.strictEqual(noModelCdpPayload.assumptions.first_rule_status, noModel.decision_evidence.first_rule_status);
@@ -206,7 +212,7 @@ app.whenReady().then(async () => {
       passed: false, determinate: false, summary: 'M5 CDP 全局规则未能判定', violations: [],
     }));
     await assert.rejects(
-      cdp.buildPayload(noModelTask, taskRepo.getTaskById(noModelTask), {}, 'M5 Test'),
+      exportCdp(noModelTask),
       /GLOBAL_RULE_INDETERMINATE/,
       'CDP export must keep indeterminate global rules fail-closed like direct calls',
     );
@@ -287,7 +293,7 @@ app.whenReady().then(async () => {
     }));
 
     const qualifiedCdpTask = createTask('M5 CDP qualified model');
-    const qualifiedCdp = await cdp.buildPayload(qualifiedCdpTask, taskRepo.getTaskById(qualifiedCdpTask), {}, 'M5 Test');
+    const qualifiedCdp = await exportCdp(qualifiedCdpTask);
     const qualifiedCdpPayload = JSON.parse(qualifiedCdp.subarray(36).toString('utf8'));
     assert.strictEqual(qualifiedCdpPayload.assumptions.ml_status, 'passed');
     assert.strictEqual(qualifiedCdpPayload.assumptions.first_rule_status, 'passed');
@@ -297,7 +303,7 @@ app.whenReady().then(async () => {
     replace(ml, 'predictEphemeral', async () => ({ prediction_json: '{broken-json', model_version: 'm5-test' }));
     const malformedMlTask = createTask('M5 CDP malformed ML result');
     await assert.rejects(
-      cdp.buildPayload(malformedMlTask, taskRepo.getTaskById(malformedMlTask), {}, 'M5 Test'),
+      exportCdp(malformedMlTask),
       /ML_OUTPUT_INVALID/,
       'malformed qualified-model output must fail closed like the direct path',
     );
@@ -340,7 +346,7 @@ app.whenReady().then(async () => {
     assert.strictEqual(mlUnavailable.decision_evidence.ml_status, 'not_used');
     assert.ok(mlUnavailable.decision_evidence.reason_codes.includes('ML_PREDICT_UNAVAILABLE'));
     replace(ml, 'predictEphemeral', async () => { ephemeralMlCalls++; throw new Error('ML service offline'); });
-    const mlUnavailableCdp = await cdp.buildPayload(mlUnavailableTask, taskRepo.getTaskById(mlUnavailableTask), {}, 'M5 Test');
+    const mlUnavailableCdp = await exportCdp(mlUnavailableTask);
     const mlUnavailableCdpPayload = JSON.parse(mlUnavailableCdp.subarray(36).toString('utf8'));
     const mlUnavailableCdpHash = mlUnavailableCdp.subarray(4, 36).toString('hex');
     const mlUnavailableCdpContext = JSON.parse(db.prepare(
@@ -454,7 +460,7 @@ app.whenReady().then(async () => {
     assert.ok(globalWarn.decision_evidence.rule_violations.some(v => v.field_code === 'M5_GLOBAL_WARN' && v.violation_level === 'SOFT_WARNING'));
     assert.strictEqual(networkCalls, 1, 'warn 级全局输入规则命中后仍应抵达 provider');
 
-    const warnCdp = await cdp.buildPayload(warnTask, taskRepo.getTaskById(warnTask), {}, 'M5 Test');
+    const warnCdp = await exportCdp(warnTask);
     const warnCdpHash = warnCdp.subarray(4, 36).toString('hex');
     const warnCdpContextRow = db.prepare(
       'SELECT c5_context_json FROM cdp_export_contexts WHERE task_id=? AND input_manifest_sha256=?'

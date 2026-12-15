@@ -23,7 +23,7 @@ ML 服务：本机 Python HTTP，X-ML-Token 鉴权
 | `src/main/ipc/` | IPC handler 模块；实际通道以源码为准 |
 | `src/main/preload.ts` | `window.api` 的唯一暴露事实源 |
 | `src/main/database.ts` | 数据库初始化、建表和迁移编排 |
-| `src/main/db-schema.ts` | 当前完整建表 DDL |
+| `src/main/db-schema.ts` | 核心基础表初始 DDL（完整表/列由 `migrations/legacy-baseline.ts` 与 `db-migrations.ts` 共同构成） |
 | `src/main/db-migrations.ts` | 版本化迁移唯一入口 |
 | `src/main/ipc-capabilities.ts` | 高危操作 Capability Token |
 | `src/main/sandbox-mode.ts` | 训练沙箱与 userData 重定向 |
@@ -66,12 +66,12 @@ ML 服务：本机 Python HTTP，X-ML-Token 鉴权
 - `field_economics.value` 属 C 级商业机密，不得出境。
 - 行业包不使用 `industry_pack_*` 数据表；以 `.cgpack`、SHA256 和 `pack_id` 溯源。
 
-写数据库代码时直接读取 DDL；完整表/列权威见 `src/main/db-schema.ts`、`src/main/db-migrations.ts` 和 `docs/V4.0/系统架构书-源码核验版.md`。
+写数据库代码时直接读取 DDL；完整表/列权威见 `src/main/db-schema.ts`、`src/main/migrations/legacy-baseline.ts`、`src/main/db-migrations.ts` 和 `docs/V4.0/系统架构书-源码核验版.md`。
 
 ## 五、window.api 使用原则
 
 - 完整命名空间和方法签名只认 `src/main/preload.ts`。
-- 常用域包括 task、process、model、ml、backup、setting、report、audit、rule、routing、knowledge、corpus、license、graph、dict、field、economics、pack、window 等。
+- 常用域包括 task、process、model、ml、backup、setting、report、audit、rule、routing、knowledge、corpus、license、graph、dict、field、pack、window 等（`econ` / `economics` 默认随运行时开关下线隐藏，见 `docs/经济模块暂时下线方案.md`）。
 - 不在交接文档复制“完整 API 清单”；新增/退役方法后应同步 IPC 契约测试和引用文档。
 - 任何写调用都要核对主进程鉴权，不能因为 preload 暴露了方法就假定普通用户有权执行。
 

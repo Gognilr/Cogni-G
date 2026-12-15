@@ -259,50 +259,12 @@ export function registerScaleupHandlers(ctx: IpcContext): void {
     }
   });
 
-  /** V5.5 W5：active → completed。完成前服务层逐条核验实测回录与风险评估齐套。 */
-  ipcMain.handle('scaleup:completeProject', (_event, projectId: unknown, token?: string) => {
-    const licErr = requireScaleupLicense();
-    if (licErr) return licErr;
-    const pid = parseInt(String(projectId), 10);
-    if (!isFinite(pid) || pid <= 0) return ipcErr('INVALID_PARAM', 'projectId 不合法');
-    ctx.assertEntityAccess('project', pid, 'execute');
-    const authErr = requireScaleupToken(token);
-    if (authErr) return authErr;
-    try {
-      const user = ctx.currentUser();
-      return ipcOk(scaleupService.completeProject(pid, {
-        userId: user.id, name: user.display_name || user.username, role: user.role,
-      }));
-    } catch (e) {
-      const err = e as Error & { code?: string };
-      return ipcErr(err.code || 'COMPLETE_PROJECT_FAILED', err.message);
-    }
-  });
 
-  /** V5.5 W5：completed → archived。归档后服务层阻断任何新推演。 */
-  ipcMain.handle('scaleup:archiveProject', (_event, projectId: unknown, token?: string) => {
-    const licErr = requireScaleupLicense();
-    if (licErr) return licErr;
-    const pid = parseInt(String(projectId), 10);
-    if (!isFinite(pid) || pid <= 0) return ipcErr('INVALID_PARAM', 'projectId 不合法');
-    ctx.assertEntityAccess('project', pid, 'execute');
-    const authErr = requireScaleupToken(token);
-    if (authErr) return authErr;
-    try {
-      const user = ctx.currentUser();
-      return ipcOk(scaleupService.archiveProject(pid, {
-        userId: user.id, name: user.display_name || user.username, role: user.role,
-      }));
-    } catch (e) {
-      const err = e as Error & { code?: string };
-      return ipcErr(err.code || 'ARCHIVE_PROJECT_FAILED', err.message);
-    }
-  });
 
   /** B2：执行放大推演（写 scaleup_runs，✔ scaleup.edit） */
   ipcMain.handle('scaleup:run', async (_event, params: unknown, token?: string) => {
     return executePolicy(ctx, 'scaleup:run', token, params,
-      z.object({ project_id: z.union([z.number().int().positive(), z.string().regex(/^\d+$/)]), from_level: z.string().trim().min(1), to_level: z.string().trim().min(1), operating_point: z.record(z.unknown()).optional(), basis_task_id: z.union([z.number().int().positive(), z.string().regex(/^\d+$/)]).nullable().optional() }),
+      z.object({ project_id: z.union([z.number().int().positive(), z.string().regex(/^\d+$/)]), from_level: z.string().trim().min(1), to_level: z.string().trim().min(1), operating_point: z.record(z.string(), z.unknown()).optional(), basis_task_id: z.union([z.number().int().positive(), z.string().regex(/^\d+$/)]).nullable().optional() }),
       async data => {
         const projectId = parseInt(String(data.project_id), 10);
         const fromLevel = data.from_level.trim();
@@ -711,8 +673,10 @@ export function registerScaleupHandlers(ctx: IpcContext): void {
   });
 
   ipcMain.handle('scaleupDeduction:exportReport', (_event, input: unknown) => {
-    return executePolicy(ctx, 'scaleupDeduction:exportReport', undefined, input, z.object({ task_id: z.number().int().positive() }).strict(),
-      data => buildDeductionReport(data.task_id), {
+    return executePolicy(ctx, 'scaleupDeduction:exportReport', undefined, input, z.object({
+      task_id: z.number().int().positive(), expected_run_id: z.string().uuid().nullable().optional(),
+    }).strict(),
+      data => buildDeductionReport(data.task_id, data.expected_run_id), {
         licenseGuard: throwIfUnlicensed,
         entityGuard: data => { ctx.assertEntityAccess('task', data.task_id, 'export'); },
       });

@@ -21,8 +21,9 @@ import type { CellValue } from './file-adapters/types';
 import { industrialQuantityService } from './industrial-quantity-service';
 import { AutomaticMappingDecisionService, normalizeMappingCandidateToken } from './automatic-mapping-decision-service';
 import type { MappingRevisionService } from './mapping-revision-service';
-import type { SourceProfileActor, SourceProfileService, SourceProfileView } from './source-profile-service';
-import { TAG_LIST_FILE_REGEX, TAG_LIST_SOURCE_CODE, descriptionSimilarity, normDesc, normalizeTagKey } from './tag-list-registry';
+import type { SourceMappingView, SourceProfileActor, SourceProfileService, SourceProfileView } from './source-profile-service';
+import { TAG_LIST_FILE_REGEX, TAG_LIST_SOURCE_CODE, descriptionSimilarity, normDesc, normalizeTagKey, sameTagConversion } from './tag-list-registry';
+import { retainedHandoverExampleRow } from './handover-template-service';
 
 export { TAG_LIST_FILE_REGEX, TAG_LIST_SOURCE_CODE, descriptionSimilarity, normalizeTagKey, readTagListMappings, type TagListEntry } from './tag-list-registry';
 
@@ -180,7 +181,9 @@ export class TagListService {
     }
 
     const rows: TagListRow[] = [];
+    const exampleRow = retainedHandoverExampleRow(parsed, ['tag-register']);
     for (let r = headerRow + 1; r < parsed.rows.length; r++) {
+      if (r === exampleRow) continue;
       const cells = parsed.rows[r];
       const tag = text(cells[tagCol]);
       if (!tag) continue;
@@ -258,7 +261,7 @@ export class TagListService {
   /**
    * 冲突一律停下列出、不自动择一：
    *   · 点表里同一位号出现多次且对应不同参数；
-   *   · 与本工艺报表来源档案此前已确认的对应不一致（同一位号对应了别的参数）。
+   *   · 与本工艺报表来源档案此前已确认的参数或单位换算不一致。
    */
   private markConflicts(processCode: string, rows: TagListRow[]): void {
     const byTag = new Map<string, TagListRow[]>();
@@ -267,15 +270,15 @@ export class TagListService {
       byTag.set(key, [...(byTag.get(key) ?? []), row]);
     }
     for (const list of byTag.values()) {
-      const targets = new Set(list.filter(row => row.field_code).map(row => JSON.stringify([row.field_code, row.scale, row.offset])));
-      if (list.length > 1 && targets.size > 1) {
+      const target = list.find(row => row.field_code);
+      if (target && list.some(row => row.field_code && (row.field_code !== target.field_code || !sameTagConversion(row.scale, row.offset, target.scale, target.offset)))) {
         for (const row of list) {
           row.status = 'BLOCKED';
           row.note = `位号 ${row.tag} 在点表里出现了 ${list.length} 次且对应参数或单位换算不同，请先在点表里改成唯一`;
         }
       }
     }
-    const confirmed = this.database.prepare(`SELECT m.raw_tag_normalized, m.field_code, p.source_system_name, f.field_name
+    const confirmed = this.database.prepare(`SELECT m.raw_tag_normalized, m.field_code, m.scale_factor, m.offset_value, p.source_system_name, f.field_name
       FROM source_profiles p
       JOIN source_profile_mapping_revisions r
         ON r.profile_id=p.profile_id AND r.profile_version=p.version AND r.mapping_revision=p.current_mapping_revision
@@ -283,15 +286,16 @@ export class TagListService {
         ON m.profile_id=r.profile_id AND m.profile_version=r.profile_version AND m.mapping_revision=r.mapping_revision
       LEFT JOIN field_dictionary f ON f.field_code=m.field_code
       WHERE p.process_code=? AND p.status='approved' AND r.status='approved' AND p.source_system_code<>?`).all(processCode, TAG_LIST_SOURCE_CODE) as
-      Array<{ raw_tag_normalized: string; field_code: string; source_system_name: string; field_name: string | null }>;
+      Array<{ raw_tag_normalized: string; field_code: string; scale_factor: number; offset_value: number; source_system_name: string; field_name: string | null }>;
     const confirmedByTag = new Map<string, typeof confirmed>();
     for (const item of confirmed) confirmedByTag.set(item.raw_tag_normalized, [...(confirmedByTag.get(item.raw_tag_normalized) ?? []), item]);
     for (const row of rows) {
       if (row.status !== 'RESOLVED' || !row.field_code) continue;
-      const clash = (confirmedByTag.get(normalizeTagKey(row.tag)) ?? []).find(item => item.field_code !== row.field_code);
+      const clash = (confirmedByTag.get(normalizeTagKey(row.tag)) ?? []).find(item => item.field_code !== row.field_code
+        || !sameTagConversion(item.scale_factor, item.offset_value, row.scale, row.offset));
       if (clash) {
         row.status = 'BLOCKED';
-        row.note = `与报表「${clash.source_system_name}」此前确认的对应不一致：那里 ${row.tag} 对应「${clash.field_name ?? clash.field_code}」，点表对应「${row.field_name}」。系统不替你选，请核对后在「数据源接入配置」撤销错的一方再导入`;
+        row.note = `与报表「${clash.source_system_name}」此前确认的对应不一致：${row.tag} 在报表对应「${clash.field_name ?? clash.field_code}」（系数 ${clash.scale_factor}，偏移 ${clash.offset_value}），点表对应「${row.field_name}」（系数 ${row.scale}，偏移 ${row.offset}）。请核对后在「数据源接入配置」撤销错的一方再导入`;
       }
     }
   }
@@ -359,9 +363,14 @@ export class TagListService {
         }, actor);
         profile = this.sourceProfiles!.publish({ idempotency_key: `${prefix}.profile`, profile_id: draft.profile_id, version: draft.version, expected_revision: draft.revision }, actor);
       }
-      const proposed = [...byTag.values()]
-        .sort((a, b) => normalizeTagKey(a.tag).localeCompare(normalizeTagKey(b.tag)))
-        .map(row => ({
+      type Mapping = Pick<SourceMappingView, 'raw_tag' | 'field_code' | 'scale_factor' | 'offset_value' | 'source_unit' | 'target_unit' | 'legacy_mapping_id' | 'authority_rank' | 'substitution_order'>;
+      const existing = this.database.prepare(`SELECT raw_tag, field_code, scale_factor, offset_value,
+        source_unit, target_unit, legacy_mapping_id, authority_rank, substitution_order FROM source_profile_mappings
+        WHERE profile_id=? AND profile_version=? AND mapping_revision=?`)
+        .all(profile.profile_id, profile.version, profile.current_mapping_revision) as Mapping[];
+      const merged = new Map(existing.map(mapping => [normalizeTagKey(mapping.raw_tag), mapping]));
+      for (const [key, row] of byTag) {
+        merged.set(key, {
           raw_tag: row.tag,
           field_code: row.field_code as string,
           scale_factor: row.scale,
@@ -371,7 +380,9 @@ export class TagListService {
           legacy_mapping_id: null,
           authority_rank: 1000,
           substitution_order: 0,
-        }));
+        });
+      }
+      const proposed = [...merged.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, mapping]) => mapping);
       const impact = this.mappingRevisions!.previewRevisionImpact({
         profile_id: profile.profile_id,
         profile_version: profile.version,
@@ -379,21 +390,21 @@ export class TagListService {
         proposed_mappings: proposed,
       });
       const published = this.sourceProfiles!.publishMappingRevision({
-        idempotency_key: `${prefix}.revision`,
+        idempotency_key: `tag-list.${semanticHashRef('tag-list.revision', { prefix, revision: profile.current_mapping_revision, proposed })}`,
         profile_id: profile.profile_id,
         profile_version: profile.version,
         process_code: profile.process_code,
         expected_mapping_revision: profile.current_mapping_revision,
         mappings: proposed,
         governance: {
-          change_summary: `导入工厂位号表 ${preview.file_name}（${proposed.length} 个位号）`,
+          change_summary: `导入工厂位号表 ${preview.file_name}（本次 ${byTag.size} 个位号，合并后 ${proposed.length} 个）`,
           approval_reason: '实施时导入工厂点表：位号对应按字段编码、描述或实施人员逐行选择确定；单位按点表工程单位与已登记换算，量纲不一致的已拦下。',
           expected_impact_scope_sha256: impact.impact_scope_sha256,
         },
       }, actor);
       return {
         mapping_revision: published.mapping_revision,
-        published: proposed.length,
+        published: byTag.size,
         skipped,
         not_in_process: preview.summary.not_in_process,
         blocked,

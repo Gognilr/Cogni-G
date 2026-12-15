@@ -23,6 +23,8 @@ assert(!/SELECT\s+tag_name,\s*field_code,\s*scale_factor,\s*offset_value\s+FROM\
 const {
   SourceProfileService,
   SourceProfileError,
+  SourceProfileDefinitionSchema,
+  SourceProfileRefSchema,
 } = require(path.join(root, 'dist', 'services', 'source-profile-service'));
 
 const SOURCE_SCHEMA_DDL = `
@@ -279,6 +281,36 @@ function run(name, fn) {
 
 run('TC61-SOURCE-001 strict draft schema + idempotent create', make => {
   const { db, service } = make();
+  // Zod 4 升级后，保留历史 GUID、字典默认值和严格对象约束。
+  const profile = definition();
+  delete profile.quality_code_convention;
+  delete profile.unit_convention;
+  const parsed = SourceProfileDefinitionSchema.parse(profile);
+  assert.deepStrictEqual(parsed.quality_code_convention, {});
+  assert.deepStrictEqual(parsed.unit_convention, {});
+  assert.deepStrictEqual(SourceProfileDefinitionSchema.parse(definition()).unit_convention, { temperature: 'degC' });
+  assert.strictEqual(SourceProfileDefinitionSchema.safeParse(definition({ unit_convention: { x: 1 } })).success, false);
+  assert.strictEqual(SourceProfileDefinitionSchema.safeParse(definition({ unknown_option: 1 })).success, false);
+  const ref = { profile_id: '11111111-1111-1111-1111-111111111111', idempotency_key: 'source-001-ref', version: 1, expected_revision: 1 };
+  assert.deepStrictEqual(SourceProfileRefSchema.parse(ref), ref);
+  assert.strictEqual(SourceProfileRefSchema.safeParse({ ...ref, profile_id: 'not-a-guid' }).success, false);
+  assert.strictEqual(SourceProfileRefSchema.safeParse({ ...ref, version: undefined }).success, false);
+  // 档案认可的历史 ID 也必须能进入 V7 映射预览与审批清单。
+  const { SourceInput, PreviewInput, WorklistInput } = require('../dist/services/mapping-change-governance');
+  const source = { profile_id: ref.profile_id, version: 1 };
+  assert.deepStrictEqual(SourceInput.parse(source), source);
+  const studio = { entry: 'STUDIO', profile_id: ref.profile_id, profile_version: 1,
+    expected_mapping_revision: 0, mappings: [{ raw_tag: 'TI-1', field_code: 'temp' }] };
+  assert.strictEqual(PreviewInput.parse({ draft: studio }).draft.profile_id, ref.profile_id);
+  const exception = { entry: 'EXCEPTION', exception_id: ref.profile_id,
+    expected_row_revision: 1, rule: { field_code: 'temp' } };
+  assert.strictEqual(PreviewInput.parse({ draft: exception }).draft.exception_id, ref.profile_id);
+  const page = { before: '2024-02-29T12:34Z', cursor: ref.profile_id, limit: 1 };
+  assert.deepStrictEqual(WorklistInput.parse(page), page);
+  assert.strictEqual(WorklistInput.safeParse({ ...page, before: '2024-02-29T12:34+08:00' }).success, false);
+  assert.strictEqual(WorklistInput.safeParse({ ...page, cursor: 'invalid' }).success, false);
+  assert.strictEqual(PreviewInput.safeParse({ draft: { ...studio, profile_id: 'invalid' } }).success, false);
+
   expectCode('SOURCE_INPUT_INVALID', () => save(service, 'source-001-invalid', definition({ default_timezone: 'Mars/Base' })));
   assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM source_profiles').get().n, 0);
   const created = save(service, 'source-001-create');
@@ -368,6 +400,13 @@ run('TC61-SOURCE-003 draft → approved → versioned supersession → disabled'
   assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM source_profile_operations
     WHERE operation IN ('PUBLISH','DISABLE')`).get().n, 3,
   '两次发布与一次停用均应留持久化幂等回执');
+  const recovery = save(service, 'source-003-recovery', definition({ source_system_name: 'DCS A restored' }), {
+    profile_id: disabled.profile_id, base_version: disabled.version, expected_revision: disabled.revision,
+  });
+  assert.strictEqual(recovery.version, 3);
+  assert.strictEqual(recovery.status, 'draft');
+  const v3 = publish(service, { profile_id: recovery.profile_id, version: recovery.version, expected_revision: recovery.revision }, actor);
+  assert.deepStrictEqual(service.list({ status: 'approved' }).map(row => row.version), [v3.version]);
 });
 
 run('TC61-SOURCE-004 approved deterministic matching; weak/ambiguous never auto-select', make => {

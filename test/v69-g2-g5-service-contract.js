@@ -11,7 +11,7 @@ let scratch;
 let dbModule;
 let oldHandle;
 app.whenReady().then(async () => {
-  scratch = fs.mkdtempSync('E:/CogniG-scratch/v69-luna-g2-g5-');
+  scratch = fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-luna-g2-g5-'));
   try {
     app.setPath('userData', scratch);
     dbModule = require(dist('main', 'database'));

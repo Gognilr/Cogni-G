@@ -110,6 +110,30 @@ async function main() {
     legacy.close();
   });
 
+  check('v86 保留所有关联周期的失活节点，不改绑同名节点，兼容 v78 无外键库', () => {
+    const Database = require('better-sqlite3');
+    const { migrateV86ForTest } = require(path.join(root, 'dist', 'main', 'db-migrations'));
+    for (const fk of ['', 'REFERENCES cp_graph_nodes(node_id)']) {
+      const legacy = new Database(':memory:');
+      try {
+        legacy.exec(`CREATE TABLE cp_graph_nodes (node_id TEXT PRIMARY KEY, node_type TEXT,
+            display_name TEXT, process_code TEXT, node_code TEXT, is_active INTEGER);
+          CREATE TABLE cp_graph_edges (from_node TEXT, to_node TEXT);
+          CREATE TABLE operation_cycles (node_id TEXT NOT NULL ${fk});
+          INSERT INTO cp_graph_nodes VALUES ('a','unit','同名',NULL,'R-01',0),
+            ('b','unit','同名',NULL,'R-01',0),('c','unit','同名',NULL,'R-01',0),
+            ('d','unit','同名',NULL,'R-01',0);
+          INSERT INTO operation_cycles VALUES ('b'),('c'),('c');`);
+        const ids = table => legacy.prepare(`SELECT node_id FROM ${table} ORDER BY node_id`).pluck().all();
+        migrateV86ForTest(legacy);
+        assert.deepStrictEqual(ids('cp_graph_nodes'), ['a','b','c']);
+        assert.deepStrictEqual(ids('operation_cycles'), ['b','c','c']);
+      } finally {
+        legacy.close();
+      }
+    }
+  });
+
   // ── ② 预设 id 稳定性 ────────────────────────────────────────────────────
   check('预设 id 与数组下标无关：改变顺序后 id 不变', () => {
     const mod = require(path.join(root, 'dist', 'services', 'model-config-service'));

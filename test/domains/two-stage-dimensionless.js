@@ -154,8 +154,9 @@ async function run(ctx) {
         const expect = Math.round((VAL_T / REF_DESIGN) * 1e6) / 1e6;
         assertEq(m.actual_value, expect, `比值 = value/ref（${m.actual_value}）`);
         assert(String(m.field_name).indexOf('_ratio') > 0, '字段名应带 _ratio 后缀');
-        const setp = m.setpoint_value;
-        assertEq(setp, Math.round((400 / REF_DESIGN) * 1e6) / 1e6, '设定值同除同一 ref');
+        assert(!('setpoint_value' in m), '第 3 层白名单不携带设定值');
+        assertEq(pipeline.desensitizeBoundValue(s42Tid, 'S42_T', 400), Math.round((400 / REF_DESIGN) * 1e6) / 1e6,
+          '有明确依据的约束界值仍同除同一 ref');
         const refRow = xdb.prepare("SELECT ref_value, ref_source FROM dimensionless_refs WHERE task_id=? AND field_code='S42_T'").get(s42Tid);
         assertNotNull(refRow, 'dimensionless_refs 应有记录');
         assertEq(refRow.ref_source, 'design', 'ref 来源应为 design');

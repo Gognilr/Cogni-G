@@ -124,7 +124,7 @@ async function runReparseFixture(label, createFixture, verifyFixture, state) {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     assert.strictEqual(pkg.dependencies.xlsx, 'https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz');
-    assert.strictEqual(pkg.dependencies['adm-zip'], '0.6.0');
+    assert.strictEqual(pkg.dependencies['adm-zip'], '0.6.1');
     assert.strictEqual(pkg.dependencies.uuid, '11.1.1');
     assert(!pkg.dependencies.exceljs, '不得保留会新增生产 high 的 ExcelJS 试验依赖');
     const lockText = fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8');

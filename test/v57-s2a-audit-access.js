@@ -81,6 +81,7 @@ app.whenReady().then(async () => {
       'audit:exportPdf', 'audit:listExternalCallAudits', 'audit:getExternalCallAuditDetail',
       'audit:listAuditLogsByTask', 'audit:listTaskFieldMappings', 'audit:listDecisionSnapshots',
       'audit:computeKAnonymity', 'audit:computeReidentificationRisk',
+      'audit:updateStrategyTemplate', 'audit:deleteStrategyTemplate',
       'desensitization:preview', 'desensitization:previewFull',
       'desensitization:confirmOutboundFields', 'desensitization:process',
       'desensitization:restore', 'desensitization:getMappings',
@@ -90,6 +91,37 @@ app.whenReady().then(async () => {
     for (const channel of requiredChannels) {
       assert.strictEqual(typeof handlers.get(channel), 'function', `${channel} 应注册真实 handler`);
     }
+
+    const editTemplate = handlers.get('audit:updateStrategyTemplate');
+    const deleteTemplate = handlers.get('audit:deleteStrategyTemplate');
+    assert.strictEqual((await editTemplate({}, 1, { template_name: '阻断检查' })).errorCode, 'UNAUTHORIZED');
+    assert.strictEqual((await deleteTemplate({}, 1)).errorCode, 'UNAUTHORIZED');
+    context.setCurrentUser(actor(adminId, 's2a-admin', 'S2A Admin', 'admin'));
+    const { capabilityManager } = require(path.join(root, 'dist', 'main', 'ipc-capabilities'));
+    const templateToken = () => capabilityManager.issue('audit:manageStrategyTemplate', adminId);
+    const template = await handlers.get('audit:createStrategyTemplate')({}, {
+      template_code: 'Q167_TEMPLATE', template_name: '模板原名称', scenario_type: 'default',
+      description: '隔离模板', enabled: true, rule_ids: [],
+    });
+    assert.strictEqual((await editTemplate({}, template.id, { template_name: '模板新名称' })).errorCode, 'CAPABILITY_REQUIRED');
+    const edited = await editTemplate({}, template.id, { template_name: '模板新名称' }, templateToken());
+    assert.strictEqual(edited.data.template_name, '模板新名称');
+    await handlers.get('audit:activateTemplateForTaskType')({}, 'global', template.id);
+    assert.strictEqual((await deleteTemplate({}, template.id, templateToken())).errorCode, 'TEMPLATE_IN_USE');
+    await handlers.get('audit:deactivateTemplateForTaskType')({}, 'global');
+    assert.strictEqual((await deleteTemplate({}, template.id, templateToken())).ok, true);
+    const filtered = await handlers.get('audit:listAuditLogs')({}, {
+      action_code: 'STRATEGY_TEMPLATE_DELETED', operator_name: 'S2A Admin',
+      from: '2000-01-01T00:00:00.000Z', to: '2100-01-01T00:00:00.000Z', limit: 5,
+    });
+    assert.deepStrictEqual(filtered.logs.map(row => row.action_target_id), [template.id]);
+    const minuteFilter = { action_code: 'STRATEGY_TEMPLATE_DELETED', operator_name: 'S2A Admin',
+      from: '2000-01-01T00:00Z', to: '2100-01-01T00:00Z', limit: 5 };
+    const list = args => handlers.get('audit:listAuditLogs')({}, args);
+    assert.deepStrictEqual((await list(minuteFilter)).logs.map(row => row.action_target_id), [template.id]);
+    assert.strictEqual((await list({ ...minuteFilter, from: '2000-01-01T00:00+08:00' })).ok, false);
+    assert.strictEqual((await list({ ...minuteFilter, to: minuteFilter.from })).ok, false);
+    context.setCurrentUser(actor(ownerId, 's2a-owner', 'S2A Owner'));
 
     // 本人通过真实 handler 读取；下级 auditId 必须从数据库反查所属 task。
     assert(Array.isArray(await handlers.get('audit:listAuditLogsByTask')({}, ownTask)));

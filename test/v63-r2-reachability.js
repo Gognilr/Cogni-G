@@ -6,7 +6,7 @@
  * 本门不替代 R1 IPC E2E，也不把 renderer 内部函数当作用户行为：
  *   1. 首次安装并登录真实窗口；
  *   2. 通过主进程当前数据库连接植入最小、受权、VALID 夹具；
- *   3. 真实选择授权任务/批次，点击启动与刷新；
+ *   3. 真实选择授权任务/批次，确认详情不出现手工操作；另在夹具内挂载原控件，点击启动与刷新；
  *   4. 在主进程后台制造 RUNNING，重新进入页面后点击取消，再点击失败/取消重试。
  *
  * 夹具只存在于临时 userData，ML 预测替身只在本测试的主进程内注入；
@@ -317,6 +317,33 @@ async function main() {
     const taskOption = win.locator(`#decisionTaskSelector option[value="${fixture.taskId}"]`);
     await taskOption.waitFor({ state: 'attached', timeout: 10000 });
     await win.selectOption('#decisionTaskSelector', String(fixture.taskId));
+    // The fixture has no bound local comparison. Verify the actual user surface
+    // before mounting the historical controls solely inside this test window.
+    await win.waitForSelector('#decisionDetailContent', { state: 'visible', timeout: 20000 });
+    const absent = '#decisionPipelinePanel, [data-action^="dec.pipeline"], [data-decision-local-comparison]';
+    assert.strictEqual(await win.locator(absent).count(), 0, '无证正式详情不能提供手工入口或伪造比较结果');
+    await win.evaluate(async ({ id, absent }) => {
+      const original = window.viewDecisionDetail;
+      const mount = async () => {
+        const detail = document.querySelector('#decisionDetailContent');
+        if (!detail || window._currentDecisionTaskId !== id || detail.querySelector(absent)) {
+          throw new Error('R2 fixture: unexpected detail or production controls');
+        }
+        const [task, recs, prediction] = await Promise.all([
+          window.api.task.getById(id), window.api.recommendation.listByTask(id), window.api.ml.getPrediction(id)
+        ]);
+        if (!detail.isConnected || window._currentDecisionTaskId !== id || task?.id !== id) {
+          throw new Error('R2 fixture: task changed during read');
+        }
+        detail.insertAdjacentHTML('afterbegin', window._renderDecisionPipelinePanel(id, task, recs, prediction));
+      };
+      window.viewDecisionDetail = async function (taskId, visit) {
+        const shown = await original(taskId, visit);
+        if (shown !== false && taskId === id) await mount();
+        return shown;
+      };
+      await mount();
+    }, { id: fixture.taskId, absent });
     await win.waitForSelector('#decisionPipelinePanel', { state: 'visible', timeout: 20000 });
     await win.waitForSelector('#decisionPipelineManifest option', { state: 'attached', timeout: 10000 });
     await win.waitForSelector('#decisionPipelineModel option', { state: 'attached', timeout: 10000 });
@@ -400,7 +427,7 @@ async function main() {
     for (const action of ['DECISION_PIPELINE_STARTED', 'DECISION_PIPELINE_CANCELLED', 'DECISION_PIPELINE_COMPLETED']) {
       assert(output.actions.includes(action), `审计链必须包含 ${action}`);
     }
-    console.log('V6.3 R2 TC63-REACHABILITY: real task selector/start/refresh/cancel/retry UI journey passed');
+    console.log('V6.3 R2 TC63-REACHABILITY: read-only task selector + isolated maintenance controls start/refresh/cancel/retry passed');
     return 0;
   } finally {
     if (app) await app.close().catch(() => {});

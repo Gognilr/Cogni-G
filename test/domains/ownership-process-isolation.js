@@ -25,7 +25,7 @@ async function run(ctx) {
         tid47 = tr.id; assertNotNull(tid47);
       });
 
-      await t('S47-1 layer5 C 类（is_external_send=1，无脱敏规则）→ current/target 强制屏蔽；普通字段不屏蔽', () => {
+      await t('S47-1 layer5 C 类实测屏蔽，目标值剥离；普通字段仍有脱敏结果', () => {
         const pkg = { layer5_product_quality: [
           { field_code: cfield, field_name: '机密规格', current_value: 999, target_value: 1000, is_external_send: 1 },
           { field_code: nfield, field_name: '普通指标', current_value: 50, target_value: 55, is_external_send: 1 },
@@ -34,17 +34,18 @@ async function run(ctx) {
         const cp = out.layer5_product_quality.find(p => p.field_code === cfield);
         const np = out.layer5_product_quality.find(p => p.field_code === nfield);
         assertEq(cp.current_value, '[已屏蔽-核心机密]', 'C 类 current 应强制屏蔽');
-        assertEq(cp.target_value, '[已屏蔽-核心机密]', 'C 类 target 应强制屏蔽');
+        assert(!('target_value' in cp) && !('target_value' in np), '第 5 层白名单剥离目标值');
         assert(np.current_value !== '[已屏蔽-核心机密]', '普通字段不应被屏蔽');
       });
 
-      await t('S47-2 layer3 C 类 → 全部 5 个数值字段屏蔽', () => {
+      await t('S47-2 layer3 C 类实测屏蔽，设定值与统计原值剥离', () => {
         const pkg = { layer3_process_dynamic: [{ area_code: 'A', stages: [{ stage_code: 'S', units: [{ unit_code: 'U', metrics: [
           { field_code: cfield, field_name: '机密', actual_value: 1, setpoint_value: 2, average_value: 3, max_value: 4, min_value: 5, is_external_send: 1 },
         ]}]}]}]};
         const out = pl47.desensitize(tid47, pkg, {});
         const m = out.layer3_process_dynamic[0].stages[0].units[0].metrics[0];
-        ['actual_value','setpoint_value','average_value','max_value','min_value'].forEach(k => assertEq(m[k], '[已屏蔽-核心机密]', k + ' 应屏蔽'));
+        assertEq(m.actual_value, '[已屏蔽-核心机密]', '实测值应屏蔽');
+        ['setpoint_value','average_value','max_value','min_value'].forEach(k => assert(!(k in m), k + ' 应剥离'));
       });
 
       await t('S47-3 C 类映射落 P0_BLOCK 策略', () => {
@@ -308,6 +309,8 @@ async function run(ctx) {
       const srcB = taskRepo.createTask({ task_name:'B4_corpB', task_type:'current_optimization', task_source:'manual', confidentiality_level:'normal', creator_name:'b4', target_summary:'t' });
       db.prepare("UPDATE analysis_tasks SET process_code='tp_a' WHERE id=?").run(srcA.id);
       db.prepare("UPDATE analysis_tasks SET process_code='tp_b' WHERE id=?").run(srcB.id);
+      const { qualify } = require('../fixtures/q163-corpus');
+      qualify(db, srcA.id); qualify(db, srcB.id);
       const ea = corpusRepo.create({ task_id:srcA.id, usable_for_fewshot:true, task_type:'current_optimization', fewshot_question:'QA', fewshot_answer:'AA', desensitized_prompt:'QA', cloud_response_full:'AA' });
       const eb = corpusRepo.create({ task_id:srcB.id, usable_for_fewshot:true, task_type:'current_optimization', fewshot_question:'QB', fewshot_answer:'AB', desensitized_prompt:'QB', cloud_response_full:'AB' });
       corpusRepo.validate(ea.corpus_uuid, 'b4'); corpusRepo.validate(eb.corpus_uuid, 'b4');

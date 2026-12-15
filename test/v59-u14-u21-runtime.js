@@ -60,6 +60,17 @@ function testAttentionSqlPagination() {
   assert.strictEqual(highOnly.total, 3, '严重度必须在分页前过滤');
   assert(highOnly.findings.every((x) => x.severity === 'high'));
 
+  const openHigh = queryAttentionOutstanding(db, { id: 1, role: 'user' }, {
+    limit: 5, severity: 'high', outstandingOnly: true,
+  });
+  assert.strictEqual(openHigh.total, openHigh.counts.high);
+  assert.deepStrictEqual(openHigh.findings.map(row => row.findingKey), ['rec:10','rec:9']);
+  const openTail = queryAttentionOutstanding(db, { id: 1, role: 'user' }, {
+    limit: 5, offset: 5, outstandingOnly: true,
+  });
+  assert.strictEqual(openTail.total, 10);
+  assert.deepStrictEqual(openTail.findings.map(row => row.findingKey), ['rec:1','rec:10','rec:9','rec:12','rec:11']);
+
   const adminMuted = queryAttentionOutstanding(db, { id: 99, role: 'admin' }, {
     limit: 1000, offset: -9, severity: 'invalid', showMuted: true,
   });

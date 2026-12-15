@@ -94,12 +94,29 @@ async function runWhatifScaleupUi({
   {
     const psc = fs.readFileSync(path.join(R, 'src', 'renderer', 'pages', 'page-scaleup-center.js'), 'utf8');
 
-    await t('U3-1 推演记录卡片使用 gwFieldLabel 人语化（非裸 field_code）', () => {
-      const m = psc.match(/window\.scaleupRenderRunsBox\s*=\s*async function[\s\S]*?\n};/);
-      assertNotNull(m, '应能定位 scaleupRenderRunsBox 函数体');
-      const body = m[0];
-      assert(/gwFieldLabelInit\(\)/.test(body), '取数前应初始化 gwFieldLabel 字典');
-      assert(/gwFieldLabel\(fc\)/.test(body), '推演结果卡片应改用 gwFieldLabel(fc) 人语化显示');
+    await t('U3-1 推演记录卡片使用 gwFieldLabel 人语化（非裸 field_code）', async () => {
+      const { loadRenderer } = require('../helpers/renderer-vm');
+      const box = { id:'scaleupRunsBox' };
+      let ready = false, calls = 0, early = false;
+      const reply = data => { calls++; if (!ready) early = true; return {ok:true,data}; };
+      const ui = loadRenderer(['src/renderer/pages/page-scaleup-center.js'], {
+        currentPage:'page-scaleup-center', currentUserInfo:{id:1}, formatUtcDate:()=>'',
+        document:{getElementById:id=>id===box.id ? box : null},
+        window:{
+          GwFeatureModules:{scaleupState:{get:k=>k==='projectId'?3:'runs'},scaleupApi:{unwrap:r=>r.data}},
+          gwFieldLabelInit:async()=>{ await Promise.resolve(); ready = true; },
+          gwFieldLabel:fc=>ready && fc==='QA_TEMP' ? '合成温度' : fc,
+          api:{scaleup:{
+            listRuns:async id=>reply([{id:1,project_id:id,from_level:'lab',to_level:'pilot',
+              predict_json:JSON.stringify({QA_TEMP:{mean:1,ci_low:0,ci_high:2}})}]),
+            projectSummary:async id=>reply({project:{id}}),
+          }},
+        },
+      });
+      await ui.call('scaleupRenderRunsBox',3);
+      assert(ready && calls===2 && !early,'取数前应等待字段字典就绪');
+      const visible = box.innerHTML.replace(/<[^>]*>/g,'');
+      assert(visible.includes('合成温度') && !visible.includes('QA_TEMP'),'推演结果应显示字段人语，编码仅可作提示');
     });
 
     for (const fn of ['scaleupRun', 'scaleupAssessRisk', 'scaleupAssessEcon', 'scaleupRunDiff']) {

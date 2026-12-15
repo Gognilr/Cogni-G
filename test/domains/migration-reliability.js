@@ -1,5 +1,17 @@
 'use strict';
 
+// Disposable synthetic copies only: remove dependent evidence triggers before
+// deleting the columns they reference. The original guarded v119/118/117
+// reversals still run separately; this helper never stamps user_version.
+function reverseEvidenceFixturePacks(db, mig) {
+  require('node:assert/strict').equal(db.pragma('user_version', { simple: true }), 131);
+  db.transaction(() => {
+    for (const version of [131, 130, 129, 128, 127, 126, 125]) {
+      db.exec(mig['V' + version + '_REVERSE_SQL']);
+    }
+  })();
+}
+
 /**
  * V6.3 Q1：迁移可靠性领域（SM2/SM3/SM4/SQ1/SQ4）。
  * 反向 SQL 常量由主运行器注入，确保迁移夹具仍使用同一共享版本契约。
@@ -39,6 +51,26 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      131: {
+        drop: mig.V131_REVERSE_SQL,
+        check: "SELECT 1 FROM sqlite_master WHERE tbl_name='scaleup_morris_runs' AND ("
+          + "(type='table' AND name='scaleup_morris_runs') OR "
+          + "(type='index' AND name='idx_scaleup_morris_task') OR "
+          + "(type='trigger' AND name='trg_scaleup_morris_immutable')) GROUP BY tbl_name HAVING count(*)=3",
+      },
+      123:{drop:mig.V123_REVERSE_SQL,check:"SELECT 1 WHERE EXISTS(SELECT 1 FROM pragma_table_info('mapping_change_proposals') WHERE name='fields_json') AND (SELECT count(*) FROM sqlite_master WHERE tbl_name='mapping_change_proposals' AND type='trigger' AND name IN ('mapping_change_proposal_content','mapping_change_proposal_terminal'))=2 AND (SELECT count(*) FROM sqlite_master WHERE tbl_name='mapping_change_proposals' AND type='index' AND name IN ('idx_mapping_change_worklist','idx_mapping_change_profile'))=2"},
+      122: {
+        drop: require(path.join(R, 'dist/main/migrations/v122')).V122_REVERSE_SQL,
+        check: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_analysis_enrichments'",
+      },
+      121: {
+        drop: require(path.join(R, 'dist/main/migrations/v121')).V121_REVERSE_SQL,
+        check: "SELECT 1 WHERE EXISTS(SELECT 1 FROM pragma_table_info('recommendations') WHERE name='completion_truncated') AND EXISTS(SELECT 1 FROM pragma_table_info('decision_snapshots') WHERE name='completion_json')",
+      },
+      120: {
+        drop: require(path.join(R, 'dist/main/migrations/v120')).V120_REVERSE_SQL,
+        check: "SELECT 1 WHERE (SELECT group_concat(name, ',') FROM (SELECT name FROM pragma_index_info('idx_op_cycles_node') ORDER BY seqno)) = 'node_id,started_at'",
+      },
       119: {drop:d=>{
         const n=d.prepare('SELECT COUNT(*) n FROM historian_observations').get().n;
         if(n)require('assert').throws(()=>mig.reverseV119ForTest(d),/拒绝/);
@@ -529,7 +561,7 @@ async function runMigrationReliability({
     await t('v59 同名畸形来源档案表必须整包回滚并停在 v58', ()=>{
       const p=path.join(fx,'v59-malformed.db'); fs.copyFileSync(base,p);
       const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
-      require('../helpers/reverse-v117-fixture')(d,mig); d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
+      reverseEvidenceFixturePacks(d, mig); require('../helpers/reverse-v117-fixture')(d,mig); d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
       d.exec('CREATE TABLE source_profiles (profile_id TEXT PRIMARY KEY)');
       d.pragma('user_version = 58');
       let e=null; try{ mig.finalizeMigrationBaseline(d); }catch(x){ e=x; }
@@ -562,6 +594,8 @@ async function runMigrationReliability({
     await t('v3 遇跨节点重复 field_code 整包回滚且不推进版本', ()=>{
       const p=path.join(fx,'v3-duplicate.db'); fs.copyFileSync(base,p);
       const d=new BetterSqlite(p); d.pragma('foreign_keys = OFF');
+      // A raw connection to a head snapshot needs the same v125 UDFs as initDatabase.
+      require(path.join(R, 'dist/main/migrations/v125')).bindEvidenceDefinitionFunctions(d);
       d.exec('DROP INDEX idx_node_metrics_field');
       const sample=d.prepare('SELECT field_code FROM cp_graph_node_metrics LIMIT 1').get();
       d.prepare(`INSERT INTO cp_graph_nodes(node_id,node_type,display_name,x,y)
@@ -788,7 +822,7 @@ async function runMigrationReliability({
       d.prepare("INSERT INTO users (username,display_name,password_hash,role) VALUES ('sq4u2','SQ4 U2','x','admin')").run();
       d.prepare("INSERT INTO sop_documents (title,process_code,content_json,status) VALUES ('SQ4 保留 SOP','SQ4_PC','{}','draft')").run();
       const usersBefore = d.prepare("SELECT COUNT(*) AS n FROM users").get().n;
-      require('../helpers/reverse-v117-fixture')(d,mig); d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
+      reverseEvidenceFixturePacks(d, mig); require('../helpers/reverse-v117-fixture')(d,mig); d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
       d.exec(V43_RECREATE_RETIRED_SQL); d.pragma('user_version = 42'); dbMod.closeDatabase();
       dbMod.initDatabase(p); d=dbMod.getDatabase();
       assertEq(d.pragma('user_version',{simple:true}), LATEST, '应升到 LATEST');
@@ -803,7 +837,7 @@ async function runMigrationReliability({
     // —— 副本③ 专属表仍有未迁移记录 → 迁移阻断、schema 与数据不变 ——
     await t('SQ4-3 专属表仍有未迁移记录（stray experiment_records）→ v43 阻断、结构与数据不变', ()=>{
       const p=path.join(fxDir,'stray42.db'); dbMod.initDatabase(p); let d=dbMod.getDatabase();
-      require('../helpers/reverse-v117-fixture')(d,mig); d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
+      reverseEvidenceFixturePacks(d, mig); require('../helpers/reverse-v117-fixture')(d,mig); d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
       d.exec(V43_RECREATE_RETIRED_SQL);
       d.prepare("INSERT INTO experiment_records (code,title,process_code,status) VALUES ('SQ4-STRAY','stray','SQ4_PC','completed')").run();
       d.pragma('user_version = 42'); dbMod.closeDatabase();
@@ -821,7 +855,7 @@ async function runMigrationReliability({
     //     但 experiment_training_jobs/training_staging_items 保留已被 model_training_runs 引用的迁移行 → v43 放行删表、证据保留。
     await t('SQ4-4 已迁移训练证据（豁免面）→ v43 放行删表、model_training_runs 保留', ()=>{
       const p=path.join(fxDir,'migrated42.db'); dbMod.initDatabase(p); let d=dbMod.getDatabase();
-      require('../helpers/reverse-v117-fixture')(d,mig); d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
+      reverseEvidenceFixturePacks(d, mig); require('../helpers/reverse-v117-fixture')(d,mig); d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
       d.exec(V43_RECREATE_RETIRED_SQL);
       d.prepare("INSERT INTO model_training_candidates (process_code,source_type,source_reference,dataset_snapshot_json,dataset_sha256,status,created_by_name) VALUES ('sq4mig','FEEDBACK','feedback:mig','{}','abc','consumed','SQ4')").run();
       d.prepare("INSERT INTO model_training_runs (candidate_id,process_code,source_type,source_reference,training_run_id,dataset_snapshot_json,dataset_sha256,training_metrics_json,validation_json,artifact_paths_json,status,created_by_name) VALUES (1,'sq4mig','LEGACY_MIGRATED','legacy:experiment_training_jobs:1','sq4mig-run','{}','abc','{}','{}','{}','validated','SQ4')").run();
@@ -880,7 +914,7 @@ async function runMigrationReliability({
     registry.validate(regId, validatorActor); registry.approve(regId, 'SQ4 审批', validatorActor); cards.generate(regId, validatorActor);
     dbMod.closeDatabase();
     // 反向到 v41（drop 新表 + 还原 registry 结构 + 回填 training_job_id；experiment_* 业务行保留）
-    { const d=new BetterSqlite(chain); require('../helpers/reverse-v117-fixture')(d,mig); d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL); d.exec(V42_REVERSE_SQL); d.pragma('user_version = 41'); d.close(); }
+    { const d=new BetterSqlite(chain); reverseEvidenceFixturePacks(d, mig); require('../helpers/reverse-v117-fixture')(d,mig); d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL); d.exec(V42_REVERSE_SQL); d.pragma('user_version = 41'); d.close(); }
     // 真实升级链 v41 → v42（成功） → v43（因 experiment 业务数据阻断）
     let chainErr=null; try{ dbMod.initDatabase(chain); }catch(e){ chainErr=e; }
     try{ dbMod.closeDatabase(); }catch(_e){ /* 失败 init 可能未持有单例 */ }
@@ -903,7 +937,7 @@ async function runMigrationReliability({
       // 独立子目录，隔离 db-snapshots（避免其他副本的升级前快照混入本副本的备份断言）
       const odir=path.join(fxDir,'orphan'); fs.mkdirSync(odir,{recursive:true});
       const p=path.join(odir,'orphan42.db'); dbMod.initDatabase(p); let d=dbMod.getDatabase();
-      require('../helpers/reverse-v117-fixture')(d,mig); d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
+      reverseEvidenceFixturePacks(d, mig); require('../helpers/reverse-v117-fixture')(d,mig); d.exec(mig.V60_REVERSE_SQL + mig.V59_REVERSE_SQL);
       d.exec(V43_RECREATE_RETIRED_SQL);
       // orphan job：无对应 model_training_runs.source_reference（fresh 库 model_training_runs 为空）
       d.prepare("INSERT INTO experiment_training_jobs (staging_item_id,process_code,status,dataset_snapshot_json,dataset_sha256,created_by_name) VALUES (1,'sq4_pc','validated','{}','deadbeef','SQ4')").run();
@@ -933,4 +967,4 @@ async function runMigrationReliability({
   return { db };
 }
 
-module.exports = { run: runMigrationReliability };
+module.exports = { run: runMigrationReliability, reverseEvidenceFixturePacks };

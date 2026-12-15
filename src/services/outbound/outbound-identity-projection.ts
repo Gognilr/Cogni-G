@@ -1,13 +1,12 @@
 import { getDatabase } from '../../main/database';
 import { auditRepository } from '../../repositories/audit-repository';
 import { protectedSettingsSecretService } from '../protected-settings-secret-service';
-import { legacyMaterialAliases } from './legacy-material-aliases';
 
 type IdentityKind =
   | 'task' | 'process' | 'plant' | 'area_code' | 'area_name' | 'stage_code' | 'stage_name'
   | 'unit_code' | 'unit_name' | 'node_id' | 'node_code' | 'material_code' | 'material_name'
   | 'material_batch' | 'supplier' | 'product_code' | 'product_name' | 'field_code'
-  | 'field_name' | 'field_alias' | 'historian_tag' | 'source_file'
+  | 'field_name' | 'field_alias' | 'historian_tag' | 'source_file' | 'user_name'
   /** V6.8 S4-2b：放大推演任务的起始级标识（永不出境，仅作兜底扫描与替换）。 */
   | 'scaleup_source';
 
@@ -53,7 +52,7 @@ const ALIAS_PREFIX: Record<IdentityKind, string> = {
   unit_code: 'UNIT', unit_name: '单元', node_id: 'NODE', node_code: 'UNIT',
   material_code: 'MAT', material_name: '物料', material_batch: 'BATCH', supplier: 'SUPPLIER',
   product_code: 'PRODUCT', product_name: '产品', field_code: 'F', field_name: 'FIELD',
-  field_alias: 'TAG', historian_tag: 'TAG', source_file: 'SRCFILE', scaleup_source: 'SRCLEVEL',
+  field_alias: 'TAG', historian_tag: 'TAG', source_file: 'SRCFILE', user_name: 'ACTOR', scaleup_source: 'SRCLEVEL',
 };
 
 function normalized(value: string): string {
@@ -362,7 +361,7 @@ function buildInventory(taskId: number): IdentityInventory {
   const priority: IdentityKind[] = [
     'field_code', 'task', 'process', 'plant', 'area_code', 'area_name', 'stage_code', 'stage_name',
     'unit_code', 'unit_name', 'node_id', 'node_code', 'material_code', 'material_name', 'material_batch',
-    'supplier', 'product_code', 'product_name', 'field_name', 'field_alias', 'historian_tag', 'source_file',
+    'supplier', 'product_code', 'product_name', 'field_name', 'field_alias', 'historian_tag', 'source_file', 'user_name',
     // 放大推演的起始级标识优先级最低：与目标级撞名时归目标级，行为不变。
     'scaleup_source',
   ];
@@ -390,8 +389,28 @@ function buildInventory(taskId: number): IdentityInventory {
   const builder: InventoryBuilder = { db, add, rows };
 
   collectScope(builder, { taskId, task, processCode: task.process_code, includeGlobals: true });
+  for (const user of rows<{ username: string }>('users', 'SELECT username FROM users')) {
+    add('user_name', user.username, '本地账号');
+  }
   // 先登记起始级，保留与目标级碰撞时的原有优先级。
   collectScaleupSourceScope(builder, taskId);
+  // Knowledge snippets can refer to equipment outside the task's own graph.
+  // Register that equipment without overriding target or scale-up classifications.
+  for (const node of rows<{ node_id: string; node_code: string | null; display_name: string | null }>('cp_graph_nodes',
+    'SELECT node_id,node_code,display_name FROM cp_graph_nodes WHERE COALESCE(is_active,1)=1')) {
+    for (const [kind, raw] of [['node_id', node.node_id], ['node_code', node.node_code], ['unit_name', node.display_name]] as const) {
+      if (raw && !byValue.has(normalized(raw))) add(kind, raw, '图谱设备标识');
+    }
+  }
+  const dictionaryFields = rows<{ field_name: string }>('field_dictionary',
+    'SELECT DISTINCT field_name FROM field_dictionary WHERE field_name IS NOT NULL AND (process_code=? OR process_code IS NULL)', task.process_code);
+  const equipmentNames = [...byValue.values()].filter(token => token.kind === 'unit_name' && token.normalized.length >= 2);
+  for (const { field_name } of dictionaryFields) {
+    const name = normalized(field_name);
+    if (equipmentNames.some(token => name !== token.normalized && name.includes(token.normalized))) {
+      add('field_name', field_name, '包含设备名称的字段');
+    }
+  }
   // DEF-3：经验正文、历史驳回与相似案例里的来源任务也属于本地标识。
   // 全库补齐清单，但不把已识别的目标级 / 起始级标识重分类成普通历史任务。
   for (const historical of rows<ScopeTaskRow>('analysis_tasks',
@@ -439,6 +458,28 @@ function fieldAlias(taskId: number, fieldCode: string): string {
   return alias;
 }
 
+function isMessageRole(key: string, value: unknown): boolean {
+  return key === 'role' && ['system', 'developer', 'user', 'assistant', 'tool', 'function'].includes(String(value));
+}
+
+function semanticTextValues(payload: unknown): string[] {
+  let parsed = payload;
+  if (typeof payload === 'string') {
+    try { parsed = JSON.parse(payload); } catch { return [payload]; }
+  }
+  const strings: string[] = [];
+  const visit = (value: unknown, key: string): void => {
+    if (Array.isArray(value)) { value.forEach(item => visit(item, key)); return; }
+    if (value && typeof value === 'object') {
+      for (const [childKey, child] of Object.entries(value)) visit(child, childKey);
+    } else if (typeof value === 'string' && !isMessageRole(key, value)) {
+      strings.push(value);
+    }
+  };
+  visit(parsed, '');
+  return strings;
+}
+
 /** Project all identifier-bearing fields and free text in a payload. */
 export function projectOutboundIdentityPayload<T>(taskId: number, payload: T): T {
   const inventory = buildInventory(taskId);
@@ -448,7 +489,7 @@ export function projectOutboundIdentityPayload<T>(taskId: number, payload: T): T
     if (value && typeof value === 'object') {
       return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([childKey, childValue]) => [childKey, visit(childValue, childKey)]));
     }
-    if (typeof value !== 'string') return value;
+    if (typeof value !== 'string' || isMessageRole(key, value)) return value;
     if (fieldKeys.has(key)) return fieldAlias(taskId, value);
     return replaceKnownTokens(value, inventory);
   };
@@ -472,8 +513,13 @@ export function scanOutboundIdentityLeaks(taskId: number, payload: unknown): Out
   const serialized = typeof payload === 'string' ? payload : JSON.stringify(payload);
   if (typeof serialized !== 'string') throw new OutboundIdentityProjectionError('无法序列化最终外发载荷，已阻断外发');
   const hits: OutboundIdentityLeak[] = [];
+  const userText = inventory.tokens.some(token => token.kind === 'user_name') ? semanticTextValues(payload) : [];
   for (const token of inventory.tokens) {
-    const hitSurface = token.surfaces.find(surface => surfacePattern(surface, 'i').test(serialized));
+    const text = token.kind === 'user_name' ? userText : [serialized];
+    const hitSurface = token.surfaces.find(surface => {
+      const pattern = surfacePattern(surface, 'i');
+      return text.some(value => pattern.test(value));
+    });
     if (hitSurface) hits.push({ kind: token.kind, value: hitSurface, label: token.label });
   }
   return hits;
@@ -515,7 +561,13 @@ export function listOutboundIdentityMappings(taskId: number): Array<{
  * 自由文本里夹带的代号 → 字段代号还原为可读字段名，其余还原为本地名称。
  * 代号来源与出境时同一份清单（HMAC 可复算），外加本任务 FIELD_ALIAS 台账。
  */
-export function restoreOutboundIdentityPayload<T>(taskId: number, payload: T): T {
+export interface OutboundIdentityRestoreEntry {
+  alias: string;
+  canonical: string;
+  readable: string;
+}
+
+export function captureOutboundIdentityRestoreEntries(taskId: number): OutboundIdentityRestoreEntry[] {
   const inventory = buildInventory(taskId);
   const db = getDatabase();
   const nameByCode = new Map<string, string>();
@@ -534,7 +586,6 @@ export function restoreOutboundIdentityPayload<T>(taskId: number, payload: T): T
 
   const structural = new Map<string, string>();
   const readable = new Map<string, string>();
-  for (const row of legacyMaterialAliases(db, taskId)) { structural.set(row.alias,row.name);readable.set(row.alias,row.name); }
   for (const token of inventory.tokens) {
     // 还原给本地看的用库里原文写法（⑰：NFKC 形式会把「℃」显示成「°C」）。
     const localText = token.surfaces.find(surface => surface !== token.value) ?? token.value;
@@ -549,6 +600,13 @@ export function restoreOutboundIdentityPayload<T>(taskId: number, payload: T): T
       readable.set(row.desensitized_value, nameByCode.get(row.original_field_code) ?? row.original_field_code);
     }
   }
+  return [...structural].map(([alias, canonical]) => ({ alias, canonical, readable: readable.get(alias) ?? canonical }));
+}
+
+export function restoreOutboundIdentityPayload<T>(taskId: number, payload: T, snapshot?: readonly OutboundIdentityRestoreEntry[]): T {
+  const entries = snapshot ?? captureOutboundIdentityRestoreEntries(taskId);
+  const structural = new Map(entries.map(row => [row.alias, row.canonical]));
+  const readable = new Map(entries.map(row => [row.alias, row.readable]));
   // \u2473-b\uff1a\u6309\u5df2\u77e5\u4ee3\u53f7\u505a\u7cbe\u786e\u5b50\u4e32\u66ff\u6362\uff08\u957f\u7684\u5148\u66ff\uff09\u3002\u6b64\u524d\u7528\u6b63\u5219\u731c\u4ee3\u53f7\u8d77\u70b9\uff0c\u524d\u7f00\u5141\u8bb8\u4e2d\u6587\uff0c
   // \u8d2a\u5a6a\u5339\u914d\u628a\u300c\u5355\u51437\u5bc6\u76f8\u6e29\u5ea6F_1677\u2026\u300d\u6574\u6bb5\u541e\u8fdb\u53bb\uff0c\u5728\u6e05\u5355\u91cc\u67e5\u4e0d\u5230\u800c\u539f\u6837\u6b8b\u7559\uff08\u88c5\u673a\u5b9e\u6d4b\uff09\u3002
   // \u4ee3\u53f7\u672c\u8eab\u662f\u968f\u673a\u5341\u516d\u8fdb\u5236\u4e32\uff0c\u4e0d\u4f1a\u4e0e\u6b63\u5e38\u6587\u5b57\u78b0\u649e\u3002

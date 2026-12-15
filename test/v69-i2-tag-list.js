@@ -159,6 +159,29 @@ app.whenReady().then(async () => {
       assert.ok(db.prepare("SELECT 1 FROM audit_logs WHERE action_code LIKE '%MAPPING%' ORDER BY id DESC LIMIT 1").get(), '发布须留审计');
     });
 
+    await test('R51 位号模板跳过第 5 行示例，补导合并既有位号', async () => {
+      const XLSX = require('xlsx');
+      const { handoverTemplateService } = require('../dist/services/handover-template-service');
+      const definition = handoverTemplateService.listDefinitions().find(item => item.id === 'tag-register');
+      const workbook = handoverTemplateService.createWorkbook(definition, []);
+      const meta = field('fcc_rxn_temp');
+      const formal = ['V70-EXTRA', meta.field_name, '', '温度', meta.unit, 0, 600, 0.5, '', ''];
+      XLSX.utils.sheet_add_aoa(workbook.Sheets['填报数据'], [formal], { origin: 'A6' });
+      const file = path.join(dir, definition.fileName);
+      XLSX.writeFile(workbook, file);
+      const pv = await handlers.get('tagList:preview')({}, { file_path: file, process_code: pc });
+      assert.strictEqual(pv.ok, true, JSON.stringify(pv));
+      assert.deepStrictEqual(pv.data.rows.map(row => [row.row, row.tag]), [[6, 'V70-EXTRA']]);
+      const result = await handlers.get('tagList:publish')({}, { file_path: file, process_code: pc, choices: [] }, token);
+      assert.strictEqual(result.ok, true, JSON.stringify(result));
+      assert.strictEqual(result.data.published, 1);
+      const { readTagListMappings } = require('../dist/services/tag-list-registry');
+      const tags = readTagListMappings(db, pc);
+      assert.ok(tags.has('V70-EXTRA'));
+      assert.equal(tags.size, 30);
+      assert.ok(Object.keys(TRUTH).every(tag => tags.get(tag)?.field_code === TRUTH[tag]));
+    });
+
     let reportFile = null;
     await test('① 带点表时报表首份零必答题：面板预选后确认可用、没有「还差」原因；表外列默认以后再说；导入条数正确', async () => {
       reportFile = write('report-1.csv', reportLines());
@@ -227,7 +250,7 @@ app.whenReady().then(async () => {
       const report = db.prepare("SELECT profile_id, version, current_mapping_revision FROM source_profiles WHERE source_system_code='OPERATOR_FILE' AND process_code=?").get(pc);
       const current = db.prepare('SELECT raw_tag, field_code, scale_factor, offset_value, source_unit, target_unit FROM source_profile_mappings WHERE profile_id=? AND profile_version=? AND mapping_revision=?')
         .all(report.profile_id, report.version, report.current_mapping_revision)
-        .map(m => (m.raw_tag === 'TI-1002' ? { ...m, field_code: 'fcc_rxn_temp' } : m))
+        .map(m => (m.raw_tag === 'TI-1002' ? { ...m, scale_factor: 0.001, offset_value: 0.25 } : m))
         .map(m => ({ ...m, legacy_mapping_id: null, authority_rank: 1000, substitution_order: 0 }));
       const impact = revisions.previewRevisionImpact({ profile_id: report.profile_id, profile_version: report.version, expected_mapping_revision: report.current_mapping_revision, proposed_mappings: current });
       profiles.publishMappingRevision({
@@ -239,6 +262,11 @@ app.whenReady().then(async () => {
       const d = decisionOf(pv, 'TI-1002');
       assert.deepStrictEqual([d.disposition, d.reason.code], ['BLOCKED', 'TAG_LIST_CONFLICT'], JSON.stringify(d.reason));
       assert.ok(d.evidence.some(e => e.summary === '工厂位号表登记的对应'), '阻断须列出位号表一方');
+      const sameField = TRUTH['TI-1002'];
+      const tagList = write('clash-conversion.csv', ['位号,字段编码', `TI-1002,${sameField}`]);
+      const tagPreview = await handlers.get('tagList:preview')({}, { file_path: tagList, process_code: pc });
+      assert.equal(tagPreview.data.rows[0].status, 'BLOCKED');
+      assert.match(tagPreview.data.rows[0].note, /0\.001.*0\.25/);
     });
 
     // ── ⑥ 向导一步 ─────────────────────────────────────────────────────────

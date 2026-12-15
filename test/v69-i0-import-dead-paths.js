@@ -36,7 +36,7 @@ function walk(dir, ext, out = []) {
 }
 
 app.whenReady().then(async () => {
-  const dir = fs.mkdtempSync(path.join('E:/CogniG-scratch', 'cogni-v69-i0-'));
+  const dir = fs.mkdtempSync(path.join(require('./helpers/qa-scratch')('E:/CogniG-scratch'), 'cogni-v69-i0-'));
   app.setPath('userData', dir);
   const oldHandle = ipcMain.handle;
   let exitCode = 1;

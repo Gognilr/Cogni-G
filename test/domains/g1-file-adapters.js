@@ -373,6 +373,7 @@ async function run({
         fs.copyFileSync(g1Base, g1Up);
         try {
           const d = new BetterSqliteG1(g1Up);
+          require('./migration-reliability').reverseEvidenceFixturePacks(d, migG1);
           require('../helpers/reverse-v117-fixture')(d,migG1); d.exec(migG1.V60_REVERSE_SQL + migG1.V59_REVERSE_SQL + V48_REVERSE_SQL);
           d.pragma('user_version = 47');
           revStateG1 = {

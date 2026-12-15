@@ -47,22 +47,29 @@ function boot(tasks, extra) {
       formatUtcDate: (v) => String(v || ''),
       taskListFilter: filter,
       currentPageSize: 20,
-      currentOperatorName: '测试员',
+      currentOperatorName: '测试员', currentUserInfo:{id:14}, currentPage:'page-task-center', _navSeq:0, _appLockActive:false, isPageAllowedForCurrentRole:id=>id==='page-decision-center',
       taskTypeLabels: { goal_achievement: '目标达成' },
       taskStatusLabels: STATUS_LABELS,
       taskStatusTags: {},
-      switchPage: (id) => { state.pages.push(id); },
+      switchPage: (id,opts) => { state.pages.push(id); state.opts=opts; },
       window: {
         api: {
           graph: { listProcesses: async () => ({ ok: true, data: [{ process_code: 'p1', process_name: '演示工艺' }] }) },
           task: {
             list: async (params) => { state.listCalls.push(params); return { tasks, total: tasks.length }; },
-            clone: async (...args) => { state.cloneCalls.push(args); if (state.cloneFails) throw new Error('clone failed'); return { ok: true }; },
+            clone: async (...args) => { state.cloneCalls.push(args); if (state.cloneFails) throw new Error('clone failed');
+              if ('reply' in state) return state.reply;
+              return {id:819, task_code:'NEW-819', task_source:'history_copy', creator_user_id:14, task_status:'draft', outbound_permission:false}; },
           },
         },
       },
     }, extra || {}),
   );
+  // 从实际页面壳获取访问代次与统一决策入口；不以伪造的全局任务号证明导航成功。
+  const app=fs.readFileSync(path.join(__dirname,'../src/renderer/app.js'),'utf8');
+  const visits=app.slice(app.indexOf('function _beginPageVisit('),app.indexOf('function _markPageEdit('));
+  const open=app.match(/window\.openDecisionForTask = function[\s\S]*?\n};/)[0];
+  require('vm').runInContext(visits+'\n'+open+'\n_beginPageVisit(currentPage).ready=true;',env.context);
   return { env, el, state, filter };
 }
 
@@ -108,7 +115,11 @@ const ALL = Object.keys(STATUS_LABELS).map((s, i) => row(i + 1, s));
     const { env, state } = boot(ALL);
     env.actions['task.gotoStagePage'](6, 'decision');
     assert.strictEqual(JSON.stringify(state.pages), JSON.stringify(['page-decision-center']));
-    assert.strictEqual(env.window.currentDecisionTaskId === undefined ? env.context.currentDecisionTaskId : env.window.currentDecisionTaskId, 6, '应把该任务设为当前决策任务');
+    assert.strictEqual(state.opts.decisionTaskId,6,'必须随导航绑定本任务');
+    env.context._appLockActive=true;
+    env.actions['task.gotoStagePage'](7,'decision');
+    assert.strictEqual(state.pages.length,1,'锁屏不得跳转');
+    env.context._appLockActive=false;
     env.actions['task.gotoStagePage'](9, 'feedback');
     assert.strictEqual(state.pages[1], 'page-feedback-center');
   });
@@ -121,17 +132,38 @@ const ALL = Object.keys(STATUS_LABELS).map((s, i) => row(i + 1, s));
   });
 
   await test('⑥ 决策页克隆：调用后端 task.clone，成功跳到任务中心；失败不跳页', async () => {
-    const ok = boot(ALL);
+    const ok = boot(ALL,{currentPage:'page-decision-center'});
     await ok.env.actions['dec.cloneTask'](6);
     assert.strictEqual(ok.state.cloneCalls.length, 1);
     assert.strictEqual(ok.state.cloneCalls[0][0], 6);
     assert.strictEqual(JSON.stringify(ok.state.pages), JSON.stringify(['page-task-center']), '成功后应跳到任务中心');
-    const bad = boot(ALL); bad.state.cloneFails = true;
+    const bad = boot(ALL,{currentPage:'page-decision-center'}); bad.state.cloneFails = true;
     await bad.env.actions['dec.cloneTask'](6);
     assert.strictEqual(bad.state.pages.length, 0, '克隆失败不应跳页');
     assert.ok(bad.env.toasts.some((t) => t.type === 'error'), '克隆失败应提示');
     const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'pages', 'page-decision-center.js'), 'utf8');
-    assert.ok(/dec\.cloneTask/.test(src) && /克隆任务（用同样数据再分析）/.test(src), '决策详情顶栏应有克隆按钮');
+    assert.ok(/gwAction\('dec\.cloneTask', taskId\)/.test(src) && /复制任务设置/.test(src) && /不复制输入表或外发许可/.test(src), '决策详情顶栏需有真实复制设置按钮和范围');
+    assert.doesNotMatch(src,/用同样数据再分析|复制本任务的数据/);
+    assert.ok(ok.env.toasts.some(t=>t.type==='success' && /NEW-819.*未复制输入数据/.test(t.message)));
+    const draft={id:819,task_code:'NEW-819',task_source:'history_copy',creator_user_id:14,task_status:'draft',outbound_permission:false};
+    for(const reply of [null,{ok:true},{...draft,id:6},{...draft,creator_user_id:4},{...draft,task_source:'manual'},
+        {...draft,task_status:'archived'},{...draft,outbound_permission:true},{...draft,task_code:' '}]) {
+      const x=boot(ALL,{currentPage:'page-decision-center'});x.state.reply=reply;
+      await x.env.actions['dec.cloneTask'](6);
+      assert.equal(x.state.pages.length,0);
+      assert.ok(x.env.toasts.some(t=>t.type==='error'));
+      assert.ok(!x.env.toasts.some(t=>t.type==='success'));
+    }
+    for (const leave of [e=>{e.context.currentPage='page-dashboard';},e=>{e.context.currentUserInfo={id:14};},
+        e=>{e.window._currentDecisionTaskId=17;}]) {
+      const x=boot(ALL,{currentPage:'page-decision-center'});let respond;x.state.reply=new Promise(r=>{respond=r;});
+      const pending=x.env.actions['dec.cloneTask'](6);
+      const duplicate=x.env.actions['dec.cloneTask'](6);
+      leave(x.env);respond(draft);await Promise.all([pending,duplicate]);
+      assert.equal(x.state.cloneCalls.length,1);assert.equal(x.state.pages.length,0);assert.equal(x.env.toasts.length,0);
+    }
+    const fb=boot(ALL,{currentPage:'page-feedback-center'});await fb.env.call('cloneTask',6);
+    assert.equal(fb.state.pages[0],'page-task-center');
   });
 
   console.log(`[V68-S1-TASK-CENTER-STAGES] ${passed}/${passed + failed} 通过`);

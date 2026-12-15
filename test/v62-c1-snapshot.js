@@ -174,6 +174,9 @@ app.whenReady().then(() => {
     assert.strictEqual(db.prepare("SELECT COUNT(*) AS n FROM production_evidence_snapshots WHERE snapshot_contract_version=2").get().n, 1);
     assert.strictEqual(db.prepare("SELECT COUNT(*) AS n FROM artifact_versions WHERE kind='EVIDENCE_SNAPSHOT'").get().n, 1);
 
+    if (process.env.COGNI_SYNTHETIC_W51 === '1') require('./v70-w51-lock-checks')({
+      db,gate,artifacts,baseInput,first,firstRow,processCode,otherProcessCode,fieldCode,actor,taskId,batchId,
+    });
     const idempotent = gate.createV2(baseInput());
     assert.deepStrictEqual(idempotent, first, 'same canonical facts must reuse the same snapshot/artifact');
 

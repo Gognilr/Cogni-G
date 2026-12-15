@@ -52,24 +52,29 @@ export interface TrainingAction {
     oodFlag: boolean;
     confidence: number | null;
     warnings: string[];
+    /** 旧会话缺少这些依据时不能补猜。 */
+    qualityProgress?: number | null;
+    rulesDeterminate?: boolean;
+    hardViolation?: boolean;
     ruleConsequences: Array<{
       fieldCode: string;
       level: 'HARD_VIOLATION' | 'SOFT_WARNING' | 'PASS';
       description: string;
       descriptionEn?: string;
-      actualValue: number;
-      limitValue: number;
+      actualValue: number | null;
+      limitValue: number | null;
     }>;
   };
 }
 
 export interface TrainingScore {
-  safety: number;
-  quality: number;
+  safety: number | null;
+  quality: number | null;
+  hardSteps?: number[];
   /** 经济下线时为 null：该维不参与评分。 */
   economy: number | null;
   energy: number | null;
-  total: number;
+  total: number | null;
   weights: { safety: number; quality: number; economy: number; energy: number };
 }
 
@@ -129,6 +134,7 @@ export class TrainingService {
     if (!scenario || !scenario.task_id) throw new Error(`训练会话 ${sessionId} 缺少任务工况`);
     const overrides = this.normalizeOverrides(overridesRaw);
     const bookId = this.parseOptionalPositiveInt(bookIdRaw, 'bookId');
+    const detail = processRepository.getTaskDetail(scenario.task_id);
     const result: TrainingWhatIfResult = isEconomicsEnabled()
       ? await whatIfService.run({ taskId: scenario.task_id, overrides, bookId })
       : { ...(await whatIfPredictService.predict({ taskId: scenario.task_id, overrides })), deltaProfit: null, deltaEnergyCost: null };
@@ -137,7 +143,21 @@ export class TrainingService {
       overrides,
       result: this.summarizeResult(result),
     };
-    const actions = this.parseActions(session.actions_json);
+    if (result.stale) throw new Error('推演已过期，请重新推演');
+    const changed = scenario.adjustable_fields.some(field =>
+      Number.isFinite(overrides[field.fieldCode]) && overrides[field.fieldCode] !== field.currentValue);
+    try {
+      action.result.qualityProgress = changed ? this.qualityProgress(scenario, detail, result) : null;
+    } catch {
+      // 参照缺失时不能丢掉本次违规，也不能用默认分代替。
+      action.result.qualityProgress = null;
+    }
+    // 推演是异步的；从最新回执同步追加，不能用旧数组覆盖并发完成的违规步骤。
+    const latest = this.getRequiredSession(sessionId);
+    if (latest.scenario_json !== session.scenario_json) {
+      throw new Error('训练工况已变化，请重新推演');
+    }
+    const actions = this.parseActions(latest.actions_json);
     actions.push(action);
     getDatabase().prepare('UPDATE training_sessions SET actions_json = ?, score_json = NULL, report_json = NULL WHERE id = ?')
       .run(JSON.stringify(actions), sessionId);
@@ -193,26 +213,82 @@ export class TrainingService {
     return this.parsePositiveInt(row.linked_task_id, 'linked_task_id');
   }
 
-  private scoreActions(actions: TrainingAction[]): TrainingScore {
-    const weights = this.scoreWeights();
-    const last = actions.length ? actions[actions.length - 1].result : null;
-    const warnings = last ? last.warnings || [] : [];
-    const redlinePenalty = warnings.some(w => /红线|越限|超出/.test(w)) ? 25 : 0;
-    const safety = this.clampScore(100 - warnings.length * 10 - (last && last.oodFlag ? 20 : 0) - redlinePenalty);
-    const yieldValues = last ? Object.values(last.deltaYield || {}) : [];
-    const avgYieldPenalty = yieldValues.length
-      ? yieldValues.reduce((sum, v) => sum + Math.abs(this.num(v)), 0) / yieldValues.length
-      : 0;
-    const quality = this.clampScore(100 - avgYieldPenalty * 5);
-    const economy = weights.economy > 0 ? this.deltaScore(last && last.deltaProfit !== null ? last.deltaProfit : 0, 200) : null;
-    const energy = weights.energy > 0 ? this.deltaScore((last && last.deltaEnergyCost !== null) ? -last.deltaEnergyCost : 0, 100) : null;
-    const total = this.round2(
-      safety * weights.safety +
-      quality * weights.quality +
-      (economy ?? 0) * weights.economy +
-      (energy ?? 0) * weights.energy
+  // 只比较本次推演前已有的明确产品点目标。保存归一后的进展，不在结算时用新配置反算旧行动。
+  private qualityProgress(
+    scenario: TrainingScenario,
+    detail: ReturnType<typeof processRepository.getTaskDetail>,
+    result: TrainingWhatIfResult,
+  ): number | null {
+    if (!detail || detail.task.id !== scenario.task_id || !scenario.process_code ||
+        detail.task.process_code !== scenario.process_code || result.degraded || result.stale ||
+        result.oodFlag !== false || (result.oodState && result.oodState !== 'in_dist')) return null;
+    const rows = detail.product_result_values;
+    const targets = rows.filter(row => row.target_value_number != null || row.target_value_text?.trim());
+    if (!targets.length) return null;
+    const lookup = getDatabase().prepare(
+      'SELECT unit, safe_range_min, safe_range_max FROM field_dictionary WHERE field_code = ?'
     );
-    return { safety, quality, economy, energy, total, weights };
+    let sum = 0;
+    for (const row of targets) {
+      const code = row.field_code;
+      const target = row.target_value_number;
+      const base = row.actual_value_number ?? row.current_value_number;
+      const predicted = result.predicted[code];
+      // 数值零是合法目标。文本、同码多行、跨来源碰撞、缺失预测都不能靠猜测补齐。
+      if (!code || row.task_id !== scenario.task_id || row.target_value_text?.trim() ||
+          row.evidence_state === 'mismatch' || row.evidence_state === 'scaleup_basis' ||
+          rows.filter(other => other.field_code === code).length !== 1 ||
+          detail.raw_material_metrics.some(other => other.field_code === code) ||
+          detail.process_metric_values.some(other => other.field_code === code) ||
+          typeof target !== 'number' || !Number.isFinite(target) ||
+          typeof base !== 'number' || !Number.isFinite(base) || !Number.isFinite(predicted) ||
+          !Number.isFinite(result.deltaYield[code]) ||
+          result.deltaYield[code] !== whatIfPredictService.round4(predicted - base) ||
+          ('baseValues' in result && result.baseValues[code] !== base)) return null;
+      const meta = lookup.get(code) as { unit: string | null; safe_range_min: number | null; safe_range_max: number | null } | undefined;
+      if (!meta || !row.unit?.trim() || meta.unit?.trim() !== row.unit.trim()) return null;
+      const lo = meta.safe_range_min, hi = meta.safe_range_max;
+      if (typeof lo !== 'number' || typeof hi !== 'number' || !Number.isFinite(hi - lo) || hi <= lo ||
+          target < lo || target > hi || predicted < lo || predicted > hi || base < lo || base > hi) return null;
+      sum += (Math.abs(base - target) - Math.abs(predicted - target)) / (hi - lo);
+    }
+    return sum / targets.length;
+  }
+
+  private scoreActions(actions: TrainingAction[]): TrainingScore {
+    if (!actions.length || actions.some(action => !action?.result || !action.overrides ||
+        !Object.entries(action.overrides).some(([key, value]) => key.trim() && Number.isFinite(value)))) {
+      throw new Error('请先完成有效推演再评分');
+    }
+    const weights = this.scoreWeights();
+    const last = actions[actions.length - 1].result;
+    const hardSteps: number[] = [];
+    let worstPenalty = 0;
+    let checked = true;
+    actions.forEach(({ result }, index) => {
+      const consequences = result.ruleConsequences || [];
+      const hard = result.hardViolation || consequences.some(item => item.level === 'HARD_VIOLATION');
+      if (hard) hardSteps.push(index + 1);
+      if (result.rulesDeterminate !== true) checked = false;
+      const warnings = result.warnings || [];
+      const soft = consequences.some(item => item.level === 'SOFT_WARNING');
+      const penalty = Math.max(warnings.length, soft ? 1 : 0) * 10 + (result.oodFlag ? 20 : 0);
+      worstPenalty = Math.max(worstPenalty, penalty);
+    });
+    // 不按步数均摊，否则在违规后反复推演即可抹平扣分。未完整校核不假报安全。
+    const safety = checked ? this.clampScore(100 - worstPenalty - hardSteps.length * 25) : null;
+    const progress = last.qualityProgress;
+    const quality = typeof progress === 'number' && Number.isFinite(progress) && Math.abs(progress) <= 1
+      ? this.clampScore(50 + 50 * progress) : null;
+    const economy = weights.economy > 0 && last.deltaProfit !== null && Number.isFinite(last.deltaProfit)
+      ? this.deltaScore(last.deltaProfit, 200) : null;
+    const energy = weights.energy > 0 && last.deltaEnergyCost !== null && Number.isFinite(last.deltaEnergyCost)
+      ? this.deltaScore(-last.deltaEnergyCost, 100) : null;
+    const total = safety === null || quality === null || (weights.economy > 0 && economy === null) ||
+      (weights.energy > 0 && energy === null) || (hardSteps.length && !weights.safety) ? null :
+      this.clampScore(safety * weights.safety + quality * weights.quality +
+        (economy ?? 0) * weights.economy + (energy ?? 0) * weights.energy);
+    return { safety, quality, economy, energy, total, weights, hardSteps };
   }
 
   private scoreWeights(): TrainingScore['weights'] {
@@ -259,7 +335,13 @@ export class TrainingService {
       oodFlag: !!result.oodFlag,
       confidence: typeof result.confidence === 'number' && isFinite(result.confidence) ? this.round4(result.confidence) : null,
       warnings: Array.isArray(result.warnings) ? result.warnings.slice(0, 8) : [],
-      ruleConsequences: Array.isArray(result.ruleCheck?.violations) ? result.ruleCheck.violations.slice(0, 12).map(item => ({
+      hardViolation: result.ruleCheck?.violations?.some(item => item.violation_level === 'HARD_VIOLATION') === true,
+      rulesDeterminate: result.ruleCheck?.determinate === true &&
+        Array.isArray(result.ruleCheck.violations) &&
+        (result.ruleCheck.passed === true || result.ruleCheck.violations.some(item => item.violation_level !== 'PASS')),
+      ruleConsequences: Array.isArray(result.ruleCheck?.violations) ? result.ruleCheck.violations
+        .slice().sort((a, b) => Number(b.violation_level === 'HARD_VIOLATION') - Number(a.violation_level === 'HARD_VIOLATION'))
+        .slice(0, 12).map(item => ({
         fieldCode: item.field_code,
         level: item.violation_level,
         description: item.rule_description,

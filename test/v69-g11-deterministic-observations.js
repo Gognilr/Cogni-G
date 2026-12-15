@@ -9,7 +9,7 @@ const { app } = require('electron');
 const Module = require('module');
 
 const root = process.env.COGNIG_REPO_ROOT || path.resolve(__dirname, '..');
-const scratch = 'E:/CogniG-scratch/v69-luna-g11-20261017';
+const scratch = require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-luna-g11-20261017');
 const sampleTime = '2026-06-01T00:00:00';
 let passed = 0, failed = 0;
 
@@ -172,8 +172,37 @@ app.whenReady().then(() => {
     derive(decisionLow, [{ tag: 'DECISION-LOW', field: 'fcc_rm_vgo_density' }], ['fcc_rm_vgo_density']);
     check('G11_VALID_MANUAL_REPLACE_PRESERVED', () => {
       assert.strictEqual(snapshot('fcc_rm_vgo_density').value, 110, '有效的 REPLACE 裁决须优先于默认 batch_id winner');
+      assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM historian_observation_conflicts
+        WHERE field_code='fcc_rm_vgo_density' AND sampled_at=? AND status='OPEN'`).get(sampleTime).n, 0,
+      '采纳新值后旧回执不得以反向组合重生同一冲突');
       assert.strictEqual(db.prepare('SELECT status FROM historian_observation_conflicts WHERE conflict_id=?').get(decision.conflict_id).status,
         'RESOLVED_REPLACE', '重判不得改写已裁决历史行');
+    });
+
+    check('V70_SAME_COLUMN_SECOND_RETAINS_LAST_AND_KEEPS_RAW_HISTORY', () => {
+      const id = batch('same-column-last', '87');
+      const first = '2026-06-01T08:00:00';
+      const second = '2026-06-01T08:00:01';
+      raw.writeRawColumn(db, id, { tag: 'SAME-COLUMN', columnIndex: 50 }, [
+        { sampledAt: first, value: 10 }, { sampledAt: first, value: 12 },
+        { sampledAt: second, value: 30 }, { sampledAt: first, value: 14 },
+      ]);
+      const result = derive(id, [{ tag: 'SAME-COLUMN', field: 'fcc_rm_vgo_density' }], ['fcc_rm_vgo_density']);
+      assert.strictEqual(result.collapsed, 2);
+      assert.strictEqual(point('fcc_rm_vgo_density', first).value, 14);
+      assert.deepStrictEqual(point('fcc_rm_vgo_density', first).openConflicts, []);
+      assert.deepStrictEqual(raw.readRawReadings(db, id).map(reading => reading.value), [10, 12, 30, 14]);
+    });
+
+    check('V70_NEAR_EQUAL_ROUNDING_DOES_NOT_REPORT_CONFLICT', () => {
+      const base = batch('rounding-base', '88');
+      const near = batch('rounding-near', '89');
+      const at = '2026-06-01T08:00:02';
+      write(base, 'ROUND', 51, 100, at);
+      write(near, 'ROUND', 51, 100.00000001, at);
+      derive(base, [{ tag: 'ROUND', field: 'fcc_rm_vgo_density' }], ['fcc_rm_vgo_density']);
+      assert.strictEqual(derive(near, [{ tag: 'ROUND', field: 'fcc_rm_vgo_density' }], ['fcc_rm_vgo_density']).conflicts, 0);
+      assert.deepStrictEqual(point('fcc_rm_vgo_density', at).openConflicts, []);
     });
     historian.deleteBatch(decisionHigh);
     check('G11_INVALIDATED_MANUAL_DECISION_FALLS_BACK_WITH_HISTORY_RETAINED', () => {

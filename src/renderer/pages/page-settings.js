@@ -58,11 +58,12 @@ async function renderSettings() {
   if (currentPage !== 'page-settings') return;
   var el = getPageContentEl();
   if (!el) return;
-  var allSettings = {};
+  var allSettings = { _securityReadFailed: true };
   try {
     var settingResult = await window.api.settingsControl.listPreferences();
-    allSettings = gwUnwrap(settingResult, {}) || {};
-  } catch (e) { /* ignore */ }
+    var prefs = gwUnwrap(settingResult, null);
+    if (prefs && typeof prefs === 'object' && !Array.isArray(prefs)) allSettings = prefs;
+  } catch (e) { /* 读取失败，通知和锁屏不以默认值冒充现状。 */ }
   var currentTheme = allSettings.theme || 'dark';
 
   var groups = _settingsNavGroups();
@@ -104,6 +105,7 @@ function renderSettingsTabContent(allSettings, currentTheme) {
   } else if (currentSettingsTab === 'security') {
     tabEl.innerHTML = renderSecuritySection(allSettings);
     _settingsBindSecurityMultiListeners();
+    _loadSettingsSecurityProfile();
   } else if (currentSettingsTab === 'watermark') {
     tabEl.innerHTML = renderWatermarkSection(allSettings);
     _settingsBindWatermarkMultiListeners();
@@ -419,7 +421,8 @@ window.stSetToggle = async function(button) {
   var value = button && button.dataset ? button.dataset.settingValue : '';
   if (key === 'font_size') await setFontSize(value);
   else if (key === 'density') setDensity(value);
-  else if (['tray_on_close', 'desktop_notifications'].indexOf(key) !== -1) saveSetting(key, value);
+  else if (key === 'desktop_notifications') return _saveSecurityPreference(button, key, value);
+  else if (key === 'tray_on_close') saveSetting(key, value);
   else return;
   renderSettings();
 };
@@ -484,6 +487,8 @@ function renderAppearanceSection(allSettings, currentTheme) {
             _stSelOpt('iso',   currentDateFmt, 'YYYY-MM-DD HH:mm') +
             _stSelOpt('cn',    currentDateFmt, t('MM月DD日 HH:mm')) +
             _stSelOpt('short', currentDateFmt, 'MM-DD HH:mm') +
+            _stSelOpt('YYYY/MM/DD', currentDateFmt, 'YYYY/MM/DD HH:mm') +
+            _stSelOpt('DD/MM/YYYY', currentDateFmt, 'DD/MM/YYYY HH:mm') +
           '</select>') +
       '</div>' +
     '</div>' +
@@ -493,14 +498,18 @@ function renderAppearanceSection(allSettings, currentTheme) {
 // ── 安全与通知（密码/关闭/通知 + 通用系统参数）────────────────────────────────
 function renderSecuritySection(allSettings) {
   var trayOnClose    = allSettings.tray_on_close || 'minimize';
-  var desktopNotif   = allSettings.desktop_notifications || '1';
-  var defaultTimeout = allSettings.default_api_timeout || '120';
+  var desktopNotif = allSettings.desktop_notifications;
+  var minutes = allSettings.auto_lock_minutes;
+  var unavailable = allSettings._securityReadFailed === true;
+  var unknown = '<span role="alert">' + t('设置读取失败，当前状态未知，请重新打开设置。') + '</span>';
+  var canConfigureModels = typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role === 'admin';
   return '<div class="settings-zone-2col">' +
     '<div class="settings-card">' +
       '<div class="settings-card-header">' + t('安全与通知') + '</div>' +
       '<div class="settings-card-body">' +
         _stRow(t('修改密码'), t('修改当前登录用户的密码'),
           '<button class="btn btn-outline btn-sm" ' + gwAction('settings.showChangePasswordModal') + '>' + t('修改') + '</button>') +
+        (canConfigureModels ? '<div id="settingsSecurityProfile" aria-live="polite">' + t('加载中...') + '</div>' : '') +
         // 说明：操作人署名改由登录用户体系提供
         '<div style="padding:8px 0;font-size:calc(11px * var(--font-scale));color:var(--text-muted);border-bottom:1px solid var(--border-light);margin-bottom:4px">' +
           t('任务署名与操作审计已统一使用') + '<strong>' + t('当前登录用户') + '</strong>' + t('。账户的新建、停用、重置密码、角色调整请前往「用户管理」标签页。') +
@@ -510,8 +519,9 @@ function renderSecuritySection(allSettings) {
             _stToggleBtn('tray_on_close', 'minimize', trayOnClose, t('最小化托盘')) +
             _stToggleBtn('tray_on_close', 'exit',     trayOnClose, t('直接退出')) +
           '</div>') +
-        _stRow(t('桌面通知'), t('任务状态变更时弹出系统通知'),
-          '<div style="display:flex;gap:6px">' +
+        _stRow(t('桌面通知'), t('仅在后台分析完成或失败时通知'),
+          unavailable ? unknown : '<div style="display:flex;gap:6px">' +
+            (desktopNotif == null ? '<span role="alert">' + t('通知设置损坏，暂不发送，请重新选择') + '</span>' : '') +
             _stToggleBtn('desktop_notifications', '1', desktopNotif, t('开启')) +
             _stToggleBtn('desktop_notifications', '0', desktopNotif, t('关闭')) +
           '</div>') +
@@ -520,30 +530,141 @@ function renderSecuritySection(allSettings) {
     '<div class="settings-card">' +
       '<div class="settings-card-header" style="display:flex;align-items:center;gap:6px">' + icon('settings', { size: 15 }) + t('通用') + '</div>' +
       '<div class="settings-card-body">' +
-        _stRow(t('自动锁定（分钟）'), t('无操作后自动锁定'),
-          '<input class="setting-input" id="settingAutoLock" type="number" style="width:70px" value="' + escapeHtml(allSettings.auto_lock_minutes || '30') + '">') +
-        _stRow(t('数据保留（天）'), t('归档任务自动清理'),
-          '<input class="setting-input" id="settingRetention" type="number" style="width:70px" value="' + escapeHtml(allSettings.data_retention_days || '365') + '" ' + gwAction.on('change', 'settings.retentionChange') + '>') +
-        _stRow(t('AI 超时（秒）'), t('模型调用队列超时'),
-          '<input class="setting-input" id="settingApiTimeout" type="number" style="width:70px" value="' + escapeHtml(defaultTimeout) + '">') +
+        _stRow(t('自动锁定（分钟）'), t('空闲后锁定，0 表示关闭（0–240 分钟）'),
+          unavailable ? unknown :
+            (minutes == null ? '<span role="alert">' + t('锁定时长无效，当前不会自动锁定，请重新设置') + '</span>' : '') +
+            '<input class="setting-input" id="settingAutoLock" type="number" min="0" max="240" step="1" style="width:70px" value="' + escapeHtml(minutes || '') + '">') +
+        _stRow(t('归档任务保留'), t('旧版保留天数不会触发自动删除。'), '') +
+        _stRow(t('模型请求超时'), t('按模型分别设置，单位为毫秒。旧版全局秒数不生效。'),
+          canConfigureModels ?
+            '<button type="button" class="btn btn-outline btn-sm" ' + gwAction('settings.switchTab', 'model_config') + '>' + t('模型配置') + '</button>' :
+            '<span>' + t('如需修改，请联系管理员。') + '</span>') +
       '</div>' +
     '</div>' +
   '</div>';
 }
 
-// settingAutoLock / settingApiTimeout 各需 input+change 两个事件（gwAction 每元素只支持单一
-// data-action 绑定），故走普通 addEventListener（渲染后 DOM 已插入），行为与原内联双处理器一致：
-// input 时打「已修改」高亮，change 时才实际调用 saveSetting 落库。
+// 档位不是普通偏好。只在主进程确认当前值后提供一次性的目标动作。
+var _securitySwitchOwner = null;
+var _securityProfileLoad = 0;
+var _settingsUsersLoad = 0;
+async function _loadSettingsSecurityProfile() {
+  var el = document.getElementById('settingsSecurityProfile');
+  if (!el || !currentUserInfo || currentUserInfo.role !== 'admin') return;
+  var actor = currentUserInfo;
+  var seq = ++_securityProfileLoad;
+  var res;
+  try { res = await window.api.settingsControl.getSecurityProfile(); } catch (e) { res = null; }
+  if (seq !== _securityProfileLoad || currentUserInfo !== actor || currentSettingsTab !== 'security' ||
+      document.getElementById('settingsSecurityProfile') !== el) return;
+  var profile = res && res.ok === true && res.data && res.data.profile;
+  if (profile !== 'single_user' && profile !== 'controlled') {
+    el.textContent = t('无法确认安全档位，请重新打开设置。');
+    return;
+  }
+  var single = profile === 'single_user';
+  el.innerHTML = _stRow(t('安全档位'), single ? t('当前：单机档') : t('当前：受控档'),
+    '<button type="button" class="btn btn-outline btn-sm" ' + gwAction('settings.switchSecurityProfile', profile) +
+    (_securitySwitchOwner === actor ? ' disabled' : '') + '>' + (single ? t('切到受控档') : t('切到单机档')) + '</button>');
+}
+
+async function _switchSettingsSecurityProfile(before, button) {
+  var actor = currentUserInfo;
+  if (!actor || actor.role !== 'admin' || _securitySwitchOwner === actor ||
+      (before !== 'single_user' && before !== 'controlled') || !button || button.disabled) return;
+  var stillHere = function() {
+    var el = document.getElementById('settingsSecurityProfile');
+    return actor === currentUserInfo && actor.role === 'admin' && currentPage === 'page-settings' &&
+      currentSettingsTab === 'security' && el && el.contains(button);
+  };
+  if (!stillHere()) return;
+  var next = before === 'single_user' ? 'controlled' : 'single_user';
+  var sent = false;
+  _securitySwitchOwner = actor;
+  button.disabled = true;
+  try {
+    var token = await requestCapabilityToken('settings.securityProfile.switch', next === 'controlled' ?
+      t('受控档将停止自动编排，业务职责须逐项授权，复核类职责不能自授。请输入管理员密码。') :
+      t('单机档将恢复管理员的默认业务职责，并允许符合条件的自动编排。请输入管理员密码。'));
+    if (!token || !stillHere()) return;
+    sent = true;
+    var receipt = await window.api.settingsControl.setSecurityProfile(before, next, token);
+    if (currentUserInfo !== actor) return;
+    if (!receipt || receipt.ok !== true || !receipt.data || receipt.data.profile !== next ||
+        !Number.isSafeInteger(receipt.auditId) || receipt.auditId <= 0) {
+      if (receipt && receipt.errorCode === 'PROFILE_BUSY') {
+        showToast(t('数据引擎正在工作或启停，请稍后再切换。'), 'warning');
+      } else if (receipt && receipt.errorCode === 'PROFILE_READ_GRANTS') {
+        showToast(t('请先在用户管理中核对并撤销已有的本机读表授权。'), 'warning');
+      } else {
+        throw new Error('Unconfirmed profile');
+      }
+      return;
+    }
+    if (typeof window.clearCapabilityTokenCache === 'function') window.clearCapabilityTokenCache();
+    if (window.GwWorkbookReview && typeof window.GwWorkbookReview.dispose === 'function') window.GwWorkbookReview.dispose();
+    ++_settingsUsersLoad;
+    _hideDutyGrant = next === 'single_user';
+    await window._refreshLicenseStatus();
+    if (currentUserInfo !== actor) return;
+    if (currentPage === 'page-settings' && currentSettingsTab === 'users') {
+      await renderUserManagementTab(document.getElementById('settingsTabContent'));
+    }
+    if (currentUserInfo !== actor) return;
+    if (window.__securityProfile !== next) throw new Error('Profile readback failed');
+    if (receipt.data.engineRestoreFailed) showToast(t('已切到单机档，但数据引擎未恢复，请检查服务状态。'), 'warning');
+    else showToast(next === 'controlled' ? t('已切到受控档') : t('已切到单机档'), 'success');
+  } catch (e) {
+    if (currentUserInfo !== actor) return;
+    if (sent && typeof window.clearCapabilityTokenCache === 'function') window.clearCapabilityTokenCache();
+    showToast(t('无法确认安全档位，请重新打开设置。'), 'error');
+  } finally {
+    if (_securitySwitchOwner === actor) _securitySwitchOwner = null;
+    if (currentUserInfo === actor && currentPage === 'page-settings' && currentSettingsTab === 'security') {
+      await _loadSettingsSecurityProfile();
+    }
+  }
+}
+
+// 设置回执确认后才改变锁屏与通知的生效状态。
+async function _saveSecurityPreference(el, key, value) {
+  if (el.disabled) return;
+  var isLock = key === 'auto_lock_minutes';
+  var group = el.parentElement;
+  var controls = isLock ? [el] : Array.from(group.querySelectorAll('button[data-setting-key="desktop_notifications"]'));
+  var previous = el.defaultValue;
+  controls.forEach(function(control) { control.disabled = true; });
+  try {
+    if (isLock && (!/^(0|[1-9]\d*)$/.test(value) || Number(value) > 240)) {
+      el.value = previous;
+      showToast(t('请输入 0 至 240 的整数'), 'error');
+      return;
+    }
+    var receipt = await window.api.settingsControl.setPreference(key, value);
+    if (!receipt || receipt.ok !== true || receipt.data !== true) throw new Error('unconfirmed');
+    if (isLock) el.defaultValue = value;
+    else controls.forEach(function(control) {
+      var active = control.dataset.settingValue === value;
+      control.classList.toggle('btn-primary', active);
+      control.classList.toggle('btn-outline', !active);
+    });
+    var warning = group.querySelector('[role="alert"]');
+    if (warning) warning.remove();
+    showToast(t('已保存'), 'success');
+  } catch (e) {
+    if (isLock) el.value = previous;
+    showToast(t('保存失败'), 'error');
+  } finally {
+    if (isLock) el.classList.remove('setting-modified');
+    controls.forEach(function(control) { control.disabled = false; });
+  }
+}
+
 function _settingsBindSecurityMultiListeners() {
   var lockEl = document.getElementById('settingAutoLock');
   if (lockEl) {
     lockEl.addEventListener('input', function () { lockEl.classList.add('setting-modified'); });
-    lockEl.addEventListener('change', function () { saveSetting('auto_lock_minutes', lockEl.value, lockEl); });
-  }
-  var timeoutEl = document.getElementById('settingApiTimeout');
-  if (timeoutEl) {
-    timeoutEl.addEventListener('input', function () { timeoutEl.classList.add('setting-modified'); });
-    timeoutEl.addEventListener('change', function () { saveSetting('default_api_timeout', timeoutEl.value, timeoutEl); });
+    lockEl.addEventListener('change', function () { return _saveSecurityPreference(lockEl, 'auto_lock_minutes', lockEl.value); });
   }
 }
 
@@ -617,7 +738,7 @@ function settingsOpenCorpusExport() {
   // 输入框 id 与原弹层一致，由原函数读取最低质量分。
   var body = '<div class="gw-card" style="padding:14px"><label style="display:block;font-size:calc(12px * var(--font-scale));color:var(--text-secondary)">' + t('最低质量分（可选）') +
     '<input id="corpusExportMinScore" class="form-input" type="number" min="0" max="100" step="1" placeholder="' + escapeHtml(t('留空则不按分数过滤')) + '" style="margin-top:6px"></label>' +
-    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:8px">' + t('已评分但低于阈值的语料不会导出；尚未评分的语料不会被误排除。只有已验证的语料才会进入训练样本。') + '</div></div>';
+    '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);margin-top:8px">' + t('仅导出已采纳定稿且实际反馈达标的本地训练候选。已评分但低于阈值的语料会被排除，未评分的不受分数限制。导出不代表允许外发。') + '</div></div>';
   var footer = '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('取消') + '</button>' +
     '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('settings.exportCorpusSft') + '>' + t('导出指令微调样本') + '</button>' +
     '<button class="btn btn-primary" style="margin-left:8px" ' + gwAction('settings.exportCorpusDpo') + '>' + t('导出优劣偏好对') + '</button>';
@@ -625,13 +746,18 @@ function settingsOpenCorpusExport() {
 }
 
 // ── 演示数据（U2 / V5.1，复用 U1 首启向导的 demo:status/clear 接口） ────────────
+function _settingsDemoBookVisible() {
+  try { return typeof window.moduleEnabled === 'function' && window.moduleEnabled('economics') === true; }
+  catch (_) { return false; }
+}
+
 function renderDemoDataSection() {
   var isAdmin = typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role === 'admin';
   return '<div class="settings-card">' +
       '<div class="settings-card-header">' + t('演示数据') + '</div>' +
       '<div class="settings-card-body" id="settingsDemoDataBody">' +
         '<div class="settings-row">' +
-          '<div class="settings-label"><span>' + t('安装状态') + '</span><span>' + ((typeof window.moduleEnabled === 'function' && !window.moduleEnabled('economics'))
+          '<div class="settings-label"><span>' + t('安装状态') + '</span><span>' + (!_settingsDemoBookVisible()
             ? t('针状焦演示工艺包 + 演示任务/放大/SOP 数据')
             : t('针状焦演示工艺包 + 演示任务/放大/SOP 数据 + 配套价格账套')) + '</span></div>' +
           '<span id="settingDemoStatusText" style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('检测中…') + '</span>' +
@@ -649,22 +775,35 @@ function renderDemoDataSection() {
     '</div>';
 }
 
+var _settingsDemoStatusRequest = 0;
 async function _refreshSettingsDemoStatus() {
+  var ticket = ++_settingsDemoStatusRequest;
   var elText = document.getElementById('settingDemoStatusText');
   if (!elText) return;
-  try {
-    var res = await window.api.demo.status();
-    if (res && res.ok && res.data) {
-      var d = res.data;
-      var detailCount = parseInt(String(d.installed_detail_count || 0), 10);
-      var detailCountText = Number.isFinite(detailCount) && detailCount >= 0 ? detailCount.toLocaleString() : '—';
-      elText.textContent = d.installed
-        ? (t('已安装') + '（' + detailCountText + t(' 行') + '，' + (d.book_active ? t('账套已激活') : t('账套未激活')) + '）')
-        : t('未安装');
-    } else {
-      elText.textContent = t('检测失败');
-    }
-  } catch (e) { elText.textContent = t('检测失败'); }
+  var actor = typeof currentUserInfo === 'undefined' ? null : currentUserInfo;
+  var actorId = actor && actor.id;
+  elText.textContent = t('检测中…');
+  var res;
+  try { res = await window.api.demo.status(); } catch (_) { res = null; }
+  if (ticket !== _settingsDemoStatusRequest || document.getElementById('settingDemoStatusText') !== elText ||
+      actor !== (typeof currentUserInfo === 'undefined' ? null : currentUserInfo) || (actor && actor.id !== actorId)) return;
+  var d = res && res.ok === true && res.data;
+  if (!d || typeof d.installed !== 'boolean') {
+    elText.textContent = t('检测失败');
+    return;
+  }
+  if (!d.installed) {
+    elText.textContent = t('未安装');
+    return;
+  }
+  var count = d.installed_detail_count;
+  var countLabel = Number.isSafeInteger(count) && count >= 0 ? count.toLocaleString() : '—';
+  var book = '';
+  if (_settingsDemoBookVisible()) {
+    book = '，' + (d.book_active === true ? t('账套已激活') :
+      d.book_active === false ? t('账套未激活') : t('检测失败'));
+  }
+  elText.textContent = t('已安装') + '（' + countLabel + t(' 行') + book + '）';
 }
 
 async function settingsClearDemoData() {
@@ -726,6 +865,31 @@ window.applyPageSize = function(size) {
   if (typeof taskListFilter !== 'undefined') { taskListFilter.pageSize = n; taskListFilter.page = 1; }
   if (typeof _feedbackFilter !== 'undefined') { _feedbackFilter.pageSize = n; _feedbackFilter.page = 1; }
 };
+
+// 两个下拉都以主进程成功回执为准；不走会吞掉日期错误的静默保存。
+async function _saveFormatPreference(el, key) {
+  if (el.disabled) return;
+  var next = el.value;
+  var original = Array.from(el.options).find(function (item) { return item.defaultSelected; });
+  var previous = el.dataset.savedFormat || (original || el.options[0]).value;
+  el.disabled = true;
+  try {
+    var result = await window.api.settingsControl.setPreference(key, next);
+    if (!result || result.ok !== true || result.data !== true) {
+      el.value = previous;
+      showToast(t('保存失败'), 'error');
+      return;
+    }
+    el.dataset.savedFormat = next;
+    if (key === 'date_format') applyDateFormat(next);
+    showToast(t('已保存'), 'success');
+  } catch (e) {
+    el.value = previous;
+    showToast(t('保存失败'), 'error');
+  } finally {
+    el.disabled = false;
+  }
+}
 
 window.applyDateFormat = function(fmt) {
   if (typeof currentDateFormat !== 'undefined') currentDateFormat = fmt;
@@ -1321,9 +1485,13 @@ window.settingsDutyGrantHidden = function (profileResponse) {
 };
 async function renderUserManagementTab(tabEl) {
   if (!tabEl) return;
+  var actor = currentUserInfo;
+  var seq = ++_settingsUsersLoad;
   var profileRes = await (window.api.settingsControl && window.api.settingsControl.getSecurityProfile ? window.api.settingsControl.getSecurityProfile() : Promise.resolve(null)).catch(function() { return null; });
-  _hideDutyGrant = window.settingsDutyGrantHidden(profileRes);
+  if (seq !== _settingsUsersLoad || currentUserInfo !== actor || tabEl.isConnected === false) return;
   var res = await window.api.auth.listUsers().catch(function() { return null; });
+  if (seq !== _settingsUsersLoad || currentUserInfo !== actor || tabEl.isConnected === false) return;
+  _hideDutyGrant = window.settingsDutyGrantHidden(profileRes);
   if (!res || res.ok === false) {
     tabEl.innerHTML = '<div class="gw-card p-6"><p style="color:var(--danger)">' + escapeHtml(gwApiErr(res, t('权限不足'))) + '</p></div>';
     return;
@@ -1348,6 +1516,9 @@ async function renderUserManagementTab(tabEl) {
         // 「生产范围授权」按钮里、而该按钮对管理员和当前用户都不渲染 ⇒ 首客机上只有
         // 一个 admin 用户（他自己），于是 J37 把表单里的枚举补全之后，**表单本身仍然
         // 打不开**：模型注册要的 MODEL_VALIDATION + CREATE 还是授不出去。
+        (currentUserInfo && currentUserInfo.role === 'admin' ?
+          '<button class="btn btn-outline btn-xs" ' + gwAction('settings.labVerifiers', u.id, u.username) + '>' + t('化验核验权限') + '</button>' : '') +
+        '<button class="btn btn-outline btn-xs" ' + gwAction('settings.workbookPermission', u.id, u.username) + '>' + t('本机读表授权') + '</button>' +
         (_hideDutyGrant ? '' : '<button class="btn btn-outline btn-xs" ' + gwAction('settings.manageDuties', u.id, u.display_name) + ' style="margin-right:4px">' + t('业务职责授权') + '</button>') +
         (isCurrentUser
           ? '<button class="btn btn-outline btn-xs" ' + gwAction('settings.showChangePasswordModal') + '>' + t('修改密码') + '</button>'
@@ -1478,10 +1649,50 @@ async function _renderScopeModalBody(userId, displayName) {
 // grantAccess 全仓库零调用者，而十余处 assertResourceAccess 一律 fail-closed，
 // 于是权威证据快照、决策候选流水线等能力对所有人永久不可达（管理员也没有旁路）。
 // 这里补上具名 admin 入口；职责分离规则（不得自授复核/批准/验证/激活）仍由服务端把守。
+function _settingsDutyPage(res, userId, displayName, first) {
+  var data = res && res.ok === true && res.data;
+  if (!data || !Array.isArray(data.rows) || data.rows.length > 200 ||
+      !(data.nextCursor === null || typeof data.nextCursor === 'string')) {
+    return '<p role="alert">' + t('业务职责读取失败或已变化，请重新打开。') + '</p>';
+  }
+  var live = data.rows;
+  var granted = live.length
+    ? live.map(function(g) {
+        return '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)">' +
+          '<span style="font-size:calc(12px * var(--font-scale))">' +
+            escapeHtml(g.business_duty) + '　' + escapeHtml(g.action) + '　' +
+            escapeHtml(g.resource_type) + '：' + escapeHtml(String(g.resource_id || '')) +
+          (g.self_review === 1 ? ' · ' + t('本人授予，受控档不生效') : '') + '</span>' +
+          '<button class="btn btn-danger btn-xs" ' + gwAction('settings.revokeDuty', String(g.id), userId, displayName) + '>' + t('回收') + '</button>' +
+        '</div>';
+      }).join('')
+    : '<p style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + t('该用户当前没有任何业务职责授权。没有职责授权就无法发布权威证据快照或推进决策候选。') + '</p>';
+
+  if (!first) granted += '<button type="button" class="btn btn-outline btn-xs" ' +
+    gwAction('settings.dutyPage', userId, displayName, null) + '>' + t('回到首页') + '</button>';
+  if (data.nextCursor) granted += '<button type="button" class="btn btn-outline btn-xs" ' +
+    gwAction('settings.dutyPage', userId, displayName, data.nextCursor) + '>' + t('更早的职责') + '</button>';
+  return granted;
+}
+
+async function _loadEarlierDuties(userId, displayName, cursor, button) {
+  var dialog = document.getElementById('globalModal');
+  var box = dialog && dialog.querySelector('[data-duty-page]');
+  if (!box || !box.contains(button) || box.hasAttribute('aria-busy')) return;
+  if (dialog._dutiesOwner !== currentUserInfo || !currentUserInfo || currentUserInfo.role !== 'admin' ||
+      _hideDutyGrant || currentSettingsTab !== 'users') { box.textContent = ''; return; }
+  box.setAttribute('aria-busy', 'true');
+  var res = await window.api.governance.listDuties(userId, cursor).catch(function() { return null; });
+  if (!box.isConnected || dialog.classList.contains('closing')) return;
+  box.removeAttribute('aria-busy');
+  if (dialog._dutiesOwner !== currentUserInfo || !currentUserInfo || currentUserInfo.role !== 'admin' ||
+      _hideDutyGrant || currentSettingsTab !== 'users') { box.textContent = ''; return; }
+  box.innerHTML = _settingsDutyPage(res, userId, displayName, cursor === null);
+  box.scrollIntoView({ block: 'start' });
+}
+
 async function _renderGovernanceDutyBlock(userId, displayName) {
-  var listRes = await window.api.governance.listDuties(userId).catch(function() { return null; });
-  var grants = (listRes && listRes.ok !== false && Array.isArray(listRes.data)) ? listRes.data : [];
-  var live = grants.filter(function(g) { return !g.revoked_at; });
+  var listRes = await window.api.governance.listDuties(userId, null).catch(function() { return null; });
   // V6.7 J42：这条 IPC 要的是**工艺码字符串**（`batchLineage:list` 的 schema 是
   // `z.string().optional()`），此前传的是 `{ limit: 200 }` ⇒ 服务端一律回「参数 不合法」，
   // 而调用处 `.catch` 成 null、非 ok 也当空数组 ⇒ **生产批次下拉恒空、还不报错**。
@@ -1498,22 +1709,11 @@ async function _renderGovernanceDutyBlock(userId, displayName) {
     return { value: id, label: label };
   }).filter(function(o) { return o.value; });
 
-  var granted = live.length
-    ? live.map(function(g) {
-        return '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)">' +
-          '<span style="font-size:calc(12px * var(--font-scale))">' +
-            escapeHtml(g.business_duty) + '　' + escapeHtml(g.action) + '　' +
-            escapeHtml(g.resource_type) + '：' + escapeHtml(String(g.resource_id || '')) +
-          '</span>' +
-          '<button class="btn btn-danger btn-xs" ' + gwAction('settings.revokeDuty', String(g.id), userId, displayName) + '>' + t('回收') + '</button>' +
-        '</div>';
-      }).join('')
-    : '<p style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + t('该用户当前没有任何业务职责授权。没有职责授权就无法发布权威证据快照或推进决策候选。') + '</p>';
+  var granted = '<div data-duty-page aria-live="polite">' + _settingsDutyPage(listRes, userId, displayName, true) + '</div>';
 
   return '<div>' +
     '<h4 style="margin:0 0 6px;font-size:calc(12px * var(--font-scale))">' + t('业务职责授权') + '</h4>' +
-    // V6.8 单机单人裁定：单机档下管理员自动具备全部业务职责，不必给自己逐项授权；本区只用于操作员账号或受控档。
-    '<p style="color:var(--text-secondary);font-size:calc(11px * var(--font-scale));margin:0 0 8px">' + t('单机模式下管理员账号自动具备全部业务职责，无需在此给自己授权；本区只用于给操作员账号授权。') + '</p>' +
+    '<p style="color:var(--text-secondary);font-size:calc(11px * var(--font-scale));margin:0 0 8px">' + t('受控档按项授权。本人授予的复核、批准、验证或激活职责不生效；如需更换，请先回收，再由其他管理员授予。') + '</p>' +
     granted +
     '<p style="color:var(--text-muted);font-size:calc(11px * var(--font-scale));margin:8px 0">' + t('生产批次的「执行」职责由工艺工程师承担；由已确认批次建任务时自动冻结权威证据快照，需要该职责。') + '</p>' +
     // V6.7 J37：三个枚举此前都被截断了——资源类型只给「生产批次」1/11 种、职责 3/8、动作 3/11。
@@ -1626,11 +1826,17 @@ window.settingsManageScopes = async function(id, displayName) {
  * 入口不可达等于能力不存在（与 V6.4 D1、V6.7 J37 同型，只是死在更外面一层）。
  */
 window.settingsManageDuties = async function(id, displayName) {
+  var owner = currentUserInfo;
+  if (!owner || owner.role !== 'admin' || _hideDutyGrant || currentSettingsTab !== 'users') return;
   showModal(t('业务职责授权 — ') + escapeHtml(displayName), '<p style="color:var(--text-muted)">' + t('加载中…') + '</p>',
     '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('关闭') + '</button>');
+  var loading = document.getElementById('globalModal');
   var body = await _renderGovernanceDutyBlock(id, displayName);
+  if (currentUserInfo !== owner || owner.role !== 'admin' || _hideDutyGrant || currentSettingsTab !== 'users' ||
+      !loading || loading !== document.getElementById('globalModal') || loading.classList.contains('closing')) return;
   showModal(t('业务职责授权 — ') + escapeHtml(displayName), body,
     '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('关闭') + '</button>');
+  document.getElementById('globalModal')._dutiesOwner = owner;
 };
 
 window._doGrantScope = async function(userId, displayName) {
@@ -1841,9 +2047,7 @@ window.submitSuperDevPassword = async function() {
   } catch (e) { errEl.textContent = String(e); errEl.style.display = 'block'; }
 };
 
-window.openClearDatabaseModal = async function() {
-  var token = await requestCapabilityToken('setting.clearDatabase');
-  if (!token) return;
+window.openClearDatabaseModal = function() {
   var sectionsHtml = _CLEAR_SECTIONS.map(function(s) {
     return '<label style="display:flex;align-items:flex-start;gap:8px;padding:6px 0;cursor:pointer;font-size:calc(12px * var(--font-scale))">' +
       '<input type="checkbox" class="clear-section-cb" value="' + s.key + '" style="margin-top:2px;accent-color:var(--danger)"> ' +
@@ -1859,38 +2063,50 @@ window.openClearDatabaseModal = async function() {
       t('全选') + '</label>' +
       '<div style="max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;padding:8px 12px">' + sectionsHtml + '</div>' +
     '</div>' +
+    '<div><label class="form-label" for="clearLoginPwd">' + t('当前登录密码') + '</label>' +
+      '<input type="password" id="clearLoginPwd" class="form-input" autocomplete="current-password"></div>' +
     '<div><label class="form-label" style="color:var(--danger)">' + t('超级密码') + '</label>' +
       '<input type="password" id="clearSuperPwd" class="form-input" placeholder="' + t('输入超级密码确认操作') + '" style="width:100%;border-color:var(--danger)"></div>' +
     '<div id="clearErr" style="color:var(--danger);font-size:calc(12px * var(--font-scale));display:none"></div>' +
     '</div>';
 
   // ⚠ footer 必须是 HTML 字符串（同 openSetSuperDevPasswordModal 的说明）
-  window._clearDbToken = token;
   var footer =
     '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('取消') + '</button>' +
-    '<button class="btn btn-danger" style="margin-left:8px" ' + gwAction('settings.submitClearDatabase') + '>' + t('确认清除（不可恢复）') + '</button>';
+    '<button class="btn btn-danger" id="clearDbSubmitBtn" style="margin-left:8px" ' + gwAction('settings.submitClearDatabase') + '>' + t('确认清除（不可恢复）') + '</button>';
   showModal(t('一键清库'), body, footer);
 };
 
 // 执行清库（原内联 onClick，改为委托 handler；行为逐行保留）
 window.submitClearDatabase = async function() {
-  var token = window._clearDbToken;
   var sections = Array.from(document.querySelectorAll('.clear-section-cb:checked')).map(function(c) { return c.value; });
+  var loginPwd = document.getElementById('clearLoginPwd').value;
   var pwd = document.getElementById('clearSuperPwd').value;
   var errEl = document.getElementById('clearErr');
+  var submitBtn = document.getElementById('clearDbSubmitBtn');
+  if (submitBtn.disabled) return;
   if (sections.length === 0) { errEl.textContent = t('请至少勾选一个清除项'); errEl.style.display = 'block'; return; }
+  if (!loginPwd) { errEl.textContent = t('请填写所有字段'); errEl.style.display = 'block'; return; }
   if (!pwd) { errEl.textContent = t('请输入超级密码'); errEl.style.display = 'block'; return; }
+  submitBtn.disabled = true;
+  errEl.style.display = 'none';
   try {
-    var r = await window.api.setting.clearDatabase({ superPassword: pwd, sections: sections, capabilityToken: token });
+    var grant = await window.api.auth.requestCapability(loginPwd, 'setting.clearDatabase');
+    if (!grant || !grant.ok || !grant.data || !grant.data.token) {
+      errEl.textContent = gwApiErr(grant, t('密码错误，请重试'));
+      errEl.style.display = 'block';
+      return;
+    }
+    var r = await window.api.setting.clearDatabase({ superPassword: pwd, sections: sections, capabilityToken: grant.data.token });
     if (!r || r.ok === false) { errEl.textContent = gwApiErr(r, t('清除失败')); errEl.style.display = 'block'; return; }
-    closeModal();
-    window._clearDbToken = null;
-    showToast(t('数据清除完成，已自动备份'), 'success');
+    if (submitBtn.isConnected) closeModal();
+    showToast(t('数据清除完成，已自动备份') + (r.backupFilePath ? '\n' + r.backupFilePath : ''), 'success');
     // P1-02：ML 训练文件池清理为旁路（依赖 ML 服务在线），离线时单独告警提示用户重试
     if (r.mlPoolWarning) { showToast(r.mlPoolWarning, 'warning'); }
     // QW1：审计链仅追加，清除范围与用户勾选可能不完全一致，如实回告（主进程已给出中文说明）
     if (r.auditChainNotice) { showToast(r.auditChainNotice, 'info'); }
   } catch (e) { errEl.textContent = String(e); errEl.style.display = 'block'; }
+  finally { submitBtn.disabled = false; }
 };
 
 // B4: 状态记忆
@@ -1927,19 +2143,16 @@ gwRegisterActions({
   'settings.sandboxExit': function () { sandboxExit(); },
 
   // 外观与语言（原 stSetToggle(this) → el；setTheme/setLang 原样传参）
-  'settings.setToggle': function (el) { stSetToggle(el); },
+  'settings.setToggle': function (el) { return stSetToggle(el); },
   'settings.setTheme': function (mode) { setTheme(mode); },
   'settings.setLang': function (lang) { setLang(lang); },
   // 原多语句内联：先落库再应用（顺序保留）
   'settings.pageSizeChange': function (el) { saveSetting('page_size', el.value); applyPageSize(el.value); },
-  'settings.dateFormatChange': function (el) { saveSetting('date_format', el.value); applyDateFormat(el.value); },
+  'settings.dateFormatChange': function (el) { return _saveFormatPreference(el, 'date_format'); },
 
   // 安全与通知
+  'settings.switchSecurityProfile': function (before, el) { return _switchSettingsSecurityProfile(before, el); },
   'settings.showChangePasswordModal': function () { showChangePasswordModal(); },
-  // settingAutoLock / settingApiTimeout 的 input+change 双事件已改走 addEventListener
-  // （见 _settingsBindSecurityMultiListeners），settingRetention 只有单一 change 事件，走委托：
-  'settings.retentionChange': function (el) { saveSetting('data_retention_days', el.value); },
-
   // 报告水印：保存按钮原多语句内联（重取 input 元素 + 落库 + toast，逐句保留）
   'settings.saveWatermarkBtn': function () {
     var inp = document.getElementById('settingWatermark');
@@ -1947,8 +2160,7 @@ gwRegisterActions({
     showToast(t('已保存'), 'success');
   },
   'settings.watermarkDateFormatChange': function (el) {
-    saveSetting('watermark_date_format', el.value);
-    showToast(t('已保存'), 'success');
+    return _saveFormatPreference(el, 'watermark_date_format');
   },
 
   // 演示数据
@@ -1993,6 +2205,11 @@ gwRegisterActions({
   'settings.createUser': function () { settingsCreateUser(); },
   'settings.resetPassword': function (id, username) { settingsResetPassword(id, username); },
   'settings.manageScopes': function (id, displayName) { settingsManageScopes(id, displayName); },
+  'settings.labVerifiers': function (id, username) { return _settingsLabVerifiers(id, username); },
+  'settings.labGrantProcess': function (el) { if (el._labDescribe) return el._labDescribe(); },
+  'settings.labGrantChange': function (el) { if (el._labSubmit) return el._labSubmit(); },
+  'settings.workbookPermission': function (id, username) { return manageWorkbookPermission(id, username); },
+  'settings.dutyPage': _loadEarlierDuties,
   'settings.manageDuties': function (id, displayName) { window.settingsManageDuties(id, displayName); },
   'settings.doGrantScope': function (id, displayName) { window._doGrantScope(id, displayName); },
   'settings.doGrantDuty': function (id, displayName) { window._doGrantDuty(id, displayName); },
@@ -2024,3 +2241,117 @@ gwRegisterActions({
   'settings.submitSuperDevPassword': function () { submitSuperDevPassword(); },
   'settings.submitClearDatabase': function () { submitClearDatabase(); },
 });
+
+
+// Q209：核验与模型职责不同。两种档位都要求明确工艺授权，不复用业务职责或读表令牌。
+async function _settingsLabVerifiers(userId, username) {
+  var actor = currentUserInfo, seq = _settingsUsersLoad;
+  function current() {
+    return actor && currentUserInfo === actor && actor.role === 'admin' && seq === _settingsUsersLoad &&
+      currentPage === 'page-settings' && currentSettingsTab === 'users';
+  }
+  if (!current() || !Number.isSafeInteger(userId) || userId < 1 || typeof username !== 'string') return;
+  var fail = t('未能核实核验权限，请重新打开检查。');
+  showModal(t('化验核验权限') + ' · ' + escapeHtml(username),
+    '<p>' + t('只授予指定工艺的核验职责，不增加任务或批次访问权。申报人不能核验自己的实测值。') + '</p>' +
+    '<label>' + t('工艺') + '<select id="labGrantProcess" class="form-select" disabled ' +
+      gwAction.on('change', 'settings.labGrantProcess') + '></select></label>' +
+    '<p role="status" id="labGrantStatus">' + t('加载中…') + '</p>',
+    '<button class="btn btn-outline" ' + gwAction('settings.closeModal') + '>' + t('关闭') + '</button>' +
+    '<button class="btn btn-primary" id="labGrantChange" disabled ' + gwAction('settings.labGrantChange') + '>' + t('确认') + '</button>');
+  var dialog = _capOpenModal();
+  var select = dialog.querySelector('#labGrantProcess'), status = dialog.querySelector('#labGrantStatus');
+  var button = dialog.querySelector('#labGrantChange'), busy = false, version = 0, state = null;
+  var uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  function active() { return current() && _capOpenModal() === dialog; }
+  try {
+    var pair = await Promise.all([window.api.graph.listProcesses(), window.api.labVerifier.manage({ op:'list', userId:userId })]);
+    if (!active()) return;
+    var processes = pair[0] && pair[0].ok === true && pair[0].data;
+    var grants = pair[1] && pair[1].ok === true && pair[1].data && pair[1].data.grants;
+    if (!Array.isArray(processes) || !Array.isArray(grants)) throw new Error();
+    var labels = new Map(), existing = new Map();
+    processes.forEach(function(p) {
+      if (p && typeof p.process_code === 'string' && p.process_code.trim())
+        labels.set(p.process_code, (p.process_name || p.process_code) + ' · ' + p.process_code);
+    });
+    grants.forEach(function(g) {
+      if (!g || !uuid.test(g.grantId) || typeof g.processCode !== 'string' || !g.processCode.trim() || existing.has(g.processCode)) throw new Error();
+      existing.set(g.processCode, g.grantId);
+      if (!labels.has(g.processCode)) labels.set(g.processCode, g.processCode);
+    });
+    select.add(new Option(t('请选择工艺'), ''));
+    labels.forEach(function(name, code) {
+      select.add(new Option(name + (existing.has(code) ? ' · ' + t('有未撤销的指派') : ''), code));
+    });
+    select.disabled = !labels.size;
+    status.textContent = labels.size ? t('选择工艺后核对授权状态。') : t('暂无可选工艺');
+    select._labDescribe = async function () {
+      if (!active() || busy) return;
+      var n = ++version, code = select.value;
+      state = null; button.disabled = true; button.textContent = t('确认');
+      status.textContent = '';
+      if (!labels.has(code)) return;
+      status.textContent = t('加载中…');
+      var res;
+      try { res = await window.api.labVerifier.manage({ op:'describe', userId:userId, processCode:code }); }
+      catch (_) { res = null; }
+      if (!active() || n !== version || select.value !== code) return;
+      var data = res && res.ok === true && res.data;
+      var prior = existing.get(code) || null;
+      if (!data || typeof data.canGrant !== 'boolean' || data.grantId !== prior) { status.textContent = fail; return; }
+      if (!prior && (!data.canGrant || userId === actor.id)) { status.textContent = t('此账号当前不能获授该工艺核验权限。'); return; }
+      state = { op: prior ? 'revoke' : 'grant', userId:userId, processCode:code, previousId:prior };
+      status.textContent = prior ? t('有未撤销的指派，不代表当前仍有核验权限。撤销后保留原记录。') : t('尚未指派。授权需管理员再次验证。');
+      button.textContent = prior ? t('撤销核验权限') : t('授予核验权限');
+      button.disabled = false;
+    };
+    button._labSubmit = async function () {
+      if (!active() || busy || button.disabled || !state || select.value !== state.processCode) return;
+      var request = state;
+      busy = true; state = null; select.disabled = button.disabled = true;
+      try {
+        var token = await requestCapabilityToken('lab.verifier.manage',
+          button.textContent + ' · ' + username + ' · ' + request.processCode);
+        if (!token || !current() || _capOpenModal()) return;
+        var result = await window.api.labVerifier.manage(Object.assign({ token:token }, request));
+        if (!current() || _capOpenModal()) return;
+        var row = result && result.ok === true && result.data;
+        if (!row || !Number.isSafeInteger(result.auditId) || result.auditId <= 0 || row.granted !== (request.op === 'grant') ||
+            !uuid.test(row.grantId) || (request.previousId && row.grantId !== request.previousId)) throw new Error();
+        showToast(row.granted ? t('已授予核验权限') : t('已撤销核验权限'), 'success');
+      } catch (_) { if (current() && !_capOpenModal()) showToast(fail, 'error'); }
+    };
+  } catch (_) { if (active()) status.textContent = fail; }
+}
+
+async function manageWorkbookPermission(id, username) {
+  var userId = parseInt(String(id), 10);
+  if (!Number.isSafeInteger(userId) || userId < 1) return;
+  var failed = function () { showToast(t('无法核实账号、单机档或有效许可，请检查后再试。'), 'error'); };
+  try {
+    var state = await window.api.historian.manageWorkbookReview({ op: 'describe', userId: userId });
+    if (!state || !state.ok || !state.data) {
+      if (state && state.errorCode === 'REVIEW_DENIED') showToast(t('仅限获准的单机环境，请核对许可与档位。'), 'warning');
+      else failed();
+      return;
+    }
+    var prior = state.data.grantId;
+    if (!prior && !state.data.canGrant) { showToast(t('该账号当前不能获授本机读表权限。'), 'warning'); return; }
+    var title = prior ? t('撤销此账号的本机读表权限？') : t('允许此账号在本机手选 Excel 工作簿？');
+    showConfirmModal(title + ' ' + escapeHtml(String(username)) + ' · ' + t('仅限本机临时核对，不授予入库、训练或外发权限。'), async function () {
+      try {
+        var token = await requestCapabilityToken('workbook.review.manage', t('请验证管理员身份以更改本机读表权限'));
+        if (!token) return;
+        var response = await window.api.historian.manageWorkbookReview({
+          op: 'change', userId: userId, previousId: prior, token: token
+        });
+        if (!response || !response.ok || !response.data || response.data.granted !== !prior) {
+          showToast(t('授权未变更，请重新核对账号和权限。'), 'error');
+          return;
+        }
+        showToast(prior ? t('已撤销本机读表权限') : t('已授予本机读表权限'), 'success');
+      } catch (e) { failed(); }
+    });
+  } catch (e) { failed(); }
+}

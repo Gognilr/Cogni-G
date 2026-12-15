@@ -14,6 +14,7 @@ import { auditRepository } from '../../repositories/audit-repository';
 import { getDatabase } from '../database';
 import { capabilityManager } from '../ipc-capabilities';
 import { z } from 'zod';
+import { TimestampWithOffset } from '../../shared/contracts/timestamp';
 import { productionBatchAccessService } from '../../services/production-batch-access-service';
 
 const IdentifierSchema = z.string().trim().min(1).max(128)
@@ -23,7 +24,7 @@ const SourceSystemSchema = z.string().trim().min(1).max(128)
 const DraftCorrectionSchema = z.object({
   businessKey: z.string().trim().min(1).max(256)
     .regex(/^[^\u0000-\u001F\u007F]+$/u),
-  expectedUpdatedAt: z.string().datetime({ offset: true }),
+  expectedUpdatedAt: TimestampWithOffset,
   reason: z.string().trim().min(1).max(500)
     .regex(/^[^\u0000-\u001F\u007F]+$/u),
 }).strict();
@@ -31,14 +32,14 @@ const FactPreviewSchema = z.object({
   filePath: z.string().trim().min(1).max(4096),
   processCode: IdentifierSchema.nullable().optional(),
   sourceSystem: SourceSystemSchema,
-  sourceDeclaredAt: z.string().datetime({ offset: true }).nullable().optional(),
+  sourceDeclaredAt: TimestampWithOffset.nullable().optional(),
   draftCorrections: z.array(DraftCorrectionSchema).max(50_000).optional(),
 }).strict();
 const FactCommitSchema = FactPreviewSchema.extend({
   expectedSha256: z.string().regex(/^[0-9a-f]{64}$/i),
   expectedPlanHash: z.string().regex(/^[0-9a-f]{64}$/i),
   acceptedRows: z.array(z.number().int().positive()).max(50_000),
-  sourceDeclaredAt: z.string().datetime({ offset: true }),
+  sourceDeclaredAt: TimestampWithOffset,
 }).strict();
 
 export function registerHandoverTemplateHandlers(ctx: IpcContext): void {

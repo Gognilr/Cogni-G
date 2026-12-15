@@ -180,7 +180,14 @@
         "safe_range_min": 1000,
         "safe_range_max": 1300,
         "description": "Claus 燃烧炉温度，须足够高以分解烃类与 NH₃",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sru_h2s_so2_ratio",
@@ -192,7 +199,14 @@
         "safe_range_min": 1.8,
         "safe_range_max": 2.2,
         "description": "Claus 尾气 H₂S/SO₂ 摩尔比，理论值 2:1",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sru_converter1_temp",
@@ -204,7 +218,14 @@
         "safe_range_min": 220,
         "safe_range_max": 260,
         "description": "一级催化转化器入口温度",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sru_converter2_temp",
@@ -216,7 +237,14 @@
         "safe_range_min": 190,
         "safe_range_max": 230,
         "description": "二级催化转化器入口温度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "TEMPERATURE",
+        "canonical_unit": "℃",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sru_overall_recovery",
@@ -228,7 +256,14 @@
         "safe_range_min": 99,
         "safe_range_max": 99.9,
         "description": "含尾气处理的总硫回收率",
-        "is_steady_key": 1
+        "is_steady_key": 1,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sru_tail_gas_so2",
@@ -240,7 +275,14 @@
         "safe_range_min": 0,
         "safe_range_max": 400,
         "description": "尾气 SO₂ 排放浓度（排放限值）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "mg/Nm³",
+        "value_semantics": "INSTANT",
+        "instrument_role": "PV",
+        "decision_role": "STATE",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sru_rm_acid_gas_h2s",
@@ -252,7 +294,14 @@
         "safe_range_min": 40,
         "safe_range_max": 95,
         "description": "酸性气 H₂S 含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sru_rm_acid_gas_co2",
@@ -264,7 +313,14 @@
         "safe_range_min": 5,
         "safe_range_max": 50,
         "description": "酸性气 CO₂ 含量",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sru_prod_sulfur_purity",
@@ -276,7 +332,14 @@
         "safe_range_min": 99.5,
         "safe_range_max": 99.99,
         "description": "液态硫产品纯度",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "COMPOSITION",
+        "canonical_unit": "%",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sru_prod_sulfur_color",
@@ -288,7 +351,14 @@
         "safe_range_min": 0,
         "safe_range_max": 3,
         "description": "硫磺颜色等级（0=亮黄 3=暗色）",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "DIMENSIONLESS",
+        "canonical_unit": "1",
+        "value_semantics": "LAB_RESULT",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sru_raw_rm_sru_acid_gas_amount",
@@ -301,7 +371,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际投入量，不代表行业默认产率或配方。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm³",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sru_product_prod_sru_sulfur_amount",
@@ -309,12 +386,19 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "product",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；仅记录本核算周期实际产出量，不代表行业默认产率。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "QV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sru_energy_electricity_amount",
@@ -327,7 +411,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "ENERGY",
+        "canonical_unit": "kWh",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sru_energy_steam_amount",
@@ -335,12 +426,19 @@
         "unit": "t",
         "data_type": "number",
         "field_category": "process",
-        "standard_field_type": null,
+        "standard_field_type": "mass",
         "sensitivity_level": "medium",
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "MASS",
+        "canonical_unit": "t",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       },
       {
         "field_code": "sru_energy_fuel_gas_amount",
@@ -353,7 +451,14 @@
         "safe_range_min": null,
         "safe_range_max": null,
         "description": "经济核算基础量；未使用的公用工程保持为空，不填零以免掩盖数据缺口。",
-        "is_steady_key": 0
+        "is_steady_key": 0,
+        "quantity_kind": "VOLUME",
+        "canonical_unit": "Nm3",
+        "value_semantics": "TOTAL",
+        "instrument_role": "PV",
+        "decision_role": "DV",
+        "mapping_status": "APPROVED",
+        "mapping_confidence": 1
       }
     ],
     "field_classification": [
@@ -687,7 +792,8 @@
         "upper_bound": null,
         "priority_level": "low",
         "hit_action": "notify",
-        "rule_description": "热反应区（SRU-THERM）燃烧炉余热锅炉产汽是装置能效关键，产汽异常提示能源管理人员关注"
+        "rule_description": "热反应区（SRU-THERM）燃烧炉余热锅炉产汽是装置能效关键，产汽异常提示能源管理人员关注",
+        "enabled": 0
       },
       {
         "rule_code": "SRU-RULE-FORBIDDEN-RATIO-STEP",
@@ -1030,7 +1136,7 @@
         "node_id": "sru-t101",
         "field_code": "sru_tail_gas_so2",
         "sort_order": 1,
-        "is_external_send": 1
+        "is_external_send": 0
       },
       {
         "node_id": "sru-t101",
@@ -1193,7 +1299,7 @@
     },
     "expression_rules": [
       {
-        "name": "演示·酸性气燃烧炉温度应高于尾气 SO₂ 排放",
+        "name": "演示·酸性气燃烧炉温度应高于一级转化器入口温度",
         "process_code": "sulfur_recovery",
         "severity": "soft",
         "enabled": 0,
@@ -1206,11 +1312,23 @@
           },
           "r": {
             "t": "field",
-            "code": "sru_tail_gas_so2"
+            "code": "sru_converter1_temp"
           }
         }
       }
+    ],
+    "instrument_precision_defaults": [
+      {
+        "instrument_class": "FLOW",
+        "relative_precision": 0.01,
+        "note": "流量计类默认相对精度 ±1%"
+      },
+      {
+        "instrument_class": "WEIGHING",
+        "relative_precision": 0.005,
+        "note": "称重/计量类默认相对精度 ±0.5%"
+      }
     ]
   },
-  "sha256": "semantic-sha256:v1:pack.content:3d6a63e5b6ce8a52101ff2e4f9b9bda05277447c84dc4d5b48413e32afb89d51"
+  "sha256": "semantic-sha256:v1:pack.content:f3e08e591a1b677228a9a2083384c57855f4b0954d2a2eae0576129cb5fa9a76"
 }

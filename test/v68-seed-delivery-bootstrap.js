@@ -5,7 +5,7 @@ const path = require('path');
 const { app } = require('electron');
 
 app.whenReady().then(() => {
-  const dir = fs.mkdtempSync('E:/CogniG-scratch/seed-bootstrap-20261010-');
+  const dir = fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/seed-bootstrap-20261010-'));
   app.setPath('userData', dir);
   const database = require('../dist/main/database');
   const deliveryPath = path.join(dir, 'delivery.db');

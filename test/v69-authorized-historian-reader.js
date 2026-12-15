@@ -7,7 +7,7 @@ const Module = require('node:module');
 const { app } = require('electron');
 
 const root = path.resolve(__dirname, '..');
-const scratchRoot = 'E:/CogniG-scratch/v69-authorized-historian-reader';
+const scratchRoot = require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-authorized-historian-reader');
 fs.mkdirSync(scratchRoot, { recursive: true });
 const runDir = fs.mkdtempSync(path.join(scratchRoot, 'run-'));
 let passed = 0;

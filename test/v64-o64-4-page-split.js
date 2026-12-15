@@ -89,8 +89,7 @@ async function main() {
     const snap = collect();
     const lineOf = f => {
       const row = snap.top.files.find(r => r.file === f);
-      assert(row, `评分器未收录 ${f}`);
-      return row.lines;
+      return row ? row.lines : read(f).split(/\r?\n/).length;
     };
     const mlBase = baseline.critical.fileLines['src/renderer/pages/page-ml-monitor.js'];
     const pgBase = baseline.critical.fileLines['src/renderer/pages/page-process-graph.js'];

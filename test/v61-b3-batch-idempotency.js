@@ -300,7 +300,19 @@ async function main() {
   }
   const handoverIpc = fs.readFileSync(path.join(root, 'src', 'main', 'ipc', 'handover-templates.ts'), 'utf8');
   assert(/draftCorrections:\s*z\.array\(DraftCorrectionSchema\)/.test(handoverIpc), 'IPC 必须严格放行受控草稿补正契约');
-  assert(/expectedUpdatedAt:\s*z\.string\(\)\.datetime\(\{ offset: true \}\)/.test(handoverIpc), 'IPC 必须要求补正乐观令牌为带时区时间戳');
+  // 锁定实际字段与共用校验器的绑定，再以运行时正反例验证乐观令牌契约。
+  assert(/^import\s*\{\s*TimestampWithOffset\s*\}\s*from\s*['"]\.\.\/\.\.\/shared\/contracts\/timestamp['"];/m.test(handoverIpc),
+    'IPC 必须使用共用的带时区时间戳校验器');
+  const correctionSchemaMatch = /const DraftCorrectionSchema\s*=\s*z\.object\(\{([\s\S]*?)\}\)\.strict\(\)/.exec(handoverIpc);
+  assert(correctionSchemaMatch && /^\s*expectedUpdatedAt:\s*TimestampWithOffset,\s*$/m.test(correctionSchemaMatch[1]),
+    'IPC 必须要求补正乐观令牌为带时区时间戳');
+  const { TimestampWithOffset } = require(path.join(root, 'dist', 'shared', 'contracts', 'timestamp'));
+  for (const token of [declaredAt, '2024-02-29T12:34Z', '2024-02-29T12:34+0800', '2024-02-29T12:34:56.123-03:30']) {
+    assert.strictEqual(TimestampWithOffset.parse(token), token, '有效补正令牌必须原样保留');
+  }
+  for (const token of [undefined, null, '', '2024-02-29T12:34:56', '2023-02-29T12:34Z', '2024-02-29T12:34+08:60']) {
+    assert.strictEqual(TimestampWithOffset.safeParse(token).success, false, '缺失、无时区或非法令牌必须拒绝');
+  }
 
   rollbackDb.close();
   db.close();

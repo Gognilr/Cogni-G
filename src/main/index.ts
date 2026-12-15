@@ -17,7 +17,7 @@ import {
 } from './ipc-context';
 import { startIdleLockWatcher, AUTO_LOCK_SETTING_KEY, type IdleLockReason } from './idle-lock';
 import { applySandboxRedirectAtStartup, getSharedUiPreference, setSharedUiPreference } from './sandbox-mode';
-import { makeLogger, getLogFilePath } from './logger';
+import { closeLogStream, makeLogger, getLogFilePath, resumeLogStream } from './logger';
 import { reportStartupFailure, StartupFailure } from './startup-failure';
 import { getDatabasePath } from './database';
 import { PRODUCT_VERSION_LABEL } from '../shared/product-version';
@@ -26,6 +26,8 @@ import { applyConfiguredDataDirAtStartup, writeUninstallDataDirHint } from './da
 import { normalizeEconomicsFlag } from '../shared/economics-flag';
 
 const log = makeLogger('App');
+// A2 与沙箱重定向完成前不打开默认目录下的日志文件。
+void closeLogStream();
 
 // ── E1/T1-4：经济模块运行时总开关归一化（必须在任何窗口创建之前）───────────────
 // 归一化把 env 收敛成 '1'/'0' 两个确定值，随后 spawn 的渲染进程与 sandbox preload
@@ -92,6 +94,7 @@ function currentStartupPaths(): { userDataDir: string; logFile: string; dbPath: 
       }
     } catch (error) {
       const message = (error as Error).message || String(error);
+      resumeLogStream();
       try { log.error(`[A2/A1] 数据目录解析失败，已中止启动：${message}`); } catch { /* 日志目录可能就是不可用的那个 */ }
       // R61：与数据库失败共用同一段可诊断文本——现场拿到的必须是路径，不是形容词。
       reportStartupFailure('无法定位数据目录，已中止启动', { stage: 'data_location', message }, currentStartupPaths());
@@ -125,6 +128,7 @@ if (process.env.GZT_SMOKE_USERDATA) {
   // 持有生产库路径"由此处的 userData 整体重定向保证。
   applySandboxRedirectAtStartup();
 }
+resumeLogStream();
 
 // ── 窗口状态持久化 ─────────────────────────────────────────────────────────────
 interface WindowState { width: number; height: number; x?: number; y?: number; maximized: boolean; }
@@ -514,9 +518,12 @@ app.whenReady().then(() => {
         try {
           const { settingsRepository } = require('../repositories/settings-repository') as
             typeof import('../repositories/settings-repository');
-          return Number(settingsRepository.get(AUTO_LOCK_SETTING_KEY));
+          // app_settings.setting_value 非空；只有真正缺行才采用界面默认 30。
+          // 保持原数字转换（包括旧库 '01' 等已生效短时限），损坏值仍由 K5 判定。
+          const configured = settingsRepository.get(AUTO_LOCK_SETTING_KEY);
+          return configured === null ? 30 : Number(configured);
         } catch {
-          // 库还没就绪或读失败：按"未配置"处理，不锁。见 idle-lock.ts 对归一化的说明。
+          // 库还没就绪或读失败：保留 K5 不锁语义，区别于成功读取且缺行。见 idle-lock.ts 对归一化的说明。
           return 0;
         }
       },

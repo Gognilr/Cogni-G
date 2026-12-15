@@ -1,0 +1,12 @@
+{
+  "standard": ["ml.train", "offline.cdp"],
+  "enterprise": [
+    "ml.train", "offline.cdp", "multi.model.dispatch", "causal.dag",
+    "cognigraph.edit", "graphrag.inference", "dxf.import", "econ.advanced"
+  ],
+  "flagship": [
+    "ml.train", "offline.cdp", "multi.model.dispatch", "causal.dag",
+    "cognigraph.edit", "graphrag.inference", "dxf.import", "active.sampling",
+    "econ.advanced", "scaleup", "doe", "graph.retire"
+  ]
+}

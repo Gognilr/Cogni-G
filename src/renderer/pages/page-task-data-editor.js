@@ -14,7 +14,7 @@ var _editorGraphEdges = [];
 // _editorAreaDefMap / _editorStageDefMap: area_code/stage_code → 中文名称（图谱字典管理种子数据）
 var _editorAreaDefMap = {};
 var _editorStageDefMap = {};
-// P0-A3：操作周期关联（_editorCycleContext = cycle:getContext 派生展示信息；_editorCyclesInProgress = 全局进行中周期，供关联选择器）
+// P0-A3：操作周期关联（_editorCycleContext = cycle:getContext 派生展示信息；_editorCyclesInProgress = 当前工艺进行中周期，供关联选择器）
 var _editorCycleContext = window.GwFeatureModules.taskDataEditorState.get('cycleContext');
 var _editorCyclesInProgress = [];
 
@@ -198,22 +198,45 @@ async function _loadEditorOverlayMaps() {
   } catch (e) { _editorStageDefMap = {}; }
 }
 
-// P0-A3：加载本任务关联周期的派生展示信息 + 全局进行中周期列表（供关联/修改选择器）
+// 本页的周期选择始终使用和创建页相同的具名工艺读口，不能退回全局列表。
+var _editorCycleSession = null;
+async function _taskCycleChoices(code) {
+  if (!code) return [];
+  var r = await window.api.cycle.listInProgress(code);
+  if (!r || r.ok !== true || !Array.isArray(r.data)) throw new Error();
+  var seen = new Set();
+  r.data.forEach(function(c) {
+    if (!c || !Number.isSafeInteger(c.cycle_id) || c.cycle_id <= 0 || seen.has(c.cycle_id) ||
+        c.ended_at != null || (c.process_code != null && c.process_code !== code)) throw new Error();
+    seen.add(c.cycle_id);
+  });
+  return r.data;
+}
+
 async function _loadEditorCycleData(detail) {
-  _editorCycleContext = null;
-  try {
-    var task = detail && detail.task;
-    if (task && task.cycle_id != null) {
-      var ccRes = await window.api.cycle.getContext(task.cycle_id, task.cycle_phase_hours);
-      if (ccRes && ccRes.ok && ccRes.data && Object.keys(ccRes.data).length > 0) {
-        _editorCycleContext = ccRes.data;
-      }
+  var task = detail.task, actor = currentUserInfo, uid = actor && actor.id;
+  var view = _editorCycleSession = {
+    id: task.id, code: (task.process_code || '').trim(), status: task.task_status,
+    current: function() {
+      return view === _editorCycleSession && currentEditTaskId === task.id &&
+        currentPage === 'page-task-data-editor' && !!actor && actor === currentUserInfo && actor.id === uid;
     }
-  } catch (e) { _editorCycleContext = null; }
+  };
+  var context = null, choices = [], failed = false;
   try {
-    var ipRes = await window.api.cycle.listInProgress();
-    _editorCyclesInProgress = (ipRes && ipRes.ok && Array.isArray(ipRes.data)) ? ipRes.data : [];
-  } catch (e) { _editorCyclesInProgress = []; }
+    if (task.cycle_id != null) {
+      var cc = await window.api.cycle.getContext(task.cycle_id, task.cycle_phase_hours);
+      if (!view.current()) return false;
+      if (!cc || cc.ok !== true || !cc.data || !cc.data.node_id) throw new Error();
+      context = cc.data;
+    }
+    choices = await _taskCycleChoices(view.code);
+  } catch (_) { failed = true; }
+  if (!view.current()) return false;
+  view.failed = failed;
+  _editorCycleContext = context;
+  _editorCyclesInProgress = choices;
+  return !failed;
 }
 
 // ── 弹出某字段绑定节点的拓扑详情（节点信息 + 上下游边）──────────────────────────
@@ -351,6 +374,11 @@ function _buildGraphBindingOverview(detail) {
 // 均无 → 不显示（零干扰）
 function _buildCycleAssociationCard(detail) {
   var task = detail.task;
+  if (_editorCycleSession && _editorCycleSession.failed) {
+    return '<div class="data-panel" id="editorCycleCard" role="alert">' +
+      escapeHtml(t('无法读取所选工艺的操作周期')) + ' <button class="btn btn-outline btn-sm" ' +
+      gwAction('tde.retryCycleRead', task.id) + '>' + t('重试') + '</button></div>';
+  }
   if (task.cycle_id != null && _editorCycleContext && Object.keys(_editorCycleContext).length > 0) {
     var cc = _editorCycleContext;
     var node = cc.node_id ? _editorGraphNodeById[cc.node_id] : null;
@@ -383,26 +411,39 @@ function _buildCycleAssociationCard(detail) {
 
 // 「关联操作周期」编辑弹窗：下拉选择进行中周期 + 周期内时长（自动计算/可编辑），保存经 task:update（无需 Capability Token）
 window.editorOpenCycleAssocModal = async function(taskId) {
-  var cycles = [];
+  var view = _editorCycleSession, card = document.getElementById('editorCycleCard');
+  if (!view || !view.current() || view.id !== taskId || !card || view.busy) return;
+  var state = _tdeWritesForTask(taskId);
+  if (!state.current() || state.refreshNeeded) return showToast(t('请刷新重试'), 'warning');
+  var request = view.request = {}, version = _capModalVersion;
+  function current() {
+    return view.current() && view.request === request && _capModalVersion === version &&
+      card === document.getElementById('editorCycleCard');
+  }
+  var task, cycles;
   try {
-    var ipRes = await window.api.cycle.listInProgress();
-    cycles = (ipRes && ipRes.ok && Array.isArray(ipRes.data)) ? ipRes.data : [];
-  } catch (e) { cycles = []; }
-  _editorCyclesInProgress = cycles;
-
-  if (cycles.length === 0) {
-    showToast(t('当前无进行中的操作周期，请先到「工艺组态中心」开始一个周期'), 'info');
+    var detail = await window.api.task.getDetail(taskId);
+    if (!current()) return;
+    task = detail && detail.task;
+    if (!detail || detail.ok === false || detail.errorCode || !task || task.id !== taskId ||
+        (task.process_code || '').trim() !== view.code) throw new Error();
+    if (_editorCycleStatusChanged(view, task)) {
+      state.refreshNeeded = true;
+      if (_tdeTaskInputsLocked(task)) _tdeApplyTaskInputsReadOnly();
+      return showToast(t('状态已变更，请刷新任务后查看。'), 'warning');
+    }
+    if (!view.code) return showToast(t('请先选择工艺'), 'warning');
+    cycles = await _taskCycleChoices(view.code);
+  } catch (_) {
+    if (current()) showToast(t('无法读取所选工艺的操作周期'), 'error');
     return;
   }
-
-  var detail;
-  try { detail = await window.api.task.getDetail(taskId); } catch (e) { showToast(t('读取任务数据失败'), 'error'); return; }
-  var task = detail.task;
+  if (!current() || !state.current() || state.refreshNeeded) return;
+  if (!cycles.length) return showToast(t('所选工艺暂无可关联的进行中周期'), 'info');
 
   var options = '<option value="">' + escapeHtml(t('不关联')) + '</option>' +
     cycles.map(function(c) {
-      var nd = _editorGraphNodeById[c.node_id] || {};
-      var nodeLabel = (nd.display_name || c.node_id) + (nd.node_code ? ' (' + nd.node_code + ')' : '');
+      var nodeLabel = (c.node_name || c.node_id) + (c.node_code ? ' (' + c.node_code + ')' : '');
       var hours = isoHoursDiff(c.started_at, null);
       var hoursLabel = hours != null ? (' · ' + t('已运行 {h} 小时', { h: hours })) : '';
       var optLabel = nodeLabel + ' · ' + cycleTypeLabel(c.cycle_type) + ' #' + (c.cycle_no != null ? c.cycle_no : '—') + hoursLabel;
@@ -410,6 +451,10 @@ window.editorOpenCycleAssocModal = async function(taskId) {
       return '<option value="' + escapeHtml(c.cycle_id) + '" data-started="' + escapeHtml(c.started_at) + '"' + sel + '>' + escapeHtml(optLabel) + '</option>';
     }).join('');
 
+  // 历史周期不在活动候选中时，不能把默认空选项当成主动解绑。
+  var historical = task.cycle_id != null && !cycles.some(function(c) { return c.cycle_id === task.cycle_id; });
+  if (historical) options = '<option value="history" disabled selected>' +
+    escapeHtml(t('所选周期不可用，请按工艺重新选择或不关联')) + '</option>' + options;
   var currentHours = (task.cycle_phase_hours != null) ? task.cycle_phase_hours : '';
 
   var html = '<div class="form-group">' +
@@ -426,22 +471,24 @@ window.editorOpenCycleAssocModal = async function(taskId) {
     '<button class="btn btn-primary" ' + gwAction('tde.editorSaveCycleAssoc', task.id) + '>' + t('保存') + '</button>';
 
   showModal(icon('clock',{size:16}) + ' ' + t('关联操作周期'), html, footerHtml);
+  view.form = { select: document.getElementById('editorCycleAssocSelect'), card: card,
+    ids: new Set(cycles.map(function(c) { return String(c.cycle_id); })) };
 };
 
-// 「关联操作周期」保存：写回 task:update 后关闭弹窗并局部刷新卡片
-window._editorSaveCycleAssoc = async function(taskId) {
+window._editorSaveCycleAssoc = function(taskId) {
+  var view = _editorCycleSession, form = view && view.form;
   var sel = document.getElementById('editorCycleAssocSelect');
-  var hoursEl = document.getElementById('editorCycleAssocHours');
-  var cycleId = (sel && sel.value) ? parseInt(sel.value, 10) : null;
-  var cyclePhaseHours = (cycleId != null && hoursEl && hoursEl.value !== '') ? parseFloat(hoursEl.value) : null;
-  try {
-    await window.api.task.update(taskId, { cycle_id: cycleId, cycle_phase_hours: cyclePhaseHours });
-    closeModal();
-    showToast(t('已更新关联周期'), 'success');
-    await _refreshEditorCycleCard(taskId);
-  } catch (e) {
-    showToast(t('更新失败'), 'error');
+  var hours = document.getElementById('editorCycleAssocHours');
+  if (!form || !sel || !hours || form.select !== sel || form.card !== document.getElementById('editorCycleCard')) return;
+  if (sel.selectedIndex < 0 || (sel.value && !form.ids.has(sel.value))) {
+    return showToast(t('所选周期不可用，请按工艺重新选择或不关联'), 'error');
   }
+  var id = sel.value ? parseInt(sel.value, 10) : null;
+  var phase = id !== null && hours.value !== '' ? parseFloat(hours.value) : null;
+  if (id !== null && (hours.validity.badInput || (phase !== null && (!Number.isFinite(phase) || phase < 0)))) {
+    return showToast(t('周期内时长必须是非负数'), 'error');
+  }
+  return _writeEditorCycle(taskId, id, phase, sel);
 };
 
 // 选择周期后自动估算"周期内时长"（按周期 started_at 到当前时刻），用户可编辑覆盖
@@ -455,34 +502,109 @@ window.editorUpdateCycleAssocHours = function(selectEl) {
   hoursInput.value = (hours != null) ? hours : '';
 };
 
-window.editorClearCycleAssoc = async function(taskId) {
-  try {
-    await window.api.task.update(taskId, { cycle_id: null, cycle_phase_hours: null });
-    showToast(t('已解除周期关联'), 'success');
-    await _refreshEditorCycleCard(taskId);
-  } catch (e) {
-    showToast(t('操作失败'), 'error');
-  }
+window.editorClearCycleAssoc = function(taskId) {
+  return _writeEditorCycle(taskId, null, null, null);
 };
 
-// 局部刷新「关联操作周期」卡片 + 联动顶栏 Stepper（cycle_phase_hours 改变可能影响特征但不影响进度百分比，仍统一刷新保持一致）
-async function _refreshEditorCycleCard(taskId) {
-  var detail;
-  try { detail = await window.api.task.getDetail(taskId); } catch (e) { return; }
-  await _loadEditorCycleData(detail);
-  var container = document.getElementById('editorCycleCard');
-  if (container && container.parentNode) {
-    var temp = document.createElement('div');
-    temp.innerHTML = _buildCycleAssociationCard(detail);
-    container.parentNode.replaceChild(temp.firstElementChild, container);
+// task:update 成功返回原任务行，失败也可能正常 resolve 为 ipcErr。
+async function _writeEditorCycle(taskId, cycleId, phase, select) {
+  var view = _editorCycleSession, card = document.getElementById('editorCycleCard');
+  if (!view || !view.current() || view.id !== taskId || !card || view.busy) return;
+  var dialog = select && select.closest('dialog');
+  function current() {
+    return view.current() && card === document.getElementById('editorCycleCard') &&
+      (!select || (dialog && dialog.open && !dialog.classList.contains('closing') &&
+        document.getElementById('editorCycleAssocSelect') === select));
   }
-  scheduleStepperRefresh(taskId);
+  if (!current()) return;
+  var state = _tdeWritesForTask(taskId);
+  if (!state.current() || state.refreshNeeded || _tdeOutstandingByTask.has(taskId)) return showToast(t('请刷新重试'), 'warning');
+  view.busy = true;
+  view.request = null;
+  state.revision++;
+  _tdeOutstandingByTask.set(taskId, 1);
+  if (dialog) dialog.inert = true;
+  try {
+    var row = await window.api.task.update(taskId, { cycle_id: cycleId, cycle_phase_hours: phase });
+    if (!current()) return;
+    if (row && row.ok === false) {
+      if (row.errorCode === 'TASK_INPUTS_FROZEN') {
+        state.refreshNeeded = true;
+        _tdeApplyTaskInputsReadOnly();
+        var save = dialog && dialog.querySelector('[data-action="tde.editorSaveCycleAssoc"]');
+        if (save) save.disabled = true;
+        return showToast(t('分析输入当前只读。已有结果或已结案的任务，请返回任务中心并克隆为新任务后修改。'), 'warning');
+      }
+      showToast(row.errorCode === 'TASK_CYCLE_UNAVAILABLE' ?
+        t('所选周期不可用，请按工艺重新选择或不关联') : t('更新失败'), 'error');
+      return;
+    }
+    if (!row || typeof row !== 'object' || Array.isArray(row) || 'ok' in row || 'error' in row ||
+        'errorCode' in row || row.id !== taskId || row.cycle_id !== cycleId || row.cycle_phase_hours !== phase ||
+        (row.process_code || '').trim() !== view.code) throw new Error();
+    if (select) closeModal();
+    await _refreshEditorCycleCard(taskId, row);
+  } catch (_) {
+    if (current()) showToast(t('未能确认状态变更，请刷新任务后核对。'), 'warning');
+  } finally {
+    view.busy = false;
+    if (dialog) dialog.inert = false;
+    var count = _tdeOutstandingByTask.get(taskId) - 1;
+    if (count) _tdeOutstandingByTask.set(taskId, count);
+    else _tdeOutstandingByTask.delete(taskId);
+  }
 }
 
-async function renderTaskDataEditor() {
+// 局部读回不能把已结案的输入重新开放，也不能用旧回执替当前关联报成功。
+function _editorCycleStatusChanged(view, task) {
+  return task.task_status !== view.status || !!task.is_archived || task.analysis_completed_at != null;
+}
+
+async function _refreshEditorCycleCard(taskId, saved) {
+  var view = _editorCycleSession, container = document.getElementById('editorCycleCard');
+  if (!view || !view.current() || view.id !== taskId || !container) return;
+  var loaded = false;
+  try {
+    var detail = await window.api.task.getDetail(taskId);
+    if (!view.current() || document.getElementById('editorCycleCard') !== container) return;
+    if (!detail || detail.ok === false || detail.errorCode || !detail.task || detail.task.id !== taskId) throw new Error();
+    var task = detail.task, changed = _editorCycleStatusChanged(view, task);
+    if (changed && _tdeTaskInputsLocked(task)) _tdeApplyTaskInputsReadOnly();
+    if ((task.process_code || '').trim() !== view.code ||
+        (saved && (changed || task.cycle_id !== saved.cycle_id || task.cycle_phase_hours !== saved.cycle_phase_hours))) {
+      _tdeWritesForTask(taskId).refreshNeeded = true;
+      return showToast(t('状态已变更，请刷新任务后查看。'), 'warning');
+    }
+    var reading = _loadEditorCycleData(detail);
+    view = _editorCycleSession;
+    loaded = await reading;
+    if (!view.current() || document.getElementById('editorCycleCard') !== container) return;
+    var temp = document.createElement('div');
+    temp.innerHTML = _buildCycleAssociationCard(detail);
+    container.replaceWith(temp.firstElementChild);
+    if (document.getElementById('editorScrollContainer').dataset.taskInputsLocked === '1') _tdeApplyTaskInputsReadOnly();
+    else scheduleStepperRefresh(taskId);
+  } catch (_) {
+    if (!view.current() || document.getElementById('editorCycleCard') !== container) return;
+    loaded = false;
+  }
+  if (!loaded) showToast(saved ? t('状态已变更，请刷新任务后查看。') : t('读取任务数据失败'), 'warning');
+  else if (saved) showToast(saved.cycle_id === null ? t('已解除周期关联') : t('已更新关联周期'), 'success');
+}
+
+async function renderTaskDataEditor(removalCurrent) {
+  var renderUser = currentUserInfo, renderUserId = renderUser && renderUser.id, renderTask = currentEditTaskId;
+  function staleRemoval() {
+    return currentUserInfo !== renderUser || (renderUser && renderUser.id !== renderUserId) ||
+      currentEditTaskId !== renderTask || currentPage !== 'page-task-data-editor' ||
+      (typeof removalCurrent === 'function' && !removalCurrent());
+  }
   var el = getPageContentEl();
   if (!el) return;
   await _loadEditorFlowAnim();   // Q10：渲染前刷新介质流向动画开关
+  if (staleRemoval()) return;
+  _sanityReset();
+  _invalidateRecognition();
   var taskId = currentEditTaskId;
   if (!taskId) {
     window._currentEditorTaskId = null;
@@ -495,32 +617,51 @@ async function renderTaskDataEditor() {
   }
   // 供 OCR / LLM 文本抽取等工具读取当前编辑器任务（这两处历史上只在云端确认流程里赋值）
   window._currentEditorTaskId = taskId;
+  if (window._sourceTaskId !== taskId) {
+    window._sourceTaskId = taskId;
+    window._sourceItems = [];
+  }
   var detail;
   try { detail = await window.api.task.getDetail(taskId); } catch (e) {
+    if (staleRemoval()) return;
     el.innerHTML = '<div class="gw-card p-8"><div class="empty-state" style="color:var(--danger)"><p>' + t('加载失败: ') + escapeHtml(e.message || '') + '</p></div></div>';
     return;
   }
 
+  if (staleRemoval()) return;
+  if (!detail || !detail.task || detail.task.id !== taskId) {
+    el.innerHTML = '<p class="ui-empty" role="alert">' + escapeHtml(t('状态已变更，请刷新任务后查看。')) + '</p>';
+    return false;
+  }
   // 进入编辑器时刷新分级 + 图谱映射，供各表格行内徽章使用
   await _loadEditorOverlayMaps();
-  // P0-A3：加载本任务关联周期信息 + 全局进行中周期列表
+  if (staleRemoval()) return;
+  // P0-A3：加载本任务关联周期信息 + 当前工艺进行中周期列表
   await _loadEditorCycleData(detail);
+  if (staleRemoval()) return;
 
   var hasAreas = (detail.device_areas || []).length > 0;
   var hasRaw   = (detail.raw_materials || []).length > 0;
   var hasImported = hasAreas || hasRaw;
 
+  // 整表重建显示全部字段；切换按钮和筛选状态恢复到同一初值。
+  _emptyFilterActive = false;
+  _temporalModeActive = false;
+  // 新容器不得沿用旧格的排队写入或错误状态。
   el.innerHTML = '<div class="page-container flex-col h-full">' +
     '<div class="gw-card flex-1 overflow-y-auto p-4" id="editorScrollContainer">' +
     renderEditorLayout(taskId, detail) +
     '</div></div>';
 
   // V6.8 S4-2c：放大推演任务的值行是基准任务换算来的，编辑器里只读（服务端同样拒写，这里只是不给假入口）
-  if (detail.task && detail.task.task_type === 'scale_up_deduction') _tdeApplyDeductionReadOnly();
+  var inputsLocked = _tdeTaskInputsLocked(detail.task);
+  if (inputsLocked) _tdeApplyTaskInputsReadOnly();
+  else if (detail.task && detail.task.task_type === 'scale_up_deduction') _tdeApplyDeductionReadOnly();
 
   // P0-B4：矩形粘贴——在 editorScrollContainer 上注册委托，渲染完即生效
   var _scrollEl = document.getElementById('editorScrollContainer');
   if (_scrollEl) {
+    _tdeWritesForTask(taskId);
     // removeEventListener 需同一函数引用；用具名函数 _editorPasteHandler 可幂等重绑
     _scrollEl.removeEventListener('paste', window._editorPasteHandler, true);
     _scrollEl.addEventListener('paste', window._editorPasteHandler, true);
@@ -545,17 +686,22 @@ async function renderTaskDataEditor() {
   }, 95);
 
   // P1：首次未导入时自动弹出抽屉（仅未导入状态；重渲后不重复弹）
-  if (!hasImported && !(detail.task && detail.task.task_type === 'scale_up_deduction')) {
-    setTimeout(openImportDrawer, 120);
+  if (!hasImported && !inputsLocked && !(detail.task && detail.task.task_type === 'scale_up_deduction')) {
+    var autoDrawer = document.getElementById('editorImportDrawer');
+    setTimeout(function() {
+      if (autoDrawer && document.getElementById('editorImportDrawer') === autoDrawer &&
+          _graphImportView && _graphImportView.current()) openImportDrawer();
+    }, 120);
   }
 
   loadEditorGraphImportPanel(taskId, (detail.task && detail.task.task_type) || '', (detail.task && detail.task.process_code) || '', detail);
-  loadEditorEvents(taskId);
+  loadEditorEvents(taskId, (detail.task && detail.task.process_code) || '');
   loadEditorDataQualityFlags(taskId, detail);
   loadLocalDocsNote(taskId);
 
   // 任务向导：渲染后应用当前步态（显隐三大块 + 头/底同步）
   if (_wizardActive) setTimeout(function() { _applyEditorWizardStep(_wizardStep); }, 0);
+  return true;
 }
 
 // V6.8 S4-2c（S4-2a 复核移交③）：放大推演任务的数值全部只读。
@@ -588,27 +734,99 @@ function _tdeApplyDeductionReadOnly() {
   }
 }
 
+// 前端只展示服务端已给出的状态；输入写入是否成功最终以主进程响应为准。
+function _tdeTaskInputsLocked(task) {
+  return !task || ['draft', 'ready_for_review'].indexOf(task.task_status) < 0 ||
+    !!task.is_archived || task.analysis_completed_at != null;
+}
+
+function _tdeApplyTaskInputsReadOnly() {
+  var root = document.getElementById('editorScrollContainer');
+  if (!root) return;
+  var first = root.dataset.taskInputsLocked !== '1';
+  root.dataset.taskInputsLocked = '1';
+  root.querySelectorAll('#localDocsText,#localDocsKbType,#chkAddToKnowledge,#chkTaskModelReference,#localDocsSave').forEach(function(control) {
+    if (control.id === 'localDocsText') control.readOnly = true;
+    else control.disabled = true;
+  });
+  root.querySelectorAll('input[data-tde-in], select[data-tde-in], .mfc-send input, #editorDataQuality input, #editorDataQuality select').forEach(function(control) {
+    if (control.type === 'checkbox' || control.tagName === 'SELECT') control.disabled = true;
+    else control.readOnly = true;
+  });
+  var writeActions = TDE_DEDUCTION_HIDDEN_ACTIONS.concat([
+    'tde.editorOpenCycleAssocModal', 'tde.editorClearCycleAssoc',
+    'tde.submitTaskForReview', 'tde.deleteRawMaterial', 'tde.deleteRawMaterialMetric', 'tde.deleteDeviceArea',
+    'tde.removeProductResultField', 'tde.syncSetpointToActual', 'tde.addEditorDataQualityFlag', 'tde.revokeFlag',
+  ]);
+  root.querySelectorAll('[data-action]').forEach(function(node) {
+    if (writeActions.indexOf(node.getAttribute('data-action')) < 0) return;
+    node.hidden = true;
+    node.style.display = 'none';
+    if (node.tagName === 'BUTTON') node.disabled = true;
+  });
+  if (!first) return;
+  var banner = document.createElement('div');
+  banner.className = 'gw-card';
+  banner.setAttribute('role', 'status');
+  banner.style.cssText = 'padding:10px 14px;margin-bottom:10px;border:1px solid var(--warning);color:var(--text-secondary);font-size:calc(12px * var(--font-scale));line-height:1.6';
+  banner.textContent = t('分析输入当前只读。已有结果或已结案的任务，请返回任务中心并克隆为新任务后修改。');
+  root.insertBefore(banner, root.firstChild);
+}
+
 // #37：回填上次保存的本地补充笔记（存于审计日志 LOCAL_TASK_NOTES_SAVED），重进编辑页不丢失
 async function loadLocalDocsNote(taskId) {
   var ta = document.getElementById('localDocsText');
-  if (!ta) return;
+  var user = currentUserInfo;
+  if (!ta || !user) return;
+  var reference = document.getElementById('chkTaskModelReference');
+  var share = document.getElementById('chkAddToKnowledge');
+  // A restored audit note never carries consent. A fresh edit and check are both required.
+  var ready = false;
+  function updateReference() {
+    var container = document.getElementById('editorScrollContainer');
+    if (!reference || !active()) return;
+    reference.disabled = !ready || !container || container.dataset.taskInputsLocked === '1' ||
+      ta.readOnly || !ta.value.trim() || ta.value.trim() === ta.defaultValue.trim();
+    if (reference.disabled) reference.checked = false;
+  }
+  if (reference) {
+    reference.checked = false;
+    reference.disabled = true;
+    ta.addEventListener('input', function() { reference.checked = false; updateReference(); });
+    reference.addEventListener('change', function() {
+      if (reference.checked && share) share.checked = false;
+    });
+    if (share) share.addEventListener('change', function() { if (share.checked) reference.checked = false; });
+  }
+  function active() {
+    return user === currentUserInfo && currentEditTaskId === taskId && document.getElementById('localDocsText') === ta;
+  }
   try {
     var logs = await window.api.audit.listAuditLogsByTask(taskId);
+    if (!active()) return;
+    if (!Array.isArray(logs) && !(logs && logs.ok === true && Array.isArray(logs.data))) throw new Error('TASK_NOTE_READ_FAILED');
     var rows = (logs && logs.data) ? logs.data : (Array.isArray(logs) ? logs : []);
     // listAuditLogsByTask 已按 created_at DESC 排序，取最近一条笔记
     var latest = null;
     for (var i = 0; i < rows.length; i++) {
-      if (rows[i] && rows[i].action_code === 'LOCAL_TASK_NOTES_SAVED') { latest = rows[i]; break; }
+      if (rows[i] && rows[i].action_target_id === taskId && rows[i].action_target_type === 'analysis_task' && rows[i].action_code === 'LOCAL_TASK_NOTES_SAVED') { latest = rows[i]; break; }
     }
-    if (!latest || !latest.detail_json) return;
+    if (!latest) { ready = true; updateReference(); return; }
+    if (!latest.detail_json) return;
     var parsed = null;
     try { parsed = JSON.parse(latest.detail_json); } catch (_e) { return; }
-    if (parsed && typeof parsed.notes === 'string' && !ta.value) {
-      ta.value = parsed.notes;
-      var sel = document.getElementById('localDocsKbType');
-      if (sel && parsed.note_type) { sel.value = parsed.note_type; }
+    if (parsed && typeof parsed.notes === 'string') {
+      var empty = !ta.value;
+      ta.defaultValue = parsed.notes;
+      if (empty) {
+        ta.value = parsed.notes;
+        var sel = document.getElementById('localDocsKbType');
+        if (sel && parsed.note_type) { sel.value = parsed.note_type; }
+      }
+      ready = true;
+      updateReference();
     }
-  } catch (_e) { /* 回填失败不阻断 */ }
+  } catch (_) { if (active()) showToast(t('任务笔记暂时无法读取。'), 'warning'); }
 }
 
 function calcEditorCompletion(detail) {
@@ -664,9 +882,9 @@ function _calcAreaCompletionMap(detail) {
 // 提交就绪度判定（_computeSubmissionReadiness）已移到 task-readiness.js（V6.8 S1-2）：
 // 交接结果卡、任务列表与本编辑器共用同一份，逻辑一字未改。
 
-function renderEditorStepper(detail) {
+function renderEditorStepper(detail, readiness) {
   var c = calcEditorCompletion(detail);
-  var readiness = _computeSubmissionReadiness(detail);
+  readiness = readiness || _computeSubmissionReadiness(detail);
   var readyForReview = readiness.ready;
   var taskStatus = detail.task.task_status;
   var isDraft = taskStatus === 'draft';
@@ -760,22 +978,69 @@ function renderEditorBanner(taskId, detail) {
 }
 
 // ── 防抖刷新 Stepper + Banner（数值改变后轻量刷新，不重渲染整页）──
-var _stepperRefreshTimer = null;
+// 逐格写回后，向导与顶栏只接收同一次、同一编辑器的回读。清定时器不能取消已发的读取。
 function scheduleStepperRefresh(taskId) {
-  clearTimeout(_stepperRefreshTimer);
-  _stepperRefreshTimer = setTimeout(async function() {
+  var state = _tdeInputWriteState;
+  if (!state || state.taskId !== taskId || !state.current()) return;
+  clearTimeout(state.stepperTimer);
+  var request = {};
+  state.stepperRequest = request;
+  function current() { return state.current() && state.stepperRequest === request; }
+  function display(ribbon, message, enabled) {
+    var ri = document.getElementById('editorRibbonInline');
+    var sw = document.getElementById('editorStepperWrap');
+    var note = document.getElementById('editorWizardReadiness');
+    var submit = document.getElementById('editorWizardSubmit');
+    // 等待回读时保留各段宽度与现有按钮位置，不让顶栏在每次失焦时跳动。
+    [ri, sw].forEach(function(el) {
+      if (!el) return;
+      if (ribbon != null) el.innerHTML = ribbon;
+      else {
+        var button = el.querySelector('.ribbon-submit-btn');
+        if (button) button.disabled = true;
+      }
+    });
+    if (note) note.innerHTML = message;
+    if (submit) submit.disabled = !enabled;
+  }
+  function notice(message, retry) {
+    var html = escapeHtml(message) + (retry ? ' <button class="btn btn-outline btn-sm" ' +
+      gwAction('tde.retryReadiness', taskId) + '>' + t('重试') + '</button>' : '');
+    display('<div class="editor-ribbon" role="status">' + html + '</div>', html, false);
+  }
+  if (state.invalid.size || state.failed.size || state.refreshNeeded) {
+    notice(t('有输入未保存，请检查提示并重新录入。'), false);
+    return;
+  }
+  display(null, escapeHtml(t('正在核对发起条件…')), false);
+  state.stepperTimer = setTimeout(async function() {
+    if (!current() || state.pending.size) return;
+    var detail;
+    try { detail = await window.api.task.getDetail(taskId); }
+    catch (_e) { /* 仅重查当前任务，不重放格值写入。 */ }
+    if (!current() || state.pending.size) return;
+    if (!detail || !detail.task || detail.task.id !== taskId || !detail.task.task_status ||
+        detail.ok === false || detail.errorCode) {
+      notice(t('读取任务数据失败'), true);
+      return;
+    }
+    if (_tdeTaskInputsLocked(detail.task)) {
+      notice(t('状态已变更，请刷新任务后查看。'), false);
+      return;
+    }
+    var draft = detail.task.task_status === 'draft';
+    var rd, ribbon;
     try {
-      var detail = await window.api.task.getDetail(taskId);
-      if (!detail) return;
-      // 同步更新顶栏内嵌进度色段带
-      var ribbonNew = renderEditorStepper(detail);
-      var ri = document.getElementById('editorRibbonInline');
-      if (ri) ri.innerHTML = ribbonNew;
-      var sw = document.getElementById('editorStepperWrap');
-      if (sw) sw.innerHTML = ribbonNew;
-      var bw = document.getElementById('editorBannerWrap');
-      if (bw) bw.innerHTML = renderEditorBanner(taskId, detail);
-    } catch (e) { /* ignore */ }
+      rd = _computeSubmissionReadiness(detail);
+      ribbon = renderEditorStepper(detail, rd);
+    } catch (_invalid) {
+      notice(t('读取任务数据失败'), true);
+      return;
+    }
+    display(ribbon, draft ? _wizardReadinessHtml(rd) :
+      escapeHtml(t('状态已变更，请刷新任务后查看。')), draft && rd.ready);
+    var bw = document.getElementById('editorBannerWrap');
+    if (bw) bw.innerHTML = renderEditorBanner(taskId, detail);
   }, 600);
 }
 
@@ -881,7 +1146,7 @@ function renderEditorLayout(taskId, detail) {
     // 合并行：工具按钮（时序模式/只看未填）在前，字段标识图例放在其后（同一行，用户要求）
     '<div class="editor-data-toolbar">' +
       // 组① 录入辅助（帮你把数据填进来：拍照 / 文本 / 历史库）
-      '<button class="editor-tool-btn" ' + gwAction('tde.showOcrPickModal') + ' title="' + t('从拍照/截图图像自动识别字段数值，候选列表供确认后批量填入') + '">' + t('拍照识别') + '</button>' +
+      '<button class="editor-tool-btn" ' + gwAction('tde.showOcrPickModal') + ' title="' + t('从图片提取读数，核对原文后逐项确认') + '">' + t('拍照识别') + '</button>' +
       '<button class="editor-tool-btn" ' + gwAction('tde.showLlmExtractModal') + ' title="' + t('粘贴交接班/维修日志，AI 自动提取工况事件和数值，确认后写入系统') + '">' + t('从文本抽取') + '</button>' +
       '<button class="editor-tool-btn" ' + gwAction('tde.showHistorianBackfillModal') + ' title="' + t('从数据导入中心的历史库按锚点时刻自动回填 T-2/T-1/T₀ 三列（最近邻 ±15 分钟）') + '" style="display:inline-flex;align-items:center;gap:4px">' + icon('download', { size: 13 }) + t('从历史库取时序') + '</button>' +
       '<span class="editor-tool-sep"></span>' +
@@ -951,22 +1216,25 @@ function _renderWizardHeader() {
   '</div>';
 }
 
+function _wizardReadinessHtml(rd) {
+  return rd.ready
+    ? '<div style="color:var(--success);font-size:calc(13px * var(--font-scale));font-weight:600">✓ ' + t('必填项已齐全，可以提交分析') + '</div>'
+    : '<div style="color:var(--warning);font-size:calc(12px * var(--font-scale));display:flex;align-items:flex-start;gap:4px">' + icon('alert',{size:12,color:'var(--warning)'}) + '<div>' + t('尚缺：') + escapeHtml(rd.missing.join('、')) +
+        '<div style="color:var(--text-muted);margin-top:4px">' + t('可返回第 2 步补填；若已在别处填好请先点「保存」。') + '</div></div></div>';
+}
+
 function _renderWizardStep3(taskId, detail) {
   var rd = _computeSubmissionReadiness(detail);
-  var readyHtml = rd.ready
-    ? '<div style="color:var(--success);font-size:calc(13px * var(--font-scale));font-weight:600">✓ ' + t('必填项已齐全，可以提交分析') + '</div>'
-    : '<div style="color:var(--warning,#eab308);font-size:calc(12px * var(--font-scale));display:flex;align-items:flex-start;gap:4px">' + icon('alert',{size:12,color:'var(--warning)'}) + '<div>' + t('尚缺：') + escapeHtml(rd.missing.join('、')) +
-        '<div style="color:var(--text-muted);margin-top:4px">' + t('可返回第 2 步补填；若已在别处填好请先点「保存」。') + '</div></div></div>';
   return '<div id="editorWizardStep3" class="data-panel" style="display:none;padding:20px">' +
     '<div style="font-size:calc(15px * var(--font-scale));font-weight:600;margin-bottom:10px">' + t('提交分析') + '</div>' +
-    readyHtml +
+    '<div id="editorWizardReadiness" role="status">' + _wizardReadinessHtml(rd) + '</div>' +
     '<div style="margin:14px 0;padding:12px 14px;background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;font-size:calc(12px * var(--font-scale));color:var(--text-secondary);line-height:1.8">' +
       '<div style="font-weight:600;color:var(--text-primary);margin-bottom:4px">' + t('接下来会发生什么') + '</div>' +
       t('① 系统先对数据脱敏，再交给 AI 分析；') + '<br>' +
       t('② 分析完成后，到「分析任务中心」点开本任务即可看到红卡（拦截）/绿卡（通过）建议；') + '<br>' +
       t('③ 你只需照建议执行，并回填执行结果即可。') +
     '</div>' +
-    '<button class="btn btn-primary" style="font-size:calc(14px * var(--font-scale));padding:10px 28px" ' + gwAction('tde.submitTaskForReview', taskId) + '>' + t('提交分析') + '</button>' +
+    '<button id="editorWizardSubmit" class="btn btn-primary" ' + (rd.ready ? '' : 'disabled ') + 'style="font-size:calc(14px * var(--font-scale));padding:10px 28px" ' + gwAction('tde.submitTaskForReview', taskId) + '>' + t('提交分析') + '</button>' +
   '</div>';
 }
 
@@ -1223,8 +1491,10 @@ async function _loadEditorFlowAnim() {
   catch (e) { _editorFlowAnim = !rm; }
 }
 
-// 设备类节点集（其余 source/sink/sample/自定义类型走回退）
-var _EDITOR_DEVICE_TYPES = { reactor:1, tower:1, tank:1, pump:1, 'heat-exchanger':1, valve:1, sensor:1, unit:1, furnace:1, 'coke-drum':1, fractionator:1, condenser:1 };
+// 与 importSubgraph 同源：除三个特殊 IO 类型外，设备由任务已导入单元决定。
+function _editorGraphDevice(n) {
+  return n.node_type !== 'source' && n.node_type !== 'sink' && n.node_type !== 'sample';
+}
 // 填写状态 → 描边色（与顶部进度轨 ed-rail 配色一致；此处颜色编码「填写进度」而非设备类型）
 var _EDITOR_STATE_COLOR = {
   done:    'var(--success, #22C55E)',
@@ -1250,7 +1520,7 @@ function _editorBuildGraphModel(detail) {
   var stages = detail.process_stages || [];
   var units  = detail.process_units || [];
   var stageArea = {}; stages.forEach(function(s) { stageArea[s.id] = s.task_device_area_id; });
-  var unitByCode = {}, unitArea = {};
+  var unitByCode = Object.create(null), unitArea = {};
   units.forEach(function(u) { if (u.unit_code) unitByCode[u.unit_code] = u; unitArea[u.id] = stageArea[u.task_process_stage_id]; });
 
   // 逐 unit 的工艺测点填写
@@ -1262,26 +1532,28 @@ function _editorBuildGraphModel(detail) {
     if (m.actual_value != null || m.setpoint_value != null) metricsByUnit[k].filled++;
   });
   // 已导入原料 node_code 集
-  var matCodes = {}; (detail.raw_materials || []).forEach(function(r) { if (r.material_type_code) matCodes[r.material_type_code] = 1; });
+  var matCodes = Object.create(null); (detail.raw_materials || []).forEach(function(r) { if (r.material_type_code) matCodes[r.material_type_code] = 1; });
   // 原料/中间/产品 pane 聚合状态（与进度轨同源）
   var paneState = {};
   _buildEditorPaneSpec(detail).forEach(function(s) { paneState[s.key] = _editorNodeState(s.filled, s.total, s.info); });
 
   // 1) 种子：node_code 命中 unit 的设备 + 命中原料的进料口
-  var included = {};
+  var included = Object.create(null);
+  var pc = detail.task && detail.task.process_code;
+  function inScope(n) { return n && (n.process_code === null || (pc && n.process_code === pc)); }
   Object.keys(nodesById).forEach(function(id) {
-    var n = nodesById[id]; if (!n) return;
-    if (_EDITOR_DEVICE_TYPES[n.node_type] && n.node_code && unitByCode[n.node_code]) included[id] = true;
+    var n = nodesById[id]; if (!inScope(n)) return;
+    if (_editorGraphDevice(n) && n.node_code && unitByCode[n.node_code]) included[id] = true;
     else if (n.node_type === 'source' && n.node_code && matCodes[n.node_code]) included[id] = true;
   });
   // 2) 沿边扩展一跳：把与种子相连的 IO 口（source/sink/sample）与命中设备纳入，还原导入子图
   edges.forEach(function(e) {
     [[e.from_node, e.to_node], [e.to_node, e.from_node]].forEach(function(pair) {
       var seed = pair[0], other = pair[1];
-      if (included[seed] && nodesById[other] && !included[other]) {
+      if (included[seed] && inScope(nodesById[other]) && !included[other]) {
         var nt = nodesById[other].node_type;
         if (nt === 'source' || nt === 'sink' || nt === 'sample') included[other] = true;
-        else if (_EDITOR_DEVICE_TYPES[nt] && nodesById[other].node_code && unitByCode[nodesById[other].node_code]) included[other] = true;
+        else if (nodesById[other].node_code && unitByCode[nodesById[other].node_code]) included[other] = true;
       }
     });
   });
@@ -1373,19 +1645,9 @@ function _editorBuildGraphViewEdge(ed) {
   };
 }
 
-// 构建只读 X6 实例并渲染模型。返回 false 表示无法构建（X6 缺失/无节点）→ 调用方回退进度轨。
-function _editorInitGraphView() {
-  var container = document.getElementById('editorGraphCanvas');
-  if (!container) return false;
-  if (typeof window.X6 === 'undefined' || !window.X6.Graph) return false;
-  var model = window._editorGraphModel;
-  if (!model || !model.nodes || model.nodes.length === 0) {
-    container.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-muted);' +
-      'font-size:calc(12px * var(--font-scale));text-align:center;padding:12px">' + t('本任务暂无可呈现的工艺图节点') + '</div>';
-    return false;
-  }
+// 依赖和容器在当前任务下就绪后才绘图。
+function _editorInitGraphView(container, model) {
   if (typeof registerPidSymbols === 'function') registerPidSymbols();
-  _editorDestroyGraphView();
   var wrap = document.getElementById('editorGraphCanvasWrap');
   var w = wrap ? wrap.clientWidth : 600;
   var h = wrap ? wrap.clientHeight : 280;
@@ -1398,12 +1660,10 @@ function _editorInitGraphView() {
     mousewheel: { enabled: true, zoomAtMousePosition: true, modifiers: null, minScale: 0.3, maxScale: 3 },
     connecting: { enabled: false }, selecting: { enabled: false },
   });
-  try {
-    model.nodes.forEach(function(nd) { _editorGraph.addNode(_editorBuildGraphViewNode(nd)); });
-    model.edges.forEach(function(ed) { _editorGraph.addEdge(_editorBuildGraphViewEdge(ed)); });
-    _editorGraph.centerContent();
-    _editorGraph.zoomToFit({ padding: 24, maxScale: 1.4 });
-  } catch (e) { _editorDestroyGraphView(); return false; }
+  model.nodes.forEach(function(nd) { _editorGraph.addNode(_editorBuildGraphViewNode(nd)); });
+  model.edges.forEach(function(ed) { _editorGraph.addEdge(_editorBuildGraphViewEdge(ed)); });
+  _editorGraph.centerContent();
+  _editorGraph.zoomToFit({ padding: 24, maxScale: 1.4 });
   _editorGraph.on('node:click', function(params) {
     var cell = params.node; if (!cell) return;
     var d = cell.getData() || {};
@@ -1420,7 +1680,6 @@ function _editorInitGraphView() {
   _editorGraph.on('node:mouseleave', function() {
     if (typeof window.gwHideNodeTooltip === 'function') window.gwHideNodeTooltip();
   });
-  return true;
 }
 
 function _editorHighlightGraphNode(id) {
@@ -1441,7 +1700,9 @@ function _editorTopNavShouldShow() {
 }
 
 // 协调进度轨 / 工况图画布 / 切换条三者显隐 + 按需初始化/销毁 X6。
+var _editorGraphGeneration = 0;
 function _editorSyncTopNav(show) {
+  var generation = ++_editorGraphGeneration;
   var rail = document.getElementById('editorAreaRail');
   var canvasWrap = document.getElementById('editorGraphCanvasWrap');
   var bar = document.getElementById('editorGraphViewBar');
@@ -1452,16 +1713,25 @@ function _editorSyncTopNav(show) {
   if (canvasWrap) canvasWrap.style.display = (show && graphOn) ? '' : 'none';
   if (btn) btn.innerHTML = graphOn ? (icon('list',{size:12}) + ' ' + t('表格视图')) : (icon('maximize',{size:12}) + ' ' + t('工况图'));
   if (show && graphOn) {
-    var ok = _editorInitGraphView();
-    if (!ok) {
-      // 构建失败 → 回退进度轨，避免操作员卡在空画布
+    var container = document.getElementById('editorGraphCanvas');
+    var model = window._editorGraphModel;
+    var task = currentEditTaskId;
+    if (!container || !model || !model.nodes || !model.nodes.length) {
       window._editorGraphView = false;
-      if (rail) rail.style.display = show ? '' : 'none';
-      if (canvasWrap) canvasWrap.style.display = 'none';
-      if (btn) btn.innerHTML = icon('maximize',{size:12}) + ' ' + t('工况图');
-    } else if (rail) {
-      _pinEditorRail();
+      _editorSyncTopNav(show);
+      if (container) showToast(t('本任务暂无可呈现的工艺图节点'), 'info');
+      return;
     }
+    _editorDestroyGraphView();
+    return mountReadOnlyX6(container, {
+      current: function() {
+        return currentPage === 'page-task-data-editor' && generation === _editorGraphGeneration &&
+          window._editorGraphView && model === window._editorGraphModel && task === currentEditTaskId &&
+          task === window._currentEditorTaskId;
+      },
+      draw: function() { _editorInitGraphView(container, model); if (rail) _pinEditorRail(); },
+      dispose: _editorDestroyGraphView
+    });
   } else {
     _editorDestroyGraphView();
   }
@@ -1532,16 +1802,16 @@ window.openImportDrawer = function() {
 };
 
 window.closeImportDrawer = function() {
+  if (_graphImportView) _graphImportView.epoch = {};
   var drawer = document.getElementById('editorImportDrawer');
   var backdrop = document.getElementById('editorImportBackdrop');
   if (drawer) drawer.style.transform = 'translateX(100%)';
   if (backdrop) { backdrop.style.opacity = '0'; backdrop.style.pointerEvents = 'none'; }
 };
 
-// 抽屉内导入按钮：先关闭抽屉再执行导入（导入后会整页重渲染）
+// 确认回执才关闭，失败保留勾选。
 window._onDrawerImport = async function(taskId) {
-  closeImportDrawer();
-  await importFromGraphSubgraph(taskId);
+  return importFromGraphSubgraph(taskId);
 };
 
 // ── 来源对照面板：拍照/截图识别结果常驻右侧，逐项点击回填 ──────────────────────
@@ -1560,36 +1830,53 @@ function _buildSourcePanel(taskId) {
     '<div id="sourcePanel" class="editor-source-dock" style="display:none">' +
       '<div style="padding:12px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;flex-shrink:0">' +
         '<span style="font-size:calc(13px * var(--font-scale));font-weight:600">' + t('来源对照') + '</span>' +
-        '<span id="sourcePanelMeta" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);flex:1">' + t('点识别值即填入对应字段') + '</span>' +
+        '<span id="sourcePanelMeta" style="font-size:calc(11px * var(--font-scale));color:var(--text-muted);flex:1">' + t('识别结果仅供核对，确认后逐项保存') + '</span>' +
         '<button ' + gwAction('tde.closeSourcePanel') + ' style="background:none;border:none;cursor:pointer;font-size:calc(18px * var(--font-scale));color:var(--text-muted);padding:0 4px;line-height:1" title="' + t('收起') + '">✕</button>' +
       '</div>' +
       '<div id="sourcePanelBody" style="flex:1;overflow-y:auto;padding:10px 12px;font-size:calc(12px * var(--font-scale))"></div>' +
       '<div style="padding:10px 12px;border-top:1px solid var(--border);display:flex;gap:8px;flex-shrink:0">' +
-        '<button class="btn btn-primary btn-sm" ' + gwAction('tde.fillAllSourceItems') + ' style="flex:1;white-space:nowrap">' + t('全部填入') + '</button>' +
         '<button class="btn btn-outline btn-sm" ' + gwAction('tde.showOcrPickModal') + ' style="white-space:nowrap" title="' + t('再拍一张/换一张图') + '">' + t('重新识别') + '</button>' +
       '</div>' +
     '</div>';
 }
 
-// 当前来源条目：[{ field_code, field_name, value, confidence, low_confidence, raw_text, unit, filled }]
+// 来源证据只在本任务本次编辑会话存在，不落模型日志或重用到其他任务。
 window._sourceItems = window._sourceItems || [];
+var _sourceCurrent = null;
 
-// 打开停靠列：传 items 则刷新内容；不传则仅重新展开当前内容（重开标签用）
-window.openSourcePanel = function(items) {
-  if (Array.isArray(items)) {
-    window._sourceItems = items.map(function(c) {
-      return {
-        field_code: c.field_code,
-        field_name: c.field_name,
-        value: c.value != null ? c.value : c.extracted_value,
-        unit: c.unit || '',
-        confidence: c.confidence,
-        low_confidence: !!c.low_confidence,
-        raw_text: c.raw_text || '',
-        filled: false,
-      };
-    });
+function _recognitionBlockedLabel(reason) {
+  switch (reason) {
+    case 'NO_TASK_SCOPE': return t('任务未绑定可核对的工艺');
+    case 'AMBIGUOUS_FIELD': return t('有多个对应字段，请手工核对');
+    case 'NO_FIELD': return t('未精确匹配本任务的字段');
+    case 'MISSING_UNIT': return t('原文或目标缺少单位，请手工核对');
+    case 'UNIT_MISMATCH': return t('原文与目标单位不同，本次不直接换算');
+    case 'UNVERIFIED_UNIT': return t('单位或量纲未登记，请手工核对');
+    case 'LOW_OCR_CONFIDENCE': return t('文字识别置信度不足，请手工核对');
+    case 'NO_SOURCE_EVIDENCE': return t('原文中找不到这条完整数值证据');
+    case 'CONFLICTING_READINGS': return t('同一字段出现冲突读数，请手工核对');
+    default: return t('无法按明确读数解析原文');
   }
+}
+
+function _recognitionCanUse(item, taskId) {
+  return !!(item && item.task_id === taskId && !item.block_reason && Number.isFinite(item.value) &&
+    item.source_unit && item.target && item.target.unit && Number.isSafeInteger(item.target.row_id) &&
+    item.target.row_id > 0 && item.source_text);
+}
+
+window.openSourcePanel = function(items) {
+  var taskId = currentEditTaskId;
+  if (!taskId) return;
+  if (Array.isArray(items)) {
+    var current = _recognitionOwner(taskId);
+    if (!current()) return;
+    _sourceCurrent = current;
+    window._sourceTaskId = taskId;
+    window._sourceItems = items.filter(function(item) { return item && item.task_id === taskId; })
+      .map(function(item) { return Object.assign({}, item, { saved: false, pending: false }); });
+  }
+  if (window._sourceTaskId !== taskId || !_sourceCurrent || !_sourceCurrent()) return;
   _renderSourcePanelBody();
   var panel = document.getElementById('sourcePanel');
   var tab = document.getElementById('sourcePanelTab');
@@ -1601,88 +1888,106 @@ window.closeSourcePanel = function() {
   var panel = document.getElementById('sourcePanel');
   var tab = document.getElementById('sourcePanelTab');
   if (panel) panel.style.display = 'none';
-  // 仍有来源时，露出右缘重开标签
-  if (tab) tab.style.display = (window._sourceItems && window._sourceItems.length) ? 'block' : 'none';
+  if (tab) tab.style.display = (window._sourceTaskId === currentEditTaskId && window._sourceItems.length) ? 'block' : 'none';
 };
 
 function _renderSourcePanelBody() {
   var el = document.getElementById('sourcePanelBody');
   if (!el) return;
-  var items = window._sourceItems || [];
+  var items = window._sourceTaskId === currentEditTaskId ? window._sourceItems : [];
   var meta = document.getElementById('sourcePanelMeta');
   if (!items.length) {
     if (meta) meta.textContent = t('尚无识别来源');
-    el.innerHTML = '<div style="color:var(--text-muted);padding:16px 4px;line-height:1.7">' + t('尚无识别来源。点底部「重新识别」拍照或选择截图，识别结果会钉在这里供逐项点击回填。') + '</div>';
+    el.innerHTML = '<p>' + t('没有可显示的识别预览。') + '</p>';
     return;
   }
-  var filledN = items.filter(function(it) { return it.filled; }).length;
-  if (meta) meta.textContent = t('已填 ') + filledN + ' / ' + items.length + t(' · 点识别值即填入');
-  el.innerHTML = items.map(function(it, i) {
-    var confPct = (it.confidence != null) ? Math.round(it.confidence * 100) + '%' : '';
-    var confColor = it.low_confidence ? 'var(--warning)' : 'var(--text-muted)';
-    var doneCls = it.filled ? ' source-item-done' : '';
-    var valChip = '<button class="source-val-chip" ' + gwAction('tde.fillSourceItem', i) + ' title="' + t('点击填入对应字段') + '">' +
-      escapeHtml(String(it.value)) + (it.unit ? ' <span style="color:var(--text-muted);font-size:0.85em">' + escapeHtml(it.unit) + '</span>' : '') +
-      '</button>';
-    return '<div class="source-item' + doneCls + '" id="sourceItem_' + i + '">' +
-      '<div class="source-item-name">' + escapeHtml(it.field_name || it.field_code || '') +
-        (it.low_confidence ? ' <span style="color:var(--warning);font-size:0.85em" title="' + t('识别置信度低，请核对') + '">' + t('低') + '</span>' : '') +
-      '</div>' +
-      '<div class="source-item-row">' + valChip +
-        (confPct ? '<span style="color:' + confColor + ';font-size:calc(10px * var(--font-scale))">' + confPct + '</span>' : '') +
-        (it.filled ? '<span class="source-item-check" title="' + t('已填入') + '">✓</span>' : '') +
-      '</div>' +
-      (it.raw_text ? '<div class="source-item-raw" title="' + escapeHtml(it.raw_text) + '">' + escapeHtml(it.raw_text) + '</div>' : '') +
+  if (meta) meta.textContent = t('已保存 {n} 项，先核对原文与目标字段', { n: items.filter(function(item) { return item.saved; }).length });
+  el.innerHTML = items.map(function(item, index) {
+    var ready = _recognitionCanUse(item, currentEditTaskId);
+    var target = item.target;
+    var conf = Number.isFinite(item.confidence) ? Math.round(item.confidence * 100) + '%' : '';
+    return '<div class="source-item' + (item.saved ? ' source-item-done' : '') + '">' +
+      '<div class="source-item-name">' + escapeHtml(item.raw_label || t('原文')) + '</div>' +
+      '<div>' + t('来源读数：') + escapeHtml(item.value != null ? String(item.value) : '—') + ' ' + escapeHtml(item.source_unit || '—') + '</div>' +
+      (target ? '<div>' + t('目标测点与单位：') + escapeHtml(target.field_name || target.field_code) + ' · ' + escapeHtml(target.unit || '—') + '</div>' : '') +
+      (conf ? '<div>' + t('文字识别置信度：') + escapeHtml(conf) + '</div>' : '') +
+      (item.source_text ? '<div class="source-item-raw">' + escapeHtml(item.source_text) + '</div>' : '') +
+      (item.saved ? '<span role="status">' + t('已保存到实际观察值') + '</span>' :
+        (ready ? '<button class="btn btn-outline btn-xs" ' + gwAction('tde.fillSourceItem', index) + (item.pending ? ' disabled' : '') +
+          '>' + t('核对并保存') + '</button>' : '<div role="status">' + _recognitionBlockedLabel(item.block_reason) + '</div>')) +
     '</div>';
   }).join('');
 }
 
-// 按 field_code 把识别值写入屏上对应输入框，优先实测/当前列；找不到返回 false
-function _fillFieldByCode(fieldCode, rawValue) {
-  if (!fieldCode) return false;
-  var sel = ['actual', 'current', 'prod-current', 'stage-current', 'average', 'setpoint']
-    .map(function(col) { return '.grid-input[data-field-code="' + fieldCode + '"][data-col="' + col + '"]'; })
-    .join(',') + ',[data-field-code="' + fieldCode + '"]';
-  var inp = document.querySelector(sel);
-  if (!inp || inp.tagName !== 'INPUT') return false;
-  inp.value = String(rawValue).replace(/，/g, ',').replace(/－/g, '-');
-  inp.dispatchEvent(new Event('input', { bubbles: true }));
-  inp.dispatchEvent(new Event('change', { bubbles: true }));
-  try { inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
-  inp.classList.add('source-fill-flash');
-  setTimeout(function() { inp.classList.remove('source-fill-flash'); }, 1200);
-  return true;
+function _recognitionDestination(item, root) {
+  if (!root || root.dataset.taskInputsLocked === '1' || !_recognitionCanUse(item, currentEditTaskId)) return null;
+  var target = item.target;
+  var column = { metric: 'actual', product: 'prod-current', stage: 'stage-current', raw: null }[target.kind];
+  if (column === undefined) return null;
+  var editorKind = target.kind === 'product' ? 'prod' : target.kind;
+  var fields = Array.from(root.querySelectorAll('input[data-field-code][data-tde-unit]')).filter(function(input) {
+    return !input.disabled && !input.readOnly && input.offsetParent !== null &&
+      input.dataset.fieldCode === target.field_code && input.dataset.tdeIn === editorKind &&
+      String(input.dataset.tdeId) === String(target.row_id) && input.dataset.tdeUnit === target.unit &&
+      (!column || input.dataset.col === column);
+  });
+  return fields.length === 1 ? fields[0] : null;
 }
 
-window.fillSourceItem = function(i) {
-  var it = (window._sourceItems || [])[i];
-  if (!it) return;
-  var ok = _fillFieldByCode(it.field_code, it.value);
-  if (!ok) {
-    showToast(t('未找到「') + (it.field_name || it.field_code) + t('」对应的输入框（可能未导入或被「只看未填」过滤）'), 'warning');
-    return;
+window.fillSourceItem = function(index) {
+  var item = (window._sourceItems || [])[index];
+  var root = document.getElementById('editorScrollContainer');
+  if (!_sourceCurrent || !_sourceCurrent() || !item || window._sourceTaskId !== currentEditTaskId || item.saved || item.pending) return false;
+  var field = _recognitionDestination(item, root);
+  if (!field) {
+    showToast(t('目标行、单位或任务状态已改变，请重新核对来源。'), 'warning');
+    return false;
   }
-  it.filled = true;
-  _renderSourcePanelBody();
+  var valueBeforeConfirm = field.value;
+  var revision = field._sourceRevision || 0;
+  showConfirmModal(t('将来源值 {value} {unit} 保存为「{field}」的实际观察值。当前值：{before}。请核对原文后确认。', {
+    value: item.value, unit: item.source_unit, field: item.target.field_name || item.target.field_code,
+    before: valueBeforeConfirm || '—',
+  }), function() { return _saveRecognitionObservation(item, root, field, valueBeforeConfirm, revision); });
+  return true;
 };
 
-window.fillAllSourceItems = function() {
-  var items = window._sourceItems || [];
-  var filled = 0, missed = 0;
-  items.forEach(function(it) {
-    if (it.filled) return;
-    if (_fillFieldByCode(it.field_code, it.value)) { it.filled = true; filled++; }
-    else missed++;
-  });
-  _renderSourcePanelBody();
-  if (filled > 0) {
-    showToast(t('已填入 ') + filled + t(' 个识别值') + (missed ? '，' + missed + t(' 项未找到输入框') : '') + t('（来源标记，请核实后提交）'), missed ? 'warning' : 'success');
-  } else if (missed > 0) {
-    showToast(t('这些识别值都没找到对应输入框（可能未导入或被过滤）'), 'warning');
-  } else {
-    showToast(t('已无待填项'), 'info');
+async function _saveRecognitionObservation(item, root, field, valueBeforeConfirm, revision) {
+  var current = _sourceCurrent;
+  function active() {
+    return current && current === _sourceCurrent && current() && window._sourceItems.indexOf(item) >= 0;
   }
-};
+  if (!active()) return false;
+  if (item.pending || item.saved || (field._sourceRevision || 0) !== revision ||
+      document.getElementById('editorScrollContainer') !== root ||
+      _recognitionDestination(item, root) !== field || field.value !== valueBeforeConfirm) {
+    showToast(t('目标行、单位或任务状态已改变，请重新核对来源。'), 'warning');
+    return false;
+  }
+  item.pending = true;
+  try {
+    var target = item.target;
+    var value = String(item.value);
+    field.value = value;
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    var writtenRevision = field._sourceRevision;
+    var saved = target.kind === 'metric' ? await window.updateMetricNumeric(target.row_id, 'actual', value) :
+      target.kind === 'stage' ? await window.updateResultNumeric(target.row_id, 'current', value) :
+      target.kind === 'product' ? await window.updateProductNumeric(target.row_id, 'current', value) :
+      await window.updateMetricValue(target.row_id, value);
+    // 同一单元格已被改写时，迟到的成功回执不能再给当前内容背书。
+    item.saved = saved === true && active() && field.value === value &&
+      field._sourceRevision === writtenRevision && _recognitionDestination(item, root) === field;
+    if (item.saved) item.savedField = field;
+    return item.saved;
+  } catch (e) {
+    if (active()) showToast(t('当前输入未保存：') + gwApiErr(e, t('未知错误')), 'error');
+    return false;
+  } finally {
+    item.pending = false;
+    if (active()) _renderSourcePanelBody();
+  }
+}
 
 // ── P1：ScrollSpy（IntersectionObserver 联动 TOC 高亮）────────────────────────
 
@@ -1818,43 +2123,40 @@ function renderEditorDataContent(detail) {
   '</div>';
   html += '<div id="editorDataQualityWrapper" style="display:none"><div id="editorDataQuality"><div style="padding:8px;color:var(--text-secondary);font-size:calc(12px * var(--font-scale))">' + t('加载中…') + '</div></div></div>';
 
-  // ── Q2：本地专属补充资料（仅本地大模型可见，不脱敏、不外发；专家项，向导态隐藏标题）──
+  // ── Q2：任务笔记（本机审计留存，本机参考须单独勾选）──
   html += '<div class="five-part-header ewz-expert-only" style="margin-top:12px;border-radius:var(--radius) var(--radius) 0 0;border:1px solid var(--border);cursor:pointer;user-select:none" ' + gwAction('tde.toggleLocalDocsSection') + '>' +
-    '<span>' + t('本地专属补充资料 ') + '<span id="localDocsArrow" style="font-size:calc(12px * var(--font-scale))">▶</span>' +
-    ' <span style="font-weight:400;font-size:calc(12px * var(--font-scale));color:var(--primary,#10B981)">' + t('（仅本地大模型可见 · 绝不外发云端）') + '</span></span>' +
+    '<span>' + t('任务笔记') + '<span id="localDocsArrow" style="font-size:calc(12px * var(--font-scale))">▶</span>' +
+    ' <span style="font-weight:400;font-size:calc(12px * var(--font-scale));color:var(--primary,#10B981)">' + t('（保存不等于已纳入模型分析）') + '</span></span>' +
   '</div>' +
   '<div id="localDocsSectionWrapper" style="display:none">' +
     '<div style="background:rgba(16,185,129,0.06);border:1px solid rgba(16,185,129,0.2);border-radius:8px;padding:14px;margin-bottom:12px">' +
       '<p style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin-bottom:10px">' +
-        t('在此补充针对本次工况的额外背景资料，仅注入') + '<strong>' + t('本地大模型') + '</strong>' + t('上下文，云端不可见。') +
+        t('正文保存在本机任务审计中，有权人员可查。另存到共享知识库后，其他流程可能检索。') +
       '</p>' +
-      // Q3：模式切换 Tab：新建笔记 / 选用知识库
-      '<div style="display:flex;border-bottom:1px solid rgba(16,185,129,0.25);margin-bottom:10px;gap:0">' +
-        '<button id="ldTabNew" class="btn btn-sm" style="border-radius:4px 4px 0 0;background:rgba(16,185,129,0.15);color:var(--primary);border:none;font-size:calc(12px * var(--font-scale));padding:5px 14px;display:inline-flex;align-items:center;gap:4px" ' + gwAction('tde.ldSwitchTab', 'new') + '>' + icon('edit',{size:13}) + ' ' + t('新建笔记') + '</button>' +
-        '<button id="ldTabExist" class="btn btn-sm" style="border-radius:4px 4px 0 0;background:transparent;color:var(--text-muted);border:none;font-size:calc(12px * var(--font-scale));padding:5px 14px;display:inline-flex;align-items:center;gap:4px" ' + gwAction('tde.ldSwitchTab', 'exist') + '>' + icon('folder',{size:13}) + ' ' + t('引用知识库') + '</button>' +
-      '</div>' +
       // 新建笔记面板
       '<div id="ldPanelNew">' +
-        '<textarea id="localDocsText" rows="5" class="form-textarea" style="font-size:calc(12px * var(--font-scale));line-height:1.6;width:100%;resize:vertical" ' +
+        '<textarea id="localDocsText" aria-label="' + t('任务笔记') + '" rows="5" class="form-textarea" style="font-size:calc(12px * var(--font-scale));line-height:1.6;width:100%;resize:vertical" ' +
           'placeholder="' + t('如：今日 H-101 炉管结焦较重，实际出口温度比设定值低约 3℃…') + '"></textarea>' +
         '<div style="margin-top:8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
           '<label style="display:flex;align-items:center;gap:5px;cursor:pointer;font-size:calc(12px * var(--font-scale))">' +
             '<input type="checkbox" id="chkAddToKnowledge" style="cursor:pointer">' +
-            '<span>' + t('同时加入全局知识库（下次可检索范例调用）') + '</span>' +
+            '<span>' + t('另存一份到本地共享知识库') + '</span>' +
           '</label>' +
-          '<select class="form-select" id="localDocsKbType" style="width:140px;min-height:32px;height:auto;padding-top:5px;padding-bottom:5px;font-size:calc(11px * var(--font-scale))">' +
+          '<label style="display:flex;align-items:center;gap:5px;cursor:pointer;font-size:calc(12px * var(--font-scale))">' +
+            '<input type="checkbox" id="chkTaskModelReference" disabled autocomplete="off" aria-describedby="taskModelReferenceHint">' +
+            '<span>' + t('仅供本任务的本机模型参考') + '</span>' +
+          '</label>' +
+          '<select class="form-select" id="localDocsKbType" aria-label="' + t('笔记类型') + '" style="width:140px;min-height:32px;height:auto;padding-top:5px;padding-bottom:5px;font-size:calc(11px * var(--font-scale))">' +
             '<option value="sop">' + t('SOP操作规程') + '</option>' +
             '<option value="incident_review">' + t('事故复盘') + '</option>' +
             '<option value="maintenance_log">' + t('维修日志') + '</option>' +
             '<option value="other" selected>' + t('其他补充') + '</option>' +
           '</select>' +
-          '<button class="btn btn-outline btn-sm" ' + gwAction('tde.saveLocalDocs', detail.task.id) + '>' + t('保存笔记') + '</button>' +
+          '<button id="localDocsSave" class="btn btn-outline btn-sm" ' + gwAction('tde.saveLocalDocs', detail.task.id) + '>' + t('保存笔记') + '</button>' +
         '</div>' +
-      '</div>' +
-      // 引用知识库面板
-      '<div id="ldPanelExist" style="display:none">' +
-        '<div id="ldKbList" style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('加载中…') + '</div>' +
-        '<div style="margin-top:8px;font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('勾选后，本次分析将把这些文档片段注入本地大模型上下文') + '</div>' +
+        '<p id="taskModelReferenceHint" style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin:8px 0 0;line-height:1.6">' +
+          t('输入新内容后可勾选。只供本任务生成建议时参考，模型地址须为本机回环 IP（如 127.0.0.1），不发往局域网或云端，不用于训练。与共享二选一；下次不勾选保存即取消。') +
+        '</p>' +
       '</div>' +
     '</div>' +
   '</div>';
@@ -1883,81 +2185,93 @@ window.toggleLocalDocsSection = function() {
   if (arrow) arrow.textContent = isHidden ? '▼' : '▶';
 };
 
-// Q3：本地资料 Tab 切换（新建笔记 ↔ 引用知识库）
-window.ldSwitchTab = function(tab) {
-  var panelNew = document.getElementById('ldPanelNew');
-  var panelExist = document.getElementById('ldPanelExist');
-  var btnNew = document.getElementById('ldTabNew');
-  var btnExist = document.getElementById('ldTabExist');
-  if (!panelNew || !panelExist) return;
-  if (tab === 'new') {
-    panelNew.style.display = ''; panelExist.style.display = 'none';
-    if (btnNew) { btnNew.style.background = 'rgba(16,185,129,0.15)'; btnNew.style.color = 'var(--primary)'; }
-    if (btnExist) { btnExist.style.background = 'transparent'; btnExist.style.color = 'var(--text-muted)'; }
-  } else {
-    panelNew.style.display = 'none'; panelExist.style.display = '';
-    if (btnNew) { btnNew.style.background = 'transparent'; btnNew.style.color = 'var(--text-muted)'; }
-    if (btnExist) { btnExist.style.background = 'rgba(16,185,129,0.15)'; btnExist.style.color = 'var(--primary)'; }
-    // 异步加载知识库文档列表
-    ldLoadKbList();
-  }
-};
-
-async function ldLoadKbList() {
-  var el = document.getElementById('ldKbList');
-  if (!el) return;
-  el.innerHTML = '<div style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + t('加载中…') + '</div>';
-  try {
-    var r = await window.api.knowledge.listDocs();
-    var docs = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
-    if (!docs.length) {
-      el.innerHTML = '<div style="color:var(--text-muted);font-size:calc(12px * var(--font-scale))">' + t('知识库暂无文档。请在「保密与审计中心→本地知识库」上传 SOP/HAZOP 文档。') + '</div>';
-      return;
-    }
-    el.innerHTML = docs.map(function(d) {
-      return '<label style="display:flex;align-items:flex-start;gap:8px;padding:6px 0;cursor:pointer;border-bottom:1px solid var(--border-light)">' +
-        '<input type="checkbox" class="ldKbChk" value="' + escapeHtml(d.doc_uuid) + '" style="margin-top:2px;cursor:pointer">' +
-        '<div>' +
-          '<div style="font-size:calc(12px * var(--font-scale));font-weight:600">' + escapeHtml(d.title) + '</div>' +
-          '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' + escapeHtml((d.doc_type||'').toUpperCase()) +
-            (d.related_device_codes ? ' · ' + escapeHtml(d.related_device_codes) : '') + '</div>' +
-        '</div>' +
-      '</label>';
-    }).join('');
-  } catch(e) {
-    el.innerHTML = '<div style="color:var(--danger);font-size:calc(12px * var(--font-scale))">' + t('加载失败: ') + escapeHtml(e.message||'') + '</div>';
-  }
-}
-
-// Q2：保存本地笔记（可选同时加入全局知识库）
+// 笔记和主动加入本地知识库有两个独立回执；本页不把正文交给模型。
 window.saveLocalDocs = async function(taskId) {
-  var text = ((document.getElementById('localDocsText') || {}).value || '').trim();
+  var root = document.getElementById('editorScrollContainer');
+  var ta = document.getElementById('localDocsText');
+  var button = document.getElementById('localDocsSave');
+  var user = currentUserInfo;
+  function sameEditor() {
+    return !!user && user === currentUserInfo && currentEditTaskId === taskId &&
+      document.getElementById('editorScrollContainer') === root && document.getElementById('localDocsText') === ta &&
+      !!root && root.dataset.taskInputsLocked !== '1' && !!ta && !ta.readOnly;
+  }
+  if (!sameEditor() || !button || button.disabled) return false;
+  var raw = ta.value || '';
+  var text = raw.trim();
   var addToKb = (document.getElementById('chkAddToKnowledge') || {}).checked;
+  var reference = document.getElementById('chkTaskModelReference');
+  var allow = !!(reference && reference.checked);
+  if (allow && (addToKb || reference.disabled || text === ta.defaultValue.trim())) {
+    showToast(t('请先修改笔记内容，再单独勾选本机模型参考。'), 'warning');
+    return false;
+  }
   var kbType = (document.getElementById('localDocsKbType') || {}).value || 'other';
-  if (!text) { showToast(t('内容为空，无需保存'), 'warning'); return; }
-
-  // 存为审计日志（关联任务），供分析时检索。
-  // M-7 修复（2026-07-11）：改走窄用途 IPC task:saveLocalNotes（操作者由主进程取当前登录用户）；
-  // 此前直调 audit 命名空间下并不存在的 writeAuditLog 方法，TypeError 被吞，审计从未写成功。
+  if (!text) { showToast(t('内容为空，无需保存'), 'warning'); return false; }
+  if (raw.length > 20000) { showToast(t('笔记超过 20000 个字符，未保存。'), 'warning'); return false; }
+  button.disabled = true;
   try {
-    await window.api.task.saveLocalNotes(taskId, text, kbType);
-  } catch (_e) { console.warn('[saveLocalDocs] 笔记审计写入失败', _e); /* 不阻断 */ }
-
-  // 若勾选，同时加入全局知识库
-  if (addToKb && window.api.knowledge) {
-    try {
-      var task = { task_code: 'TASK-' + taskId };
-      await window.api.knowledge.addDoc({
-        doc_type: kbType,
-        title: t('任务 #') + taskId + t(' 补充笔记（') + new Date().toLocaleDateString('zh-CN') + '）',
-        content_full: text,
-      });
-      showToast(t('笔记已保存，并加入本地知识库 ✓'), 'success');
-    } catch (_e) {
-      showToast(t('笔记已保存（加入知识库失败：') + gwApiErr(_e, t('未知错误')) + '）', 'warning');
+    var receipt = await window.api.task.saveLocalNotes(taskId, text, kbType, allow ? true : undefined);
+    if (!sameEditor()) return false;
+    if (!receipt || receipt.ok !== true || receipt.data !== true ||
+        !Number.isSafeInteger(receipt.auditId) || receipt.auditId <= 0) {
+      showToast(t('未收到任务笔记保存确认，请核对权限和任务状态。'), 'warning');
+      return false;
     }
-  } else {
-    showToast(t('本次笔记已保存（仅用于本次分析）'), 'success');
+    if (reference) {
+      reference.checked = false;
+      ta.defaultValue = text;
+      reference.disabled = !ta.value.trim() || ta.value.trim() === text;
+    }
+    if (allow) {
+      if (receipt.taskModelAllowed !== true) {
+        showToast(t('笔记已保存，未确认本机模型参考权限。'), 'warning');
+        return false;
+      }
+      if (ta.value !== raw) {
+        showToast(t('提交时的笔记已允许本机模型参考，后续修改尚未保存。'), 'warning');
+        return false;
+      }
+      showToast(t('已允许本任务的本机模型参考此笔记，尚未调用模型。'), 'success');
+      return true;
+    }
+    if (ta.value !== raw) {
+      showToast(t('已保存提交时的笔记，后续修改尚未保存。'), 'warning');
+      return false;
+    }
+    if (!addToKb) {
+      showToast(t('已保存任务笔记，未提交给模型。'), 'success');
+      return true;
+    }
+    var check = document.getElementById('chkAddToKnowledge');
+    var type = document.getElementById('localDocsKbType');
+    var added;
+    if (check && check.checked && type && type.value === kbType && window.api.knowledge) {
+      try {
+        added = await window.api.knowledge.addDoc({
+          doc_type: kbType,
+          title: t('任务 #') + taskId + t(' 补充笔记（') + new Date().toLocaleDateString('zh-CN') + '）',
+          content_full: text,
+        });
+      } catch (_) { /* 笔记已成功；知识库写入未获确认。 */ }
+    }
+    if (!sameEditor()) return false;
+    if (!added || added.ok !== true || !added.data || typeof added.data.doc_uuid !== 'string' || !added.data.doc_uuid.trim()) {
+      showToast(t('任务笔记已保存，加入知识库未获确认。'), 'warning');
+      return false;
+    }
+    check.checked = false;
+    if (ta.value !== raw) {
+      showToast(t('已将提交时的笔记加入知识库，后续修改尚未保存。'), 'warning');
+      return false;
+    }
+    showToast(t('任务笔记已保存并加入本地知识库，未提交给模型。'), 'success');
+    return true;
+  } catch (_) {
+    if (sameEditor()) showToast(t('未收到任务笔记保存确认，请核对权限和任务状态。'), 'warning');
+    return false;
+  } finally {
+    if (sameEditor()) button.disabled = false;
   }
 };
 
@@ -1967,10 +2281,11 @@ window.scrollToTemplateCard = function() {
 };
 
 // CogniGraph Phase 4：加载图谱节点到导入面板（按区域/工段/类型分组展示）
+var _graphImportView = null;
 var _graphImportNodes = [];          // 当前工艺过滤后的 active 节点（全选/区域全选等基于此 DOM 渲染）
 var _graphImportAllNodes = [];        // #9：全量 active 节点（按工艺过滤前的原始集合）
 var _graphImportProcesses = [];       // #9：工艺定义列表（graph.listProcesses）
-var _graphImportProcessCode = '';     // #9：当前选中工艺（''=全部工艺）
+var _graphImportProcessCode = '';     // #9：当前选中工艺（''=仅未分类）
 var _graphImportProcessLocked = false;// #9：任务已落定工艺时锁定选择器（1 任务=1 工艺）
 var _graphImportedMatCodes = {};      // 防重：本任务已导入的原料 material_type_code（=source 节点 node_code）
 var _graphImportedUnitCodes = {};     // 防重：本任务已导入的设备 unit_code（=device 节点 node_code）
@@ -2028,6 +2343,25 @@ function _graphImportRelevantCats(taskType) {
 async function loadEditorGraphImportPanel(taskId, taskType, taskProcessCode, detail) {
   var panel = document.getElementById('editorGraphImportPanel');
   if (!panel) return;
+  var state = _tdeInputWriteState;
+  var view = {taskId:taskId, panel:panel, ready:false, current:function() {
+    return view === _graphImportView && state && state.taskId === taskId && state.current() &&
+      window._currentEditorTaskId === taskId && document.getElementById('editorGraphImportPanel') === panel &&
+      !document.getElementById('tdeDeductionReadonlyBanner');
+  }};
+  _graphImportView = view;
+  _graphImportAllNodes = [];
+  _graphImportNodes = [];
+  _graphImportProcesses = [];
+  _graphImportProcessCode = '';
+  _graphImportProcessLocked = false;
+  if (!view.current() || !detail || !detail.task || detail.task.id !== taskId || (detail.task.process_code || '') !== taskProcessCode ||
+      _tdeTaskInputsLocked(detail.task) || detail.task.task_type === 'scale_up_deduction') return;
+  function rows(result) {
+    if (result && result.ok === true) result = result.data;
+    if (!Array.isArray(result)) throw new Error(t('无法校验任务数据，请稍后重试'));
+    return result;
+  }
   _graphImportTaskType = taskType || '';
   _graphImportCatFilter = ''; // 重载面板时重置分类过滤
   // 防重：记录本任务已导入的设备 / 原料标识，渲染时把对应图谱节点标灰禁选
@@ -2039,47 +2373,40 @@ async function loadEditorGraphImportPanel(taskId, taskType, taskProcessCode, det
   }
   try {
     var res = await window.api.graph.listNodes();
-    var nodes = (res && res.data) ? res.data : (Array.isArray(res) ? res : []);
-    _graphImportAllNodes = nodes.filter(function(n) { return n && n.is_active; });
-    if (_graphImportAllNodes.length === 0) {
+    if (!view.current()) return;
+    var nodes = rows(res);
+    var candidates = nodes.filter(function(n) { return n && n.is_active === 1 && typeof n.node_id === 'string' && n.node_id.trim(); });
+    if (candidates.length === 0) {
       panel.innerHTML = '<span style="color:var(--text-secondary)">' + t('工艺图谱暂无节点，请先在「工艺图谱」页面建模，再回来导入。') + '</span>';
       return;
     }
 
     // #9：载入工艺定义并确定默认选中工艺
-    try {
-      var pr = await window.api.graph.listProcesses();
-      _graphImportProcesses = (pr && pr.data) ? pr.data : (Array.isArray(pr) ? pr : []);
-    } catch (_e) { _graphImportProcesses = []; }
-
-    // 仅保留实际拥有 active 节点的工艺（避免选了空工艺看不到任何节点）
-    var nodeProcSet = {};
-    _graphImportAllNodes.forEach(function(n) { if (n.process_code) nodeProcSet[n.process_code] = 1; });
-    _graphImportProcesses = _graphImportProcesses.filter(function(p) { return nodeProcSet[p.process_code]; });
-    var distinctProcs = Object.keys(nodeProcSet);
-
-    // 默认工艺：任务已落定工艺 → 锁定该工艺（1 任务=1 工艺，杜绝跨工艺串味）；
-    // 否则若全图仅 1 个工艺有节点 → 默认该工艺；多工艺 → 默认「全部工艺」由用户自选。
-    _graphImportProcessLocked = !!taskProcessCode && nodeProcSet[taskProcessCode] === 1;
-    if (_graphImportProcessLocked) {
-      _graphImportProcessCode = taskProcessCode;
-    } else if (distinctProcs.length === 1) {
-      _graphImportProcessCode = distinctProcs[0];
-    } else {
-      // 多工艺：优先采用「工艺图谱」页配置的默认工艺（若其确有节点），
-      // 否则回退第一个工艺（按 sort_order，_graphImportProcesses 已排序）。
-      // 不用「全部工艺」——否则跨工艺节点会一并默认勾选，导入时触发「单一工艺」阻断报错。
-      var _defImportProc = '';
-      try { var _defImportProcResult = await window.api.settingsControl.getPreference('graph_default_process_code'); _defImportProc = _defImportProcResult && _defImportProcResult.ok ? _defImportProcResult.data : _defImportProcResult; } catch (_e) { /* 读取失败回退 */ }
-      if (_defImportProc && nodeProcSet[_defImportProc]) {
-        _graphImportProcessCode = _defImportProc;
-      } else {
-        _graphImportProcessCode = (_graphImportProcesses[0] && _graphImportProcesses[0].process_code) || distinctProcs[0] || '';
-      }
+    var pr = await window.api.graph.listProcesses();
+    if (!view.current()) return;
+    var processes = rows(pr).filter(function(p) { return p && typeof p.process_code === 'string' && p.process_code.trim(); });
+    var allowed = new Set(processes.map(function(p) { return p.process_code; }));
+    if (taskProcessCode && !allowed.has(taskProcessCode)) throw new Error(t('无法校验任务数据，请稍后重试'));
+    _graphImportAllNodes = candidates.filter(function(n) {
+      return n.process_code == null || allowed.has(n.process_code);
+    });
+    var active = new Set(_graphImportAllNodes.map(function(n) { return n.process_code; }));
+    _graphImportProcesses = processes.filter(function(p) { return active.has(p.process_code) || p.process_code === taskProcessCode; });
+    _graphImportProcessLocked = !!taskProcessCode;
+    _graphImportProcessCode = taskProcessCode || '';
+    if (!taskProcessCode && _graphImportProcesses.length === 1) {
+      _graphImportProcessCode = _graphImportProcesses[0].process_code;
+    } else if (!taskProcessCode && _graphImportProcesses.length > 1) {
+      var pref;
+      try { pref = await window.api.settingsControl.getPreference('graph_default_process_code'); } catch (_) {}
+      if (!view.current()) return;
+      var code = pref && pref.ok === true ? pref.data : pref;
+      if (typeof code === 'string' && allowed.has(code) && active.has(code)) _graphImportProcessCode = code;
     }
-
+    view.ready = true;
     _renderGraphImportPanel();
   } catch (e) {
+    if (!view.current()) return;
     panel.innerHTML = '<span style="color:var(--danger)">' + t('加载图谱失败: ') + escapeHtml((e && e.message) || '') + '</span>';
   }
 }
@@ -2087,13 +2414,13 @@ async function loadEditorGraphImportPanel(taskId, taskType, taskProcessCode, det
 // #9：按所选工艺过滤节点 —— 选中具体工艺时同时纳入未分类(NULL)节点
 // （后端 importSubgraph 允许「单一工艺 + 未分类节点」混合导入，不会触发跨工艺阻断）。
 function _graphImportFilterByProcess(nodes, pc) {
-  if (!pc) return nodes; // 全部工艺
+  if (!pc) return nodes.filter(function(n) { return n.process_code == null; });
   return nodes.filter(function(n) { return n.process_code === pc || n.process_code == null; });
 }
 
 // #9：切换工艺范围 → 重新过滤并重渲面板
 window._onGraphImportProcessChange = function(val) {
-  if (_graphImportProcessLocked) return; // 锁定态忽略
+  if (!_graphImportView || !_graphImportView.current() || !_graphImportView.ready || _graphImportView.busy || _graphImportProcessLocked) return; // 锁定态忽略
   _graphImportProcessCode = val || '';
   _graphImportCatFilter = ''; // 切工艺时重置分类过滤
   _renderGraphImportPanel();
@@ -2101,11 +2428,13 @@ window._onGraphImportProcessChange = function(val) {
 
 // #10：切换入口类型过滤芯片
 window._onGraphImportCatFilterChange = function(cat) {
+  if (!_graphImportView || !_graphImportView.current() || !_graphImportView.ready || _graphImportView.busy) return;
   _graphImportCatFilter = cat || '';
   _renderGraphImportPanel();
 };
 
 function _renderGraphImportPanel() {
+  if (!_graphImportView || !_graphImportView.ready || !_graphImportView.current()) return;
   var panel = document.getElementById('editorGraphImportPanel');
   if (!panel) return;
   var taskType = _graphImportTaskType;
@@ -2113,7 +2442,7 @@ function _renderGraphImportPanel() {
     _graphImportNodes = _graphImportFilterByProcess(_graphImportAllNodes, _graphImportProcessCode);
 
     // #9：工艺范围选择器（任务已落定工艺时锁定）
-    var procOptions = '<option value="">' + t('全部工艺') + '</option>';
+    var procOptions = '<option value="">' + t('未分类') + '</option>';
     _graphImportProcesses.forEach(function(p) {
       var sel = (_graphImportProcessCode === p.process_code) ? ' selected' : '';
       procOptions += '<option value="' + escapeHtml(p.process_code) + '"' + sel + '>' + escapeHtml(p.process_name) + '</option>';
@@ -2128,7 +2457,7 @@ function _renderGraphImportPanel() {
 
     if (_graphImportNodes.length === 0) {
       panel.innerHTML = procSelectorHtml +
-        '<span style="color:var(--text-secondary)">' + t('当前工艺范围下暂无可导入节点，请切换工艺范围或先在「工艺图谱」页面建模。') + '</span>';
+        '<span style="color:var(--text-secondary)">' + (_graphImportProcessLocked ? t('当前工艺范围下暂无可导入节点。') : t('当前工艺范围下暂无可导入节点，请切换工艺范围或先在「工艺图谱」页面建模。')) + '</span>';
       return;
     }
 
@@ -2210,12 +2539,12 @@ function _renderGraphImportPanel() {
             (cat === 'device' && _graphImportedUnitCodes[n.node_code])
           );
           var dim = !isRelevant || alreadyImported;
-          var shown = (n.node_code ? n.node_code + ' ' : '') + escapeHtml(n.display_name);
+          var shown = (n.node_code ? escapeHtml(n.node_code) + ' ' : '') + escapeHtml(n.display_name);
           html += '<label class="graph-import-node-label" data-relevant="' + (isRelevant ? '1' : '0') + '" data-imported="' + (alreadyImported ? '1' : '0') + '" data-cat="' + cat + '" style="display:flex;align-items:center;gap:4px;' +
             (alreadyImported ? 'cursor:not-allowed' : 'cursor:pointer') + ';padding:3px 8px;border-radius:12px;' +
             'border:1px solid var(--border);font-size:calc(11px * var(--font-scale));white-space:nowrap;user-select:none' +
             (dim ? ';opacity:.4' : '') + '">' +
-            '<input type="checkbox" class="graph-import-node-chk" data-node-id="' + n.node_id + '" data-relevant="' + (isRelevant ? '1' : '0') + '" data-imported="' + (alreadyImported ? '1' : '0') + '" ' +
+            '<input type="checkbox" class="graph-import-node-chk" data-node-id="' + escapeHtml(n.node_id) + '" data-relevant="' + (isRelevant ? '1' : '0') + '" data-imported="' + (alreadyImported ? '1' : '0') + '" ' +
             (alreadyImported ? 'disabled ' : (isRelevant ? 'checked ' : '')) +
             'style="accent-color:' + meta.color + '">' +
             '<span style="display:inline-flex;align-items:center;color:' + meta.color + '">' + window.pidMiniSymbol(n.node_type, { size: 13, color: meta.color }) + '</span>' +
@@ -2244,17 +2573,20 @@ window._toggleGraphImportAreaSelection = function(toggleEl) {
   var restrictToRelevant = !onlyRelevant || onlyRelevant.checked;
   areaBox.querySelectorAll('.graph-import-node-chk').forEach(function(chk) {
     if (chk.disabled || chk.dataset.imported === '1') return; // 已导入节点禁选
+    if (chk.closest('.graph-import-node-label').style.display === 'none') return;
     if (restrictToRelevant && chk.dataset.relevant === '0') return;
     chk.checked = checked;
   });
 };
 
 window.selectAllGraphImportNodes = function(checked) {
+  if (!_graphImportView || !_graphImportView.current() || _graphImportView.busy) return;
   // 「全选/全不选」尊重当前的"只看本任务所需"过滤：开关开启时只对可见（相关）节点生效
   var onlyRelevant = document.getElementById('graphImportRelevanceToggle');
   var restrictToRelevant = !onlyRelevant || onlyRelevant.checked;
   document.querySelectorAll('.graph-import-node-chk').forEach(function(chk) {
     if (chk.disabled || chk.dataset.imported === '1') return; // 已导入节点禁选
+    if (chk.closest('.graph-import-node-label').style.display === 'none') return;
     if (restrictToRelevant && chk.dataset.relevant === '0') return;
     chk.checked = checked;
   });
@@ -2278,28 +2610,63 @@ window._applyGraphImportRelevanceFilter = function(onlyRelevant) {
 };
 
 window.importFromGraphSubgraph = async function(taskId) {
-  var checks = document.querySelectorAll('.graph-import-node-chk:checked');
-  if (checks.length === 0) { showToast(t('请至少勾选一个节点'), 'warning'); return; }
-  var nodeIds = Array.from(checks).map(function(c) { return c.dataset.nodeId; });
-  showToast(t('正在从图谱导入节点数据（') + nodeIds.length + t(' 个节点）…'), 'info');
+  var view = _graphImportView, state = _tdeInputWriteState;
+  if (!view || view.taskId !== taskId || !view.current() || !view.ready || view.busy) return;
+  if (!window.taskEditorAllowsAnalysis(taskId)) { showToast(t('有输入未保存，请检查提示并重新录入。'), 'warning'); return; }
+  var panel = view.panel, ids = new Set(_graphImportNodes.map(function(n) { return n.node_id; }));
+  var nodeIds = Array.from(panel.querySelectorAll('.graph-import-node-chk:checked')).filter(function(c) {
+    return !c.disabled && c.dataset.imported !== '1' && c.closest('.graph-import-node-label').style.display !== 'none';
+  }).map(function(c) { return c.dataset.nodeId; });
+  if (!nodeIds.length) { showToast(t('请至少勾选一个节点'), 'warning'); return; }
+  if (new Set(nodeIds).size !== nodeIds.length || nodeIds.some(function(id) { return !id || !ids.has(id); })) {
+    showToast(t('状态已变更，请刷新任务后查看。'), 'warning'); return;
+  }
+  var revision = ++state.revision, drawer = document.getElementById('editorImportDrawer'), epoch = view.epoch;
+  view.busy = true;
+  panel.inert = true;
+  _tdeOutstandingByTask.set(taskId, 1);
+  function current() {
+    return view.current() && view.epoch === epoch && state.revision === revision && drawer === document.getElementById('editorImportDrawer');
+  }
+  function unknown() {
+    state.refreshNeeded = true;
+    if (view.current() && view.epoch === epoch) showToast(t('图谱导入结果未核实，请刷新并核对任务数据。'), 'warning');
+  }
   try {
+    showToast(t('正在从图谱导入节点数据（') + nodeIds.length + t(' 个节点）…'), 'info');
     var result = await window.api.process.importSubgraph(taskId, nodeIds);
-    if (result && result.success) {
-      var c = result.counts || {};
-      var summary = [];
-      if (c.areas) summary.push(c.areas + t(' 个区域'));
-      if (c.units) summary.push(c.units + t(' 个工艺单元'));
-      if (c.raw_materials) summary.push(c.raw_materials + t(' 种原料'));
-      if (c.products) summary.push(c.products + t(' 项产品指标'));
-      if (c.metrics) summary.push(c.metrics + t(' 个测点'));
-      var skippedNote = (c.skipped_nodes ? t('（') + c.skipped_nodes + t(' 个节点已导入，已跳过）') : '');
-      showToast(t('图谱导入完成：') + (summary.join('、') || t('无新增数据')) + skippedNote, 'success');
-      if (_wizardActive) _wizardStep = 2; // 向导：导入完成后自动进入「录入数据」步
-      await renderTaskDataEditor();
-    } else {
-      showToast(t('导入失败: ') + gwApiErr(result, t('未知错误')), 'error');
+    if (!current()) return unknown();
+    if (result && result.success === false) {
+      showToast(t('导入失败: ') + gwApiErr(result, t('未知错误')), 'error'); return;
     }
-  } catch (e) { showToast(t('导入失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
+    var c = result && result.counts;
+    var keys = ['areas','stages','units','raw_materials','products','metrics','stage_results','skipped_nodes'];
+    if (!result || typeof result !== 'object' || Array.isArray(result) || result.success !== true || 'ok' in result || 'error' in result ||
+        !c || Array.isArray(c) || keys.some(function(k) { return !Number.isSafeInteger(c[k]) || c[k] < 0; }) ||
+        c.skipped_nodes + c.units + c.raw_materials > nodeIds.length) return unknown();
+    var summary = [];
+    if (c.areas) summary.push(c.areas + t(' 个区域'));
+    if (c.stages) summary.push(t('工段：') + c.stages);
+    if (c.units) summary.push(c.units + t(' 个工艺单元'));
+    if (c.raw_materials) summary.push(c.raw_materials + t(' 种原料'));
+    if (c.products) summary.push(c.products + t(' 项产品指标'));
+    if (c.metrics) summary.push(c.metrics + t(' 个测点'));
+    if (c.stage_results) summary.push(t('中间产物结果') + ' ' + c.stage_results);
+    var skippedNote = (c.skipped_nodes ? t('（') + c.skipped_nodes + t(' 个节点已导入，已跳过）') : '');
+    if (!summary.length) showToast(t('无新增数据') + skippedNote, 'info');
+    else showToast(t('图谱导入完成：') + summary.join('、') + skippedNote, 'success');
+    closeImportDrawer();
+    epoch = view.epoch;
+    if (summary.length && _wizardActive && (c.areas || c.raw_materials || window._editorHasImported)) _wizardStep = 2;
+    await renderTaskDataEditor(current);
+  } catch (_) { unknown(); }
+  finally {
+    var count = _tdeOutstandingByTask.get(taskId) - 1;
+    if (count) _tdeOutstandingByTask.set(taskId, count);
+    else _tdeOutstandingByTask.delete(taskId);
+    panel.inert = false;
+    view.busy = false;
+  }
 };
 
 // P0-A4 工况事件：9 种类型枚举 + 严重度
@@ -2311,41 +2678,52 @@ var _EVT_TYPES = {
 var _EVT_SEV = { info: '一般', warning: '警告', critical: '严重' };
 var _EVT_SEV_CLS = { info: 'tag-success', warning: 'tag-warning', critical: 'tag-danger' };
 
-// 图谱节点缓存（供受影响节点多选）
-var _evtNodeCache = null;
-
-async function _loadEvtNodes() {
-  if (_evtNodeCache) return _evtNodeCache;
+// 仅在本任务工艺中选择节点；不缓存全库节点，也不会因图谱读取失败而丢失已有事件。
+async function _loadEvtNodes(processCode) {
+  if (!processCode) return { nodes: [], notice: t('请先为任务关联工艺，再选择影响节点') };
   try {
-    var nodes = await window.api.graph.listNodes();
-    _evtNodeCache = (nodes || []).filter(function(n) { return !n.is_active === false || n.is_active !== 0; });
-    return _evtNodeCache;
-  } catch { return []; }
-}
-
-async function loadEditorEvents(taskId) {
-  var el = document.getElementById('editorEvents');
-  if (!el) return;
-  try {
-    var r = await window.api.event.list({ taskId: taskId, includeDeviceLevel: true });
-    var events = (r && r.data) ? r.data : (Array.isArray(r) ? r : []);
-    var nodes = await _loadEvtNodes();
-    el.innerHTML = renderEditorEventsList(taskId, events, nodes);
+    var res = await window.api.graph.listNodes();
+    var nodes = Array.isArray(res) ? res : (res && res.ok && res.data);
+    if (!Array.isArray(nodes)) throw new Error('graph:listNodes');
+    return { nodes: nodes.filter(function(n) { return n && n.process_code === processCode; }), notice: '' };
   } catch (e) {
-    el.innerHTML = '<div style="color:var(--danger);font-size:calc(12px * var(--font-scale))">' + t('加载失败: ') + escapeHtml((e && e.message) || '') + '</div>';
+    return { nodes: [], notice: t('影响节点加载失败，重新打开任务可重试') };
   }
 }
 
-function _evtNodeSelectHtml(nodes) {
-  if (!nodes || nodes.length === 0) return '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + t('（无图谱节点，请先在工艺组态建图）') + '</span>';
+async function loadEditorEvents(taskId, processCode, stillCurrent) {
+  var el = document.getElementById('editorEvents');
+  if (!el || currentEditTaskId !== taskId) return;
+  if (processCode !== undefined) el.dataset.eventProcessCode = processCode;
+  var renderId = (el._eventRenderId || 0) + 1;
+  el._eventRenderId = renderId;
+  function isCurrent() {
+    return currentEditTaskId === taskId && document.getElementById('editorEvents') === el && el._eventRenderId === renderId &&
+      (!stillCurrent || stillCurrent());
+  }
+  try {
+    var r = await window.api.event.list({ taskId: taskId, includeDeviceLevel: true });
+    var events = Array.isArray(r) ? r : (r && r.ok && r.data);
+    if (!Array.isArray(events)) throw new Error(gwApiErr(r, t('未知错误')));
+    if (!isCurrent()) return;
+    var result = await _loadEvtNodes(el.dataset.eventProcessCode || '');
+    if (isCurrent()) el.innerHTML = renderEditorEventsList(taskId, events, result.nodes, result.notice);
+  } catch (e) {
+    if (isCurrent()) el.innerHTML = '<div role="status" style="color:var(--danger);font-size:calc(12px * var(--font-scale))">' + t('加载失败: ') + escapeHtml((e && e.message) || '') + '</div>';
+  }
+}
+
+function _evtNodeSelectHtml(nodes, notice) {
+  var selectable = (nodes || []).filter(function(n) { return n.is_active === 1 || n.is_active === true; });
+  if (selectable.length === 0) return '<span role="status" style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary)">' + escapeHtml(notice || t('当前工艺没有启用的图谱节点')) + '</span>';
   var html = '<select id="evtAffectedNodes" multiple class="form-select" style="height:64px;font-size:calc(11px * var(--font-scale));width:200px">';
-  nodes.forEach(function(n) {
+  selectable.forEach(function(n) {
     html += '<option value="' + escapeHtml(n.node_id || n.id) + '">' + escapeHtml(n.display_name || n.node_code || n.node_id) + '</option>';
   });
   return html + '</select>';
 }
 
-function renderEditorEventsList(taskId, events, nodes) {
+function renderEditorEventsList(taskId, events, nodes, nodeNotice) {
   var typeOptions = Object.keys(_EVT_TYPES).map(function(k) {
     return '<option value="' + k + '">' + t(_EVT_TYPES[k]) + '</option>';
   }).join('');
@@ -2378,10 +2756,10 @@ function renderEditorEventsList(taskId, events, nodes) {
     '<div style="margin-top:8px;display:flex;gap:12px;align-items:flex-end">' +
       '<div class="form-group" style="margin:0">' +
         '<label class="form-label" style="font-size:calc(11px * var(--font-scale))">' + t('影响节点（多选，Ctrl+点击）') + '</label>' +
-        _evtNodeSelectHtml(nodes) +
+        _evtNodeSelectHtml(nodes, nodeNotice) +
       '</div>' +
       '<div class="form-group" style="margin:0;align-self:flex-end">' +
-        '<button class="btn btn-primary btn-sm" style="height:30px" ' + gwAction('tde.addEditorEvent', taskId) + '>+ ' + t('添加') + '</button>' +
+        '<button class="btn btn-primary btn-sm" id="evtAddBtn" style="height:30px" ' + gwAction('tde.addEditorEvent', taskId) + '>+ ' + t('添加') + '</button>' +
       '</div>' +
     '</div>' +
   '</div>';
@@ -2423,98 +2801,263 @@ function renderEditorEventsList(taskId, events, nodes) {
 }
 
 window.addEditorEvent = async function(taskId) {
-  var evtType    = document.getElementById('evtType').value;
-  var evtDesc    = (document.getElementById('evtDesc').value || '').trim();
-  var startedAt  = document.getElementById('evtStartedAt').value;
-  var endedAt    = (document.getElementById('evtEndedAt').value || '').trim();
-  var severity   = document.getElementById('evtSeverity').value;
-  if (!startedAt) { showToast(t('请填写开始时间'), 'error'); return; }
-
-  // 收集受影响节点
-  var affectedIds = [];
-  var nodesEl = document.getElementById('evtAffectedNodes');
-  if (nodesEl) {
-    for (var i = 0; i < nodesEl.options.length; i++) {
-      if (nodesEl.options[i].selected) affectedIds.push(nodesEl.options[i].value);
-    }
+  var actor = currentUserInfo, actorId = actor && actor.id;
+  var root = document.getElementById('editorScrollContainer'), panel = document.getElementById('editorEvents');
+  var btn = document.getElementById('evtAddBtn');
+  if (!actor || !root || !panel || !btn || btn.disabled || !Number.isSafeInteger(taskId) || taskId <= 0) return false;
+  var ids = ['evtType', 'evtDesc', 'evtStartedAt', 'evtEndedAt', 'evtSeverity', 'evtAffectedNodes'];
+  var fields = ids.map(function(id) { return document.getElementById(id); });
+  var processCode = panel.dataset.eventProcessCode, locked = root.dataset.taskInputsLocked;
+  function here() {
+    return currentUserInfo === actor && actor.id === actorId && currentPage === 'page-task-data-editor' &&
+      currentEditTaskId === taskId && window._currentEditorTaskId === taskId &&
+      root === document.getElementById('editorScrollContainer') && root.dataset.taskInputsLocked === locked &&
+      panel === document.getElementById('editorEvents') && panel.dataset.eventProcessCode === processCode &&
+      btn === document.getElementById('evtAddBtn') && panel.contains(btn) &&
+      fields.every(function(el,i) { return document.getElementById(ids[i]) === el &&
+        (el ? panel.contains(el) : i === 5); });
   }
-
-  // datetime-local → ISO（加 :00 秒）
-  var toISO = function(v) { return v ? v.replace('T', ' ') + ':00' : null; };
-
-  var _tok = await requestEventEditToken();
-  if (!_tok) return; // 用户取消验证
+  if (!here()) return false;
+  function values() {
+    var nodes = fields[5] ? Array.from(fields[5].options).filter(function(o) { return o.selected; })
+      .map(function(o) { return o.value; }) : [];
+    function time(v) { return v ? v.replace('T', ' ') + ':00' : null; }
+    return {
+      task_id: taskId, event_type: fields[0].value, description: fields[1].value.trim() || null,
+      started_at: time(fields[2].value), ended_at: time(fields[3].value.trim()), severity: fields[4].value,
+      affected_node_ids_json: nodes.length ? JSON.stringify(nodes) : null
+    };
+  }
+  var input = values();
+  if (!input.started_at) { showToast(t('请填写开始时间'), 'error'); return false; }
+  function matches(row) {
+    return !!row && Object.keys(input).every(function(k) { return row[k] === input[k]; });
+  }
+  function unchanged() { return here() && matches(values()); }
+  btn.disabled = true;
+  var sent = false;
   try {
-    var r = await window.api.event.create({
-      task_id:                taskId,
-      event_type:             evtType,
-      description:            evtDesc || null,
-      started_at:             toISO(startedAt),
-      ended_at:               endedAt ? toISO(endedAt) : null,
-      severity:               severity,
-      affected_node_ids_json: affectedIds.length > 0 ? JSON.stringify(affectedIds) : null,
-    }, _tok);
+    var token = await requestEventEditToken();
+    if (!token || !here()) return false;
+    if (!unchanged()) { showToast(t('事件内容已变更，请重新确认。'), 'warning'); return false; }
+    sent = true;
+    var r = await window.api.event.create(input, token);
+    if (!here()) return false;
     if (r && r.ok === false) {
       if (r.errorCode === 'CAPABILITY_REQUIRED' || r.errorCode === 'CAPABILITY_EXPIRED') clearEventEditTokenCache();
-      throw new Error(gwApiErr(r, t('添加失败')));
+      showToast(t('添加失败: ') + gwApiErr(r, t('添加失败')), 'error');
+      return false;
     }
+    var row = r && r.ok === true && !r.errorCode && r.data;
+    if (!matches(row) || !Number.isSafeInteger(row.event_id) || row.event_id <= 0 ||
+        row.source !== 'manual' || row.confirmation_status !== 'UNCONFIRMED') {
+      showToast(t('未能确认事件是否已添加，请刷新核对，避免重复录入。'), 'warning');
+      return false;
+    }
+    if (!unchanged()) { showToast(t('已添加上一条事件，当前改动尚未保存。'), 'warning'); return false; }
     showToast(t('事件已添加'), 'success');
-    loadEditorEvents(taskId);
-  } catch (e) { showToast(t('添加失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
+    await loadEditorEvents(taskId, undefined, unchanged);
+    return true;
+  } catch (e) {
+    if (here()) showToast(sent ? t('未能确认事件是否已添加，请刷新核对，避免重复录入。')
+      : t('添加失败: ') + gwApiErr(e, t('未知错误')), 'error');
+    return false;
+  } finally {
+    if (here()) btn.disabled = false;
+  }
 };
 
+// Q185: 标识绑定在本次确认按钮上；密码、令牌不写入 DOM 或回执。
+var _tdeRemovalEpoch = 0;
+var _tdeRemovalDialogs;
+function _tdeOpenRemoval(kind, id, taskId, title, body, footer, flagView) {
+  var state = {
+    taskId: taskId, user: currentUserInfo, root: document.getElementById('editorScrollContainer'),
+    kind: kind, id: id, flagView: flagView, epoch: ++_tdeRemovalEpoch, busy: false
+  };
+  state.current = function() {
+    return (!flagView || _tdeFlagWritable(flagView)) && state.epoch === _tdeRemovalEpoch && state.user && currentUserInfo === state.user &&
+      currentPage === 'page-task-data-editor' && taskId && currentEditTaskId === taskId &&
+      window._currentEditorTaskId === taskId && state.root && state.root === document.getElementById('editorScrollContainer') &&
+      state.root.dataset.taskInputsLocked !== '1' && !document.getElementById('tdeDeductionReadonlyBanner');
+  };
+  state.open = function() {
+    if (!state.current()) return;
+    showModal(title, body, footer);
+    state.dialog = document.getElementById('globalModal');
+    state.button = state.dialog.querySelector('.modal-footer .btn-danger');
+    state.button.disabled = state.busy;
+    if (!_tdeRemovalDialogs) _tdeRemovalDialogs = new WeakMap();
+    _tdeRemovalDialogs.set(state.button, state);
+  };
+  state.active = function() {
+    return state.current() && state.dialog === document.getElementById('globalModal') &&
+      state.dialog.open && !state.dialog.classList.contains('closing') &&
+      state.dialog.querySelector('.modal-footer .btn-danger') === state.button;
+  };
+  state.open();
+}
+
+async function _tdeConfirmRemoval(kind, id, taskId, button) {
+  var state = button && _tdeRemovalDialogs && _tdeRemovalDialogs.get(button);
+  if (!state || state.busy || state.button !== button || state.kind !== kind ||
+      state.id !== id || state.taskId !== taskId || !state.active()) return;
+  state.busy = button.disabled = true;
+  var result, message;
+  try {
+    if (kind === 'event') {
+      // 用户点击确认后才按原 event.edit 合同取令牌。密码验证会替换原对话框；
+      // 仅在密码框验证成功正退出时恢复本次操作，绝不覆盖其他窗口。
+      var token = await requestEventEditToken();
+      if (!token) {
+        if (state.active()) showToast(t('删除失败'), 'error');
+        return;
+      }
+      var dialog = document.getElementById('globalModal');
+      if (dialog && dialog !== state.dialog && dialog.classList.contains('closing') &&
+          dialog.querySelector('#capabilityPasswordInput')) {
+        // 旧窗口已销毁，重新确认；下次点击沿用原会话缓存，不把令牌交给新窗口。
+        state.open();
+        return;
+      }
+      if (!state.active()) return;
+      result = await window.api.event.delete(id, token);
+      if (!state.active()) return;
+      if (result && (result.errorCode === 'CAPABILITY_REQUIRED' || result.errorCode === 'CAPABILITY_EXPIRED')) clearEventEditTokenCache();
+      if (!result || result.ok !== true || !result.data || result.data.deleted !== true || result.data.event_id !== id) {
+        showToast(gwApiErr(result, t('删除失败')), 'error');
+        return;
+      }
+      message = t('事件已删除');
+    } else if (kind === 'flag') {
+      if (!_tdeRemovableFlag(state.flagView, id)) return;
+      result = await window.api.process.deleteDataQualityFlag(taskId, id);
+      if (!state.active()) return;
+      if (!result || result.ok !== true || !result.data || result.data.deleted !== true ||
+          result.data.task_id !== taskId || result.data.flag_id !== id) {
+        showToast(t('撤销未确认，请刷新后核对。'), 'error');
+        return;
+      }
+      message = t('标记已撤销');
+    } else {
+      switch (kind) {
+        case 'raw': result = await window.api.process.deleteRawMaterial(id); message = t('原料已删除'); break;
+        case 'area': result = await window.api.process.deleteDeviceArea(id); message = t('装置区域已删除'); break;
+        case 'field': result = await window.api.process.deleteProductResultValue(id); message = t('指标已从本任务移除'); break;
+        case 'section':
+          result = await window.api.process.clearTaskSection(taskId, id);
+          message = t('{label}区数据已清空', { label: t(_SECTION_LABELS[id] || id) });
+          break;
+        default: return;
+      }
+      if (!state.active()) return;
+      if (result !== true) {
+        showToast(gwApiErr(result, t('删除失败')), 'error');
+        return;
+      }
+    }
+    closeModal();
+  } catch (e) {
+    if (state.active()) showToast(kind === 'flag' ? t('撤销未确认，请刷新后核对。') : t('删除失败'), 'error');
+    return;
+  } finally {
+    if (state.active()) state.busy = state.button.disabled = false;
+  }
+  showToast(message, 'success');
+  if (kind === 'flag') await loadEditorDataQualityFlags(taskId, state.flagView.detail);
+  else if (kind === 'event') loadEditorEvents(taskId);
+  else renderTaskDataEditor(state.current);
+}
+
 window.deleteEditorEvent = function(eventId, taskId) {
-  showModal(t('确认删除事件'),
+  _tdeOpenRemoval('event', eventId, taskId, t('确认删除事件'),
     '<div style="font-size:calc(13px * var(--font-scale))">' + t('确认删除该工况事件记录？此操作不可恢复。') + '</div>',
     '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
     '<button class="btn btn-danger" style="margin-left:8px" ' + gwAction('tde.confirmDeleteEditorEvent', eventId, taskId) + '>' + t('确认删除') + '</button>'
   );
 };
 
-window._doDeleteEditorEvent = async function(eventId, taskId) {
-  var _tok = await requestEventEditToken();
-  if (!_tok) return; // 用户取消验证
-  try {
-    var r = await window.api.event.delete(eventId, _tok);
-    if (r && r.ok === false) {
-      if (r.errorCode === 'CAPABILITY_REQUIRED' || r.errorCode === 'CAPABILITY_EXPIRED') clearEventEditTokenCache();
-      throw new Error(gwApiErr(r, t('删除失败')));
-    }
-    showToast(t('事件已删除'), 'success');
-    loadEditorEvents(taskId);
-  } catch (e) { showToast(t('删除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
-};
+// 每次读取单独绑定当前面板。旧回包、旧按钮和失效标记均不能触发写入。
+function _tdeFlagCurrent(view) {
+  return !!view && !!view.user && currentUserInfo === view.user && currentEditTaskId === view.taskId &&
+    window._currentEditorTaskId === view.taskId && currentPage === 'page-task-data-editor' &&
+    view.root && document.getElementById('editorScrollContainer') === view.root &&
+    document.getElementById('editorDataQuality') === view.panel && view.panel._flagView === view;
+}
+
+function _tdeFlagWritable(view) {
+  if (!_tdeFlagCurrent(view) || !view.flags) return false;
+  var task = view.detail.task;
+  return task.id === view.taskId && !_tdeTaskInputsLocked(task) && task.task_type !== 'scale_up_deduction' &&
+    task.task_source !== 'system_demo_seed' && !/demo/i.test(task.data_origin || '') &&
+    view.root.dataset.taskInputsLocked !== '1' && !document.getElementById('tdeDeductionReadonlyBanner');
+}
+
+function _tdeFlagFields(taskId, detail) {
+  var fields = new Map();
+  function add(rows, cat, codeKey, nameKey) {
+    (rows || []).forEach(function(row) {
+      var code = row[codeKey];
+      if (row.task_id === taskId && typeof code === 'string' && code.length > 0 && code.trim() === code && !fields.has(code)) {
+        fields.set(code, { code: code, name: row[nameKey] || code, cat: cat });
+      }
+    });
+  }
+  add(detail.raw_material_metrics, 'raw_material', 'field_code', 'field_name');
+  add(detail.process_metric_values, 'metric', 'field_code', 'field_name');
+  add(detail.stage_result_values, 'result', 'result_code', 'result_name');
+  add(detail.product_result_values, 'product', 'field_code', 'field_name');
+  return fields;
+}
+
+function _tdeRemovableFlag(view, id) {
+  if (!_tdeFlagWritable(view) || view.saving || !Number.isSafeInteger(id) || id <= 0 ||
+      typeof window.api.process.deleteDataQualityFlag !== 'function') return null;
+  var flag = view.rows.get(id);
+  return flag && flag.can_remove === true && flag.task_id === view.taskId &&
+    view.fields.has(flag.field_code) ? flag : null;
+}
 
 async function loadEditorDataQualityFlags(taskId, detail) {
   var el = document.getElementById('editorDataQuality');
-  if (!el) return;
+  if (!el || !Number.isSafeInteger(taskId) || taskId <= 0 || taskId !== currentEditTaskId ||
+      !detail || !detail.task || detail.task.id !== taskId) return;
+  var view = { panel: el, taskId: taskId, user: currentUserInfo, detail: detail,
+    root: document.getElementById('editorScrollContainer'), rows: new Map() };
+  el._flagView = view;
+  el.textContent = t('加载中…');
   try {
     var flags = await window.api.process.listDataQualityFlags(taskId);
-    el.innerHTML = renderEditorDataQualityList(taskId, flags, detail);
+    if (!_tdeFlagCurrent(view)) return;
+    if (!Array.isArray(flags) || flags.some(function(f) { return !f || f.task_id !== taskId; })) {
+      throw new Error('INVALID_FLAG_LIST');
+    }
+    view.fields = _tdeFlagFields(taskId, detail);
+    flags.forEach(function(f) { view.rows.set(f.id, view.rows.has(f.id) ? null : f); });
+    view.flags = flags;
+    el.innerHTML = renderEditorDataQualityList(taskId, flags, detail, view);
+    if (_tdeTaskInputsLocked(detail.task)) _tdeApplyTaskInputsReadOnly();
   } catch (e) {
-    el.innerHTML = '<div style="color:var(--danger);font-size:calc(12px * var(--font-scale))">' + t('加载失败: ') + escapeHtml(e.message || '') + '</div>';
+    if (!_tdeFlagCurrent(view)) return;
+    view.flags = null;
+    el.innerHTML = '<div role="alert" style="color:var(--danger)">' + t('标记读取失败，请刷新后重试。') + '</div>';
   }
 }
 
-function renderEditorDataQualityList(taskId, flags, detail) {
-  // 从 detail 收集当前任务所有可选字段
+function renderEditorDataQualityList(taskId, flags, detail, view) {
   var fieldOptions = '<option value="">' + t('— 选择字段 —') + '</option>';
   var catLabels = { raw_material: '原料', metric: '工艺', result: '结果', product: '产品' };
-  var allFields = [];
-  if (detail) {
-    (detail.raw_material_metrics || []).forEach(function(m) { allFields.push({ code: m.field_code, name: m.field_name, cat: 'raw_material' }); });
-    (detail.process_metric_values || []).forEach(function(m) { allFields.push({ code: m.field_code, name: m.field_name, cat: 'metric' }); });
-    (detail.stage_result_values || []).forEach(function(r) { allFields.push({ code: r.result_code, name: r.result_name, cat: 'result' }); });
-    (detail.product_result_values || []).forEach(function(p) { allFields.push({ code: p.field_code, name: p.field_name, cat: 'product' }); });
-    allFields.forEach(function(f) {
-      fieldOptions += '<option value="' + escapeHtml(f.code) + '">[' + t(catLabels[f.cat] || f.cat) + '] ' + escapeHtml(f.name) + ' (' + escapeHtml(f.code) + ')</option>';
-    });
-  }
+  var fields = view ? view.fields : _tdeFlagFields(taskId, detail || {});
+  var editable = _tdeFlagWritable(view);
+  fields.forEach(function(f) {
+    fieldOptions += '<option value="' + escapeHtml(f.code) + '">[' + t(catLabels[f.cat]) + '] ' + escapeHtml(f.name) + ' (' + escapeHtml(f.code) + ')</option>';
+  });
 
   // #12：无任何可选字段时（任务尚未从工艺图谱导入装置结构），下拉为空会被误判为 bug。
   //      给出明确指引——先导入图谱再回来标记字段，而非甩一个空下拉。
-  if (allFields.length === 0) {
-    return '<div class="empty-state" style="padding:16px;background:var(--bg-secondary);border-radius:6px">' +
+  var hint = '';
+  if (!fields.size && editable) {
+    hint = '<div class="empty-state" style="padding:16px;background:var(--bg-secondary);border-radius:6px">' +
       '<p style="font-size:calc(12px * var(--font-scale));color:var(--text-secondary);margin:0">' +
         t('暂无可标记的字段。请先在上方「装置区域与工艺数据」从工艺图谱导入装置结构（或填写原料/产品指标），再回到此处标记数据可信度。') +
       '</p></div>';
@@ -2537,11 +3080,11 @@ function renderEditorDataQualityList(taskId, flags, detail) {
     '</div>' +
     '<div class="form-group" style="margin:0;flex:1;min-width:140px">' +
       '<label class="form-label" style="font-size:calc(12px * var(--font-scale))">' + t('说明') + '</label>' +
-      '<input class="form-input form-input-sm" id="dqNote" placeholder="' + t('描述质量问题') + '" style="height:30px;font-size:calc(12px * var(--font-scale))">' +
+      '<input class="form-input form-input-sm" id="dqNote" maxlength="2000" placeholder="' + t('描述质量问题') + '" style="height:30px;font-size:calc(12px * var(--font-scale))">' +
     '</div>' +
     '<div class="form-group" style="margin:0;width:100px">' +
       '<label class="form-label" style="font-size:calc(12px * var(--font-scale))">' + t('受影响时长(分)') + '</label>' +
-      '<input class="form-input form-input-sm" id="dqDuration" type="number" placeholder="' + t('可选') + '" style="height:30px;font-size:calc(12px * var(--font-scale))">' +
+      '<input class="form-input form-input-sm" id="dqDuration" type="number" min="0" step="any" placeholder="' + t('可选') + '" style="height:30px;font-size:calc(12px * var(--font-scale))">' +
     '</div>' +
     '<div class="form-group" style="margin:0">' +
       '<label class="form-label" style="font-size:calc(12px * var(--font-scale))">&nbsp;</label>' +
@@ -2549,56 +3092,93 @@ function renderEditorDataQualityList(taskId, flags, detail) {
     '</div>' +
   '</div>';
 
+  if (!editable || !fields.size) addForm = hint;
+  else if (typeof window.api.process.deleteDataQualityFlag === 'function') {
+    addForm += '<p class="text-muted">' + escapeHtml(t('仅本次登录期间新加的标记可撤销。提交分析后，标记与测量值一起锁定。')) + '</p>';
+  }
   if (!flags || flags.length === 0) {
     return addForm + '<div class="empty-state" style="padding:16px"><p style="font-size:calc(12px * var(--font-scale))">' + t('暂无数据质量标记') + '</p></div>';
   }
 
   var typeLabel = { sensor_drift: '读数不稳/估算', missing: '数据缺失', outlier: '疑似异常值', calibration_error: '仪器偏差', other: '其他' };
 
-  // #36：构建 field_code → field_name 映射，标记表同时展示中文名称
-  var fieldNameMap = {};
-  if (detail) {
-    (detail.raw_material_metrics || []).forEach(function(m) { if (m.field_code) fieldNameMap[m.field_code] = m.field_name; });
-    (detail.process_metric_values || []).forEach(function(m) { if (m.field_code) fieldNameMap[m.field_code] = m.field_name; });
-    (detail.stage_result_values || []).forEach(function(r) { if (r.result_code) fieldNameMap[r.result_code] = r.result_name; });
-    (detail.product_result_values || []).forEach(function(p) { if (p.field_code) fieldNameMap[p.field_code] = p.field_name; });
-  }
-
+  var actions = flags.some(function(f) { return !!_tdeRemovableFlag(view, f.id); });
   var table = '<table class="data-table" style="font-size:calc(12px * var(--font-scale))"><thead><tr>' +
     '<th>' + t('字段名称') + '</th><th>' + t('字段编码') + '</th><th>' + t('质量类型') + '</th><th>' + t('说明') + '</th><th class="col-num">' + t('受影响时长(分)') + '</th>' +
+    (actions ? '<th>' + t('操作') + '</th>' : '') +
   '</tr></thead><tbody>';
   flags.forEach(function(f) {
-    var fName = fieldNameMap[f.field_code] || '-';
+    var fName = fields.has(f.field_code) ? fields.get(f.field_code).name : '-';
+    var revoke = _tdeRemovableFlag(view, f.id) ?
+      '<button class="btn btn-outline btn-xs" ' + gwAction('tde.revokeFlag', taskId, f.id) + '>' + t('撤销标记') + '</button>' : '';
     table += '<tr>' +
       '<td style="text-align:left">' + escapeHtml(fName) + '</td>' +
       '<td class="mono" style="text-align:left">' + escapeHtml(f.field_code) + '</td>' +
-      '<td><span class="tag tag-warning">' + escapeHtml(t(typeLabel[f.quality_type]) || f.quality_type) + '</span></td>' +
+      '<td><span class="tag tag-warning">' + escapeHtml(Object.prototype.hasOwnProperty.call(typeLabel, f.quality_type) ? t(typeLabel[f.quality_type]) : f.quality_type) + '</span></td>' +
       '<td>' + escapeHtml(f.quality_note || '-') + '</td>' +
-      '<td class="mono-num">' + (f.affected_duration_minutes != null ? f.affected_duration_minutes : '-') + '</td>' +
+      '<td class="mono-num">' + (f.affected_duration_minutes != null ? escapeHtml(String(f.affected_duration_minutes)) : '-') + '</td>' +
+      (actions ? '<td>' + revoke + '</td>' : '') +
     '</tr>';
   });
   table += '</tbody></table>';
   return addForm + table;
 }
 
-window.addEditorDataQualityFlag = async function(taskId) {
-  var fieldCode = document.getElementById('dqFieldCode').value.trim();
-  var qualType = document.getElementById('dqType').value;
-  var note = document.getElementById('dqNote').value.trim();
-  var duration = document.getElementById('dqDuration').value;
-  if (!fieldCode) { showToast(t('请先选择字段'), 'error'); return; }
+function _tdeFlagAction(taskId, button) {
+  var panel = document.getElementById('editorDataQuality');
+  var view = panel && panel._flagView;
+  return _tdeFlagWritable(view) && view.taskId === taskId && !view.saving &&
+    button && panel.contains(button) && !button.disabled ? view : null;
+}
+
+function _tdeRevokeFlag(taskId, flagId, button) {
+  var view = _tdeFlagAction(taskId, button);
+  var flag = _tdeRemovableFlag(view, flagId);
+  if (!flag) return;
+  _tdeOpenRemoval('flag', flagId, taskId, t('撤销标记'),
+    escapeHtml(t('确认撤销字段「{code}」的标记 #{id}？原始测量值不变。', { code: flag.field_code, id: flagId })),
+    '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
+    '<button class="btn btn-danger" ' + gwAction('tde.confirmRevokeFlag', taskId, flagId) + '>' + t('撤销标记') + '</button>', view);
+}
+
+window.addEditorDataQualityFlag = async function(taskId, button) {
+  var view = _tdeFlagAction(taskId, button);
+  if (!view) return;
+  var fieldCode = view.panel.querySelector('#dqFieldCode').value;
+  var qualType = view.panel.querySelector('#dqType').value;
+  var note = view.panel.querySelector('#dqNote').value.trim();
+  var input = view.panel.querySelector('#dqDuration');
+  var duration = input.value.trim() === '' ? null : Number(input.value);
+  if (!view.fields.has(fieldCode)) { showToast(t('请先选择字段'), 'error'); return; }
+  if ((input.validity && input.validity.badInput) ||
+      (duration !== null && (!Number.isFinite(duration) || duration < 0)) || note.length > 2000 ||
+      ['sensor_drift', 'missing', 'outlier', 'calibration_error', 'other'].indexOf(qualType) < 0) {
+    showToast(t('请核对标记类型、说明（最多 2000 字）和时长（非负分钟）。'), 'error');
+    return;
+  }
+  var modal = document.getElementById('globalModal');
+  function current() {
+    return _tdeFlagWritable(view) && view.panel.contains(button) && document.getElementById('globalModal') === modal;
+  }
+  view.saving = button.disabled = true;
   try {
-    await window.api.process.saveDataQualityFlag(taskId, {
-      field_code: fieldCode, quality_type: qualType,
-      quality_note: note || null,
-      affected_duration_minutes: safeParseFloat(duration)
+    var saved = await window.api.process.saveDataQualityFlag(taskId, {
+      field_code: fieldCode, quality_type: qualType, quality_note: note || null, affected_duration_minutes: duration
     });
+    if (!current()) return;
+    if (!saved || saved.ok !== undefined || !Number.isSafeInteger(saved.id) || saved.id <= 0 ||
+        saved.task_id !== taskId || saved.field_code !== fieldCode || saved.quality_type !== qualType ||
+        saved.quality_note !== (note || null) || saved.affected_duration_minutes !== duration) {
+      showToast(t('标记保存未确认，请刷新后核对。'), 'error');
+      return;
+    }
     showToast(t('质量标记已添加'), 'success');
-    // 保留 detail 引用重新渲染（从全局 currentEditTaskId 重新获取 detail）
-    var detailForReload = null;
-    try { detailForReload = await window.api.task.getDetail(taskId); } catch (e) {}
-    loadEditorDataQualityFlags(taskId, detailForReload);
-  } catch (e) { showToast(t('添加失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
+    await loadEditorDataQualityFlags(taskId, view.detail);
+  } catch (e) {
+    if (current()) showToast(t('标记保存未确认，请刷新后核对。'), 'error');
+  } finally {
+    view.saving = button.disabled = false;
+  }
 };
 
 // previewEditorTemplate — 已由图谱导入面板（loadEditorGraphImportPanel）替代（CogniGraph Phase 4）
@@ -2697,7 +3277,7 @@ function renderEditorRawMaterials(detail, taskType) {
     if (rmMetrics.length > 0) {
       html += '<div class="metric-grid">';
       rmMetrics.forEach(function(m) {
-        var rmInput = '<input class="form-input form-input-sm" inputmode="decimal" value="' + escapeHtml(m.value_number !== null ? String(m.value_number) : (m.value_text || '')) + '" data-metric-id="' + m.id + '" data-field-code="' + (m.field_code || '') + '" data-tde-in="raw" data-tde-id="' + m.id + '" data-tde-focussel="1" placeholder="' + t('' + (isReverse ? '可选，填约束边界' : '') + '') + '">';
+        var rmInput = '<input class="form-input form-input-sm" inputmode="decimal" value="' + escapeHtml(m.value_number !== null ? String(m.value_number) : (m.value_text || '')) + '" data-metric-id="' + m.id + '" data-field-code="' + (m.field_code || '') + '" data-tde-in="raw" data-tde-id="' + m.id + '" data-tde-unit="' + escapeHtml(m.unit || '') + '" data-tde-focussel="1" placeholder="' + t('' + (isReverse ? '可选，填约束边界' : '') + '') + '">';
         var _srm = fieldSafeRange(m.field_code);
         var _srmSpan = (_srm.min != null || _srm.max != null) ? '<span style="font-size:calc(10px*var(--font-scale));color:var(--text-muted)">[' + (_srm.min != null ? _srm.min : '') + '–' + (_srm.max != null ? _srm.max : '') + ']</span>' : '';
         var nameHtml = escapeHtml(m.field_name);
@@ -2857,9 +3437,9 @@ function renderEditorDeviceAreas(detail, taskType) {
                 // 实际值：加同步按钮 + checkDeviation
                 '<div class="dmc-field dmc-field-actual"><span class="mfc-cap">' + t('实际值') + '</span>' +
                   '<div class="dmc-input-wrap">' +
-                    '<input class="form-input form-input-sm grid-input" style="width:100%" data-col="actual" data-rid="' + m.id + '" data-field-code="' + m.field_code + '"' + minAttr + maxAttr + rangeHint + ' value="' + (m.actual_value != null ? m.actual_value : '') + '" data-tde-in="metric" data-tde-id="' + m.id + '" data-tde-arg="actual" data-tde-focussel="1">' +
+                    '<input class="form-input form-input-sm grid-input" style="width:100%" data-col="actual" data-rid="' + m.id + '" data-field-code="' + escapeHtml(m.field_code || '') + '"' + minAttr + maxAttr + rangeHint + ' value="' + (m.actual_value != null ? m.actual_value : '') + '" data-tde-in="metric" data-tde-id="' + m.id + '" data-tde-arg="actual" data-tde-process="' + escapeHtml(detail.task && detail.task.process_code || '') + '" data-tde-stage="' + escapeHtml(stage.stage_code || '') + '" data-tde-device="' + escapeHtml(unit.unit_code || '') + '" data-tde-unit="' + escapeHtml(m.unit || '') + '" data-tde-focussel="1">' +
                     syncBtn +
-                  '</div></div>' +
+                  '</div><div class="tde-sanity-status text-xs" role="status" hidden></div></div>' +
                 '<div class="dmc-field"><span class="mfc-cap">' + t('均值') + '</span>' +
                   '<input class="form-input form-input-sm grid-input" style="width:100%" data-col="average" data-rid="' + m.id + '" data-field-code="' + m.field_code + '"' + minAttr + maxAttr + rangeHint + ' value="' + (m.average_value != null ? m.average_value : '') + '" data-tde-in="metric" data-tde-id="' + m.id + '" data-tde-arg="average" data-tde-focussel="1"></div>' +
               '</div>' +
@@ -2886,7 +3466,7 @@ function renderEditorStageResults(detail, taskType) {
   }
   html += '<div class="metric-grid">';
   results.forEach(function(r) {
-    var sc = '<input class="form-input form-input-sm grid-input" data-col="stage-current" data-field-code="' + (r.result_code || '') + '" value="' + (r.current_value_number != null ? r.current_value_number : '') + '" data-tde-in="stage" data-tde-id="' + r.id + '" data-tde-arg="current" data-tde-focussel="1">';
+    var sc = '<input class="form-input form-input-sm grid-input" data-col="stage-current" data-field-code="' + (r.result_code || '') + '" value="' + (r.current_value_number != null ? r.current_value_number : '') + '" data-tde-in="stage" data-tde-id="' + r.id + '" data-tde-arg="current" data-tde-unit="' + escapeHtml(r.unit || '') + '" data-tde-focussel="1">';
     var stg = '<input class="form-input form-input-sm grid-input" data-col="stage-target" data-field-code="' + (r.result_code || '') + '" value="' + (r.target_value_number != null ? r.target_value_number : '') + '" data-tde-in="stage" data-tde-id="' + r.id + '" data-tde-arg="target" data-tde-focussel="1">';
     var nameHtml = escapeHtml(r.result_name);
     var metaHtml = _fieldClsBadge(r.result_code) + _graphNodeTag(r.result_code) + window.TaskFieldEvidenceBadges.render(detail && detail.task && detail.task.id, 'task_stage_result_value', r.id, r.result_code, r.result_name, r);
@@ -2924,7 +3504,7 @@ function renderEditorProductResults(detail, taskType) {
   }
   html += '<div class="metric-grid">';
   products.forEach(function(p) {
-    var pc = '<input class="form-input form-input-sm grid-input" data-col="prod-current" data-field-code="' + (p.field_code || '') + '" value="' + (p.current_value_number != null ? p.current_value_number : '') + '" data-tde-in="prod" data-tde-id="' + p.id + '" data-tde-arg="current" data-tde-focussel="1">';
+    var pc = '<input class="form-input form-input-sm grid-input" data-col="prod-current" data-field-code="' + (p.field_code || '') + '" value="' + (p.current_value_number != null ? p.current_value_number : '') + '" data-tde-in="prod" data-tde-id="' + p.id + '" data-tde-arg="current" data-tde-unit="' + escapeHtml(p.unit || '') + '" data-tde-focussel="1">';
     var ptg = '<input class="form-input form-input-sm grid-input" data-col="prod-target" data-field-code="' + (p.field_code || '') + '" value="' + (p.target_value_number != null ? p.target_value_number : '') + '" data-tde-in="prod" data-tde-id="' + p.id + '" data-tde-arg="target" data-tde-focussel="1">';
     var _srp = fieldSafeRange(p.field_code);
     var _srpSpan = (_srp.min != null || _srp.max != null) ? '<span style="font-size:calc(10px*var(--font-scale));color:var(--text-muted)">[' + (_srp.min != null ? _srp.min : '') + '–' + (_srp.max != null ? _srp.max : '') + ']</span>' : '';
@@ -2947,20 +3527,12 @@ function renderEditorProductResults(detail, taskType) {
 
 // #14：从本任务实例移除单个产品质量指标（仅删除任务级行，绝不影响工艺图谱字段绑定）
 window.removeProductResultField = function(id, fieldName) {
-  showModal(t('从本任务移除指标'),
+  _tdeOpenRemoval('field', id, currentEditTaskId, t('从本任务移除指标'),
     '<div style="font-size:calc(13px * var(--font-scale))">' + t('确认从本任务移除指标「') + escapeHtml(fieldName) + t('」？') + '<br>' +
     '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('移除后本任务不再要求填写该指标、不纳入提交。此操作仅影响当前任务实例，不会删除或解绑工艺图谱中的字段绑定。') + '</span></div>',
     '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
     '<button class="btn btn-danger" style="margin-left:8px" ' + gwAction('tde.confirmRemoveProductResultField', id) + '>' + t('确认移除') + '</button>'
   );
-};
-
-window._doRemoveProductResultField = async function(id) {
-  try {
-    await window.api.process.deleteProductResultValue(id);
-    showToast(t('指标已从本任务移除'), 'success');
-    renderTaskDataEditor();
-  } catch (e) { showToast(t('移除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // importDeviceAreasFromTemplates / importAllDeviceAreasFromTemplates — 已由 importFromGraphSubgraph 替代（CogniGraph Phase 4）
@@ -3036,29 +3608,29 @@ window.runTaskBalanceCheck = async function(taskId, manual) {
 // 就绪判定、衡算确认、状态流转、是否弹脱敏策略预览、选模型都在 task-readiness.js 里，这里只负责
 // 把编辑器里还在输入的内容先落库，再交给统一入口。
 window.submitTaskForReview = async function(taskId) {
-  // blur 当前焦点确保 onchange 触发（数据落库后再做衡算校验）
-  var focused = document.activeElement;
-  if (focused && (focused.tagName === 'INPUT' || focused.tagName === 'TEXTAREA')) {
-    focused.blur();
-    await new Promise(function(resolve) { setTimeout(resolve, 80); });
-  }
+  var gate = await _tdeFlushInputWrites(taskId);
+  if (!gate || !gate.current() || !window.taskEditorAllowsAnalysis(taskId)) return false;
   return window.startTaskAnalysis(taskId);
 };
 
 window.saveTaskDataEditor = async function(taskId) {
   var btn = document.getElementById('editorSaveAllBtn');
   if (btn) { btn.disabled = true; btn.textContent = t('保存中…'); }
-  // 触发当前焦点输入框的 blur，确保 onchange 已执行
-  var focused = document.activeElement;
-  if (focused && (focused.tagName === 'INPUT' || focused.tagName === 'TEXTAREA')) {
-    focused.blur();
-    await new Promise(function(resolve) { setTimeout(resolve, 150); });
+  try {
+    var gate = await _tdeFlushInputWrites(taskId);
+    if (!gate || !gate.current() || !window.taskEditorAllowsAnalysis(taskId)) return false;
+    // 读取期间若又编辑过，丢弃旧刷新，保留此刻尚未提交的新输入。
+    if (!await renderTaskDataEditor(gate.current) || !gate.sameSession()) return false;
+    showToast(t('数据已保存'), 'success');
+  } finally {
+    if (btn && document.getElementById('editorSaveAllBtn') === btn) {
+      btn.disabled = false;
+      btn.textContent = t('保存');
+    }
   }
-  // 重新渲染整页（会重拉数据库最新数据，刷新 Stepper & 横幅，显示提交按钮）
-  await renderTaskDataEditor();
-  showToast(t('数据已保存'), 'success');
   // 保存后滚动到「立即提交审核」横幅，确保按钮可见
   setTimeout(function() {
+    if (!gate.sameSession()) return;
     var bw = document.getElementById('editorBannerWrap');
     if (bw) bw.scrollIntoView({ behavior: 'smooth', block: 'start' });
     else {
@@ -3154,20 +3726,12 @@ window.createNewRawMaterial = async function(taskId) {
 };
 
 window.deleteRawMaterial = function(id) {
-  showModal(t('确认删除原料'),
+  _tdeOpenRemoval('raw', id, currentEditTaskId, t('确认删除原料'),
     '<div style="font-size:calc(13px * var(--font-scale))">' + t('确认删除该条原料及其所有检验指标数据？') + '<br>' +
     '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('删除后不可恢复。') + '</span></div>',
     '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
     '<button class="btn btn-danger" style="margin-left:8px" ' + gwAction('tde.confirmDeleteRawMaterial', id) + '>' + t('确认删除') + '</button>'
   );
-};
-
-window._doDeleteRawMaterial = async function(id) {
-  try {
-    await window.api.process.deleteRawMaterial(id);
-    showToast(t('原料已删除'), 'success');
-    renderTaskDataEditor();
-  } catch (e) { showToast(t('删除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // ── 原料指标添加 / 删除 ──────────────────────────────────────────────────
@@ -3181,7 +3745,7 @@ window.deleteRawMaterialMetric = async function(id) {
 };
 
 window.deleteDeviceArea = function(id) {
-  showModal(t('确认删除装置区域'),
+  _tdeOpenRemoval('area', id, currentEditTaskId, t('确认删除装置区域'),
     '<div style="font-size:calc(13px * var(--font-scale))">' + t('确认删除该装置区域及其下所有工段、操作单元和指标数据？') + '<br>' +
     '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('删除后不可恢复。') + '</span></div>',
     '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
@@ -3189,32 +3753,16 @@ window.deleteDeviceArea = function(id) {
   );
 };
 
-window._doDeleteDeviceArea = async function(id) {
-  try {
-    await window.api.process.deleteDeviceArea(id);
-    showToast(t('装置区域已删除'), 'success');
-    renderTaskDataEditor();
-  } catch (e) { showToast(t('删除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
-};
-
 // #14②：区级删除——原料/中间产物/产品质量三区清空该任务下对应数据（与装置区域删除一致）。
 var _SECTION_LABELS = { raw: '原料条件', stage: '中间产物', product: '产品质量' };
 window.clearTaskSection = function(taskId, section) {
   var label = t(_SECTION_LABELS[section] || section);
-  showModal(t('确认删除'),
+  _tdeOpenRemoval('section', section, taskId, t('确认删除'),
     '<div style="font-size:calc(13px * var(--font-scale))">' + t('确认清空本任务「{label}」区的全部数据？', { label: label }) + '<br>' +
     '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('删除后不可恢复，如需重新录入可从「工艺图谱」重新导入。') + '</span></div>',
     '<button class="btn btn-outline" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
     '<button class="btn btn-danger" style="margin-left:8px" ' + gwAction('tde.confirmClearTaskSection', taskId, section) + '>' + t('确认删除') + '</button>'
   );
-};
-
-window._doClearTaskSection = async function(taskId, section) {
-  try {
-    await window.api.process.clearTaskSection(taskId, section);
-    showToast(t('{label}区数据已清空', { label: t(_SECTION_LABELS[section] || section) }), 'success');
-    renderTaskDataEditor();
-  } catch (e) { showToast(t('删除失败: ') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
 // ── 原料目录管理 Modal（A-1 修复：补回 Phase 5 clean-cut 时丢失的管理入口）──────
@@ -3320,63 +3868,185 @@ window._doDeleteCatalogItem = async function(id) {
   } catch (e) { showToast(t('删除失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
-window.updateMetricValue = async function(id, val) {
-  try {
-    var numVal = val === '' ? null : parseFloat(val);
-    var isNum = val !== '' && !isNaN(numVal);
-    if (isNum) {
-      await window.api.process.updateRawMaterialMetricValue(id, { value_number: numVal, value_text: null });
-    } else {
-      await window.api.process.updateRawMaterialMetricValue(id, { value_number: null, value_text: val || null });
+// 同一格只在原编辑会话内串行；换账号、换任务或重建表格不能代发旧队列。
+var _tdeInputWriteState = null;
+// 跨到任务列表时只保留未结算计数，不复制输入，不触发写入。重开任务从库中核对。
+var _tdeOutstandingByTask = new Map();
+var _tdePendingBackfill = new Set();
+var _tdePendingTemplate = new Set();
+window.taskEditorAnalysisRevision = function(taskId) {
+  var state = _tdeInputWriteState;
+  return state && state.taskId === taskId && state.sameActor() ? state.revision : null;
+};
+window.taskEditorAllowsAnalysis = function(taskId) {
+  if (_tdeOutstandingByTask.has(taskId) || _tdePendingBackfill.has(taskId) || _tdePendingTemplate.has(taskId)) return false;
+  var state = _tdeInputWriteState;
+  if (!state || state.taskId !== taskId || !state.sameActor()) return true;
+  return !state.pending.size && !state.invalid.size && !state.failed.size && !state.refreshNeeded;
+};
+function _tdeWritesForTask(taskId) {
+  var root = document.getElementById('editorScrollContainer');
+  if (!_tdeInputWriteState || _tdeInputWriteState.root !== root) {
+    var user = currentUserInfo, userId = user && user.id;
+    function sameActor() {
+      return !!user && user === currentUserInfo && user.id === userId && Number.isSafeInteger(userId) && userId > 0;
     }
-    if (currentEditTaskId) scheduleStepperRefresh(currentEditTaskId);
-  } catch (e) { /* silently fail */ }
+    function sameSession() {
+      return sameActor() && currentPage === 'page-task-data-editor' && taskId === currentEditTaskId;
+    }
+    var state = {
+      taskId: taskId, root: root, revision: 0, sameActor: sameActor, sameSession: sameSession,
+      pending: new Map(), failed: new Set(), invalid: new Set(), refreshNeeded: false,
+      current: function() {
+        return state === _tdeInputWriteState && sameSession() && !!root &&
+          document.getElementById('editorScrollContainer') === root && root.dataset.taskInputsLocked !== '1';
+      }
+    };
+    _tdeInputWriteState = state;
+  }
+  return _tdeInputWriteState;
+}
+
+function _tdeQueueInputWrite(key, update) {
+  var taskId = currentEditTaskId;
+  var state = _tdeWritesForTask(taskId);
+  if (!taskId || !state.current()) return Promise.resolve(false);
+  state.revision++;
+  _tdeOutstandingByTask.set(taskId, (_tdeOutstandingByTask.get(taskId) || 0) + 1);
+  async function send() {
+    if (!state.current() || state.refreshNeeded) { state.failed.add(key); return false; }
+    try {
+      var result = await update();
+      // 四个更新通道成功均返回裸 true，不接受结构不明的包装。
+      if (result !== true) throw result;
+      state.failed.delete(key);
+      if (!state.current()) return false;
+      return true;
+    } catch (e) {
+      state.failed.add(key);
+      if (!state.current()) return false;
+      showToast(t('当前输入未保存：') + gwApiErr(e, t('未知错误')), 'error');
+      var code = e && e.errorCode;
+      if (code === 'TASK_INPUTS_FROZEN' || code === 'STATE_CONFLICT') state.refreshNeeded = true;
+      else {
+        try {
+          var detail = await window.api.task.getDetail(taskId);
+          if (detail && detail.task && _tdeTaskInputsLocked(detail.task)) state.refreshNeeded = true;
+        } catch (_ignored) { /* 普通保存错误保留未提交的输入。 */ }
+      }
+      return false;
+    }
+  }
+  // leave_ 在换页前触发 blur。首个请求同步发出，后续等待上一格真实回执。
+  var previous = state.pending.get(key);
+  var next = previous ? previous.then(send) : send();
+  state.pending.set(key, next);
+  next.then(async function() {
+    var count = _tdeOutstandingByTask.get(taskId) - 1;
+    if (count) _tdeOutstandingByTask.set(taskId, count);
+    else _tdeOutstandingByTask.delete(taskId);
+    if (state.pending.get(key) === next) state.pending.delete(key);
+    if (!state.refreshNeeded && !state.pending.size && state.current()) scheduleStepperRefresh(taskId);
+    if (state.refreshNeeded && state.pending.size === 0 && state.current()) {
+      try { await renderTaskDataEditor(state.current); }
+      catch (err) { if (state.current()) showToast(t('加载失败: ') + gwApiErr(err, t('未知错误')), 'error'); }
+    }
+  });
+  return next;
+}
+
+async function _tdeFlushInputWrites(taskId) {
+  if (!taskId || currentEditTaskId !== taskId) return false;
+  var state = _tdeWritesForTask(taskId);
+  if (!state.current()) return false;
+  var focused = document.activeElement;
+  if (focused && state.root.contains(focused) && (focused.tagName === 'INPUT' || focused.tagName === 'TEXTAREA')) focused.blur();
+  var revision = state.revision;
+  function current() { return state.current() && revision === state.revision && !state.refreshNeeded; }
+  while (state.pending.size > 0 && current()) await Promise.all(Array.from(state.pending.values()));
+  if (!current()) return false;
+  if (state.failed.size > 0 || state.invalid.size > 0) {
+    showToast(t('有输入未保存，请检查提示并重新录入。'), 'warning');
+    return false;
+  }
+  return { current: current, sameSession: state.sameSession };
+}
+
+// 数值输入、粘贴及回填共用严格语法：允许小数点/科学记数，不猜千分号或逗号小数。
+function _tdeParseNumeric(raw) {
+  var text = raw == null ? '' : String(raw).trim();
+  if (text === '') return null;
+  text = text.replace(/[０-９]/g, function(ch) { return String(ch.charCodeAt(0) - 0xff10); })
+    .replace(/[－−]/g, '-').replace(/＋/g, '+').replace(/[。．]/g, '.');
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(text)) return Number.NaN;
+  var value = Number(text);
+  // 过小的非零数下溢不能冒作真实零；指数位里的数字不属于尾数。
+  if (value === 0 && /[1-9]/.test(text.split(/[eE]/)[0])) return Number.NaN;
+  return Number.isFinite(value) ? value : Number.NaN;
+}
+
+function _tdeQueueNumericWrite(key, raw, update) {
+  var taskId = currentEditTaskId;
+  var root = document.getElementById('editorScrollContainer');
+  if (!taskId || (root && root.dataset.taskInputsLocked === '1')) return Promise.resolve(false);
+  var value = _tdeParseNumeric(raw);
+  var state = _tdeWritesForTask(taskId);
+  if (Number.isNaN(value)) {
+    // 即使前一次合法请求较晚结算，也不能让当前无效输入变成「已保存」。
+    state.invalid.add(key);
+    state.revision++;
+    scheduleStepperRefresh(taskId);
+    showToast(t('请输入有效数字，使用小数点，不要使用千分隔符。'), 'warning');
+    return Promise.resolve(false);
+  }
+  state.invalid.delete(key);
+  return _tdeQueueInputWrite(key, function() { return update(value); });
+}
+
+window.updateMetricValue = function(id, val) {
+  var numVal = _tdeParseNumeric(val);
+  // 原料允许文字化验结果；不能把类似「1,5」的文字截成数值 1。
+  var payload = numVal !== null && Number.isFinite(numVal)
+    ? { value_number: numVal, value_text: null }
+    : { value_number: null, value_text: val || null };
+  return _tdeQueueInputWrite('raw-' + id, function() { return window.api.process.updateRawMaterialMetricValue(id, payload); });
 };
 
-window.updateMetricNumeric = async function(id, field, val) {
-  try {
-    var numVal = val === '' ? null : parseFloat(val);
-    await window.api.process.updateMetricValue(id, { [field + '_value']: numVal });
-    if (currentEditTaskId) scheduleStepperRefresh(currentEditTaskId);
-  } catch (e) { /* silently fail */ }
+window.updateMetricNumeric = function(id, field, val) {
+  return _tdeQueueNumericWrite('metric-' + id + '-' + field, val, function(value) {
+    return window.api.process.updateMetricValue(id, { [field + '_value']: value });
+  });
 };
 
-window.updateMetricExternalSend = async function(id, checked) {
-  try {
-    await window.api.process.updateMetricValue(id, { is_external_send: checked ? 1 : 0 });
-    // 五.2：外发标记决定提交就绪度的「至少一个字段允许外发」必填项，需即时重算 stepper
-    if (currentEditTaskId) scheduleStepperRefresh(currentEditTaskId);
-  } catch (e) { showToast(t('保存外发设置失败'), 'error'); }
+window.updateMetricExternalSend = function(id, checked) {
+  return _tdeQueueInputWrite('metric-send-' + id, function() {
+    return window.api.process.updateMetricValue(id, { is_external_send: checked ? 1 : 0 });
+  });
 };
 
-/**
- * 保存单个时序字段（value_t_minus_1 / value_t_minus_2 / current_value /
- * sample_interval_mins / operator_trend_tag）。
- * 复用现有 process:updateMetricValue IPC（动态字段 UPDATE）。
- */
-window.updateTemporalMetric = async function(id, field, val) {
-  try {
-    var payload;
-    if (field === 'operator_trend_tag') {
-      payload = { operator_trend_tag: val === '' ? null : val };
-    } else if (field === 'sample_interval_mins') {
-      var intVal = parseInt(val, 10);
-      payload = { sample_interval_mins: isNaN(intVal) || intVal <= 0 ? 120 : intVal };
-    } else {
-      var numVal = val === '' ? null : parseFloat(val);
-      payload = {};
-      payload[field] = numVal;
+window.updateTemporalMetric = function(id, field, val) {
+  var key = 'temporal-' + id + '-' + field;
+  if (field === 'operator_trend_tag') return _tdeQueueInputWrite(key, function() {
+    return window.api.process.updateMetricValue(id, { operator_trend_tag: val === '' ? null : val });
+  });
+  if (field === 'sample_interval_mins') {
+    // 与原输入控件的整数区间一致；这不是允许小数分钟的历史库回填间隔。
+    var taskId = currentEditTaskId;
+    var root = document.getElementById('editorScrollContainer');
+    if (!taskId || (root && root.dataset.taskInputsLocked === '1')) return Promise.resolve(false);
+    var minutes = _tdeParseNumeric(val);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+      var state = _tdeWritesForTask(taskId);
+      state.invalid.add(key);
+      state.revision++;
+      scheduleStepperRefresh(taskId);
+      showToast(t('采样间隔须为 1 至 1440 之间的整数（分钟）。'), 'warning');
+      return Promise.resolve(false);
     }
-    await window.api.process.updateMetricValue(id, payload);
-    // 更新时序指示灯颜色
-    var btn = document.getElementById('tdeTemporalBtn-' + id);
-    if (btn) {
-      var dot = btn.querySelector('span');
-      if (dot) dot.style.background = 'var(--color-status-info,#3B82F6)';
-    }
-    // 五.2：T₀ 当前值等时序录入也影响完成度，即时重算 stepper
-    if (currentEditTaskId) scheduleStepperRefresh(currentEditTaskId);
-  } catch (e) { /* silently fail */ }
+  }
+  return _tdeQueueNumericWrite(key, val, function(value) {
+    return window.api.process.updateMetricValue(id, { [field]: value });
+  });
 };
 
 /** 展开/收起时序历史子行 */
@@ -3390,6 +4060,8 @@ window.toggleTemporalRow = function(id) {
 
 window.showHistorianBackfillModal = function() {
   if (!currentEditTaskId) return;
+  var state = _tdeWritesForTask(currentEditTaskId);
+  if (!state.current()) return;
   // 默认锚点 = 当前本地时刻（datetime-local 格式）
   var now = new Date();
   var p = function(n) { return String(n).padStart(2, '0'); };
@@ -3408,52 +4080,89 @@ window.showHistorianBackfillModal = function() {
     '<button class="gw-btn" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>' +
     '<button class="gw-btn primary" ' + gwAction('tde.doHistorianBackfill') + '>' + t('回填') + '</button>'
   );
+  var anchor = document.getElementById('histBackfillT0');
+  if (anchor) anchor._backfillOwner = state;
 };
 
 window.doHistorianBackfill = async function() {
   var taskId = currentEditTaskId;
-  if (!taskId) return;
-  var t0 = (document.getElementById('histBackfillT0') || {}).value || '';
-  var interval = parseFloat((document.getElementById('histBackfillInterval') || {}).value || '120') || 120;
-  if (!t0) { showToast(t('请选择锚点时刻'), 'error'); return; }
+  var anchor = document.getElementById('histBackfillT0');
+  var state = anchor && anchor._backfillOwner;
+  if (!taskId || !state || !state.current() || state.taskId !== taskId) return false;
+  var t0 = anchor.value;
+  var interval = _tdeParseNumeric((document.getElementById('histBackfillInterval') || {}).value);
+  if (!t0) { showToast(t('请选择锚点时刻'), 'error'); return false; }
+  if (!Number.isFinite(interval) || interval <= 0 || interval > 7 * 24 * 60) {
+    showToast(t('请输入大于 0 且不超过 10080 的采样间隔（分钟）。'), 'warning');
+    return false;
+  }
+  if (!window.taskEditorAllowsAnalysis(taskId)) {
+    showToast(t('有输入未保存，请检查提示并重新录入。'), 'warning'); return false;
+  }
+  anchor._backfillOwner = null;
   closeModal();
-  // V6.8 RV2 补：服务端取样本、写值并挂血缘（连到样本所属导入回执），整次回填同一事务。
-  // 不再逐格调用手工改值接口——那会把历史库来源记成「手工录入」。
-  // ⚠ 写库失败与「历史库无数据」仍须分开报：失败走下方错误分支，绝不伪装成无数据。
-  var r;
+  var revision = ++state.revision;
+  function current() { return state.current() && state.revision === revision; }
+  function count(n) { return Number.isSafeInteger(n) && n >= 0; }
+  function unknown() {
+    state.failed.add('historian-backfill');
+    if (state.current()) showToast(t('回填结果未核实，请刷新并检查已写入的值。'), 'warning');
+    return false;
+  }
+  _tdePendingBackfill.add(taskId);
   try {
-    r = await window.api.process.backfillFromHistorian({ task_id: taskId, t0: t0 + ':00', interval_mins: interval });
-  } catch (e) {
-    showToast(gwApiErr(e, t('历史库查询失败')), 'error');
-    return;
-  }
-  if (!r || r.ok === false) { showToast(gwApiErr(r, t('历史库查询失败')), 'error'); return; }
-  var res = r.data || {};
-  var filled = Number(res.filled) || 0;
-  var noData = Number(res.no_data) || 0;
-  if (filled > 0) {
-    renderTaskDataEditor(); // 重新渲染显示回填值
-    showToast(t('已回填 {n} 个字段的时序数据（{m} 个字段历史库无对应时刻数据）', { n: filled, m: noData }), 'success');
-  } else {
-    showToast(t('历史库中没有任何字段在该时刻附近（±15 分钟）有数据，请确认已在「数据导入中心」导入对应时间段'), 'error');
-  }
+    // 服务端统一取样、写值、记录来源。行数不等于互异字段数，更不代表证据获准。
+    var r = await window.api.process.backfillFromHistorian({ task_id: taskId, t0: t0 + ':00', interval_mins: interval });
+    if (!current()) return unknown();
+    if (r && r.ok === false) { showToast(gwApiErr(r, t('历史库查询失败')), 'error'); return false; }
+    var res = r && r.ok === true && !r.errorCode && r.data;
+    if (!res || !count(res.filled) || !count(res.no_data) ||
+        !Array.isArray(res.filled_codes) || res.filled_codes.length !== res.filled ||
+        !Array.isArray(res.no_data_codes) || res.no_data_codes.length !== res.no_data) return unknown();
+    if (!res.filled) {
+      if (res.lineage_recorded !== 0 || res.unlinked_cells !== 0) return unknown();
+      showToast(res.no_data ? t('本次未写入，{m} 行无匹配样本。', {m:res.no_data}) :
+        t('没有需要回填的空格，本次未写入。'), 'info');
+      return false;
+    }
+    var snapshots = res.evidence_snapshots;
+    var issue = !count(res.lineage_recorded) || res.lineage_recorded < res.filled ||
+      res.unlinked_cells !== 0 || !snapshots || snapshots.excluded_cells !== 0 ||
+      !Array.isArray(snapshots.failures) || snapshots.failures.length !== 0 ||
+      !Array.isArray(snapshots.published) || !snapshots.published.length ||
+      !snapshots.published.every(function(item) {
+        return item && typeof item.snapshot_id === 'string' && item.snapshot_id.trim() &&
+          count(item.import_batch_id) && item.import_batch_id > 0 && count(item.fact_count) && item.fact_count > 0;
+      });
+    var message = t('已回填 {n} 行，另有 {m} 行无匹配样本。', {n:res.filled,m:res.no_data});
+    if (issue) message += ' ' + t('部分来源或证据快照未核实。');
+    if (!Number.isInteger(interval)) message += ' ' + t('工艺时序按所填间隔取样，但任务格的分钟数会取整。');
+    var refreshed = await renderTaskDataEditor(current);
+    if (!state.sameSession()) return false;
+    if (!refreshed) {
+      state.failed.add('historian-backfill');
+      showToast(t('回填值已写入，页面未刷新，请核对。'), 'warning'); return false;
+    }
+    showToast(message, issue || res.no_data || !Number.isInteger(interval) ? 'warning' : 'success');
+    return true;
+  } catch (_e) { return unknown(); }
+  finally { _tdePendingBackfill.delete(taskId); }
 };
 
-window.updateRawMaterialMetricExternalSend = async function(id, checked) {
-  try {
-    await window.api.process.updateRawMaterialMetricValue(id, { is_external_send: checked ? 1 : 0 });
-    // 五.2：原料检验字段的外发标记同样计入提交就绪度，需即时重算 stepper
-    if (currentEditTaskId) scheduleStepperRefresh(currentEditTaskId);
-  } catch (e) { showToast(t('保存外发设置失败'), 'error'); }
+window.updateRawMaterialMetricExternalSend = function(id, checked) {
+  return _tdeQueueInputWrite('raw-send-' + id, function() {
+    return window.api.process.updateRawMaterialMetricValue(id, { is_external_send: checked ? 1 : 0 });
+  });
 };
 
 window.checkInputRange = function(input) {
   var box = input.closest ? input.closest('.value-unit-box') : null;
-  var val = parseFloat(input.value);
-  var empty = (input.value === '' || isNaN(val));
+  var val = _tdeParseNumeric(input.value);
+  var empty = val === null;
+  var invalid = Number.isNaN(val);
   var minAttr = input.getAttribute('data-min');
   var maxAttr = input.getAttribute('data-max');
-  var outOfRange = !empty && (
+  var outOfRange = !empty && !invalid && (
     (minAttr !== null && minAttr !== '' && val < parseFloat(minAttr)) ||
     (maxAttr !== null && maxAttr !== '' && val > parseFloat(maxAttr))
   );
@@ -3463,7 +4172,7 @@ window.checkInputRange = function(input) {
   input.classList.remove('vu-valid', 'vu-invalid');
   if (box) box.classList.remove('vu-valid', 'vu-invalid');
   if (!empty) {
-    var cls = outOfRange ? 'vu-invalid' : 'vu-valid';
+    var cls = outOfRange || invalid ? 'vu-invalid' : 'vu-valid';
     input.classList.add(cls);
     if (box) box.classList.add(cls);
   }
@@ -3506,7 +4215,7 @@ function _updateRowRangeMsg(container) {
     unit = unitEl ? unitEl.textContent.trim() : '';
   }
   if (!msgEl) return;
-  var bad = container.querySelector('.grid-input.vu-invalid');
+  var bad = container.querySelector('.grid-input.input-out-of-range');
   if (!bad) { msgEl.style.display = 'none'; return; }
   var minA = bad.getAttribute('data-min');
   var maxA = bad.getAttribute('data-max');
@@ -3547,84 +4256,107 @@ var _GRID_COL_ORDER = ['setpoint', 'actual', 'average', 'stage-current', 'stage-
 // ── P0-B4 矩形粘贴 ─────────────────────────────────────────────────────────────
 // Excel 框选复制 → 粘贴进 .grid-input，锚点输入框为左上角
 // 调用方：renderTaskDataEditor 在 editorScrollContainer 上注册委托监听
-function _getVisibleColInputs(colName) {
-  return Array.from(document.querySelectorAll('.grid-input[data-col="' + colName + '"]')).filter(function(inp) {
-    // 卡片/表格结构通用：offsetParent 为 null 即被单区聚焦 pane / 「只看未填」/ 时序折叠隐藏，
-    // 一律排除（装置区已改字段卡，不再有 tr 可依赖）。
-    return inp.offsetParent !== null;
-  });
-}
+
+var _GRID_PASTE_COLUMNS = [
+  ['setpoint', 'actual', 'average'],
+  ['stage-current', 'stage-target'],
+  ['prod-current', 'prod-target'],
+];
 
 // 输入框是否真实可见（未被 pane 单区聚焦或 display:none 隐藏）；键盘漫游据此跳过隐藏框
 function _isEditorInputVisible(el) {
   return !!(el && el.offsetParent !== null);
 }
 
-function _doGridPaste(anchor, grid) {
-  var anchorCol = anchor.getAttribute('data-col');
-  var anchorColIdx = _GRID_COL_ORDER.indexOf(anchorCol);
-  if (anchorColIdx === -1) return;
-
-  var anchorColInputs = _getVisibleColInputs(anchorCol);
-  var anchorRowIdx = anchorColInputs.indexOf(anchor);
-  if (anchorRowIdx === -1) return;
-
-  var filled = 0, skipped = 0;
+function _tdePlanGridPaste(anchor, grid) {
+  var scope = anchor.closest('.metric-grid');
+  var card = anchor.closest('.metric-field-card');
+  var col = anchor.getAttribute('data-col');
+  var columns = _GRID_PASTE_COLUMNS.find(function(items) { return items.indexOf(col) !== -1; });
+  if (!scope || !card || !columns) return null;
+  var cards = Array.from(scope.querySelectorAll('.metric-field-card'));
+  var rowIndex = cards.indexOf(card);
+  var colIndex = columns.indexOf(col);
+  if (rowIndex < 0) return null;
+  var writes = [], overwrite = 0;
   for (var dr = 0; dr < grid.length; dr++) {
-    var clipRow = grid[dr];
-    for (var dc = 0; dc < clipRow.length; dc++) {
-      var targetColName = _GRID_COL_ORDER[anchorColIdx + dc];
-      if (!targetColName) continue;
-      var colInputs = _getVisibleColInputs(targetColName);
-      var target = colInputs[anchorRowIdx + dr];
-      if (!target) continue;
-
-      var raw = clipRow[dc].trim();
-      // 替换中文全角数字标点（逗号/负号/小数点）
-      raw = raw.replace(/，/g, ',').replace(/－/g, '-').replace(/。/g, '.').replace(/,/g, '');
-      var num = parseFloat(raw);
-      if (isNaN(num)) { skipped++; continue; }
-
-      target.value = String(num);
-      target.dispatchEvent(new Event('input', { bubbles: true }));
-      target.dispatchEvent(new Event('change', { bubbles: true }));
-      filled++;
+    for (var dc = 0; dc < grid[dr].length; dc++) {
+      var value = _tdeParseNumeric(grid[dr][dc]);
+      if (value === null) continue;  // 空单元格占位，不写入、不清空目的值。
+      if (Number.isNaN(value)) return { invalid: true };
+      var dstCard = cards[rowIndex + dr];
+      var dstCol = columns[colIndex + dc];
+      var input = dstCard && dstCol ? dstCard.querySelector('.grid-input[data-col="' + dstCol + '"]') : null;
+      // 取一组内的真实目标卡片；隐藏行不前移、不跨设备区/工段或数值类别。
+      if (!_isEditorInputVisible(input) || input.readOnly || input.disabled) return null;
+      if (_tdeParseNumeric(input.value) === value) continue;
+      if (input.value.trim() !== '') overwrite++;
+      writes.push({ input: input, before: input.value, value: value });
     }
   }
-  showToast(t('已粘贴 {n} 个值（跳过 {m} 个非数值）', { n: filled, m: skipped }), filled > 0 ? 'success' : 'warning');
+  return { writes: writes, overwrite: overwrite };
+}
+
+async function _tdeApplyGridPaste(anchor, grid, planned, taskId, root, state, revision) {
+  if (!state.current() || state.revision !== revision) return false;
+  var now = _tdePlanGridPaste(anchor, grid);
+  if (currentEditTaskId !== taskId || document.getElementById('editorScrollContainer') !== root ||
+      root.dataset.taskInputsLocked === '1' || !now || now.invalid || now.writes.length !== planned.writes.length ||
+      now.writes.some(function(w, i) { return w.input !== planned.writes[i].input || w.before !== planned.writes[i].before; })) {
+    showToast(t('粘贴位置或任务状态已改变，请重新选择起始格。'), 'warning');
+    return false;
+  }
+  var writes = now.writes.map(function(w) {
+    w.input.value = String(w.value);
+    w.input.dispatchEvent(new Event('input', { bubbles: true }));
+    return _tdeGridChange({ target: w.input });
+  });
+  var revisionAfterDispatch = state.revision;
+  var receipts = await Promise.all(writes);
+  if (!state.current() || state.revision !== revisionAfterDispatch) return false;
+  var saved = receipts.filter(function(result) { return result === true; }).length;
+  if (currentEditTaskId === taskId && document.getElementById('editorScrollContainer') === root) {
+    if (saved === now.writes.length) showToast(t('已粘贴并保存 {n} 个值。', { n: saved }), 'success');
+    else showToast(t('粘贴写入未全部完成：已保存 {n} 个，未保存 {m} 个。', { n: saved, m: now.writes.length - saved }), 'warning');
+  }
+  return saved === now.writes.length;
 }
 
 window._editorPasteHandler = function(e) {
   var anchor = e.target;
-  if (!anchor || !anchor.classList || !anchor.classList.contains('grid-input')) return;
-  var clipText = (e.clipboardData || window.clipboardData).getData('text/plain');
-  if (!clipText) return;
-  // 只含单值（无 tab 且无换行）→ 允许默认粘贴行为（填入单格）
-  if (clipText.indexOf('\t') === -1 && clipText.indexOf('\n') === -1 && clipText.indexOf('\r') === -1) return;
-
+  if (!anchor || anchor.readOnly || anchor.disabled || !anchor.classList || !anchor.classList.contains('grid-input')) return;
+  var clipboard = e.clipboardData || window.clipboardData;
+  var clipText = clipboard && clipboard.getData('text/plain');
+  if (!clipText || !/[\t\r\n]/.test(clipText)) return; // 单格由手工输入语法处理。
   e.preventDefault();
-  // 解析 2D grid
-  var rows = clipText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-  // 去掉末尾空行（Excel 复制通常末尾带空行）
+  var taskId = currentEditTaskId;
+  var root = document.getElementById('editorScrollContainer');
+  if (!taskId || !root || root.dataset.taskInputsLocked === '1' || !root.contains(anchor)) return;
+
+  var rows = clipText.replace(/\r\n?/g, '\n').split('\n');
   while (rows.length > 0 && rows[rows.length - 1].trim() === '') rows.pop();
-  var grid = rows.map(function(r) { return r.split('\t'); });
-  if (grid.length === 0) return;
-
-  var numRows = grid.length;
-  var numCols = Math.max.apply(null, grid.map(function(r) { return r.length; }));
-  var totalCells = numRows * numCols;
-
-  if (totalCells > 10) {
-    // 超过 10 格弹确认预览
-    var previewLines = grid.slice(0, 3).map(function(r) { return r.join('\t'); });
-    var previewText = previewLines.join('\n') + (numRows > 3 ? t('\n…（共 ') + numRows + ' 行）' : '');
-    showConfirmModal(
-      numRows + t(' 行 × ') + numCols + t(' 列数据待粘贴，确认填充？') + '<pre style="margin-top:8px;font-size:calc(11px * var(--font-scale));max-height:80px;overflow:auto;white-space:pre-wrap">' + escapeHtml(previewText) + '</pre>',
-      function() { _doGridPaste(anchor, grid); }
-    );
-  } else {
-    _doGridPaste(anchor, grid);
+  var grid = rows.map(function(row) { return row.split('\t'); });
+  var planned = _tdePlanGridPaste(anchor, grid);
+  if (!planned) {
+    showToast(t('粘贴范围包含隐藏或不可编辑的单元格，或超出当前数据区。本次没有写入。'), 'warning');
+    return false;
   }
+  if (planned.invalid) {
+    showToast(t('粘贴内容含无效数字，请检查小数点与分隔符。本次没有写入。'), 'warning');
+    return false;
+  }
+  if (planned.writes.length === 0) return;
+  var state = _tdeWritesForTask(taskId);
+  if (!state.current()) return false;
+  var revision = state.revision;
+  var apply = function() { return _tdeApplyGridPaste(anchor, grid, planned, taskId, root, state, revision); };
+  if (planned.overwrite > 0 || planned.writes.length > 10) {
+    showConfirmModal(t('将写入 {n} 个数值，其中覆盖 {m} 个已有值。是否继续？', {
+      n: planned.writes.length, m: planned.overwrite,
+    }), apply);
+    return;
+  }
+  return apply();
 };
 
 window.gridKeyNav = function(e, input) {
@@ -3693,8 +4425,8 @@ function checkDeviation(input) {
   var actInput = document.querySelector('.grid-input[data-col="actual"][data-rid="' + rid + '"]');
   if (!spInput || !actInput) return;
 
-  var spVal  = parseFloat(spInput.value);
-  var actVal = parseFloat(actInput.value);
+  var spVal  = _tdeParseNumeric(spInput.value);
+  var actVal = _tdeParseNumeric(actInput.value);
   // 装置区已改字段卡：偏差染色/同步按钮容器在卡内为 .dmc-field-actual（旧表格为 td）
   var actTd  = actInput.closest('td') || actInput.closest('.dmc-field-actual');
   if (!actTd) return;
@@ -3705,12 +4437,12 @@ function checkDeviation(input) {
   // P2 同步按钮：有设定值无实际值时显示
   var syncBtn = actTd.querySelector('.metric-sync-btn');
   if (syncBtn) {
-    var showSync = (spInput.value.trim() !== '' && actInput.value.trim() === '');
+    var showSync = (!actInput.readOnly && !actInput.disabled && Number.isFinite(spVal) && actVal === null);
     syncBtn.style.display = showSync ? 'inline-flex' : 'none';
   }
 
   // 只有两者均为有效数字时才计算偏差
-  if (!isFinite(spVal) || !isFinite(actVal) || spVal === 0) return;
+  if (!Number.isFinite(spVal) || !Number.isFinite(actVal) || spVal === 0) return;
   var deviationPct = Math.abs((actVal - spVal) / spVal) * 100;
 
   if      (deviationPct >= 30) actTd.classList.add('metric-deviation-high');
@@ -3722,8 +4454,8 @@ function checkDeviation(input) {
 window.syncSetpointToActual = function(rid) {
   var spInput  = document.querySelector('.grid-input[data-col="setpoint"][data-rid="' + rid + '"]');
   var actInput = document.querySelector('.grid-input[data-col="actual"][data-rid="' + rid + '"]');
-  if (!spInput || !actInput) return;
-  if (!spInput.value.trim()) return;
+  if (!spInput || !actInput || actInput.readOnly || actInput.disabled) return;
+  if (!Number.isFinite(_tdeParseNumeric(spInput.value))) return;
   actInput.value = spInput.value;
   // 触发 change 使数据保存
   actInput.dispatchEvent(new Event('change', { bubbles: true }));
@@ -3756,22 +4488,18 @@ window.toggleEmptyFilter = function() {
   if (btn) btn.innerHTML = _emptyFilterActive ? (icon('search', { size: 13 }) + ' ' + t('显示全部')) : (icon('search', { size: 13 }) + ' ' + t('只看未填'));
 };
 
-window.updateResultNumeric = async function(id, field, val) {
-  try {
-    var numVal = val === '' ? null : parseFloat(val);
-    var key = field === 'current' ? 'current_value_number' : 'target_value_number';
-    await window.api.process.updateStageResultValue(id, { [key]: numVal });
-    if (currentEditTaskId) scheduleStepperRefresh(currentEditTaskId);
-  } catch (e) { /* silently fail */ }
+window.updateResultNumeric = function(id, field, val) {
+  var key = field === 'current' ? 'current_value_number' : 'target_value_number';
+  return _tdeQueueNumericWrite('stage-' + id + '-' + field, val, function(value) {
+    return window.api.process.updateStageResultValue(id, { [key]: value });
+  });
 };
 
-window.updateProductNumeric = async function(id, field, val) {
-  try {
-    var numVal = val === '' ? null : parseFloat(val);
-    var key = field === 'current' ? 'current_value_number' : 'target_value_number';
-    await window.api.process.updateProductMetricValue(id, { [key]: numVal });
-    if (currentEditTaskId) scheduleStepperRefresh(currentEditTaskId);
-  } catch (e) { /* silently fail */ }
+window.updateProductNumeric = function(id, field, val) {
+  var key = field === 'current' ? 'current_value_number' : 'target_value_number';
+  return _tdeQueueNumericWrite('product-' + id + '-' + field, val, function(value) {
+    return window.api.process.updateProductMetricValue(id, { [key]: value });
+  });
 };
 
 // ── 模板导出 ─────────────────────────────────────────────────────────────────
@@ -3816,126 +4544,248 @@ window.exportTaskDataTemplate = async function(taskId) {
 
 // ── 模板导入 ─────────────────────────────────────────────────────────────────
 window.importTaskDataTemplate = async function(taskId) {
-  // F-4：导入前检查是否已导入图谱结构
-  try {
-    var detail = await window.api.task.getDetail(taskId);
-    var hasAreas = detail && ((detail.device_areas || []).length > 0 || (detail.raw_materials || []).length > 0);
-    if (!hasAreas) {
-      showToast(t('请先从工艺图谱导入装置结构，再导入模板数据'), 'warning');
-      openImportDrawer();
-      return;
-    }
-  } catch (_e) { /* 检查失败不阻断导入 */ }
+  if (taskId !== currentEditTaskId || !Number.isSafeInteger(taskId) || taskId <= 0) return false;
+  var state = _tdeWritesForTask(taskId);
+  if (!state.current() || state.checkingTemplate) return false;
+  if (!window.taskEditorAllowsAnalysis(taskId)) {
+    showToast(t('有输入未保存，请检查提示并重新录入。'), 'warning'); return false;
+  }
+  var ticket = {}, revision = state.revision, dialog = document.getElementById('globalModal');
+  state.templateTicket = ticket;
+  function current() {
+    return state.current() && state.templateTicket === ticket && state.revision === revision;
+  }
+  var detail;
+  state.checkingTemplate = true;
+  try { detail = await window.api.task.getDetail(taskId); }
+  catch (_e) { detail = null; }
+  finally { state.checkingTemplate = false; }
+  if (!current() || document.getElementById('globalModal') !== dialog) return false;
+  var task = detail && detail.task;
+  if (!task || task.id !== taskId || _tdeTaskInputsLocked(task) || task.task_type === 'scale_up_deduction' ||
+      !Array.isArray(detail.device_areas) || !Array.isArray(detail.raw_materials)) {
+    showToast(t('无法校验任务数据，请稍后重试'), 'warning'); return false;
+  }
+  if (!detail.device_areas.length && !detail.raw_materials.length) {
+    showToast(t('请先从工艺图谱导入装置结构，再导入模板数据'), 'warning');
+    openImportDrawer(); return false;
+  }
 
-  // 二次确认（覆盖当前值）
-  showConfirmModal(
-    t('导入模板将用 Excel 中的值覆盖当前任务数据，是否继续？'),
-    async function() {
-      var btn = document.getElementById('tdeImportTplBtn-' + taskId);
+  // 与本机核对无关：这是会覆盖任务数据的正式模板入口，每次只接受一次明确确认。
+  var consumed = false;
+  showConfirmModal(t('导入模板将用 Excel 中的值覆盖当前任务数据，是否继续？'), async function() {
+    if (consumed) return false;
+    consumed = true;
+    if (!current() || !window.taskEditorAllowsAnalysis(taskId)) {
+      if (state.current()) showToast(t('状态已变更，请刷新任务后查看。'), 'warning');
+      return false;
+    }
+    revision = ++state.revision;
+    _tdePendingTemplate.add(taskId);
+    var btn = document.getElementById('tdeImportTplBtn-' + taskId), previous = btn && btn.innerHTML;
+    function unknown() {
+      state.failed.add('template-import');
+      if (state.current()) showToast(t('模板导入结果未核实，请刷新并核对任务数据。'), 'warning');
+      return false;
+    }
+    try {
       if (btn) { btn.disabled = true; btn.textContent = t('导入中…'); }
-      try {
-        var res = await window.api.template.importTaskData(taskId);
-        if (res.ok) {
-          showToast(t('导入成功：') + res.summary, 'success');
-          // 刷新页面以展示新值
-          await renderTaskDataEditor();
-        } else if (!res.canceled) {
-          showToast(t('导入失败：') + gwApiErr(res, t('未知错误')), 'error');
-        }
-      } catch (e) {
-        showToast(t('导入异常：') + gwApiErr(e, t('未知错误')), 'error');
-      } finally {
-        if (btn) { btn.disabled = false; btn.innerHTML = icon('download', { size: 13 }) + ' ' + t('导入模板'); }
+      var res = await window.api.template.importTaskData(taskId);
+      if (res && res.canceled === true && res.ok == null) return false;
+      if (res && res.ok === false) {
+        if (current()) showToast(t('导入失败：') + gwApiErr(res, t('未知错误')), 'error');
+        return false;
       }
-    },
-    false
-  );
+      if (!current() || !res || res.ok !== true || res.canceled || res.errorCode ||
+          typeof res.summary !== 'string' || !res.summary.trim()) return unknown();
+      if (res.evidence_status === null && res.evidence_snapshot_id === null) {
+        showToast(t('模板没有可导入的数值，本次未写入。'), 'info'); return false;
+      }
+      if (res.evidence_status !== 'BLOCKED' || typeof res.evidence_snapshot_id !== 'string' ||
+          !res.evidence_snapshot_id.trim()) return unknown();
+      var refreshed = await renderTaskDataEditor(current);
+      if (!state.sameSession()) return false;
+      if (!refreshed) return unknown();
+      showToast(t('导入成功：') + res.summary, 'success');
+      return true;
+    } catch (_e) { return unknown(); }
+    finally {
+      _tdePendingTemplate.delete(taskId);
+      if (btn && state.current()) { btn.disabled = false; btn.innerHTML = previous; }
+    }
+  }, false);
 };
 
-// P6-9：MAD 罕见值拦截 + 数字换位检测（只提示不阻断）
-// 会话级已确认字段集：key = "field_code|value"，确认后本会话不再对该值弹窗
-var _sanityConfirmedFields = new Set();
+// P6-9：只比较装置实际观察，不拿设定/目标/均值代替实测。
+var _pendingSanity = null;
+var _sanityEpoch = 0;
+var _sanitySequence = 0;
 
-window._editorSanityBlurHandler = function(e) {
-  var inp = e.target;
-  if (!inp || !inp.getAttribute) return;
-  var fc = inp.getAttribute('data-field-code');
-  if (!fc) return;
-  var valStr = (inp.value || '').trim();
-  var val = parseFloat(valStr);
-  if (!valStr || isNaN(val) || !isFinite(val)) return;
-  var confirmKey = fc + '|' + val;
-  if (_sanityConfirmedFields.has(confirmKey)) return;
+function _sanityCancel(input) {
+  if (!_pendingSanity || (input && _pendingSanity.input !== input)) return;
+  _pendingSanity = null;
+  if (document.querySelector('#globalModal[open] [data-tde-sanity]')) closeModal();
+}
+function _sanityReset() {
+  _sanityEpoch++;
+  _sanityCancel();
+  var root = document.getElementById('editorScrollContainer');
+  if (root && root.querySelectorAll) root.querySelectorAll('.tde-sanity-status').forEach(function(status) {
+    status.textContent = ''; status.hidden = true;
+  });
+}
+function _sanityEdit(input) {
+  input._sanityRequest = null;
+  input._sanityKept = null;
+  _sanityCancel(input);
+  _sanityStatus(input, '', false);
+}
+function _sanityContext(input) {
+  var d = input.dataset;
+  return JSON.stringify([d.tdeIn, d.col, d.tdeId, d.fieldCode, d.tdeUnit, d.tdeProcess, d.tdeStage, d.tdeDevice]);
+}
+function _sanityIsCurrent(check) {
+  var input = check.input, root = check.root;
+  return check.epoch === _sanityEpoch && check.taskId === currentEditTaskId &&
+    check.actor === (typeof currentUserInfo === 'undefined' ? null : currentUserInfo) &&
+    (typeof currentPage === 'undefined' || currentPage === 'page-task-data-editor') &&
+    document.getElementById('editorScrollContainer') === root && root.contains(input) &&
+    root.dataset.taskInputsLocked !== '1' && !input.disabled && !input.readOnly &&
+    input._sanityRequest === check && _sanityContext(input) === check.context && input.value.trim() === check.raw;
+}
+function _sanityMatches(scope, request) {
+  return scope && scope.task_id === request.task_id && scope.row_id === request.row_id &&
+    scope.field_code === request.field_code && scope.unit === request.unit && scope.value === request.value;
+}
+function _sanityStatus(input, message, warning) {
+  var group = input.closest && input.closest('.dmc-field-actual');
+  var status = group && group.querySelector && group.querySelector('.tde-sanity-status');
+  if (status) {
+    status.textContent = message;
+    status.style.color = warning ? 'var(--warning)' : 'var(--text-secondary)';
+    status.hidden = !message;
+  }
+}
+function _sanityUnchecked(reason) {
+  if (reason === 'SCOPE_UNAVAILABLE') return t('历史比较口径无法核实，未作统计判断。');
+  if (reason === 'INSUFFICIENT_HISTORY') return t('历史实际样本不足，未作统计判断。');
+  if (reason === 'DEGENERATE_HISTORY') return t('历史数据不足以估计波动，未作统计判断。');
+  if (reason === 'PHYSICAL_LIMIT_HANDLED_ELSEWHERE') return t('已超出物理限值，历史检查不重复判定。');
+  return t('历史合理性检查未完成。');
+}
 
-  if (!window.api || !window.api.process || !window.api.process.valueSanityCheck) return;
-  window.api.process.valueSanityCheck({ field_code: fc, value: val }).then(function(res) {
-    if (!res || !res.ok || !res.data) return;
-    var r = res.data;
-    if (r.level === 'ok') {
-      inp.style.outline = '';
-      inp.title = '';
-      return;
+window._editorSanityBlurHandler = async function(e) {
+  var input = e.target;
+  if (!input || !input.dataset || input.dataset.tdeIn !== 'metric' || input.dataset.col !== 'actual') return;
+  var root = document.getElementById('editorScrollContainer');
+  if (!root || !root.contains(input)) return;
+  if (input._sanityKept && _sanityIsCurrent(input._sanityKept)) return;
+  _sanityEdit(input);
+  var raw = input.value.trim();
+  if (!raw) return;
+  var check = { input: input, root: root, raw: raw, epoch: _sanityEpoch, token: ++_sanitySequence,
+    actor: typeof currentUserInfo === 'undefined' ? null : currentUserInfo,
+    taskId: currentEditTaskId, context: _sanityContext(input) };
+  input._sanityRequest = check;
+  if (!_sanityIsCurrent(check)) return;
+  var d = input.dataset;
+  var rowId = Number(d.tdeId), value = Number.parseFloat(raw);
+  if (!Number.isSafeInteger(check.taskId) || check.taskId <= 0 ||
+      !Number.isSafeInteger(rowId) || rowId <= 0 || String(rowId) !== d.tdeId ||
+      !d.fieldCode || d.fieldCode.trim() !== d.fieldCode || !d.tdeUnit || d.tdeUnit.trim() !== d.tdeUnit) {
+    _sanityStatus(input, _sanityUnchecked('SCOPE_UNAVAILABLE'), false); return;
+  }
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw) || !Number.isFinite(value) ||
+      (value === 0 && /[1-9]/.test(raw.split(/[eE]/)[0]))) {
+    _sanityStatus(input, _sanityUnchecked(null), false); return;
+  }
+  var request = { task_id: check.taskId, row_id: rowId, field_code: d.fieldCode, unit: d.tdeUnit, value: value };
+  var timer;
+  try {
+    var api = window.api && window.api.process && window.api.process.valueSanityCheck;
+    var response = api ? await Promise.race([
+      window.api.process.valueSanityCheck(request),
+      new Promise(function(resolve) { timer = setTimeout(function() { resolve(null); }, 15000); }),
+    ]) : null;
+    if (!_sanityIsCurrent(check)) return;
+    var result = response && response.ok === true && response.data;
+    if (!result || !_sanityMatches(result.scope, request)) {
+      _sanityStatus(input, _sanityUnchecked(null), false); return;
     }
-    var det = r.detail || {};
-    var medStr = det.median !== undefined ? parseFloat(det.median).toFixed(2) : '?';
-    if (r.level === 'rare') {
-      inp.style.outline = '2px solid var(--warning, #f59e0b)';
-      inp.title = t('该值在历史上极罕见（中位数 ') + medStr + t('，本值 ') + val + t('），请确认');
-      return;
+    // 统计与物性独立；缺少物性回执不等于液相安全。
+    var phaseNote = result.phaseState === 'warning' && result.phaseWarning
+      ? t('相态提示基于估算，请按实际工况复核。')
+      : (result.phaseState === 'checked' || result.phaseState === 'not_applicable') && !result.phaseWarning
+        ? '' : t('相态未核实，请按实际工况复核。');
+    var suffix = phaseNote ? ' ' + phaseNote : '';
+    if (result.level === 'not_evaluated') {
+      _sanityStatus(input, _sanityUnchecked(result.reason) + suffix, !!phaseNote); return;
     }
-    if (r.level === 'suspect_transposition') {
-      var cand = det.candidate;
-      if (cand === undefined || cand === null) return;
-      // 标记输入框边框
-      inp.style.outline = '2px solid var(--warning, #f59e0b)';
-      inp.title = t('疑似数字换位（中位数 ') + medStr + t('），见弹窗');
-      // 保存待确认上下文
-      window._pendingSanityInp = inp;
-      window._pendingSanityConfirmKey = confirmKey;
-      showModal(
-        t('疑似数字换位'),
-        '<p style="font-size:calc(13px * var(--font-scale));line-height:1.7">' +
-          t('录入值 ') + '<strong class="mono">' + val + '</strong>' + t(' 在历史数据中极罕见。') + '<br>' +
-          t('相邻数字换位后的值 ') + '<strong class="mono">' + escapeHtml(String(cand)) + '</strong>' + t(' 处于正常区间（历史中位数 ') + escapeHtml(medStr) + '）。<br>' +
-          '<span style="color:var(--text-muted);font-size:calc(11px * var(--font-scale))">' + t('若记录的是真实异常工况，点"确认无误"即可；本次会话不再提示。') + '</span>' +
-        '</p>',
-        '<button class="btn btn-primary btn-sm" ' + gwAction('tde.doSanityReplace', cand) + '>' + t('替换为 ') + escapeHtml(String(cand)) + '</button>&nbsp;' +
-        '<button class="btn btn-outline btn-sm" ' + gwAction('tde.doSanityConfirm') + '>' + t('确认 ') + val + t(' 无误') + '</button>'
-      );
+    if (result.level === 'ok' && !result.reason && result.detail === null) {
+      _sanityStatus(input, phaseNote, !!phaseNote); return;
     }
-  }).catch(function() {});
+    var candidate = result.detail && result.detail.candidate;
+    if (!result.detail || !Number.isFinite(result.detail.median) || !Number.isFinite(result.detail.mad) ||
+        result.detail.mad <= 0 || !Number.isFinite(result.detail.k) || result.detail.k <= 0 ||
+        result.reason || (result.level !== 'rare' && result.level !== 'suspect_transposition') ||
+        (result.level === 'suspect_transposition' && (!Number.isFinite(candidate) || candidate === value))) {
+      _sanityStatus(input, _sanityUnchecked(null) + suffix, !!phaseNote); return;
+    }
+    _sanityStatus(input, t('该实际值在历史中少见，请核对原始记录。') + suffix, true);
+    if (result.level !== 'suspect_transposition' || document.querySelector('#globalModal[open]')) return;
+    check.candidate = candidate;
+    check.phaseNote = phaseNote;
+    _pendingSanity = check;
+    showModal(
+      t('疑似数字换位'),
+      '<p data-tde-sanity>' + t('原值 {before}，仅换相邻数字的备选值 {after}。请依据原始记录选择，不要只按历史分布修改。', { before: raw, after: candidate }) + '</p>',
+      '<button class="btn btn-outline btn-sm" ' + gwAction('tde.doSanityConfirm', check.token) + '>' + t('保留原值') + '</button>' +
+      '<button class="btn btn-primary btn-sm" ' + gwAction('tde.doSanityReplace', candidate, check.token) + '>' + t('按原始记录确认替换') + '</button>'
+    );
+  } catch (_error) {
+    if (_sanityIsCurrent(check)) _sanityStatus(input, _sanityUnchecked(null), false);
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
-window._doSanityReplace = function(candidateVal) {
-  var inp = window._pendingSanityInp;
-  if (inp) {
-    inp.value = candidateVal;
-    inp.style.outline = '';
-    inp.title = '';
-    inp.dispatchEvent(new Event('input', { bubbles: true }));
-    inp.dispatchEvent(new Event('change', { bubbles: true }));
+window._doSanityReplace = function(candidate, token) {
+  var pending = _pendingSanity;
+  if (!pending || token !== pending.token) return false;
+  _pendingSanity = null;
+  if (candidate !== pending.candidate || !_sanityIsCurrent(pending)) {
+    if (pending.input._sanityRequest === pending) _sanityStatus(pending.input, '', false);
+    closeModal();
+    showToast(t('目标行、单位或任务状态已改变，请重新核对来源。'), 'warning');
+    return false;
+  }
+  pending.input.value = String(candidate);
+  _sanityStatus(pending.input, '', false);
+  pending.input.dispatchEvent(new Event('input', { bubbles: true }));
+  pending.input.dispatchEvent(new Event('change', { bubbles: true }));
+  closeModal();
+  return true;
+};
+
+window._doSanityConfirm = function(token) {
+  var pending = _pendingSanity;
+  if (!pending || token !== pending.token) return;
+  _pendingSanity = null;
+  if (_sanityIsCurrent(pending)) {
+    pending.input._sanityKept = pending;
+    _sanityStatus(pending.input, t('已人工核对并保留原值。') + (pending.phaseNote ? ' ' + pending.phaseNote : ''), !!pending.phaseNote);
   }
   closeModal();
-  window._pendingSanityInp = null;
-  window._pendingSanityConfirmKey = null;
-};
-
-window._doSanityConfirm = function() {
-  if (window._pendingSanityConfirmKey) {
-    _sanityConfirmedFields.add(window._pendingSanityConfirmKey);
-  }
-  var inp = window._pendingSanityInp;
-  if (inp) {
-    inp.style.outline = '';
-    inp.title = '';
-  }
-  closeModal();
-  window._pendingSanityInp = null;
-  window._pendingSanityConfirmKey = null;
 };
 
 // UI-5: leave_ 生命周期钩子 — 离开任务数据编辑页时 flush 焦点输入（A1）+ 清理粘贴监听
 window['leave_page-task-data-editor'] = function() {
+  _editorDestroyGraphView();
+  _editorCycleSession = null;
+  _graphImportView = null;
+  _graphImportAllNodes = [];
+  _graphImportNodes = [];
+  _graphImportProcesses = [];
   var el = document.activeElement;
   if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) el.blur();
   var scrollEl = document.getElementById('editorScrollContainer');
@@ -3945,136 +4795,79 @@ window['leave_page-task-data-editor'] = function() {
     // P6-9：清除罕见值 blur 监听，清除待确认状态
     scrollEl.removeEventListener('blur', window._editorSanityBlurHandler, true);
   }
-  window._pendingSanityInp = null;
-  window._pendingSanityConfirmKey = null;
+  _sanityReset();
+  _invalidateRecognition();
 };
 
 // ── P0-B2 OCR 录入 ─────────────────────────────────────────────────────────
 
-/**
- * 打开图像文件选择器 → OCR 识别 → 候选确认 Modal
- * 触发入口：编辑器工具栏「📷 拍照识别」按钮
- */
-window.showOcrPickModal = async function() {
-  var res;
-  try {
-    // R2：由主进程选择文件，避免 renderer 把任意绝对路径送入 OCR 外发链路。
-    var selected = await window.api.ocr.selectImage();
-    if (!selected || selected.ok === false || !selected.data || selected.data.canceled || !selected.data.imagePath) return;
-    showToast(t('OCR 识别中，请稍候…首次使用需加载识别模型，可能耗时 1~2 分钟，请勿重复点击。'), 'info', 12000);
-    res = await window.api.ocr.extractFromImage(selected.data.imagePath);
-  } catch (e) {
-    showToast(t('OCR 调用失败: ') + gwApiErr(e, t('未知错误')), 'error');
-    return;
-  }
+var _recognitionEpoch = 0;
+var _ocrRecognitionPending = null;
 
-  if (!res || !res.ok) {
-    showToast(gwApiErr(res, t('OCR 识别失败')), 'error');
-    return;
-  }
-
-  if (!res.data.available) {
-    showModal(t('OCR 组件未安装'),
-      '<div style="padding:16px 0;line-height:1.7">' +
-        '<p style="color:var(--text-primary)">' + t('PaddleOCR 尚未安装，无法使用拍照识别功能。') + '</p>' +
-        '<p style="color:var(--text-muted);font-size:calc(12px*var(--font-scale))">' + t('可在 ML 服务所用 Python 环境中执行：') + '</p>' +
-        '<code style="display:block;background:var(--surface-2);padding:8px;border-radius:4px;font-size:calc(12px*var(--font-scale))">pip install paddlepaddle paddleocr</code>' +
-        (res.data.error ? '<p style="color:var(--text-muted);margin-top:8px;font-size:calc(11px*var(--font-scale))">' + t('详情：') + escapeHtml(res.data.error) + '</p>' : '') +
-      '</div>',
-      '<button class="gw-btn" ' + gwAction('tde.closeModal') + '>' + t('知道了') + '</button>'
-    );
-    return;
-  }
-
-  var candidates = res.data.candidates || [];
-  if (candidates.length === 0) {
-    showToast(t('OCR 未识别出可匹配的字段数值，请确认图像清晰度或手动录入'), 'warning');
-    return;
-  }
-
-  // 识别结果钉入常驻「来源对照」面板，逐项点击回填（替代原一次性确认 Modal）
-  closeModal();
-  openSourcePanel(candidates);
-};
-
-/**
- * 显示 OCR 候选确认 Modal
- * 每行候选：字段名 / 识别值 / OCR 置信度 / 勾选框
- * 置信度 < 0.85 的行默认不勾选（低置信度警告）
- */
-function _showOcrCandidateModal(candidates) {
-  var rows = candidates.map(function(c, i) {
-    var checked = !c.low_confidence ? 'checked' : '';
-    var confColor = c.low_confidence ? 'var(--warning)' : 'var(--success)';
-    var confLabel = (c.confidence * 100).toFixed(0) + '%';
-    return '<tr id="ocr-row-' + i + '" style="' + (c.low_confidence ? 'opacity:0.7' : '') + '">' +
-      '<td style="padding:6px 8px"><input type="checkbox" id="ocr-chk-' + i + '" ' + checked + ' style="accent-color:var(--primary)"></td>' +
-      '<td style="padding:6px 8px;font-size:calc(12px*var(--font-scale))">' + escapeHtml(c.field_name) + '<br>' +
-        '<span style="font-size:calc(10px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(c.field_code) + '</span></td>' +
-      '<td style="padding:6px 8px;font-family:var(--font-mono);text-align:right">' + escapeHtml(String(c.extracted_value)) + '</td>' +
-      '<td style="padding:6px 8px;color:' + confColor + ';font-size:calc(11px*var(--font-scale))">' + confLabel +
-        (c.low_confidence ? ' <span style="display:inline-flex;align-items:center;gap:2px;color:var(--warning)">' + icon('alert', { size: 11, color: 'var(--warning)' }) + t('低') + '</span>' : '') + '</td>' +
-      '<td style="padding:6px 8px;font-size:calc(11px*var(--font-scale));color:var(--text-muted);max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
-        escapeHtml(c.raw_text) + '</td>' +
-    '</tr>';
-  }).join('');
-
-  var body =
-    '<div style="margin-bottom:10px;font-size:calc(12px*var(--font-scale));color:var(--text-muted)">' +
-      t('识别到 ') + '<strong>' + candidates.length + '</strong>' + t(' 个候选字段。') +
-      '<span style="display:inline-flex;align-items:center;gap:4px;color:var(--warning)">' + icon('alert', { size: 13, color: 'var(--warning)' }) + t('置信度低于 85% 的项默认未勾选，请人工核对后勾选填入。') + '</span>' +
-    '</div>' +
-    '<div style="overflow-x:auto">' +
-    '<table style="width:100%;border-collapse:collapse">' +
-      '<thead><tr style="background:var(--surface-2);font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
-        '<th style="padding:6px 8px;text-align:left;font-weight:500">' + t('填入') + '</th>' +
-        '<th style="padding:6px 8px;text-align:left;font-weight:500">' + t('字段') + '</th>' +
-        '<th style="padding:6px 8px;text-align:right;font-weight:500">' + t('识别值') + '</th>' +
-        '<th style="padding:6px 8px;text-align:left;font-weight:500">' + t('置信度') + '</th>' +
-        '<th style="padding:6px 8px;text-align:left;font-weight:500">' + t('原始文本') + '</th>' +
-      '</tr></thead>' +
-      '<tbody>' + rows + '</tbody>' +
-    '</table>' +
-    '</div>';
-
-  window._ocrCandidates = candidates;
-
-  showModal(t('OCR 识别结果 · 确认填入'), body,
-    '<button class="gw-btn btn-primary" ' + gwAction('tde.applyOcrCandidates') + '>' + t('填入已勾选项') + '</button>' +
-    '<button class="gw-btn" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>'
-  );
+function _invalidateRecognition() {
+  _recognitionEpoch++;
+  _ocrRecognitionPending = null;
+  _sourceCurrent = null;
+  window._sourceItems = [];
+  window._sourceTaskId = null;
 }
 
-/**
- * 把勾选的候选项预填入编辑器对应输入框（仅 pre-fill，不直接写 DB）
- * 通过触发 input + change 事件走现有验证+保存流程
- */
-window.applyOcrCandidates = function() {
-  var candidates = window._ocrCandidates || [];
-  var filled = 0;
-  candidates.forEach(function(c, i) {
-    var chk = document.getElementById('ocr-chk-' + i);
-    if (!chk || !chk.checked) return;
-    // 在 editorScrollContainer 中查找 data-field-code 匹配的 actual/current 输入框
-    var inp = document.querySelector(
-      '[data-field-code="' + c.field_code + '"][data-col="actual"],' +
-      '[data-field-code="' + c.field_code + '"][data-col="current"],' +
-      '[data-field-code="' + c.field_code + '"]'
-    );
-    if (!inp) return;
-    // 中文全角 → 半角（与 P0-B4 粘贴逻辑一致）
-    inp.value = String(c.extracted_value).replace(/，/g, ',').replace(/－/g, '-');
-    inp.dispatchEvent(new Event('input', { bubbles: true }));
-    inp.dispatchEvent(new Event('change', { bubbles: true }));
-    filled++;
-  });
-  closeModal();
-  if (filled > 0) {
-    showToast(t('已填入 ') + filled + t(' 个 OCR 识别值（来源标记 ocr，请核实后提交）'), 'success');
-  } else {
-    showToast(t('未选中任何候选项'), 'warning');
+function _recognitionOwner(taskId) {
+  var root = document.getElementById('editorScrollContainer');
+  var user = currentUserInfo;
+  var epoch = _recognitionEpoch;
+  return function() {
+    return !!user && user === currentUserInfo && epoch === _recognitionEpoch &&
+      currentPage === 'page-task-data-editor' && taskId === currentEditTaskId &&
+      taskId === window._currentEditorTaskId && root && root === document.getElementById('editorScrollContainer') &&
+      root.dataset.taskInputsLocked !== '1' && !document.getElementById('tdeDeductionReadonlyBanner');
+  };
+}
+
+function _recognitionDialogActive(dialog) {
+  return dialog && dialog === document.getElementById('globalModal') && dialog.open &&
+    !dialog.classList.contains('closing');
+}
+
+window.showOcrPickModal = async function() {
+  var taskId = currentEditTaskId;
+  var current = _recognitionOwner(taskId);
+  if (!taskId || !current() || _ocrRecognitionPending) return;
+  var version = typeof _capModalVersion === 'number' ? _capModalVersion : null;
+  _ocrRecognitionPending = current;
+  function active() {
+    return current() && _ocrRecognitionPending === current &&
+      (version === null || version === _capModalVersion);
   }
-  window._ocrCandidates = null;
+  try {
+    var selected = await window.api.ocr.selectImage();
+    if (!active() || (selected && selected.ok === true && selected.data && selected.data.canceled)) return;
+    if (!selected || selected.ok !== true || !selected.data || !selected.data.imagePath) {
+      showToast(t('没有收到图片选择回执。'), 'warning');
+      return;
+    }
+    showToast(t('正在本机识别，请稍候。'), 'info');
+    var res = await window.api.ocr.extractFromImage(selected.data.imagePath, taskId);
+    if (!active()) return;
+    if (!res || res.ok !== true || !res.data) {
+      showToast(gwApiErr(res, t('OCR 识别失败')), 'error');
+      return;
+    }
+    if (!res.data.available) {
+      showToast(res.data.reason === 'SIDE_CAR_OFFLINE'
+        ? t('本机识别服务离线，请检查服务状态后重试。')
+        : t('本机图片识别暂不可用，可改用手工录入。'), 'warning');
+      return;
+    }
+    var candidates = res.data.candidates;
+    if (!Array.isArray(candidates) || candidates.length === 0) {
+      showToast(t('未收到可显示的图片识别结果。'), 'warning');
+      return;
+    }
+    openSourcePanel(candidates);
+  } catch (e) {
+    if (active()) showToast(t('OCR 调用失败: ') + gwApiErr(e, t('未知错误')), 'error');
+  } finally { if (_ocrRecognitionPending === current) _ocrRecognitionPending = null; }
 };
 
 // ─── P0-B5 LLM 文本抽取 ───────────────────────────────────────────────────────
@@ -4094,7 +4887,8 @@ window.showLlmExtractModal = function() {
     showToast(t('请先打开一个任务再使用文本抽取'), 'warning');
     return;
   }
-
+  var current = _recognitionOwner(taskId);
+  if (!current()) return;
   var body =
     '<div style="margin-bottom:8px;font-size:calc(12px*var(--font-scale));color:var(--text-muted)">' +
       t('粘贴交接班记录、维修日志或操作记录，AI 将自动提取工况事件和工艺数值。') + '<br>' +
@@ -4109,21 +4903,26 @@ window.showLlmExtractModal = function() {
 
   showModal(t('LLM 文本抽取'),
     body,
-    '<button class="gw-btn btn-primary" ' + gwAction('tde.llmExtractStart') + '>' + t('开始抽取') + '</button>' +
+    '<button class="gw-btn btn-primary" id="llmExtractStartBtn" ' + gwAction('tde.llmExtractStart') + '>' + t('开始抽取') + '</button>' +
     '<button class="gw-btn" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>'
   );
+  var dialog = document.getElementById('globalModal');
+  if (dialog) dialog._recognitionInput = current;
 };
 
 /**
  * 执行 LLM 抽取调用（只用本地模型；服务端拒绝云端路径，这里不再传 allowCloud）。
  */
 window._llmExtractStart = async function() {
-  var taskId = window._currentEditorTaskId;
+  var taskId = currentEditTaskId;
   var textEl = document.getElementById('llmExtractText');
   var statusEl = document.getElementById('llmExtractStatus');
-  if (!textEl) return;
-
-  var text = textEl.value.trim();
+  var button = document.getElementById('llmExtractStartBtn');
+  var dialog = document.getElementById('globalModal');
+  if (!taskId || !textEl || !statusEl || !button || button.disabled || !_recognitionDialogActive(dialog) ||
+      !dialog._recognitionInput || !dialog._recognitionInput()) return;
+  var original = textEl.value;
+  var text = original.trim();
   if (!text) {
     statusEl.textContent = t('文本不能为空');
     statusEl.style.color = 'var(--danger)';
@@ -4139,15 +4938,33 @@ window._llmExtractStart = async function() {
   statusEl.style.color = 'var(--text-muted)';
 
   var res;
+  var edited = false;
+  function changed() { edited = true; }
+  function active() {
+    return _recognitionDialogActive(dialog) && dialog._recognitionInput() &&
+      document.getElementById('llmExtractText') === textEl && document.getElementById('llmExtractStartBtn') === button;
+  }
+  textEl.addEventListener('input', changed);
+  button.disabled = true;
   try {
     res = await window.api.llmExtract.fromText(text, taskId);
   } catch (e) {
-    statusEl.textContent = t('调用失败: ') + (e.message || String(e));
-    statusEl.style.color = 'var(--danger)';
+    if (active() && !edited && textEl.value === original) {
+      statusEl.textContent = t('调用失败: ') + gwApiErr(e, t('未知错误'));
+      statusEl.style.color = 'var(--danger)';
+    }
     return;
+  } finally {
+    textEl.removeEventListener('input', changed);
+    button.disabled = false;
+    if (active() && (edited || textEl.value !== original)) {
+      statusEl.textContent = t('原文已改动，请重新抽取。');
+      statusEl.style.color = 'var(--warning)';
+    }
   }
+  if (!active() || edited || textEl.value !== original) return;
 
-  if (!res || !res.ok) {
+  if (!res || res.ok !== true || !res.data) {
     // 没有本地模型 / 旧调用方要求云端：给固定的人话，不外露错误码
     var code = res && res.errorCode;
     statusEl.textContent = (code === 'NO_MODEL_AVAILABLE' || code === 'CLOUD_EXTRACT_NOT_ALLOWED')
@@ -4210,9 +5027,11 @@ function _showLlmExtractResultModal(data, taskId) {
 
     var startStr = e.started_at ? e.started_at.replace('T', ' ') : '—';
     return '<tr>' +
-      '<td style="padding:6px 8px"><input type="checkbox" id="llm-evt-' + i + '" checked style="accent-color:var(--primary)"></td>' +
+      '<td style="padding:6px 8px"><input type="checkbox" id="llm-evt-' + i + '" ' + (e.can_apply ? '' : 'disabled ') + 'style="accent-color:var(--primary)">' +
+        (!e.can_apply ? '<span>' + t('请手工核对事件原文、时间与节点') + '</span>' : '') + '</td>' +
       '<td style="padding:6px 8px;font-size:calc(11px*var(--font-scale))">' + escapeHtml(t(eventTypeLabels[e.event_type] || e.event_type)) + '</td>' +
-      '<td style="padding:6px 8px;font-size:calc(11px*var(--font-scale));max-width:200px">' + escapeHtml(e.description) + '</td>' +
+      '<td style="padding:6px 8px;font-size:calc(11px*var(--font-scale));max-width:200px">' + escapeHtml(e.description) +
+        (e.source_line ? '<div class="source-item-raw">' + escapeHtml(e.source_line) + '</div>' : '') + '</td>' +
       '<td style="padding:6px 8px;font-size:calc(11px*var(--font-scale));font-family:var(--font-mono)">' + escapeHtml(startStr) + '</td>' +
       '<td style="padding:6px 8px">' + (nodeHtml || '<span style="color:var(--text-muted)">—</span>') + '</td>' +
     '</tr>';
@@ -4233,22 +5052,19 @@ function _showLlmExtractResultModal(data, taskId) {
 
   // ── 数值列表 ──
   var valueRows = values.map(function(v, i) {
-    var matchHtml = v.field_match
-      ? '<span style="color:var(--success)">' + escapeHtml(v.field_match.field_name || v.field_match.field_code) + '</span>' +
-        '<br><span style="font-size:calc(10px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(v.field_match.field_code) + '</span>'
-      : '<span style="color:var(--warning);display:inline-flex;align-items:center;gap:3px" title="' + t('未匹配到字段字典') + '">' + t('未匹配') + ' ' + icon('alert', { size: 11, color: 'var(--warning)' }) + '</span>';
-
-    var checked = v.field_match ? 'checked' : '';
-    return '<tr id="llm-val-row-' + i + '" style="' + (!v.field_match ? 'opacity:0.65' : '') + '">' +
-      '<td style="padding:6px 8px"><input type="checkbox" id="llm-val-' + i + '" ' + checked + ' ' +
-        (!v.field_match ? 'disabled title="无字段匹配，无法预填"' : '') +
-        ' style="accent-color:var(--primary)"></td>' +
-      '<td style="padding:6px 8px;font-size:calc(11px*var(--font-scale))">' + escapeHtml(v.raw_field_name) + '</td>' +
-      '<td style="padding:6px 8px">' + matchHtml + '</td>' +
-      '<td style="padding:6px 8px;font-family:var(--font-mono);text-align:right">' + v.value +
-        (v.unit ? ' <span style="color:var(--text-muted);font-size:calc(10px*var(--font-scale))">' + escapeHtml(v.unit) + '</span>' : '') +
+    var evidence = v.evidence;
+    var ready = _recognitionCanUse(evidence, taskId);
+    var target = evidence && evidence.target;
+    return '<tr id="llm-val-row-' + i + '">' +
+      '<td style="padding:6px 8px"><input type="checkbox" id="llm-val-' + i + '" ' + (ready ? '' : 'disabled ') + 'style="accent-color:var(--primary)"></td>' +
+      '<td style="padding:6px 8px">' + escapeHtml(v.raw_field_name) + '</td>' +
+      '<td style="padding:6px 8px">' +
+        (target ? '<div>' + escapeHtml(target.field_name || target.field_code) + ' · ' + escapeHtml(target.unit || '—') + '</div>' : '') +
+        (!ready ? _recognitionBlockedLabel(evidence && evidence.block_reason) : t('原文与目标单位一致')) +
       '</td>' +
-    '</tr>';
+      '<td style="padding:6px 8px;text-align:right">' + escapeHtml(String(v.value)) + ' ' + escapeHtml(v.unit || '—') +
+        (evidence && evidence.source_text ? '<div class="source-item-raw">' + escapeHtml(evidence.source_text) + '</div>' : '') +
+      '</td></tr>';
   }).join('');
 
   var valuesHtml = values.length === 0
@@ -4272,108 +5088,101 @@ function _showLlmExtractResultModal(data, taskId) {
     '<div style="font-weight:500;font-size:calc(12px*var(--font-scale));margin-bottom:6px;color:var(--text-primary)">' + t('工艺数值') + '</div>' +
     '<div style="overflow-x:auto">' + valuesHtml + '</div>' +
     '<div style="margin-top:10px;font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' +
-      t('事件将写入工况事件表；勾选的数值会钉入右侧「来源对照」面板，逐项点击即填（仍需保存提交）。') + '<br>' +
+      t('勾选的事件将写入工况事件表；勾选的数值只进入「来源对照」，核对确认后才保存。') + '<br>' +
       '<span style="display:inline-flex;align-items:center;gap:3px">' + icon('alert', { size: 12, color: 'var(--warning)' }) + t('节点标黄/字段标黄 = 未匹配到系统记录，请人工核对。') + '</span>' +
     '</div>';
 
-  window._llmExtractData = data;
-  window._llmExtractTaskId = taskId;
+  var current = _recognitionOwner(taskId);
+  if (!current()) return;
 
   showModal(t('LLM 抽取结果 · 确认写入'),
     body,
-    '<button class="gw-btn btn-primary" ' + gwAction('tde.applyLlmExtractResult') + '>' + t('写入系统') + '</button>' +
+    '<button class="gw-btn btn-primary" id="llmApplyBtn" ' + gwAction('tde.applyLlmExtractResult') + '>' + t('确认选择') + '</button>' +
     '<button class="gw-btn" ' + gwAction('tde.closeModal') + '>' + t('取消') + '</button>'
   );
+  var dialog = document.getElementById('globalModal');
+  if (dialog) dialog._recognitionResult = { data: data, taskId: taskId, current: current };
 }
 
 /**
- * 把确认的事件写入 event 表，把确认的数值预填入编辑器输入框。
+ * 写入勾选的事件；数值只进来源对照，逐项核对后才能保存。
  */
 window.applyLlmExtractResult = async function() {
-  var data = window._llmExtractData;
-  var taskId = window._llmExtractTaskId;
-  if (!data || !taskId) return;
-
-  var events = data.events || [];
-  var values = data.values || [];
+  var dialog = document.getElementById('globalModal');
+  var view = dialog && dialog._recognitionResult;
+  var applyButton = document.getElementById('llmApplyBtn');
+  function isCurrent() {
+    return _recognitionDialogActive(dialog) && view && view.current() &&
+      applyButton && document.getElementById('llmApplyBtn') === applyButton;
+  }
+  if (!isCurrent() || applyButton.disabled) return false;
+  var data = view.data;
+  var taskId = view.taskId;
+  var selected = function(items, prefix, predicate) {
+    return items.map(function(item, index) {
+      var chk = document.getElementById(prefix + index);
+      return chk && chk.checked && predicate(item) ? { item: item, number: index + 1 } : null;
+    }).filter(Boolean);
+  };
+  var events = selected(data.events || [], 'llm-evt-', function(item) { return item.can_apply === true; });
+  var values = selected(data.values || [], 'llm-val-', function(item) { return _recognitionCanUse(item.evidence, taskId); });
+  if (!events.length && !values.length) {
+    showToast(t('未选择可应用的事件或数值。'), 'info');
+    return false;
+  }
   var eventsWritten = 0;
-  var valuesFilled = 0;
   var errors = [];
-
-  // 若有待写事件，先取一次工况事件写 token（会话内复用，仅验证一次）
-  var _evtTok = null;
-  var _hasCheckedEvent = events.some(function(_e, _i) { var c = document.getElementById('llm-evt-' + _i); return c && c.checked; });
-  if (_hasCheckedEvent) {
-    _evtTok = await requestEventEditToken();
-    if (!_evtTok) return; // 用户取消验证
-  }
-
-  // 写事件
-  for (var i = 0; i < events.length; i++) {
-    var chk = document.getElementById('llm-evt-' + i);
-    if (!chk || !chk.checked) continue;
-    var ev = events[i];
-
-    // 收集已匹配的 node_id 列表
-    var nodeIds = ev.node_matches
-      .filter(function(nm) { return nm.match && nm.match.node_id; })
-      .map(function(nm) { return nm.match.node_id; });
-
-    try {
-      var eRes = await window.api.event.create({
-        task_id: taskId,
-        event_type: ev.event_type,
-        started_at: ev.started_at || null,
-        ended_at: ev.ended_at || null,
-        description: ev.description,
-        severity: 'info',
-        affected_node_ids: nodeIds,
-      }, _evtTok);
-      if (eRes && eRes.ok) {
-        eventsWritten++;
-      } else {
-        if (eRes && (eRes.errorCode === 'CAPABILITY_REQUIRED' || eRes.errorCode === 'CAPABILITY_EXPIRED')) clearEventEditTokenCache();
-        errors.push(t('事件') + (i + 1) + ': ' + gwApiErr(eRes, t('写入失败')));
-      }
-    } catch (e) {
-      errors.push(t('事件') + (i + 1) + ': ' + e.message);
+  applyButton.disabled = true;
+  try {
+    var token = events.length ? await requestEventEditToken() : null;
+    if (!isCurrent()) {
+      // 与事件删除相同：验证成功的密码框会替换原对话框，须重新勾选确认，取消或换窗不重开。
+      var next = document.getElementById('globalModal');
+      if (token && view.current() && next && next !== dialog && next.classList.contains('closing') &&
+          next.querySelector('#capabilityPasswordInput')) _showLlmExtractResultModal(data, taskId);
+      return false;
     }
-  }
-
-  // 数值：勾选且已匹配字典的，钉入常驻「来源对照」面板供逐项点击回填
-  // （与拍照识别统一同一面板，不再在弹窗里静默直填；事件仍即时写入上方）
-  var panelItems = [];
-  for (var j = 0; j < values.length; j++) {
-    var vChk = document.getElementById('llm-val-' + j);
-    if (!vChk || !vChk.checked) continue;
-    var val = values[j];
-    if (!val.field_match) continue;
-    panelItems.push({
-      field_code: val.field_match.field_code,
-      field_name: val.field_match.field_name || val.field_match.field_code,
-      value: val.value,
-      unit: val.unit || '',
-      confidence: null,
-      low_confidence: false,
-      raw_text: val.raw_field_name || '',
-    });
-  }
-  valuesFilled = panelItems.length;
-
-  closeModal();
-  window._llmExtractData = null;
-  window._llmExtractTaskId = null;
-
-  if (panelItems.length) openSourcePanel(panelItems);
-
-  if (errors.length > 0) {
-    showToast(t('已写入 ') + eventsWritten + t(' 个工况事件，但有 ') + errors.length + t(' 项出错，请查看控制台'), 'warning');
-    console.warn('[LLM Extract] 写入错误:', errors);
-  } else {
-    showToast(t('已写入 ') + eventsWritten + t(' 个工况事件；') + valuesFilled + t(' 个数值已钉入右侧「来源对照」，点击即填'), 'success');
+    if (events.length && !token) return false;
+    for (var i = 0; i < events.length && isCurrent(); i++) {
+      var ev = events[i].item;
+      try {
+        var res = await window.api.event.create({
+          task_id: taskId, event_type: ev.event_type, started_at: ev.started_at, ended_at: ev.ended_at || null,
+          description: ev.description, process_code: ev.process_code,
+          affected_node_ids_json: JSON.stringify(ev.node_matches.map(function(node) { return node.match.node_id; })),
+          reviewed_recognition: { source_line: ev.source_line, node_names: ev.raw_node_names },
+        }, token);
+        if (res && res.ok === true && res.data && res.data.task_id === taskId &&
+            Number.isSafeInteger(res.data.event_id) && res.data.event_id > 0) eventsWritten++;
+        else {
+          if (res && (res.errorCode === 'CAPABILITY_REQUIRED' || res.errorCode === 'CAPABILITY_EXPIRED')) clearEventEditTokenCache();
+          errors.push(t('事件 #{n}', { n: events[i].number }) + ': ' + gwApiErr(res, t('写入失败')));
+        }
+      } catch (e) {
+        errors.push(t('事件 #{n}', { n: events[i].number }) + ': ' + gwApiErr(e, t('写入失败')));
+      }
+    }
+    if (!isCurrent()) return false;
+    dialog._recognitionResult = null;
+    closeModal();
+    if (values.length) openSourcePanel(values.map(function(item) { return item.item.evidence; }));
+    if (eventsWritten > 0) loadEditorEvents(taskId);
+    if (errors.length) {
+      showModal(t('部分事件未保存'), '<div role="alert">' + errors.map(function(message) {
+        return '<p>' + escapeHtml(message.slice(0, 200)) + '</p>';
+      }).join('') + '</div>', '<button class="gw-btn" ' + gwAction('tde.closeModal') + '>' + t('关闭') + '</button>');
+      return false;
+    }
+    if (eventsWritten) showToast(t('已保存 {n} 个工况事件。', { n: eventsWritten }), 'success');
+    if (values.length) showToast(t('已列出 {n} 项数值供核对，尚未保存。', { n: values.length }), 'info');
+    return true;
+  } catch (e) {
+    if (isCurrent()) showToast(gwApiErr(e, t('写入失败')), 'error');
+    return false;
+  } finally {
+    applyButton.disabled = false;
   }
 };
-
 /* ══════════════════════════════════════════════════════════════════════════
  * P1-4 事件委托（本页 tde.* 命名空间）
  *
@@ -4391,7 +5200,20 @@ window.applyLlmExtractResult = async function() {
 function _tdeGridInput(ev) {
   var el = ev.target;
   if (!el || !el.getAttribute) return;
+  if (_sourceCurrent && _sourceCurrent()) {
+    el._sourceRevision = (el._sourceRevision || 0) + 1;
+    var changed = false;
+    window._sourceItems.forEach(function(item) {
+      if (item.savedField !== el) return;
+      item.saved = false;
+      item.savedField = null;
+      changed = true;
+    });
+    if (changed) _renderSourcePanelBody();
+  }
   var kind = el.getAttribute('data-tde-in');
+  if (kind && _tdeInputWriteState && _tdeInputWriteState.current()) _tdeInputWriteState.revision++;
+  if (kind === 'metric' && el.getAttribute('data-tde-arg') === 'actual') _sanityEdit(el);
   if (!kind || kind === 'temporal') return;   // 时序输入原无 oninput
   checkInputRange(el);
   if (kind === 'metric') {
@@ -4405,17 +5227,18 @@ function _tdeGridInput(ev) {
 // 网格/表单输入的 change 事件：写回对应值表（三值表函数各异，逐 kind 精确派发）
 function _tdeGridChange(ev) {
   var el = ev.target;
-  if (!el || !el.getAttribute) return;
+  if (!el || el.readOnly || el.disabled || !el.getAttribute) return;
   var kind = el.getAttribute('data-tde-in');
   if (!kind) return;
   var id = parseInt(el.getAttribute('data-tde-id'), 10);
   var arg = el.getAttribute('data-tde-arg');
   var v = el.value;
-  if (kind === 'raw') updateMetricValue(id, v);
-  else if (kind === 'metric') updateMetricNumeric(id, arg, v);
-  else if (kind === 'stage') updateResultNumeric(id, arg, v);
-  else if (kind === 'prod') updateProductNumeric(id, arg, v);
-  else if (kind === 'temporal') updateTemporalMetric(id, arg, v);
+  if (kind === 'raw') return updateMetricValue(id, v);
+  if (kind === 'metric' && arg === 'actual') _sanityEdit(el);
+  if (kind === 'metric') return updateMetricNumeric(id, arg, v);
+  if (kind === 'stage') return updateResultNumeric(id, arg, v);
+  if (kind === 'prod') return updateProductNumeric(id, arg, v);
+  if (kind === 'temporal') return updateTemporalMetric(id, arg, v);
 }
 
 // 网格输入键盘导航（仅 .grid-input 承载；原 onkeydown="gridKeyNav(event,this)"）
@@ -4461,6 +5284,7 @@ gwRegisterActions({
   'tde.showEditorGraphNode':       function (fieldCode) { showEditorGraphNode(fieldCode); },
   'tde.editorJumpToGraphNode':     function () { editorJumpToGraphNode(null); },
   'tde.openTaskOnGraph':           function () { openTaskOnGraph(window._currentEditorTaskId, { returnToEditor: true }); },
+  'tde.retryCycleRead':            function (taskId) { _refreshEditorCycleCard(taskId); },
   'tde.editorOpenCycleAssocModal': function (taskId) { editorOpenCycleAssocModal(taskId); },
   'tde.editorClearCycleAssoc':     function (taskId) { editorClearCycleAssoc(taskId); },
   'tde.editorUpdateCycleAssocHours': function (el) { editorUpdateCycleAssocHours(el); },
@@ -4472,6 +5296,7 @@ gwRegisterActions({
   'tde.gotoTaskCenter':            function () { switchPage('page-task-center'); },
   // ── 顶栏 / 工具栏 ──
   'tde.editorRibbonNav':           function (anchor) { editorRibbonNav(anchor); },
+  'tde.retryReadiness':            function (taskId) { scheduleStepperRefresh(taskId); },
   'tde.submitTaskForReview':       function (taskId) { submitTaskForReview(taskId); },
   'tde.openImportDrawer':          function () { openImportDrawer(); },
   'tde.exportTaskDataTemplate':    function (taskId) { exportTaskDataTemplate(taskId); },
@@ -4504,19 +5329,19 @@ gwRegisterActions({
   // ── 来源对照面板 ──
   'tde.openSourcePanel':           function () { window.openSourcePanel(); },
   'tde.closeSourcePanel':          function () { closeSourcePanel(); },
-  'tde.fillAllSourceItems':        function () { fillAllSourceItems(); },
   'tde.fillSourceItem':            function (i) { fillSourceItem(i); },
   // ── 区删除 / 折叠区 / 本地资料 ──
   'tde.clearTaskSection':          function (taskId, section) { clearTaskSection(taskId, section); },
   'tde.toggleDataQualitySection':  function () { toggleDataQualitySection(); },
   'tde.toggleLocalDocsSection':    function () { toggleLocalDocsSection(); },
-  'tde.ldSwitchTab':               function (tab) { ldSwitchTab(tab); },
   'tde.saveLocalDocs':             function (taskId) { saveLocalDocs(taskId); },
   // ── 工况事件 ──
-  'tde.addEditorEvent':            function (taskId) { addEditorEvent(taskId); },
+  'tde.addEditorEvent':            function (taskId) { return window.addEditorEvent(taskId); },
   'tde.deleteEditorEvent':         function (eventId, taskId) { deleteEditorEvent(eventId, taskId); },
-  'tde.confirmDeleteEditorEvent':  function (eventId, taskId) { closeModal(); window._doDeleteEditorEvent(eventId, taskId); },
-  'tde.addEditorDataQualityFlag':  function (taskId) { addEditorDataQualityFlag(taskId); },
+  'tde.confirmDeleteEditorEvent':  function (eventId, taskId, el) { return _tdeConfirmRemoval('event', eventId, taskId, el); },
+  'tde.addEditorDataQualityFlag':  function (taskId, el) { return window.addEditorDataQualityFlag(taskId, el); },
+  'tde.revokeFlag':                function (taskId, flagId, el) { _tdeRevokeFlag(taskId, flagId, el); },
+  'tde.confirmRevokeFlag':         function (taskId, flagId, el) { return _tdeConfirmRemoval('flag', flagId, taskId, el); },
   // ── 原料 / 指标 / 设备区 ──
   'tde.deleteRawMaterial':         function (id) { deleteRawMaterial(id); },
   'tde.updateRawMaterialMetricExternalSend': function (id, el) { updateRawMaterialMetricExternalSend(id, el.checked); },
@@ -4527,13 +5352,13 @@ gwRegisterActions({
   'tde.toggleTemporalRow':         function (id) { toggleTemporalRow(id); },
   // ── 产品结果 ──
   'tde.removeProductResultField':  function (id, fieldName) { removeProductResultField(id, fieldName); },
-  'tde.confirmRemoveProductResultField': function (id) { closeModal(); window._doRemoveProductResultField(id); },
+  'tde.confirmRemoveProductResultField': function (id, el) { return _tdeConfirmRemoval('field', id, currentEditTaskId, el); },
   // ── 原料目录管理 ──
   'tde.closeModalThenCatalogManager': function (taskId) { closeModal(); showRawMaterialCatalogManager(taskId); },
   'tde.createNewRawMaterial':      function (taskId) { createNewRawMaterial(taskId); },
-  'tde.confirmDeleteRawMaterial':  function (id) { closeModal(); window._doDeleteRawMaterial(id); },
-  'tde.confirmDeleteDeviceArea':   function (id) { closeModal(); window._doDeleteDeviceArea(id); },
-  'tde.confirmClearTaskSection':   function (taskId, section) { closeModal(); window._doClearTaskSection(taskId, section); },
+  'tde.confirmDeleteRawMaterial':  function (id, el) { return _tdeConfirmRemoval('raw', id, currentEditTaskId, el); },
+  'tde.confirmDeleteDeviceArea':   function (id, el) { return _tdeConfirmRemoval('area', id, currentEditTaskId, el); },
+  'tde.confirmClearTaskSection':   function (taskId, section, el) { return _tdeConfirmRemoval('section', section, taskId, el); },
   'tde.toggleCatalogItem':         function (id, active) { window._toggleCatalogItem(id, active); },
   'tde.deleteCatalogItem':         function (id, name) { window._deleteCatalogItem(id, name); },
   'tde.addCatalogItem':            function () { window._addCatalogItem(); },
@@ -4548,8 +5373,8 @@ gwRegisterActions({
   'tde.confirmDeleteCatalogItem':  function (id) { closeModal(); window._doDeleteCatalogItem(id); },
   // ── 历史回填 / 罕见值 / OCR / LLM ──
   'tde.doHistorianBackfill':       function () { doHistorianBackfill(); },
-  'tde.doSanityReplace':           function (cand) { window._doSanityReplace(cand); },
-  'tde.doSanityConfirm':           function () { window._doSanityConfirm(); },
+  'tde.doSanityReplace':           function (cand, token) { window._doSanityReplace(cand, token); },
+  'tde.doSanityConfirm':           function (token) { window._doSanityConfirm(token); },
   'tde.applyOcrCandidates':        function () { applyOcrCandidates(); },
   'tde.llmExtractStart':           function () { window._llmExtractStart(); },
   'tde.applyLlmExtractResult':     function () { window.applyLlmExtractResult(); },

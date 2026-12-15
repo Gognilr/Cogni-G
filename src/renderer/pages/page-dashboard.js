@@ -26,6 +26,8 @@ function _dashSceneLicensed(sceneKey) {
   // E2/T2-2：经济模块已下线（默认关）时，「经营」场景整块隐藏——与许可证判据分开，
   // moduleEnabled 语义是「读不到就关」，不占用 scaleup 走的 featureVisible 通道。
   if (sceneKey === 'economics' && typeof window.moduleEnabled === 'function' && !window.moduleEnabled('economics')) return false;
+  if (sceneKey === 'scaleup' && typeof isPageAllowedForCurrentRole === 'function' &&
+      !isPageAllowedForCurrentRole('page-scaleup-center')) return false;
   var fk = _DASH_SCENE_FEATURE[sceneKey];
   if (!fk) return true;
   return (typeof window.featureVisible !== 'function') || window.featureVisible(fk);
@@ -87,17 +89,41 @@ function _bindRefreshBtn() {
   };
 }
 
+function _dashTodoReadUnavailable() {
+  return '<span class="dash-na-inline" role="status">' + escapeHtml(t('暂不可用')) + '</span>';
+}
+
+function _dashReadData(result) {
+  if (!result || result.ok === false) return null;
+  return result.ok === true ? result.data : result;
+}
+
+function _dashTaskRows(result) {
+  var data = _dashReadData(result);
+  return data && Array.isArray(data.tasks) ? data.tasks : (Array.isArray(data) ? data : null);
+}
+
+function _dashCount(value) { return Number.isInteger(value) && value >= 0 ? value : null; }
+
 // ── 驱动：按 scene 分路渲染 ──────────────────────────────────────────────────
+var _dashReadGeneration = 0;
 async function _loadDashboard() {
   var body = document.getElementById('dashBody');
   if (!body) return;
+  var generation = ++_dashReadGeneration;
+  var scene = _dashScene;
+  function isCurrent() {
+    return generation === _dashReadGeneration && document.getElementById('dashBody') === body;
+  }
 
-  if (_dashScene !== 'global') {
+  if (scene !== 'global') {
     // 域场景：只拉 D1 sceneSummary
     body.innerHTML = '<div class="dash-kpi-grid">' + _skeletonCard() + _skeletonCard() + '</div>';
     var scRes = null;
-    try { var _r = await window.api.dashboard.sceneSummary(); scRes = (_r && _r.ok) ? _r.data : null; } catch (_e) { scRes = null; }
-    body.innerHTML = _sceneDomainView(_dashScene, scRes);
+    try { scRes = _dashReadData(await window.api.dashboard.sceneSummary()); } catch (_e) { /* unknown */ }
+    if (!isCurrent()) return;
+    body.innerHTML = _sceneDomainView(scene, scRes);
+    if (scene === 'scaleup' && document.getElementById('dashFamilyBox')) window._dashLoadFamilyBox();
     return;
   }
 
@@ -117,6 +143,7 @@ async function _loadDashboard() {
     ['engine', _fetchEngineStatus],
   ];
   var results = await Promise.allSettled(FETCHES.map(function (entry) { return entry[1](); }));
+  if (!isCurrent()) return;
   var d = {};
   FETCHES.forEach(function (entry, i) {
     d[entry[0]] = results[i].status === 'fulfilled' ? results[i].value : null;
@@ -213,6 +240,12 @@ window.dashOpenCapabilityDetail = async function () {
  * ⚠ 维度（要不要 target_fields / OOD）**从服务端下发的能力项里取**，不在渲染层另抄契约。
  */
 window.dashFreezeCapabilityThreshold = async function (capabilityKey) {
+  var visit = window._pageVisit, scope = _dashCapDataCache;
+  function current() {
+    return !!visit && _isPageVisit(visit) && visit.pageId === 'page-dashboard' && scope === _dashCapDataCache &&
+      currentUserInfo && currentUserInfo.role === 'admin' && window.__securityProfile === 'controlled';
+  }
+  if (!current()) return;
   var items = (_dashCapDataCache && _dashCapDataCache.items) || [];
   var item = items.filter(function (i) { return i && i.key === capabilityKey; })[0];
   if (!item) { showToast(t('读不到该能力的就绪度，请先刷新驾驶舱'), 'error'); return; }
@@ -221,9 +254,11 @@ window.dashFreezeCapabilityThreshold = async function (capabilityKey) {
   if (!processCode) { showToast(t('读不到当前工艺，无法冻结门槛'), 'error'); return; }
   var registry = null;
   try { registry = await window.api.modelRegistry.list(processCode); } catch (_e) { registry = null; }
+  if (!current()) return;
   var rows = (registry && registry.ok && Array.isArray(registry.data)) ? registry.data : null;
   if (!rows) { showToast(t('读不到模型登记，无法冻结门槛（请重试或联系管理员）'), 'error'); return; }
-  var active = rows.filter(function (r) { return r && r.status === 'active'; })[0];
+  var activeRows = rows.filter(function (r) { return r && r.status === 'active'; });
+  var active = activeRows.length === 1 ? activeRows[0] : null;
   if (!active) {
     // 「没有已发布模型」与「读不到登记」必须分开说——前者是业务状态，后者是故障。
     showToast(t('该工艺尚无已发布模型，生产门槛按模型版本隔离，请先激活正式模型'), 'error');
@@ -308,25 +343,37 @@ function _sceneDomainEconomics(econ) {
   '<div style="margin-top:12px;text-align:right">' + enterBtn + '</div>';
 }
 
+function _dashScaleupReadError(scope) {
+  return '<div class="dash-na" role="status">' + escapeHtml(t('读取失败')) +
+    ' <button type="button" class="btn btn-outline btn-sm" ' + gwAction('dash.retryScaleupRead', scope) + '>' +
+    escapeHtml(t('重试')) + '</button></div>';
+}
+
 function _sceneDomainScaleup(scaleup) {
   var enterBtn = '<button class="gw-btn primary" ' + gwAction('dash.switchPage', 'page-scaleup-center') + '>' + icon('external-link', { size: 13 }) + ' ' + t('进入放大中心') + '</button>';
-  if (!scaleup || !scaleup.available) {
+  // sceneSummary 的空项目是 { available: false, projects: [] }，查询异常也会返回 available: false。
+  if (!scaleup || !Array.isArray(scaleup.projects) || 'reason' in scaleup ||
+      scaleup.available !== (scaleup.projects.length > 0)) {
+    return _dashScaleupReadError('projects');
+  }
+  if (!scaleup.projects.length) {
     return '<div class="gw-card" style="padding:18px">' + gwEmptyState({ icon: 'flask', title: t('暂无放大项目'), reason: t('在放大中心创建第一个项目开始小→中→生产推演'), actions: [{ label: t('进入放大中心'), onclick: 'switchPage(\'page-scaleup-center\')', variant: 'primary' }] }) + '</div>';
   }
-  var rows = (scaleup.projects || []).map(function(p) {
+  var rows = scaleup.projects.map(function(p) {
     var run = p.latest_run;
     var oodTag = run && run.ood ? '<span class="gw-tag tag-danger">' + t('超训练域') + '</span>' : '';
     var fp = run && run.risk_screening_index != null ? '<span class="mono-num">' + escapeHtml(parseFloat(run.risk_screening_index).toFixed(2)) + ' / 1.00</span>' : '—';
     var roi = run && run.roi != null ? '<span class="mono-num">' + escapeHtml(String(parseFloat(run.roi).toFixed(2))) + '</span>' : '—';
     return '<tr><td>' + escapeHtml(p.name || '') + '</td><td>' + oodTag + '</td><td>' + fp + '</td><td>' + roi + '</td></tr>';
   }).join('');
-  setTimeout(function() { window._dashLoadFamilyBox(); }, 0);
+  // sceneSummary.latest_run 和 familySummary 都只聚合 scaleup_runs，并非新推演任务。
+  var history = ' · ' + escapeHtml(t('历史推演（旧）'));
   return '<div class="gw-card" style="padding:14px">' +
-    '<div style="font-weight:700;margin-bottom:10px">' + t('项目列表') + '</div>' +
+    '<div style="font-weight:700;margin-bottom:10px">' + t('项目列表') + history + '</div>' +
     '<div class="table-wrap"><table class="data-table"><thead><tr><th>' + t('项目名') + '</th><th>OOD</th><th>' + t('风险筛查指数') + '</th><th>ROI</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
   '</div>' +
   '<div class="gw-card data-panel" style="padding:14px;margin-top:12px">' +
-    '<div style="font-weight:700;margin-bottom:10px">' + t('推演族速览') + '</div>' +
+    '<div style="font-weight:700;margin-bottom:10px">' + t('推演族速览') + history + '</div>' +
     '<div id="dashFamilyBox">' + t('加载中…') + '</div>' +
   '</div>' +
   '<div style="margin-top:12px;text-align:right">' + enterBtn + '</div>';
@@ -386,11 +433,14 @@ function _dashFamilyRowsHtml(families) {
 window._dashLoadFamilyBox = async function() {
   var box = document.getElementById('dashFamilyBox');
   if (!box) return;
-  var families = [];
-  try {
-    var res = await window.api.scaleup.familySummary();
-    families = (res && typeof res === 'object' && 'ok' in res) ? (res.ok ? (res.data || []) : []) : (Array.isArray(res) ? res : []);
-  } catch (e) { families = []; }
+  box.innerHTML = escapeHtml(t('加载中…'));
+  var families = null;
+  try { families = _dashReadData(await window.api.scaleup.familySummary()); } catch (_e) { /* unknown */ }
+  if (document.getElementById('dashFamilyBox') !== box) return;
+  if (!Array.isArray(families)) {
+    box.innerHTML = _dashScaleupReadError('family');
+    return;
+  }
   box.innerHTML = _dashFamilyRowsHtml(families);
   var eligible = (families || []).filter(function(f) { return f && f.run_count >= 2; }).slice(0, 5);
   eligible.forEach(function(f, idx) {
@@ -421,7 +471,8 @@ window.dashTodoModel = function (d, isOperator) {
   rows.push({ kind: 'draft_rule', label: '待确认草稿规则（驳回沉淀）', button: '去确认', tone: 'warning', count: _todoCount(d.draftRules), action: 'dash.switchPage', arg: 'page-rules-center' });
   // V6.8 H14：执行反馈提交时由本地规则整理出的经验草稿，专家确认一次即入经验库（与决策页沉淀卡同一份数据）
   rows.push({ kind: 'experience_draft', label: '待确认经验草稿（执行反馈沉淀）', button: '去确认', tone: 'warning', count: _todoCount(d.expDrafts ? d.expDrafts.count : null), action: 'dash.openExperienceDrafts', arg: '' });
-  var total = rows.reduce(function (sum, r) { return sum + (r.count || 0); }, 0);
+  var total = rows.some(function (r) { return r.count === null; }) ? null
+    : rows.reduce(function (sum, r) { return sum + r.count; }, 0);
   return { rows: rows, total: total };
 };
 
@@ -429,7 +480,7 @@ function _todoRow(row) {
   var color = row.tone === 'danger' ? 'var(--danger)' : 'var(--warning)';
   var right;
   if (row.count === null) {
-    right = '<span class="dash-na-inline">' + escapeHtml(t('暂不可用')) + '</span>';
+    right = '<span>' + _dashTodoReadUnavailable() + '</span>';
   } else if (!row.count) {
     right = '<span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('无')) + '</span>';
   } else {
@@ -442,7 +493,7 @@ function _todoRow(row) {
 
 /** 在办任务与本周新建（原指标条里留下的两个数，并进待办块标题行）。 */
 function _todoStats(tasks) {
-  if (!Array.isArray(tasks)) return '';
+  if (!Array.isArray(tasks)) return '<span class="dash-todo-stat">' + _dashTodoReadUnavailable() + '</span>';
   var weekAgo = new Date(Date.now() - _WEEK_MS).toISOString();
   var open = tasks.filter(function (x) { return x.task_status && _CLOSED_STATUSES.indexOf(x.task_status) === -1; }).length;
   var fresh = tasks.filter(function (x) { return x.created_at && x.created_at >= weekAgo; }).length;
@@ -474,7 +525,7 @@ function _todoFindingRow(f) {
 function _todoFindings(data) {
   var head = '<div class="dash-risk-label" style="margin:12px 0 6px;font-weight:600">' + escapeHtml(t('分析发现')) + '</div>';
   if (!data || typeof data !== 'object') {
-    return '<div data-todo-section="findings">' + head + '<div class="dash-na">' + escapeHtml(t('暂不可用')) + '</div></div>';
+    return '<div data-todo-section="findings">' + head + '<div class="dash-na">' + _dashTodoReadUnavailable() + '</div></div>';
   }
   var counts = data.counts || {};
   var active = (data.findings || []).filter(function (f) { return f && f.ackState !== 'muted' && f.ackState !== 'acknowledged'; }).slice(0, 6);
@@ -501,8 +552,10 @@ function _todoFindings(data) {
 
 function _todoCard(d, isOperator) {
   var model = window.dashTodoModel(d, isOperator);
+  var retry = !d.findings || !Array.isArray(d.tasks) || model.total === null
+    ? ' <button class="btn btn-outline btn-sm" ' + gwAction('dash.retryRead') + '>' + escapeHtml(t('重试')) + '</button>' : '';
   return '<div class="gw-card dash-block dash-block--todo" id="dashTodo" data-dash-block="todo" tabindex="-1">' +
-    '<div class="dash-sec-title is-danger"><span class="dot-glow"></span><span class="txt">' + escapeHtml(t('待办')) + '</span>' + _todoStats(d.tasks) + '</div>' +
+    '<div class="dash-sec-title is-danger"><span class="dot-glow"></span><span class="txt">' + escapeHtml(t('待办')) + '</span>' + _todoStats(d.tasks) + retry + '</div>' +
     model.rows.map(_todoRow).join('') +
     _todoFindings(d.findings) +
   '</div>';
@@ -518,7 +571,7 @@ window.dashAckAllFindings = function (findingKeys) {
   showConfirmModal(t('将确认当前列出的 {n} 条未处理发现。此操作只标记已确认，不会自动采纳建议或改变任务状态。', { n: keys.length }), async function () {
     var acked = 0, denied = 0;
     try {
-      var fresh = await window.api.attention.getOutstanding({ limit: 6 });
+      var fresh = await window.api.attention.getOutstanding({ limit: 6, outstandingOnly: true });
       var fd = (fresh && fresh.ok !== false) ? (fresh.data || fresh) : null;
       var total = fd && fd.counts ? (parseInt(String(fd.counts.total), 10) || 0) : -1;
       if (total === keys.length) {
@@ -564,9 +617,10 @@ async function _fetchImportExceptions() {
 }
 // 待办里「分析发现」的数据：顶栏角标同一个来源（任务派生的静态快照），取最近几条。
 async function _fetchFindings() {
-  var res = await window.api.attention.getOutstanding({ limit: 6 });
-  var data = (res && res.ok !== false) ? (res.data || res) : null;
-  return (data && typeof data === 'object') ? data : null;
+  var data = _dashReadData(await window.api.attention.getOutstanding({ limit: 6, outstandingOnly: true }));
+  return data && Array.isArray(data.findings) && data.counts && ['total', 'critical', 'high', 'medium'].every(function (key) {
+    return _dashCount(data.counts[key]) !== null;
+  }) ? data : null;
 }
 
 // ── 数据拉取函数（沿用原版，逐项独立失败安全）─────────────────────────────────
@@ -603,13 +657,14 @@ function _engineReasonText(code) {
     case 'ML_ENGINE_NO_TRAINING_RUN': return t('这一轮没有产生训练结果');
     case 'ML_ENGINE_TRAINING_FAILED': return t('训练没有成功');
     case 'ML_ENGINE_REGISTER_BLOCKED': return t('训练出的候选模型未能登记');
+    case 'ML_ENGINE_TRAINING_SCOPE_MISMATCH': return t('训练收据不唯一或不属于当前工艺，请核对后重试');
     case 'ML_ENGINE_FREEZE_REFUSED': return t('候选模型的验证门槛未能锁定');
     case 'ML_ENGINE_ABS_ERROR_P95_MISSING': return t('样本量不足，评估不出预测误差');
     case 'ML_ENGINE_NO_FROZEN_THRESHOLDS': return t('候选模型缺少验证门槛');
-    case 'ENGINE_UNEXPECTED_ERROR': return t('引擎遇到意外情况，数据更新后会自动重试');
+    case 'ENGINE_UNEXPECTED_ERROR': return t('引擎遇到意外情况，请检查服务状态');
     case 'SHADOW_ACCUMULATING': return t('真实任务的比对观测还不够');
     case 'SHADOW_NO_OOD_JUDGEMENT': return t('比对观测里还缺少「是否超出应用范围」的判定');
-    case 'QUALIFICATION_NOT_MET': return t('验证指标暂未达到上岗门槛，会继续观察');
+    case 'QUALIFICATION_NOT_MET': return t('验证指标暂未达到上岗门槛');
     case 'ML_FEATURE_SCHEMA_DRIFT': return t('数据口径发生了变化');
     case 'COVERAGE_BELOW_THRESHOLD': return t('预测区间的实际覆盖率低于门槛');
     default: return '';
@@ -653,6 +708,7 @@ window.dashEngineCardModel = function (st) {
   var prog = st.progress && st.progress.required > 0 ? st.progress : null;
   // V6.8 S3-4 复核 R1：档位缺省按受控档（与服务端同口径 fail-closed）
   var controlled = st.security_profile !== 'single_user';
+  var automatic = !controlled && st.engine_enabled === true;
   var reasonCode = st.reason_code || (st.last_run && st.last_run.reason_code) || null;
   var reasonText = (reasonCode && !_ENGINE_PLAIN_CODES[reasonCode]) ? _engineReasonText(reasonCode) : '';
 
@@ -660,22 +716,25 @@ window.dashEngineCardModel = function (st) {
     tagClass = 'tag-success';
     headline = t('已上岗');
     var am = st.active_model || {};
-    lines.push(t('正式分析正在引用本厂模型 {v}', { v: am.model_version || '' }) + (am.activated_at ? t('，{d} 起生效', { d: _engineTime(am.activated_at) }) : ''));
-    if (st.candidate_in_shadow) lines.push(t('新版本模型正在影子期验证，通过后会自动替换，期间不影响正式分析'));
+    lines.push(t('登记版本：{v}', { v: am.model_version || '' }) + (am.activated_at ? t('，{d} 起生效', { d: _engineTime(am.activated_at) }) : ''));
+    lines.push(t('此处为登记状态；本次是否引用以分析记录为准。'));
+    if (st.candidate_in_shadow) lines.push(automatic ? t('新版本模型正在影子期验证，不影响正式分析') : t('已登记影子期候选，未确认比对进度'));
   } else if (phase === 'TRAINING') {
     tagClass = 'tag-calling';
-    headline = t('训练中');
-    lines.push(t('引擎正在整理本厂样本并训练，完成后结果会显示在这里，无需操作'));
+    headline = automatic ? t('训练中') : t('训练状态待核实');
+    lines.push(automatic ? t('引擎正在整理本厂样本并训练，完成后结果会显示在这里，无需操作') : t('最近记录为训练中，请先核对服务状态。'));
   } else if (phase === 'SHADOW') {
     tagClass = 'tag-warning';
-    headline = t('影子期验证中');
-    lines.push(t('候选模型已训练完成，正在用真实任务悄悄比对，不影响正式分析'));
-    if (prog) lines.push(t('已验证 {cur} / {req} 条', { cur: prog.current, req: prog.required }));
+    headline = automatic ? t('影子期验证中') : t('影子期记录');
+    lines.push(automatic ? t('候选模型已训练完成，正在用真实任务悄悄比对，不影响正式分析') : t('最近记录为影子期，未确认比对进度。'));
+    if (prog) lines.push(automatic ? t('已验证 {cur} / {req} 条', { cur: prog.current, req: prog.required })
+      : t('上次已验证 {cur} / {req} 条', { cur: prog.current, req: prog.required }));
     if (reasonText) lines.push(t('还差：{r}', { r: reasonText }));
   } else if (phase === 'ACCUMULATING') {
     headline = t('积累数据中');
-    if (prog) lines.push(t('已有 {cur} / {req} 条可配对样本，数据够了会自动开始训练', { cur: prog.current, req: prog.required }));
-    else lines.push(t('本厂数据还在积累，够了会自动开始训练'));
+    if (prog) lines.push(automatic ? t('已有 {cur} / {req} 条可配对样本，数据够了会自动开始训练', { cur: prog.current, req: prog.required })
+      : t('已有 {cur} / {req} 条可配对样本', { cur: prog.current, req: prog.required }));
+    else lines.push(automatic ? t('本厂数据还在积累，够了会自动开始训练') : t('当前记录：样本尚未积累完成'));
     if (reasonText) lines.push(t('还差：{r}', { r: reasonText }));
   } else if (phase === 'FAILED') {
     tagClass = 'tag-danger';
@@ -685,16 +744,21 @@ window.dashEngineCardModel = function (st) {
   } else if (phase === 'RETIRED') {
     tagClass = 'tag-danger';
     headline = t('已退回');
-    lines.push(t('原先上岗的本厂模型已自动退回，分析暂时回到「本次无本厂历史数据支撑」；数据够了会自动重新训练'));
+    lines.push(automatic ? t('原先上岗的本厂模型已自动退回，分析暂时回到「本次无本厂历史数据支撑」；数据够了会自动重新训练')
+      : t('原先上岗的本厂模型已退回；本次是否引用以分析记录为准。'));
     if (reasonText) lines.push(t('原因：{r}', { r: reasonText }));
   } else {
     headline = t('未开始');
-    if (controlled) lines.push(t('受控档不自动训练，模型由管理员在「模型治理」里人工治理'));
-    else lines.push(st.engine_enabled === false
-      ? t('当前使用方式下，数据引擎不会自动运行')
-      : t('还没有可用于训练的本厂数据；导入历史数据和化验结果后，引擎会自动开始'));
+    if (automatic) lines.push(t('还没有可用于训练的本厂数据；导入历史数据和化验结果后，引擎会自动开始'));
   }
-  if (controlled && phase !== 'NOT_STARTED') lines.push(t('受控档不自动训练，模型由管理员在「模型治理」里人工治理'));
+  var hint = st.sampling_hint;
+  if (automatic && hint && typeof hint.field === 'string' && hint.field && hint.field.length <= 100) {
+    if (hint.band === 'HIGH') lines.push(t('{field} 的高端工况样本较少', { field: hint.field }));
+    if (hint.band === 'LOW') lines.push(t('{field} 的低端工况样本较少', { field: hint.field }));
+  }
+  if (controlled) lines.push(t('受控档不自动训练，模型由管理员在「模型治理」里人工治理'));
+  else if (!automatic) lines.push(st.engine_enabled === false
+    ? t('当前使用方式下，数据引擎不会自动运行') : t('数据引擎运行状态未确认，请先检查服务。'));
 
   [ ['paired_label_record_count', '已配对标签记录 {n} 条'],
     ['paired_sample_count', '生产合格训练样本 {n} 条'],
@@ -706,7 +770,7 @@ window.dashEngineCardModel = function (st) {
   var last = st.last_run;
   if (last && last.status && phase !== 'TRAINING') {
     var resultText = last.status === 'SUCCEEDED' ? t('正常完成')
-      : last.status === 'INTERRUPTED' ? t('中途被打断，下次会自动重来')
+      : last.status === 'INTERRUPTED' ? (automatic ? t('中途被打断，下次会自动重来') : t('中途被打断'))
       : last.status === 'SKIPPED' ? t('本环境未运行')
       : t('未完成');
     var when = _engineTime(last.finished_at || st.updated_at);
@@ -756,7 +820,7 @@ function _engineCard(entries, withCapability) {
   return '<div class="gw-card dash-block dash-block--engine" id="dashEngineCard" data-dash-block="engine" style="padding:10px 14px;font-size:calc(13px * var(--font-scale))">' +
     '<div style="font-weight:600;margin-bottom:4px">' + escapeHtml(t('本厂数据引擎')) + '</div>' +
     '<div style="color:var(--text-muted);font-size:calc(12px * var(--font-scale));margin-bottom:4px">' +
-      escapeHtml(t('引擎在后台用本厂真实数据自动训练、验证并上岗模型，这里只显示进展，不需要操作')) + '</div>' +
+      escapeHtml(t('查看当前工艺的样本、模型登记状态和最近一次运行结果。')) + '</div>' +
     selector + govButton + rows + capSlot + '</div>';
 }
 
@@ -834,30 +898,27 @@ function _startupChecklistCard(state, isOperator) {
 }
 
 async function _fetchTasks() {
-  var r = await window.api.task.list({ limit: 500, offset: 0 });
-  return (r && r.tasks) ? r.tasks : (Array.isArray(r) ? r : []);
+  return _dashTaskRows(await window.api.task.list({ limit: 500, offset: 0 }));
 }
 async function _fetchPendingDecisions() {
   var r = await window.api.task.list({ task_statuses: ['result_generated', 'awaiting_expert_decision'], limit: 500 });
-  var arr = (r && r.tasks) ? r.tasks : (Array.isArray(r) ? r : []);
-  return arr.length;
+  var arr = _dashTaskRows(r);
+  return arr ? arr.length : null;
 }
 async function _fetchPendingFeedbacks() {
   var r = await window.api.task.list({ task_statuses: ['decision_finalized', 'awaiting_feedback'], limit: 500 });
-  var arr = (r && r.tasks) ? r.tasks : (Array.isArray(r) ? r : []);
-  return arr.length;
+  var arr = _dashTaskRows(r);
+  return arr ? arr.length : null;
 }
 async function _fetchDraftRules() {
-  var r = await window.api.rule.countDraftRules();
-  if (r && r.data && typeof r.data.count === 'number') return r.data.count;
-  if (typeof r === 'number') return r;
-  if (r && typeof r.count === 'number') return r.count;
-  if (r && typeof r.data === 'number') return r.data;
-  return 0;
+  var data = _dashReadData(await window.api.rule.countDraftRules());
+  return _dashCount(typeof data === 'number' ? data : data && data.count);
 }
 async function _fetchExperienceDrafts() {
   var r = await window.api.experienceDraft.list();
-  if (r && r.ok && r.data && typeof r.data.count === 'number') return { count: r.data.count, items: Array.isArray(r.data.items) ? r.data.items : [] };
+  if (r && r.ok && r.data && _dashCount(r.data.count) !== null && Array.isArray(r.data.items)) {
+    return { count: r.data.count, items: r.data.items };
+  }
   return null;
 }
 
@@ -1025,15 +1086,27 @@ gwRegisterActions({
     if (card) card.outerHTML = _engineCard(_dashEngineEntries, _dashEngineWithCapability);
     _loadCapabilityCardAsync();
   },
+  'dash.retryScaleupRead': function (scope) {
+    if (_dashScene !== 'scaleup' || !_dashSceneLicensed('scaleup')) return;
+    if (scope === 'family') return window._dashLoadFamilyBox();
+    if (scope === 'projects') return _loadDashboard();
+  },
   // V6.8 S5-1：待办块
+  'dash.retryRead': function () {
+    if (typeof window.refreshAttentionBadge === 'function') window.refreshAttentionBadge();
+    return _loadDashboard();
+  },
   'dash.openFinding': function (taskId) {
-    try { window._attnFocusTaskId = taskId; } catch (e) { /* ignore */ }
-    switchPage('page-decision-center');
+    return window.openDecisionForTask(taskId);
   },
   // 全部确认：先弹确认窗说明条数；只作用于当前列出的未处理发现（findingKeys 来自按钮渲染时的列表）
   'dash.ackAllFindings': function (findingKeys) { window.dashAckAllFindings(findingKeys); },
   'dash.ackFinding': async function (findingKey) {
-    try { await window.api.attention.setAck({ findingKey: findingKey, state: 'acknowledged' }); } catch (e) { /* 失败静默：刷新后仍在，可重试 */ }
+    var visit = window._pageVisit, result;
+    try { result = await window.api.attention.setAck({ findingKey: findingKey, state: 'acknowledged' }); }
+    catch (_) { result = null; }
+    if (visit !== window._pageVisit || (visit && !_isPageVisit(visit))) return;
+    if (!result || result.ok !== true) { showToast(gwApiErr(result, t('操作失败')), 'error'); return; }
     if (window.refreshAttentionBadge) window.refreshAttentionBadge();
     renderDashboard();
   },

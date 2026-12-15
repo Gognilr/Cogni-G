@@ -21,12 +21,14 @@ import { historianReadingKey } from './historian-reading-identity';
  * 并经「化验时滞对齐」转换边连回该化验值自己的逐值血缘（再往上是文件行），可一路下钻到源文件那一行。
  * 文件来源标记 origin = 'lims_import'。
  */
+import { captureLabCellSource } from './lab-cell-review-service';
 import type Database from 'better-sqlite3';
 import { recordConsumption, recordOrigin, recordTransformation } from './data-provenance-service';
 import { taskValueEntityType, type TaskValueTable } from './task-value-evidence-service';
 import { TaskLayerPlacement, lookupFieldBinding, layerForBinding, type TaskValueLayer } from './task-layer-placement';
 import { predictionObservationService } from './prediction-observation-service';
 import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
+import { assertTaskInputsWritable } from '../shared/task-input-lifecycle';
 
 export interface LabPick {
   field_code: string;
@@ -187,6 +189,7 @@ export function writeLabValuesToTask(
   const { taskId, receipt, selection } = input;
   // V6.8 S4-2a：放大推演任务的数值来自放大基准，化验值不能落进去（也就不会触发台账回填）。
   if (isScaleupDeductionTask(db, taskId)) fail('SCALEUP_DEDUCTION_TASK_NO_IMPORT', '放大推演任务的数值来自放大基准，不能再补入文件 / 化验 / 历史库数据（混进来源不同的数据，基准值就分不清了）；请回到放大推演页重新发起。');
+  assertTaskInputsWritable(db, taskId);
   const fieldInfo = db.prepare('SELECT field_name, unit FROM field_dictionary WHERE field_code=?');
   const sampleLineage = db.prepare(`SELECT id FROM data_lineage_records
     WHERE entity_type='historian_field_reading' AND entity_id=? AND field_code=? AND import_batch_id=? AND source_system='LIMS_FILE_EXPORT' ORDER BY rowid DESC LIMIT 1`);
@@ -315,8 +318,10 @@ export function writeLabValuesToTask(
     // 取不到具名回录人时不回填（宁可不记，也不拿别人顶替回录人）；「本来就不是预测目标」是常态，不记。
     const outcome = predictionObservationService.backfillActualFromTask({
       task_id: taskId, field_code: pick.field_code, actual_value: pick.value, actual_unit: null,
-      observed_at: pick.sampled_at,
+      observed_at: pick.sampled_at, task_cell_lineage_id: lineage.id,
     }, input.actor.name);
+    captureLabCellSource(db, { taskId, lineageId: lineage.id, source: 'LIMS',
+      writerUserId: input.actor.user_id, receiptSha256: receipt.file_sha256.toLowerCase() });
     if (outcome.filled) ledger.filled.push(outcome.field_code);
     else if (outcome.reason && outcome.reason !== 'NO_OPEN_OBSERVATION') ledger.skipped.push({ field_code: outcome.field_code, reason: outcome.reason });
   }

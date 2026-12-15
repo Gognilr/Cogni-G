@@ -16,12 +16,10 @@ const shell = fs.readFileSync(path.join(root, 'src', 'renderer', 'pages', 'page-
 const html = fs.readFileSync(path.join(root, 'src', 'renderer', 'index.html'), 'utf8');
 const code = src.split('\n').filter(line => line.trim().indexOf('//') !== 0).join('\n');
 
-// 001：非管理员不得加载数据、不得得到任何写入口；服务端仍是最终授权边界。
-assert(/function _isAdminRole\(\)/.test(code), '必须有管理员角色判断');
-assert(/if \(!_isAdminRole\(\)\) \{[\s\S]{0,700}return;/.test(code),
-  'render 必须在任何加载请求前拒绝非管理员');
-assert(/仅管理员可用/.test(code), '非管理员必须看到明确的权限说明');
-
+// 001: R59 separates an operator's scoped proposal projection from administrator-only configuration.
+const ordinary=code.slice(code.indexOf('if (!_isAdminRole())'),code.indexOf('await _ensureProcesses();'));
+assert(ordinary.includes('mappingChange.sources({})') && !ordinary.includes('sourceProfile.list('));
+assert(code.includes('if (!_isAdminRole()) { _container.innerHTML=_publishSectionHtml(); return; }'));
 // 002/003：来源档案必须走真实 draft/publish/disable IPC，并带 token、幂等键和 revision。
 for (const action of ['saveDraft', 'publish', 'disable']) {
   assert(new RegExp(`window\\.api\\.sourceProfile\\.${action}\\(`).test(code),
@@ -45,21 +43,17 @@ assert(!/dict\.upsertField|graph\.bindMetric|graph\.createNode/.test(code),
 assert(/listLegacyExactMappings\(/.test(code), '必须读取旧映射待归属列表');
 assert(/PENDING_ASSIGNMENT/.test(code) && /在映射规则发布中引用/.test(code),
   '旧候选必须经人工复核后带入正式发布流程');
-assert(/profile_id[\s\S]{0,180}profile_version[\s\S]{0,260}process_code/.test(code),
-  '映射发布必须同时携带来源档案、版本和工艺作用域');
-
-// 006：影响预览为发布硬前置；改动任一映射行后此前预览失效。
-assert(/mappingRevision\.previewImpact\(/.test(code), '发布前必须调用真实影响预览 IPC');
-assert(/_pubPreviewSignature/.test(code) && /currentSignature !== _pubPreviewSignature/.test(code),
-  '映射变更后必须使已有影响预览失效');
-assert(/映射内容尚未预览或已发生变化/.test(code), '未预览或预览过期时必须拒绝发布');
-assert(/governance:\s*\{[\s\S]{0,240}change_summary:[\s\S]{0,120}approval_reason:[\s\S]{0,160}expected_impact_scope_sha256:\s*_pubPreview\.impact_scope_sha256/.test(code),
-  '发布必须携带审批说明和刚完成预览的影响范围 hash');
-
+// 006: governance is now owned by the shared native review and main process, not by a page-local publish token.
+const review=fs.readFileSync(path.join(path.dirname(sourcePath),'mapping-change-review.js'),'utf8');
+assert(code.includes("entry:'STUDIO'") && code.includes('profile_version:_pubProfile.version'));
+assert(code.includes('expected_mapping_revision:_pubProfile.current_mapping_revision'));
+assert(code.includes('GwMappingChangeReview.open') && !code.includes('fieldMapping.publishRevision('));
+assert(review.includes('mappingChange.preview(') && review.includes('mappingChange.propose(') && review.includes('mappingChange.decide('));
+// Runtime stale/denied/cancelled paths are exercised in the real browser renderer, not inferred from this static check.
 // 007：旧手动直写回灌已退役；发布映射的持久作业接管补齐，追溯入口只读。
 assert(/mappingRevision\.listReceiptsByScope\(/.test(code), '仍须可追溯冻结回执');
 assert(!/mappingRevision\.backfillSelectedReceipts\(/.test(code + preload), '不得留下投影直写回灌出口');
-assert(/fieldMapping\.publishRevision\(/.test(code) && /rebind_job_id/.test(code), '发布映射后必须展示持久重算作业已安排');
+assert(review.includes('p.rebind_job_id') && review.includes('尚不表示重算完成'), '不得将已排队当成重算完成');
 assert(/无需另行回灌/.test(code), '界面必须告知补齐已由作业接管');
 assert(!/gwAction\('src\.confirmBackfill'/.test(code), '不得留下已退役的执行按钮');
 
@@ -69,14 +63,17 @@ assert(/mappingRevision\.listHistory\(/.test(code) && /mappingRevision\.getSnaps
   '必须通过管理员只读 IPC 读取映射版本历史与旧快照');
 assert(/以此快照创建回退版本/.test(code) && /_pubRows = mappings\.map/.test(code),
   '选中旧快照后必须带入编辑区形成新的待发布规则');
-assert(/不可原地改写/.test(code) && /发布新的映射版本/.test(code),
-  '回退不得原地改写历史 revision');
+assert(!code.includes('fieldMapping.publishRevision(') && code.includes('恢复映射版本'), '恢复快照也必须通过共享提议链');
 assert(/listHistory: \(input: unknown\)/.test(preload) && /getSnapshot: \(input: unknown\)/.test(preload),
   'preload 必须暴露映射版本历史与快照的只读出口');
 
 // 集成可达性：脚本必须在 page-data-gateway 前加载，入口只出现在 admin 高级区。
-assert(/source-onboarding-studio\.js[\s\S]{0,200}page-data-gateway\.js/.test(html),
-  '配置台脚本必须在数据接入页面脚本之前加载');
+const scripts = [...html.replace(/<!--[\s\S]*?-->/g, '').matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi)].map(m => m[1]);
+const gatewayIndex = scripts.indexOf('pages/page-data-gateway.js');
+const onboardingIndex = scripts.indexOf('pages/data-gateway/source-onboarding-studio.js');
+const reviewIndex = scripts.indexOf('pages/data-gateway/mapping-change-review.js');
+assert(reviewIndex >= 0 && reviewIndex < onboardingIndex && onboardingIndex < gatewayIndex,
+  '必须依次加载共享映射复核、配置台、数据接入页，不按标签间字符数猜测');
 assert(/isAdmin && _dgAdvancedMode \?[\s\S]{0,180}_dgTabBtn\('onboarding'/.test(shell),
   '配置台入口只能出现在 admin 展开的高级数据工具中');
 assert(/window\.GwSourceOnboarding\.render/.test(shell),

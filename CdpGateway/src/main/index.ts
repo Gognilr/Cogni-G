@@ -3,6 +3,7 @@ import { app, BrowserWindow, ipcMain, dialog, safeStorage } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import https from 'https';
+import { createHash, randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
 import { CdpFileTokenStore, publicOnlyLookup, assertPublicHttpsDestination } from './security-boundaries';
 import {
@@ -58,13 +59,36 @@ function loadConfig(): Record<string, unknown> {
   return {};
 }
 
-function saveConfig(data: Record<string, unknown>): void {
-  const toSave = { ...data };
+function credentialRef(model: Record<string, unknown>): string {
+  return createHash('sha256').update(JSON.stringify([model.baseUrl, model.model, model.label])).digest('hex');
+}
+
+function configuredModels(config = loadConfig()): Record<string, unknown>[] {
+  return Array.isArray(config.models) ? config.models as Record<string, unknown>[] : [];
+}
+
+function publicModel(model: Record<string, unknown>): Record<string, unknown> {
+  const { apiKey, ...rest } = model;
+  return { ...rest, credentialRef: apiKey ? credentialRef(model) : undefined, apiKeyConfigured: Boolean(apiKey) };
+}
+
+function resolveApiKey(config: Record<string, unknown>, stored = configuredModels()): string {
+  if (typeof config.apiKey === 'string' && config.apiKey) return config.apiKey;
+  if (typeof config.credentialRef !== 'string') return '';
+  const match = stored.find(model => model.baseUrl === config.baseUrl && model.model === config.model
+    && credentialRef(model) === config.credentialRef);
+  return typeof match?.apiKey === 'string' ? match.apiKey : '';
+}
+
+function saveConfig(data: Record<string, unknown>, stored = configuredModels()): void {
+  const { apiKey: _legacyKey, ...toSave } = data;
   if (Array.isArray(toSave.models)) {
-    toSave.models = (toSave.models as Record<string, unknown>[]).map(m => ({
-      ...m,
-      apiKey: encryptApiKey(String((m as Record<string, unknown>).apiKey || '')),
-    }));
+    toSave.models = (toSave.models as Record<string, unknown>[]).map(model => {
+      const { apiKey: _key, credentialRef: ref, apiKeyConfigured: _configured, ...details } = model;
+      const apiKey = resolveApiKey(model, stored);
+      if (ref && !apiKey) throw new Error('接口地址或模型已变更，请重新填写 API Key');
+      return { ...details, apiKey: encryptApiKey(apiKey) };
+    });
   }
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(toSave, null, 2), 'utf-8');
 }
@@ -84,7 +108,7 @@ const AUDIT_FILE = path.join(app.getPath('userData'), 'outbound-audit.jsonl');
 const MAX_AUDIT_BYTES = 8 * 1024 * 1024;
 
 interface OutboundAuditEntry {
-  event?: 'confirmed';
+  event?: 'confirmed' | 'request';
   confirmed_at?: string;
   request_body_sha256?: string;
   ts: string;
@@ -313,7 +337,10 @@ ipcMain.handle('cdp:exportResult', async (_ev, result: Record<string, unknown>) 
   return { ok: true, filePath: saveResult.filePath };
 });
 
-ipcMain.handle('config:getAll', () => loadConfig());
+ipcMain.handle('config:getAll', () => {
+  const { apiKey: _legacyKey, ...config } = loadConfig();
+  return { ...config, models: configuredModels(config).map(publicModel) };
+});
 
 ipcMain.handle('config:save', (_ev, data: Record<string, unknown>) => {
   try { saveConfig(data); return { ok: true }; } catch (e: any) { return { ok: false, error: gatewayText(e.message) }; }
@@ -321,15 +348,13 @@ ipcMain.handle('config:save', (_ev, data: Record<string, unknown>) => {
 
 // 多模型列表存取（存入 config 的 models 字段）
 ipcMain.handle('config:getModels', () => {
-  const cfg = loadConfig();
-  return Array.isArray(cfg.models) ? cfg.models : [];
+  return configuredModels().map(publicModel);
 });
 
 ipcMain.handle('config:saveModels', (_ev, models: unknown[]) => {
   try {
     const cfg = loadConfig();
-    cfg.models = models;
-    saveConfig(cfg);
+    saveConfig({ ...cfg, models }, configuredModels(cfg));
     return { ok: true };
   } catch (e: any) { return { ok: false, error: gatewayText(e.message) }; }
 });
@@ -345,7 +370,7 @@ ipcMain.handle('config:testConnection', async (_ev, data: Record<string, unknown
       ],
       {
         baseUrl: String(data.baseUrl),
-        apiKey: String(data.apiKey),
+        apiKey: resolveApiKey(data),
         model: String(data.model),
         timeout: 15,
         connectionTest: true,
@@ -395,7 +420,7 @@ ipcMain.handle('gateway:send', async (event, cdpPayload: Record<string, unknown>
       provider: (messages, progress) => callOpenAICompatible(
         messages,
         {
-          baseUrl: String(config.baseUrl), apiKey: String(config.apiKey), model: String(config.model),
+          baseUrl: String(config.baseUrl), apiKey: resolveApiKey(config), model: String(config.model),
           timeout: Number(config.timeout) || 120,
           temperature: readRequestNumber(cdpPayload, 'temperature'),
           maxTokens: readRequestNumber(cdpPayload, 'max_tokens'),
@@ -407,12 +432,12 @@ ipcMain.handle('gateway:send', async (event, cdpPayload: Record<string, unknown>
       modelVersion: String(config.model),
       onProgress,
     });
-    appendOutboundAudit({ ...auditBase, ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
+    appendOutboundAudit({ ...auditBase, event: 'request', ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
       ok: true, http_status: lastHttpStatus, finish_reason: (result.finish_reason as string | null) ?? null,
       response_chars: rawResponse.length, error: null });
     return { ok: true, result, rawResponse };
   } catch (e: any) {
-    appendOutboundAudit({ ...auditBase, ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
+    appendOutboundAudit({ ...auditBase, event: 'request', ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
       ok: false, http_status: lastHttpStatus, finish_reason: null, response_chars: null, error: String(e.message || e) });
     return { ok: false, error: gatewayText(e.message) };
   }
@@ -446,6 +471,9 @@ ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unk
   // 并行调用，各自独立上报进度
   const tasks = models.map(async (cfg, idx) => {
     const label = String(cfg.label || cfg.model || `模型${idx + 1}`);
+    const request = approved.requests[idx];
+    const modelId = createHash('sha256').update(JSON.stringify([request.target, request.model, label, idx]))
+      .digest('hex').slice(0, 12);
     const sendProgress = (msg: string) =>
       event.sender.send('gateway:progress', `[${label}] ${msg}`);
     // 并行时每个模型各记一条：台账要能回答"这一次到底发给了谁、各自什么结果"。
@@ -460,11 +488,11 @@ ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unk
         provider: (messages, progress) => callOpenAICompatible(
           messages,
           {
-            baseUrl: String(cfg.baseUrl), apiKey: String(cfg.apiKey), model: String(cfg.model),
+            baseUrl: String(cfg.baseUrl), apiKey: resolveApiKey(cfg), model: String(cfg.model),
             timeout: Number(cfg.timeout) || 120,
             temperature: readRequestNumber(cdpPayload, 'temperature'),
             maxTokens: readRequestNumber(cdpPayload, 'max_tokens'),
-            approvedBodySha256:approved.requests[idx].bodySha256,
+            approvedBodySha256: request.bodySha256,
           },
           progress,
           activeMultiControllers   // 传入共享数组，函数内部 push 自己的 controller
@@ -474,12 +502,12 @@ ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unk
         onProgress: sendProgress,
         messages: { building: '开始调用...', parsing: '解析响应...' },
       });
-      appendOutboundAudit({ ...auditBase, ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
+      appendOutboundAudit({ ...auditBase, event: 'request', ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
         ok: true, http_status: null, finish_reason: (result.finish_reason as string | null) ?? null,
         response_chars: rawResponse.length, error: null });
-      return { ok: true as const, label, result, rawResponse };
+      return { ok: true as const, label, modelId, result, rawResponse };
     } catch (e: any) {
-      appendOutboundAudit({ ...auditBase, ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
+      appendOutboundAudit({ ...auditBase, event: 'request', ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
         ok: false, http_status: null, finish_reason: null, response_chars: null, error: String((e as Error).message || e) });
       return { ok: false as const, label, error: gatewayText((e as Error).message) };
     }
@@ -496,8 +524,11 @@ ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unk
 });
 
 // 批量导出多个结果文件（每个模型一个文件）
-ipcMain.handle('cdp:exportMultiResults', async (_ev, results: Record<string, unknown>[]) => {
+ipcMain.handle('cdp:exportMultiResults', async (_ev, results: Array<{ modelId: string; result: Record<string, unknown> }>) => {
   if (!mainWindow) return { ok: false, error: gatewayText('窗口不存在') };
+  if (!Array.isArray(results) || !results.length || results.some(entry => !entry || !/^[a-f0-9]{12}$/.test(entry.modelId) || !entry.result)) {
+    return { ok: false, error: gatewayText('没有可导出的成功结果') };
+  }
   const dir = await dialog.showOpenDialog(mainWindow, {
     title: '选择导出目录（将生成多个结果文件）',
     properties: ['openDirectory'],
@@ -505,14 +536,18 @@ ipcMain.handle('cdp:exportMultiResults', async (_ev, results: Record<string, unk
   if (dir.canceled || !dir.filePaths.length) return { ok: false, canceled: true };
   const outDir = dir.filePaths[0];
   const exported: string[] = [];
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 16);
-  for (const result of results) {
-    const taskCode = String(result.task_code || 'result').replace(/[^A-Za-z0-9_-]/g, '_');
-    const label    = String(result.model_name || 'model').replace(/[^A-Za-z0-9_\u4e00-\u9fff-]/g, '_');
-    const fileName = `${taskCode}_${label}_${timestamp}.json`;
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  for (const { modelId, result } of results) {
+    const taskCode = String(result.task_code || 'result').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 45);
+    const label = String(result.model_name || 'model').replace(/[^A-Za-z0-9_\u4e00-\u9fff-]/g, '_').slice(0, 45);
+    const fileName = `${taskCode}_${label}_${modelId}_${timestamp}_${randomUUID().slice(0, 8)}.cdpr`;
     const filePath = path.join(outDir, fileName);
-    fs.writeFileSync(filePath, JSON.stringify(result, null, 2), 'utf-8');
-    exported.push(filePath);
+    try {
+      fs.writeFileSync(filePath, JSON.stringify(result, null, 2), { encoding: 'utf-8', flag: 'wx' });
+      exported.push(filePath);
+    } catch (error) {
+      return { ok: false, files: exported, error: gatewayText((error as Error).message) };
+    }
   }
   return { ok: true, files: exported, dir: outDir };
 });

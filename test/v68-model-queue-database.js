@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('assert'),fs=require('fs'),os=require('os'),path=require('path');const {app}=require('electron');
 let passed=0,failed=0;const flush=()=>new Promise(r=>setImmediate(r));async function test(n,fn){try{await fn();passed++;console.log('PASS '+n);}catch(e){failed++;console.error('FAIL '+n+': '+e.stack);}}
-app.whenReady().then(async()=>{const dir=fs.mkdtempSync('E:/CogniG-scratch/v68-queue-db-');let database,svc,original;try{
+app.whenReady().then(async()=>{const dir=fs.mkdtempSync(require('./helpers/qa-scratch')('E:/CogniG-scratch/v68-queue-db-'));let database,svc,original;try{
 app.setPath('userData',dir);database=require('../dist/main/database');database.initDatabase(path.join(dir,'queue.db'));const db=database.getDatabase();
 const repo=require('../dist/repositories/task-repository').taskRepository;svc=require('../dist/services/external-model-call-service').externalModelCallService;original=svc.callExternalModel;
 const queue=require('../dist/main/model-queue'),events=[];queue.mqInit({webContents:{send:(channel,payload)=>events.push({channel,payload})}});let calls=0;

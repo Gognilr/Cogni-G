@@ -47,6 +47,16 @@ export interface IpcContext {
 
 /** 主进程端会话状态：只有成功通过密码验证后才为 true */
 let _isAuthenticated = false;
+// 只通知主进程内的临时资源，不授予权限。新会话使用独立信号，旧清理不可取消新操作。
+let sessionEnd = new AbortController();
+export function getSessionEndSignal(): AbortSignal { return sessionEnd.signal; }
+
+function retireSessionResources(): void {
+  const previous = sessionEnd;
+  sessionEnd = new AbortController();
+  previous.abort();
+}
+
 let _mainWindow: BrowserWindow | null = null;
 let _isQuitting = false;
 let _mainWindowId: number | null = null;
@@ -76,12 +86,12 @@ capabilityManager.bindActorUserIdResolver(() => _currentUser?.id ?? null);
 // 读不到（库未初始化/该行不存在）即退到 `DEFAULT_SECURITY_PROFILE`（单机专家档），
 // 与产品默认值一致，不会出现"因为读设置失败而突然变严格"的意外摩擦。
 bindSecurityProfileResolver(() => {
-  try {
-    const raw = (settingsRepository.get(SECURITY_PROFILE_SETTING_KEY) || '').trim();
-    return raw === 'controlled' ? 'controlled' : DEFAULT_SECURITY_PROFILE;
-  } catch {
-    return DEFAULT_SECURITY_PROFILE;
-  }
+  // A missing setting uses the documented installation default. Unknown/corrupt values are not a self-approval grant.
+  // Let read errors reach the two policy accessors: authorization fails closed, ordinary step-up retains its own fallback.
+  const raw=settingsRepository.get(SECURITY_PROFILE_SETTING_KEY);
+  if(raw==null||raw==='')return DEFAULT_SECURITY_PROFILE;
+  if(raw==='single_user'||raw==='controlled')return raw;
+  throw new Error('无法确认安全档位');
 });
 
 // DR-4：敏感 IPC 令牌桶限流器（30 次/分钟，整窗口共享）
@@ -90,7 +100,9 @@ export const sensitiveIpcLimiter = new RateLimiter({ tokensPerInterval: 30 });
 // ── 状态访问器（供 index.ts / bootstrap.ts 使用）─────────────────────────────
 
 export function setIsAuthenticated(v: boolean): void {
+  const ended = _isAuthenticated && !v;
   _isAuthenticated = v;
+  if (ended) retireSessionResources();
 }
 
 export function getIsAuthenticated(): boolean {
@@ -122,10 +134,13 @@ export function getMainWindowId(): number | null {
 export function setCurrentUser(user: CurrentUser | null): void {
   // P0-#5：用户切换或登出时，作废全部高危 capability token（防跨会话存活）。
   const changed = (_currentUser?.id ?? null) !== (user?.id ?? null);
+  // 核对授权以本次登录对象为界；同一账号重新登录也不能沿用上次的临时表。
+  const replaced = _isAuthenticated && _currentUser !== user;
   _currentUser = user;
   if (user) _isAuthenticated = true;
   else _isAuthenticated = false;
   if (changed) capabilityManager.clearAll();
+  if (replaced) retireSessionResources();
 }
 
 export function getCurrentUser(): CurrentUser | null {

@@ -19,6 +19,8 @@ import http from 'http';
 import https from 'https';
 import { URL } from 'url';
 import type { LocalContextPack } from './local-context-builder';
+import { auditRepository } from '../repositories/audit-repository';
+import { recommendationRepository } from '../repositories/recommendation-repository';
 
 export interface LocalReportInput {
   task_id: number;
@@ -36,6 +38,7 @@ export interface LocalReportResult {
   source: 'cloud_only' | 'local_enhanced' | 'local_fallback';
   local_model_id: string | null;
   latency_ms: number;
+  completion_warning?: string;
   error?: string;
 }
 
@@ -64,7 +67,16 @@ class LocalReportService {
     const t0 = Date.now();
 
     // 构建注入 prompt
-    const userPrompt = this._buildPrompt(input);
+    const truncatedRecommendations = recommendationRepository.listRecommendationsByTask(input.task_id)
+      .filter(row => row.completion_truncated === 1).length;
+    const truncatedSnapshot = auditRepository.listDecisionSnapshotsByTask(input.task_id).some(snapshot => {
+      try { return JSON.parse(String(snapshot.completion_json ?? '{}'))?.truncated === true; }
+      catch { return false; }
+    });
+    const completionWarning = truncatedRecommendations > 0 || truncatedSnapshot
+      ? (input.language === 'en' ? 'The model output was truncated. The results may be incomplete.' : '模型输出截断，分析结果可能不完整。')
+      : undefined;
+    const userPrompt = [completionWarning, this._buildPrompt(input)].filter(Boolean).join('\n\n');
 
     try {
       const responseText = await this._callLocalLLM(
@@ -80,6 +92,7 @@ class LocalReportService {
         source: 'local_enhanced',
         local_model_id: modelName,
         latency_ms: Date.now() - t0,
+        completion_warning: completionWarning,
       };
     } catch (e) {
       // 降级：返回原始云端结果，附加降级标注
@@ -92,6 +105,7 @@ class LocalReportService {
         source: 'local_fallback',
         local_model_id: modelName,
         latency_ms: Date.now() - t0,
+        completion_warning: completionWarning,
         error: (e as Error).message?.slice(0, 200),
       };
     }
@@ -161,19 +175,33 @@ class LocalReportService {
       };
 
       const req = transport.request(options, (res) => {
+        // 错误页、重定向、无正文均不能作为增强报告，也不要把错误响应正文回显。
+        res.on('error', () => reject(new Error('本地报告响应读取失败')));
+        res.on('aborted', () => reject(new Error('本地报告响应中断')));
+        const status = res.statusCode;
+        if (status == null || !Number.isInteger(status) || status < 200 || status >= 300 || status === 204 || status === 205 || status === 206) {
+          res.resume();
+          reject(new Error('本地报告增强请求失败'));
+          return;
+        }
         const chunks: Buffer[] = [];
         res.on('data', (c: Buffer) => chunks.push(c));
         res.on('end', () => {
           try {
             const raw = Buffer.concat(chunks).toString('utf8');
             const parsed = JSON.parse(raw);
-            const text = parsed?.choices?.[0]?.message?.content ?? raw;
-            resolve(text);
+            const choice = Array.isArray(parsed?.choices) ? parsed.choices[0] : undefined;
+            const text = choice?.message?.content;
+            if (res.complete === false || parsed?.error != null || typeof text !== 'string' || !text.trim()
+                || (choice.finish_reason != null && choice.finish_reason !== 'stop')) {
+              reject(new Error('本地报告增强未返回完整正文'));
+              return;
+            }
+            resolve(text.trim());
           } catch {
             reject(new Error('本地 LLM 响应解析失败'));
           }
         });
-        res.on('error', reject);
       });
       req.on('error', reject);
       req.on('timeout', () => { req.destroy(); reject(new Error(`本地 LLM 调用超时 (${timeoutMs}ms)`)); });

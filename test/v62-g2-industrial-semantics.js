@@ -300,6 +300,7 @@ app.whenReady().then(() => {
     // 反向脚本必须**从新到旧**执行：v88（D3 的语义枚举运行时守卫）在 v70 的这些列上建了
     // 触发器，先摘列会让触发器悬空——SQLite 在 DROP COLUMN 之后重解析 schema 时直接报
     // `no such column: NEW.quantity_kind`。这不是 v70 反向脚本的缺陷，是回滚顺序问题。
+    require('./domains/migration-reliability').reverseEvidenceFixturePacks(db, migrations);
     require('./helpers/reverse-v117-fixture')(db, migrations);
     for (const sql of migrations.V88_REVERSE_SQL) db.exec(sql);
     db.exec(migrations.V70_REVERSE_SQL);

@@ -84,7 +84,7 @@ check('G8_READER_SKIPS_ONLY_EXPLICIT_RECEIPT_ACCESS_DENIAL', () => {
 const failed = cases.filter(row => !row.ok);
 console.log(`v69-g8-graph-engine-readers: ${cases.length - failed.length} passed, ${failed.length} failed`);
 
-const scratchRoot = 'E:/CogniG-scratch/v69-g8-graph-engine-readers';
+const scratchRoot = require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g8-graph-engine-readers');
 fs.mkdirSync(scratchRoot, { recursive: true });
 const runDir = fs.mkdtempSync(path.join(scratchRoot, 'assembly-'));
 
@@ -105,7 +105,7 @@ function loadSourceService(fileName) {
 }
 
 app.setPath('userData', path.join(runDir, 'userData'));
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   let db;
   let integrationPassed = 0;
   let integrationFailed = 0;
@@ -228,11 +228,11 @@ app.whenReady().then(() => {
     db.prepare("UPDATE historian_import_batches SET status='archived' WHERE process_code='fcc'").run();
     db.prepare("UPDATE historian_import_batches SET status='imported' WHERE batch_id IN (?,?,?)").run(demoReceipt, v65DemoReceipt, importedReceipt);
     const importService = require(path.join(root, 'dist/services/historian-import-service')).historianImportService;
-    const oldDetect = importService.detectSteadyWindows;
+    const oldDetect = importService.detectSteadyWindowsInBackground;
     const reachedDetector = [];
-    importService.detectSteadyWindows = batchId => { reachedDetector.push(Number(batchId)); return { windows: [], diagnostics: [] }; };
-    try { mlReaders.detectPendingEngineWindows('fcc'); }
-    finally { importService.detectSteadyWindows = oldDetect; }
+    importService.detectSteadyWindowsInBackground = async batchId => { reachedDetector.push(Number(batchId)); return { windows: [], diagnostics: [] }; };
+    try { await mlReaders.detectPendingEngineWindows('fcc'); }
+    finally { importService.detectSteadyWindowsInBackground = oldDetect; }
     assert.deepEqual(reachedDetector, [importedReceipt], 'G8_ENGINE_REDETECTION_EXCLUDES_SYNTHETIC_RECEIPTS');
     integrationPassed++;
     console.log('PASS G8_ENGINE_REDETECTION_EXCLUDES_SYNTHETIC_RECEIPTS');

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
 const { spawnSync } = require('node:child_process');
-const scratchRoot = 'E:/CogniG-scratch/v69-g11-performance-resource-20261018';
+const scratchRoot = require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g11-performance-resource-20261018');
 fs.mkdirSync(scratchRoot, { recursive: true });
 const root = path.resolve(__dirname, '..');
 const isElectron = Boolean(process.versions.electron);

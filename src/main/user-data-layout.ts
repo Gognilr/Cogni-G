@@ -68,12 +68,15 @@ function cleanupFailedDestination(src: string, dst: string, cause: unknown): voi
   try {
     fs.rmSync(dst, { recursive: true, force: true });
   } catch (cleanupError) {
-    throw new Error(
+    throw new IncompleteDataMove(
       `搬迁失败：源路径 ${src}，目标路径 ${dst}；原始错误 ${errorMessage(cause)}；` +
       `清理目标失败：${errorMessage(cleanupError)}`,
     );
   }
 }
+
+/** 不能保证原位完整时，调用方必须保留迁移标记并阻止自动开库。 */
+export class IncompleteDataMove extends Error {}
 
 function rollbackMoved(from: string, to: string, moved: string[]): string[] {
   const rollbackFailed: string[] = [];
@@ -81,7 +84,8 @@ function rollbackMoved(from: string, to: string, moved: string[]): string[] {
     const src = path.join(to, entry);
     const dst = path.join(from, entry);
     try {
-      moveApplicationEntry(to, from, entry);
+      if (fs.existsSync(dst)) throw new Error('源位置出现同名项，拒绝覆盖');
+      moveEntry(src, dst);
     } catch (error) {
       rollbackFailed.push(`${entry}（源路径 ${src}，目标路径 ${dst}：${errorMessage(error)}）`);
     }
@@ -107,21 +111,11 @@ function moveEntry(src: string, dst: string): void {
     cleanupFailedDestination(src, dst, error);
     throw new Error(`跨卷复制失败：源路径 ${src}，目标路径 ${dst}；${errorMessage(error)}`);
   }
-  fs.rmSync(src, { recursive: true, force: true });
-}
-
-/**
- * 搬一个白名单条目。SQLite 库按三件套整体搬：**`-wal`/`-shm` 先走、主库最后走**。
- *
- * 顺序不是风格问题——中途失败时，"目标目录里有主库却没有它的 WAL"是唯一会**静默丢数据**
- * 的中间态（库照常打开，内容退回上一次 checkpoint）；反过来"目标只有伴生文件、主库还在原地"
- * 一眼可见，且由上层的目标冲突预检拦住。伴生文件不存在是正常的（干净关闭的库没有 `-wal`）。
- */
-function moveApplicationEntry(from: string, to: string, entry: string): void {
-  for (const name of sqliteEntryFileNames(entry)) {
-    const src = path.join(from, name);
-    if (!fs.existsSync(src)) continue;
-    moveEntry(src, path.join(to, name));
+  try {
+    fs.rmSync(src, { recursive: true, force: true });
+  } catch (error) {
+    // 复制已经完成；源可能只删了一部分，绝不能再把目标作为残片删除。
+    throw new IncompleteDataMove(`源清理未完成，保留已复制的目标：${src} → ${dst}；${errorMessage(error)}`);
   }
 }
 
@@ -130,7 +124,7 @@ function moveApplicationEntry(from: string, to: string, entry: string): void {
  * 返回值只记录白名单应用数据的目标冲突；非白名单运行时条目完全不计入
  * skipped。目标冲突在任何搬迁开始前预检，保证返回 skipped 时源目录未改变。
  */
-export function moveDirectoryContents(from: string, to: string): string[] {
+export function moveDirectoryContents(from: string, to: string, commit?: () => void): string[] {
   fs.mkdirSync(to, { recursive: true });
   const entries = fs.readdirSync(from).filter((entry) => APPLICATION_DATA_ENTRY_NAMES.has(entry));
   // 冲突预检要覆盖伴生文件：目标目录里只留着一个 `-wal` 也是"这里已经被用起来了"，
@@ -139,36 +133,25 @@ export function moveDirectoryContents(from: string, to: string): string[] {
     sqliteEntryFileNames(entry).some((name) => fs.existsSync(path.join(to, name))));
   if (skipped.length > 0) return skipped;
 
+  // 只回退本次确实搬走的项；主库中途失败时，已移动的 WAL 也必须退回而非清掉。
   const moved: string[] = [];
-  for (const entry of entries) {
-    const src = path.join(from, entry);
-    const dst = path.join(to, entry);
-    try {
-      moveApplicationEntry(from, to, entry);
-      moved.push(entry);
-    } catch (error) {
-      let cleanupError: unknown = null;
-      try {
-        for (const name of sqliteEntryFileNames(entry)) {
-          cleanupFailedDestination(path.join(from, name), path.join(to, name), error);
-        }
-      } catch (caught) {
-        cleanupError = caught;
+  try {
+    for (const entry of entries) {
+      for (const name of sqliteEntryFileNames(entry)) {
+        const src = path.join(from, name);
+        if (!fs.existsSync(src)) continue;
+        moveEntry(src, path.join(to, name));
+        moved.push(name);
       }
-
-      const rollbackFailed = rollbackMoved(from, to, moved);
-      if (rollbackFailed.length > 0 || cleanupError) {
-        throw new Error(
-          `搬迁条目 ${entry} 失败：源路径 ${src}，目标路径 ${dst}；原始错误 ${errorMessage(error)}。` +
-          `${cleanupError ? `清理失败：${errorMessage(cleanupError)}。` : ''}` +
-          `回滚失败：${rollbackFailed.length > 0 ? rollbackFailed.join('、') : '无'}。`,
-        );
-      }
-      throw new Error(
-        `搬迁条目 ${entry} 失败：源路径 ${src}，目标路径 ${dst}；${errorMessage(error)}。` +
-        `已回滚，源目录 ${from} 保持原样，目标目录 ${to} 已清理。`,
-      );
     }
+    commit?.();
+  } catch (error) {
+    const failed = rollbackMoved(from, to, moved);
+    const reason = `搬迁失败：${from} → ${to}；${errorMessage(error)}`;
+    if (failed.length || error instanceof IncompleteDataMove) {
+      throw new IncompleteDataMove(reason + (failed.length ? `；回滚失败：${failed.join('、')}` : ''));
+    }
+    throw new Error(reason + '；已回滚。');
   }
   return skipped;
 }

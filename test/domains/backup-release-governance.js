@@ -75,7 +75,7 @@ async function runBackupReleaseGovernance({ R, path, fs, section, t, skip, asser
       assert(settingsPageSrc.includes('批准的 Windows 签名安装包'), '设置页必须保留人工签名安装流程');
       assert(settingsPageSrc.includes('应用不提供自动回滚'), '设置页必须明确回退由部署人员执行');
       assert(appSrc.includes('window.api.app.getDisplayVersion'), '状态栏版本展示必须使用 app API');
-      assertEq(pkg.dependencies['adm-zip'], '0.6.0', 'zip 解压依赖必须精确锁定已审计版本');
+      assertEq(pkg.dependencies['adm-zip'], '0.6.1', 'zip 解压依赖必须精确锁定已审计版本');
     });
     await t('F5-1 preload 与 IPC 不再保留已知悬空/废弃通道', () => {
       assert(!preloadSrc.includes('cdp:hasExportLog'), 'preload 不得调用无 handler 的 cdp:hasExportLog');

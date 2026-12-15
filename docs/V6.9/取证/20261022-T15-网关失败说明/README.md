@@ -4,8 +4,8 @@
 
 实现文件：CdpGateway/src/renderer/app.js。各专项文件与真实命名断言见以下日志。
 
-- 恢复后专项 [t6-t15-t16-t18-t19](green-t6-t15-t16-t18-t19.log)，数字exit0。
-- 回退 [t15](red-t15.log)，数字exit1；必须命中：`T15_FAILURE_INLINE_REASON`。
+- 恢复后专项 `green-t6-t15-t16-t18-t19.log`（原始日志未随此快照入库；[退出码回执](green-t6-t15-t16-t18-t19.exit)），数字exit0。
+- 回退 `red-t15.log`（原始日志未随此快照入库；[退出码回执](red-t15.exit)），数字exit1；必须命中：`T15_FAILURE_INLINE_REASON`。
 
 
 

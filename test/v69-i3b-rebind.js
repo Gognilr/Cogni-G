@@ -231,12 +231,24 @@ app.whenReady().then(async () => {
       const partial = rebind.runRebindJob(db, jobId, { maxReceipts: 1 });
       assert.strictEqual(partial.status, 'RUNNING', '只推进一个回执后作业应停在进行中');
       assert.strictEqual(partial.progress.done.length, 1);
+      assert.deepStrictEqual(partial.progress.qualityPending, partial.progress.done, '完成的回执与待重评标记一并提交');
       const mid = snapshot();
       assert.notDeepStrictEqual(mid, changedSnapshot, '夹具前提：中途状态应与跑完不同');
       // 「重启」：按启动续跑口径跑完未完成作业
       const resumed = rebind.runPendingRebindJobs(db);
       assert.deepStrictEqual(resumed.map(j => j.status), ['DONE']);
       assert.deepStrictEqual(snapshot(), changedSnapshot, '续跑结果与一次跑完不一致');
+      const unsaved = partial.progress.done[0];
+      const errors = [];
+      rebind.runPendingRebindQualityAssessments(db, batchId => {
+        if (batchId === unsaved) throw new Error('模拟质量复评中途失败');
+      }, error => errors.push(error.message));
+      assert.ok(errors.some(message => message.includes('模拟质量复评中途失败')));
+      assert.deepStrictEqual(rebind.getRebindJob(db, jobId).progress.qualityPending, [unsaved]);
+      const retried = [];
+      rebind.runPendingRebindQualityAssessments(db, batchId => retried.push(batchId));
+      assert.ok(retried.includes(unsaved));
+      assert.deepStrictEqual(rebind.getRebindJob(db, jobId).progress.qualityPending, []);
       const again = rebind.runRebindJob(db, jobId);
       assert.strictEqual(again.status, 'DONE', '已完成作业重复执行不得改变状态');
       assert.deepStrictEqual(snapshot(), changedSnapshot);

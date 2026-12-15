@@ -28,11 +28,16 @@ jobs:
         with:
           node-version: 24.14.1
           cache: npm
-          cache-dependency-path: package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            CdpGateway/package-lock.json
 
       - name: Install locked dependencies
         shell: pwsh
-        run: npm ci
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm --prefix CdpGateway ci
 
       - name: Run PR and push shutter with evidence
         shell: pwsh
@@ -52,5 +57,6 @@ jobs:
         with:
           name: ci-pr-evidence-${{ github.sha }}
           if-no-files-found: error
+          include-hidden-files: true
           path: .ci-evidence/**
 

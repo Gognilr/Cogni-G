@@ -301,7 +301,7 @@ export function buildResamplingSuggestions(
    */
 export function buildMLContextBlock(
     mlPrediction: { prediction_json: string; shap_json: string | null; anomaly_flags_json: string | null; model_version: string | null } | null,
-    ruleResult: { passed: boolean; violations: Array<{ field_code: string; violation_level: string; rule_description: string; actual_value: number; limit_value: number }>; summary: string },
+    ruleResult: { passed: boolean; violations: Array<{ field_code: string; violation_level: string; rule_description: string; actual_value: number | null; limit_value: number | null }>; summary: string },
   ): string {
     if (!mlPrediction) return '';
 
@@ -449,7 +449,8 @@ export function buildMLContextBlock(
           const e = (v.actual_value - v.limit_value) / Math.abs(v.limit_value) * 100;
           exc = ` | 相对限值 ${e >= 0 ? '超出 +' : '低于 '}${e.toFixed(1)}%`;
         }
-        lines.push(`  ${tag} [${v.field_code}]: ${v.rule_description}${exc}`);
+        // The local rule description can embed absolute values. Only the category and relative evidence may leave.
+        lines.push(`  ${tag} [${v.field_code}]${exc || ' | 无可披露的相对超限值'}`);
       });
     } else {
       lines.push('\n◆ 规则引擎预检：全部通过，无约束违规');

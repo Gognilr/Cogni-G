@@ -15,6 +15,7 @@ import { historianReadingKey, HISTORIAN_READING_ENTITY_TYPE, readCanonicalReceip
  * 安全约束：写入任务时 data_source='lab_report'，sampled_at 从锚点单元格读取；
  * 数值必须经 parseFloat 显式转换，转换失败记入 failures 不静默置零。
  */
+import { captureLabCellSource } from './lab-cell-review-service';
 import * as crypto from 'crypto';
 import * as path from 'path';
 import { getDatabase } from '../main/database';
@@ -37,6 +38,7 @@ import {
 } from './task-value-evidence-service';
 import { predictionObservationService } from './prediction-observation-service';
 import { isScaleupDeductionTask } from '../shared/scaleup-deduction-exclusion';
+import { assertTaskInputsWritable } from '../shared/task-input-lifecycle';
 import * as fs from 'fs';
 import { makeLogger } from '../main/logger';
 
@@ -343,6 +345,8 @@ class LabReportService {
     let lineageRecorded = 0;
 
     db.transaction(() => {
+      assertTaskInputsWritable(db, taskId);
+      let reviewReceiptSha: string | undefined;
       let receiptId: number | null = null;
       if (source && realFileSha && declaration) {
         // 回执键 = 真实文件 SHA × 本任务 × 取值口径；与写历史库那条链路的回执键分开，
@@ -356,6 +360,7 @@ class LabReportService {
         const receiptSha = crypto.createHash('sha256')
           .update(`lab_report_task:${realFileSha}|${businessKey}`)
           .digest('hex');
+        reviewReceiptSha = receiptSha;
         const existing = findReceiptBySha(receiptSha);
         receiptId = existing
           ? Number(existing.batch_id)
@@ -366,8 +371,11 @@ class LabReportService {
             .lastInsertRowid);
       }
 
+      const fieldCounts = new Map<string, number>();
+      for (const fv of fieldValues) fieldCounts.set(fv.field_code, (fieldCounts.get(fv.field_code) ?? 0) + 1);
       for (const fv of fieldValues) {
         const sat = sampledAt ?? null;
+        const cellSources: string[] = [];
         let hit = false;
         for (const target of targets) {
           const rows = db.prepare(`SELECT * FROM ${target.table} WHERE task_id = ? AND ${target.keyColumn} = ? ORDER BY id`)
@@ -423,6 +431,7 @@ class LabReportService {
               consumerId: String(taskId),
               purpose: `lab_report_task:${target.table}:${rowId}:${target.column}`,
             }, db);
+            cellSources.push(lineage.id);
             lineageRecorded += 1;
             const before = row[target.column];
             const changed = !(typeof before === 'number' && Math.abs(before - fv.value) <= 1e-10);
@@ -440,7 +449,17 @@ class LabReportService {
           }
           break;
         }
-        if (hit) { written++; recordLedger(fv); continue; }
+        if (hit) {
+          written++;
+          if (source && (cellSources.length !== 1 || fieldCounts.get(fv.field_code) !== 1)) {
+            ledger.skipped.push({ field_code: fv.field_code, reason: 'TASK_CELL_AMBIGUOUS_SOURCE' });
+          } else recordLedger(fv, cellSources[0]);
+          if (reviewReceiptSha) for (const lineageId of cellSources) {
+            captureLabCellSource(db, { taskId, lineageId, source: 'LAB_REPORT',
+              writerUserId: source?.actorUserId, receiptSha256: reviewReceiptSha });
+          }
+          continue;
+        }
         notFound.push(fv.field_code);
       }
     })();
@@ -449,10 +468,10 @@ class LabReportService {
 
     // V6.7 J53：只对**真的写进任务**的字段回填；写不进去的字段连实绩都没有，
     // 更不该去认领台账行（那就成了界面替化验编数）。
-    function recordLedger(fv: { field_code: string; value: number }): void {
+    function recordLedger(fv: { field_code: string; value: number }, lineageId?: string): void {
       const outcome = predictionObservationService.backfillActualFromTask({
         task_id: taskId, field_code: fv.field_code, actual_value: fv.value,
-        actual_unit: null, observed_at: observedAt,
+        actual_unit: null, observed_at: observedAt, task_cell_lineage_id: lineageId,
       }, operatorName);
       if (outcome.filled) ledger.filled.push(outcome.field_code);
       // 「这个字段本来就不是预测目标」是常态，不值得记；其余原因要留痕，

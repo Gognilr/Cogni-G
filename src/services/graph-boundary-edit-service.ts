@@ -130,8 +130,12 @@ export function validateNodeConstraints(db: DB, nextText: unknown, previousText:
       if (!field && !isTopLevelRangeKey) throw new BoundaryEditError('FIELD_UNKNOWN', `「${key}」不是字段字典里的参数，请从列表里选择`);
       const label = fieldLabel(field, key);
       const { lo, hi } = readBounds(value);
-      if (!isFiniteNumber(lo) || !isFiniteNumber(hi)) throw new BoundaryEditError('NOT_A_NUMBER', `「${label}」的上下限必须都是数值`);
-      if (lo >= hi) throw new BoundaryEditError('BOUNDS_INVERTED', `「${label}」的下限必须小于上限`);
+      // Q-186：允许只填一端（如只填最高设计温度）；填了的一端必须是数值，两端都填时下限须小于上限
+      const loSet = lo !== undefined && lo !== null && lo !== '';
+      const hiSet = hi !== undefined && hi !== null && hi !== '';
+      if (!loSet && !hiSet) throw new BoundaryEditError('NOT_A_NUMBER', `「${label}」的上下限至少要填一端`);
+      if ((loSet && !isFiniteNumber(lo)) || (hiSet && !isFiniteNumber(hi))) throw new BoundaryEditError('NOT_A_NUMBER', `「${label}」的上下限必须是数值`);
+      if (loSet && hiSet && (lo as number) >= (hi as number)) throw new BoundaryEditError('BOUNDS_INVERTED', `「${label}」的下限必须小于上限`);
       const unit = value.unit;
       if (unit !== undefined && unit !== null && unit !== '') {
         if (typeof unit !== 'string') throw new BoundaryEditError('UNIT_UNKNOWN', `「${label}」的单位不是有效的单位`);

@@ -291,8 +291,6 @@ export class DesensitizationService {
 
     // 执行策略
     const perturbationParams: any = {};
-    const seed = strategyConfig?.perturbation?.random_seed || Date.now() + Math.random() * 10000;
-    perturbationParams.random_seed = Math.floor(seed);
 
     switch (strategyType) {
       case DesensitizationStrategyType.STATISTICAL_PERTURBATION:
@@ -360,8 +358,8 @@ export class DesensitizationService {
     };
 
     const ratio = Math.min(Math.max(cfg.perturbation_ratio, 0.001), 0.5);
-    const seed = cfg.random_seed || Date.now() + Math.random() * 10000;
-    const random = seededRandom(Math.floor(seed));
+    const seed = Math.floor(cfg.random_seed ?? crypto.randomInt(2 ** 32));
+    const random = seededRandom(seed);
 
     // 计算扰动幅度（按值的比例 + 标准差锚定）
     let std = groupValues && groupValues.length > 1
@@ -375,6 +373,7 @@ export class DesensitizationService {
     if (cfg.range_min !== null && perturbed < cfg.range_min) perturbed = cfg.range_min;
     if (cfg.range_max !== null && perturbed > cfg.range_max) perturbed = cfg.range_max;
 
+    paramsOut.random_seed = seed;
     paramsOut.perturbation_ratio = ratio;
     paramsOut.original_value = numVal;
     paramsOut.noise = noise;
@@ -391,8 +390,9 @@ export class DesensitizationService {
     const numVal = parseFloat(valueStr);
     if (isNaN(numVal)) return valueStr;
 
-    const min = config?.min_value ?? numVal * 0.9;
-    const max = config?.max_value ?? numVal * 1.1;
+    const halfWidth = Math.abs(numVal) * 0.2;
+    const min = config?.min_value ?? numVal - halfWidth;
+    const max = config?.max_value ?? numVal + halfWidth;
     const clipped = Math.max(min, Math.min(max, numVal));
 
     paramsOut.range_min = min;

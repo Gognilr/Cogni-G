@@ -174,7 +174,8 @@ async function runEconomicExpressionRules({
         assertEq(exprSvc.checkExpressionRules(vm2, null).violations.length, 0, 'A>B 时应通过');
         const miss = exprSvc.checkExpressionRules({}, null);
         assertEq(miss.violations.length, 0, '缺字段不判违规');
-        assert(miss.warnings.some(w => w.includes('跳过')), '缺字段应产出 loud 跳过警示');
+        assert(miss.warnings.some(w => w.includes('未判定')), '缺字段应明确披露未判定');
+        assert(miss.unresolved.some(u=>u.rule_id===ruleIds[0]&&u.severity==='hard'&&u.missingBaseline),'缺值不可伪作已求值或已命中的违规');
       });
 
       const tkE1 = taskRepo.createTask({ task_name: 'E1双道', task_type: 'current_optimization', task_source: 'manual', confidentiality_level: 'normal', creator_name: '自动测试', target_summary: 'e1' });

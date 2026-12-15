@@ -5,7 +5,7 @@ const path=require('node:path');
 const root=path.resolve(__dirname,'..');
 
 if(!process.versions.electron){
-  const scratch='E:/CogniG-scratch/v69-g8-seed-retirement-20261019';
+  const scratch=require('./helpers/qa-scratch')('E:/CogniG-scratch/v69-g8-seed-retirement-20261019');
   fs.mkdirSync(scratch,{recursive:true});
   const dir=fs.mkdtempSync(path.join(scratch,'run-'));
   const env={...process.env,G8_SEED_RETIREMENT_DIR:dir,TEMP:dir,TMP:dir};

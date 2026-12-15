@@ -21,6 +21,25 @@ import { VersionedMigration, LEGACY_BASELINE_VERSION, MigrationError } from './m
 import { VERSIONED_MIGRATIONS } from './migrations/registry';
 import { verifyV118ExperienceScope } from './migrations/v118';
 import { verifyV119CompactHistorian } from './migrations/v119';
+import { verifyV121CompletionEvidence } from './migrations/v121';
+import { verifyV123MappingChange } from './migrations/v123';
+import { verifyV125EvidenceDefinitionGate } from './migrations/v125';
+export { V125_REVERSE_SQL } from './migrations/v125';
+import { verifyV126ActualCapture } from './migrations/v126';
+export { V126_REVERSE_SQL } from './migrations/v126';
+import { verifyV127EvidenceDefinitions } from './migrations/v127';
+export { V127_REVERSE_SQL } from './migrations/v127';
+import { verifyV128LabEvidence } from './migrations/v128';
+export { V128_REVERSE_SQL } from './migrations/v128';
+import { verifyV129TaskReference } from './migrations/v129';
+export { V129_REVERSE_SQL } from './migrations/v129';
+import { verifyV130LabSnapshots } from './migrations/v130';
+export { V130_REVERSE_SQL } from './migrations/v130';
+import { verifyV131MorrisRuns } from './migrations/v131';
+export { V131_REVERSE_SQL } from './migrations/v131';
+import { verifyV124MlTrainingConfigs } from './migrations/v124';
+export { V123_REVERSE_SQL,installMappingChangeProposals,verifyV123MappingChange } from './migrations/v123';
+import { verifyV122AnalysisEnrichments } from './migrations/v122';
 import { runLegacyBaseline, seedLegacyTemplateData, isLegacySchemaDatabase } from './migrations/legacy-baseline';
 import { verifyV53Schema } from './migrations/v053';
 import { verifyV54Schema } from './migrations/v054';
@@ -148,6 +167,48 @@ const POST_MIGRATION_SENTINEL_TABLES = [
 const NON_BLOCKING_LEGACY_FK_TABLES = new Set(['decision_snapshots']);
 
 /**
+ * Q-238：v78 为缺表旧库补出的周期表没有外键，foreign_key_check 无法看见孤儿；
+ * v120 的 IF NOT EXISTS 也不能纠正同名错列索引。只读核验，不猜测节点、不清数据。
+ */
+function verifyCycleStorage(db: Database.Database, version: number): void {
+  const cycleTable = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_cycles' COLLATE NOCASE").get();
+  if (!cycleTable) {
+    if (version < 120) return; // 旧库仍走原有 v78 补表 / v120 失败回滚路径
+    throw new MigrationError('[Q238_CYCLE_TABLE] 缺少 operation_cycles 表，请复核升级前备份。');
+  }
+
+  const index = db.prepare("SELECT * FROM pragma_index_list('operation_cycles') WHERE name='idx_op_cycles_node' COLLATE NOCASE")
+    .get() as { unique: number; partial: number } | undefined;
+  const keys = db.prepare("PRAGMA index_info(idx_op_cycles_node)").all() as { name: string | null }[];
+  if ((index || keys.length || version >= 120) &&
+      (!index || index.unique || index.partial || keys.length !== 2 ||
+       keys[0].name?.toLowerCase() !== 'node_id' || keys[1].name?.toLowerCase() !== 'started_at')) {
+    throw new MigrationError('[Q238_CYCLE_INDEX] 周期索引 idx_op_cycles_node 缺失或结构异常，应为普通索引 (node_id, started_at)，请复核升级前备份。');
+  }
+
+  // 当前版本的标准外键已有下方 foreign_key_check 兜底，不重复扫描整张周期表。
+  if (version === LATEST_MIGRATION_VERSION) {
+    const refs = db.pragma('foreign_key_list(operation_cycles)') as { table: string; from: string; to: string }[];
+    if (refs.length === 1 && refs[0].table === 'cp_graph_nodes' &&
+        refs[0].from === 'node_id' && refs[0].to === 'node_id') return;
+  }
+
+  // 空表无孤儿，最早的空库仍可由后续迁移补齐结构。
+  if (!db.prepare('SELECT 1 FROM operation_cycles LIMIT 1').get()) return;
+  let orphan: unknown;
+  try {
+    orphan = db.prepare(`SELECT 1 FROM operation_cycles c
+      WHERE NOT EXISTS (SELECT 1 FROM cp_graph_nodes n WHERE n.node_id = c.node_id)
+      LIMIT 1`).get();
+  } catch (error) {
+    throw new MigrationError('[Q238_CYCLE_PARENT] 无法核验周期与设备节点的关联，请核对原库结构。', error);
+  }
+  if (orphan) {
+    throw new MigrationError('[Q238_CYCLE_ORPHAN] 存在找不到设备节点的运行周期，已中止启动。请核对原库与升级前备份，不会自动删除或改绑。');
+  }
+}
+
+/**
  * M3 迁移后校验（审计 V-1/V-2/V-3）：所有迁移应用完毕后运行。
  * - **版本终检**：user_version 应 == LATEST（< 视为迁移未完成→硬停；> 视为降级→仅告警不阻断）。
  * - **哨兵表存在性**（总是跑，廉价）：缺失 → 硬停。
@@ -205,6 +266,22 @@ export function verifyPostMigration(database: Database.Database, appliedAny: boo
   verifyV77DecisionProof(database);
   verifyV118ExperienceScope(database);
   verifyV119CompactHistorian(database);
+  verifyCycleStorage(database, version);
+  verifyV121CompletionEvidence(database);
+  verifyV122AnalysisEnrichments(database);
+  verifyV123MappingChange(database);
+  verifyV124MlTrainingConfigs(database);
+  verifyV125EvidenceDefinitionGate(database);
+  verifyV126ActualCapture(database);
+  try {
+    verifyV127EvidenceDefinitions(database);
+    verifyV128LabEvidence(database);
+    verifyV129TaskReference(database);
+    verifyV130LabSnapshots(database);
+    verifyV131MorrisRuns(database);
+  } catch (error) {
+    throw new MigrationError('[DB Migration Verify] ' + (error as Error).message, error);
+  }
 
   if (appliedAny) {
     const integrity = database.pragma('integrity_check', { simple: true }) as unknown as string;
@@ -258,6 +335,11 @@ export function migrateOldTables(database: Database.Database): void {
   ).get() as { n: number }).n;
 
   const currentVersion = database.pragma('user_version', { simple: true }) as number;
+
+  // 先在模板种子、核心建表和版本推进之前识别旧库异常。
+  if (currentVersion >= LEGACY_BASELINE_VERSION && currentVersion <= LATEST_MIGRATION_VERSION) {
+    verifyCycleStorage(database, currentVersion);
+  }
 
   if (currentVersion < LEGACY_BASELINE_VERSION) {
     // 自愈路径要留痕：否则"上次起不来、这次自己好了"在日志里无迹可循。

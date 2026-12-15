@@ -124,20 +124,30 @@ export const TASK_RELATION_LABELS: Record<string, string> = {
   task_model_results: '模型结果',
   task_model_arbitration: '模型仲裁记录',
   prediction_observations: '预测台账',
+  task_knowledge_notes: '任务专属知识笔记',
+  lab_receipt_snapshots: '化验回执核验依据快照',
+  lab_measured_cells: '独立化验实测格',
+  lab_cell_review_sources: '化验核验来源',
+  lab_cell_reviews: '化验核验证明',
   production_evidence_snapshots: '准入证据快照',
   ai_inference_lineage: 'AI 推理血缘',
   distillation_corpus: '精炼语料',
   golden_batches: '黄金批次标记',
   // 放大推演任务的来源档案（任务级联删除时随任务一起走）
+  scaleup_morris_runs: '放大推演敏感度',
   scaleup_deduction_tasks: '放大推演档案',
+  scaleup_runs: '历史放大推演记录',
   // V6.8 H14：待确认经验草稿台账（来源任务删除时随任务一起走）
   experience_drafts: '待确认经验草稿',
   // V6.9 I3：数据对应关系更正标注（任务删除时随任务一起走；回执与重算作业不受影响）
   task_binding_corrections: '数据对应更正标注',
+  // V7.0 W3-4：后台增强证据台账（任务删除时随任务一起走）
+  task_analysis_enrichments: '后台增强证据',
   // ── 外发与审计 ──
   external_call_audits: '外发调用审计',
   outbound_security_audits: '外发安全审计',
   task_export_logs: '导出台账',
+  cdp_export_contexts: '离线外发上下文',
   prompt_template_usages: '提示词模板使用记录',
   restore_audit_logs: '恢复审计记录',
   // ── 经济与批次 ──
@@ -177,10 +187,13 @@ export const DECLARED_TASK_COLUMNS: Array<{ table: string; column: string; actio
   { table: 'golden_batches', column: 'task_id', action: 'delete' },
   { table: 'batch_genealogy', column: 'task_id', action: 'delete' },
   { table: 'analysis_tasks_archive', column: 'original_task_id', action: 'delete' },
+  { table: 'cdp_export_contexts', column: 'task_id', action: 'delete' },
   // 独立知识资产：任务没了，经验/SOP/稳态窗口仍然成立，只是不再指向那个任务。
   { table: 'expert_experiences', column: 'source_task_id', action: 'detach' },
   { table: 'sop_documents', column: 'golden_task_id', action: 'detach' },
   { table: 'steady_state_windows', column: 'task_id', action: 'detach' },
+  { table: 'scaleup_runs', column: 'basis_task_id', action: 'detach' },
+  { table: 'task_binding_corrections', column: 'reanalysis_task_id', action: 'detach' },
 ];
 
 const ROOT_TABLE = 'analysis_tasks';
@@ -206,9 +219,10 @@ function quoteIdent(name: string): string {
  */
 export function resolveTaskCascadePlan(
   db: BetterSqlite3Database,
-  options: { includeDeclared?: boolean } = {},
+  options: { includeDeclared?: boolean; allTasks?: boolean } = {},
 ): CascadePlan {
   const includeDeclared = options.includeDeclared !== false;
+  const taskPredicate = options.allTasks ? 'IN (SELECT id FROM analysis_tasks)' : '= ?';
   const existing = new Set(
     db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all().map((r) => (r as { name: string }).name),
   );
@@ -269,7 +283,7 @@ export function resolveTaskCascadePlan(
         const childIdent = quoteIdent(edge.child);
         const colIdent = quoteIdent(edge.from);
         const where = parent === ROOT_TABLE
-          ? `${colIdent} = ?`
+          ? `${colIdent} ${taskPredicate}`
           : `${colIdent} IN (SELECT ${quoteIdent(edge.to)} FROM ${quoteIdent(parent)} WHERE ${deleteWhere.get(parent)})`;
 
         const nullable = columnsOf(edge.child).get(edge.from) === true;
@@ -303,12 +317,12 @@ export function resolveTaskCascadePlan(
   if (includeDeclared) {
     for (const entry of DECLARED_TASK_COLUMNS) {
       if (!existing.has(entry.table)) continue;                                  // 老库缺表：跳过而不是炸（沿用原 runIfExists 语义）
-      if (fkOf(entry.table).some((fk) => fk.table === ROOT_TABLE)) continue;      // schema 闭包已覆盖，避免重复发语句
+      if (fkOf(entry.table).some((fk) => fk.table === ROOT_TABLE && fk.from === entry.column)) continue;
       if (!columnsOf(entry.table).has(entry.column)) continue;                    // 列已不存在：同上
       noteLabel(entry.table);
       const childIdent = quoteIdent(entry.table);
       const colIdent = quoteIdent(entry.column);
-      const where = `${colIdent} = ?`;
+      const where = `${colIdent} ${taskPredicate}`;
       ops.push({
         kind: entry.action, table: entry.table, column: entry.column, parentTable: ROOT_TABLE, depth: 1, declared: true,
         sql: entry.action === 'delete' ? `DELETE FROM ${childIdent} WHERE ${where}` : `UPDATE ${childIdent} SET ${colIdent} = NULL WHERE ${where}`,
@@ -394,6 +408,14 @@ export interface CascadeImpactRow { table: string; label: string; kind: CascadeO
 /** 因不可篡改规则而挡住删除的行。 */
 export interface CascadeBlockRow extends CascadeImpactRow { certain: boolean }
 
+/** 放大档案的基准任务是必填的冻结来源。删除单个基准时保留档案及任务的关联。 */
+function countScaleupBasisReferences(db: BetterSqlite3Database, taskId: number): number {
+  const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scaleup_deduction_tasks'").get();
+  if (!exists) return 0;
+  return (db.prepare('SELECT COUNT(*) AS c FROM scaleup_deduction_tasks WHERE base_task_id = ? AND task_id <> ?')
+    .get(taskId, taskId) as { c: number }).c;
+}
+
 /**
  * 预检：这次删除会连带动到什么。给确认弹层用。
  *
@@ -428,6 +450,13 @@ export function previewTaskCascadeImpact(db: BetterSqlite3Database, taskId: numb
     }
     merge(op.kind === 'delete' ? deletes : detaches, { table: op.table, label: op.label, kind: op.kind, count });
   }
+  const basisReferences = countScaleupBasisReferences(db, taskId);
+  if (basisReferences) {
+    blocked.push({
+      table: 'scaleup_deduction_tasks', label: '引用该基准任务的放大推演档案',
+      kind: 'delete', count: basisReferences, certain: true,
+    });
+  }
   deletes.sort((a, b) => b.count - a.count);
   detaches.sort((a, b) => b.count - a.count);
   blocked.sort((a, b) => b.count - a.count);
@@ -441,8 +470,10 @@ export function previewTaskCascadeImpact(db: BetterSqlite3Database, taskId: numb
  * 闭包里出现没有人语名的表时 **fail-closed**：宁可拒绝删除并指名是哪张表，
  * 也不静默留下孤儿行或者删掉一张没人知道是什么的表。
  */
-export function executeTaskCascade(db: BetterSqlite3Database, taskId: number): void {
-  const plan = resolveTaskCascadePlan(db);
+export function executeTaskCascade(db: BetterSqlite3Database, taskId?: number): string[] {
+  const allTasks = taskId === undefined;
+  const plan = resolveTaskCascadePlan(db, { allTasks });
+  const taskParams = allTasks ? [] : [taskId];
   if (plan.unlabeled.length > 0) {
     throw new ReasonedError(
       'CASCADE_POLICY_MISSING',
@@ -455,10 +486,16 @@ export function executeTaskCascade(db: BetterSqlite3Database, taskId: number): v
   // 才能照着做事，报 `C1_SNAPSHOT_IMMUTABLE` 不能。
   const protectedTables = listDeleteProtectedTables(db);
   const blockers: string[] = [];
+  if (!allTasks) {
+    const count = countScaleupBasisReferences(db, taskId);
+    if (count) blockers.push(`依赖该基准任务的放大推演档案 ${count} 条`);
+  }
   for (const op of plan.ops) {
-    if (op.kind !== 'delete' || !protectedTables.has(op.table)) continue;
+    const guard = protectedTables.get(op.table);
+    // 批量清理时由条件触发器判断演示数据是否可删，正式证据仍受原规则保护。
+    if (op.kind !== 'delete' || !guard || (allTasks && !guard.unconditional)) continue;
     let count = 0;
-    try { count = Number((db.prepare(op.countSql).get(taskId) as { c: number } | undefined)?.c ?? 0); }
+    try { count = Number((db.prepare(op.countSql).get(...taskParams) as { c: number } | undefined)?.c ?? 0); }
     catch { count = 0; }
     if (count > 0 && !blockers.some((b) => b.startsWith(op.label))) blockers.push(`${op.label} ${count} 条`);
   }
@@ -470,10 +507,14 @@ export function executeTaskCascade(db: BetterSqlite3Database, taskId: number): v
     );
   }
 
+  const cleared = new Set<string>();
   for (const op of plan.ops) {
     try {
-      db.prepare(op.sql).run(taskId);
+      if (db.prepare(op.sql).run(...taskParams).changes > 0) cleared.add(op.table);
     } catch (error) {
+      if ((error as { code?: string }).code === 'SQLITE_CONSTRAINT_TRIGGER' && protectedTables.has(op.table)) {
+        throw new ReasonedError('TASK_DELETE_BLOCKED_IMMUTABLE', `「${op.label}」中的记录按不可篡改规则不允许删除`);
+      }
       throw new ReasonedError(
         'CASCADE_STEP_FAILED',
         `清理「${op.label}」时失败：${(error as Error).message}`,
@@ -481,4 +522,5 @@ export function executeTaskCascade(db: BetterSqlite3Database, taskId: number): v
       );
     }
   }
+  return [...cleared];
 }

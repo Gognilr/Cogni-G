@@ -131,58 +131,86 @@ async function main() {
       assert.strictEqual(snap(t.d).feature_context, null, '放大任务归档快照不带特征');
     });
 
-    await test('[T03] 训练样本装配（archive-training-service）：即便上游两层都漏了，放大任务也进不了训练池；普通任务照常进池', async () => {
-      const pair = twins({ task_status: 'feedback_completed', process_code: 's4xproc2' });
-      const mlBridge = require(dist('services', 'ml-bridge-service')).mlBridgeService;
+    // S4-2a：在第一处样本装配出口截住，不发起配置、训练或正式准入。
+    async function probeTrainingPool(archived) {
+      const pc = 's4xproc2';
+      const label = 's4x_pool_target';
+      db.prepare("INSERT OR IGNORE INTO field_dictionary (field_code,field_name,field_category,process_code) VALUES (?,?,'product',?)").run(label, label, pc);
+      const batch=archived?'S4X-ARCHIVE':'S4X-LIVE';
+      db.prepare(`INSERT INTO production_batches(id,process_code,batch_type,batch_no,status,data_quality_grade,
+        created_by_user_id,created_at,updated_at,data_origin)
+        VALUES (?,?,'process',?,'confirmed','B',?,datetime('now'),datetime('now'),'IMPORTED')`).run(batch,pc,batch,adminId);
+      const pair = twins({ task_status: archived ? 'archived' : 'feedback_completed', process_code: pc,
+        production_batch_id:batch,feedback_status:'completed',data_origin:'IMPORTED',data_quality_grade:'B' },
+        id => putProduct(id, label, 50));
+      const {addSyntheticFeedback}=require('./helpers/w53-reviewed-task');
+      const {contentSha256}=require(dist('shared','contracts','canonical-hash'));
+      const {readTaskFeedback}=require(dist('services','task-feedback-evidence'));
+      const {auditRepository}=require(dist('repositories','audit-repository'));
+      for(const id of [pair.n,pair.d]){
+        const recId=putRec(id,'px_t','increase','accepted');
+        assert.strictEqual(readTaskFeedback(db,id,pc),null,'状态标记不能代替定稿和反馈凭据');
+        addSyntheticFeedback(db,{id,recId,actorId:adminId,process:pc,batch,quality:{[label]:50},
+          sha:contentSha256,audit:event=>auditRepository.writeAuditLog(event,db)});
+      }
+      assert.ok(readTaskFeedback(db,pair.n,pc));
+      assert.strictEqual(readTaskFeedback(db,pair.d,pc),null,'同样完整的回执仍须排除放大推演');
+      const config = require(dist('services', 'ml-training-config'));
       const trainer = require(dist('services', 'archive-training-service'));
-      const ctxOf = () => ({ features: { px_t: 100 }, labels: { px_y: 50 }, dq_flag_count: 0 });
-      const saved = {
-        live: taskRepository.listTrainableLiveTasks, build: taskRepository.buildFeatureContextForTask,
-        archived: taskRepository.listArchivedTasks, setSchema: mlBridge.setSchema,
-      };
+      const saved = { live: taskRepository.listTrainableLiveTasks, archived: taskRepository.listArchivedTasks,
+        build: taskRepository.buildFeatureContextForTask, prepare: config.prepareTrainingConfig };
+      // 模拟候选层与特征层均漏拦：放大任务也收到普通孪生的完整同工艺特征。
+      const fc = taskRepository.buildFeatureContextForTask(pair.n);
+      assert.strictEqual(fc.process_code, pc);
+      assert.strictEqual(fc.features.px_t, 100);
+      assert.strictEqual(fc.labels[label], 50);
+      const sentinel = 'S4X_STOP_BEFORE_CONFIG';
       const calls = [];
       try {
-        taskRepository.buildFeatureContextForTask = () => ctxOf();                 // 模拟上游「特征层」没拦
-        taskRepository.listArchivedTasks = () => ({ tasks: [], total: 0 });
-        mlBridge.setSchema = async (...args) => { calls.push(args); throw new Error('S4X 桩：不真训练'); };
-        taskRepository.listTrainableLiveTasks = () => [{ id: pair.d, task_type: DED, process_code: 's4xproc2', production_batch_id: null, cycle_id: null, cycle_phase_hours: null }]; // 模拟「候选层」没拦
-        const onlyDed = await trainer.trainFromArchivedTasks({ purpose: 'RESEARCH', actor: { name: 'S4X' } });
-        assert.strictEqual(onlyDed.ok, false);
-        assert.match(String(onlyDed.error), /未找到含特征的训练数据/, '只有放大任务时训练池必须为空');
-        assert.strictEqual(calls.length, 0, '放大任务不得走到 setSchema');
-        taskRepository.listTrainableLiveTasks = () => [{ id: pair.n, task_type: 'current_optimization', process_code: 's4xproc2', production_batch_id: null, cycle_id: null, cycle_phase_hours: null }];
-        await trainer.trainFromArchivedTasks({ purpose: 'RESEARCH', actor: { name: 'S4X' } }).catch(() => undefined);   // 桩让它走到真训练前就停；ML 侧车不在线的报错与本门无关
-        assert.ok(calls.length >= 1, '普通任务必须照常进池并走到训练装配');
+        config.prepareTrainingConfig = (_db, process, samples) => {
+          calls.push({ process, samples });
+          throw new Error(sentinel);
+        };
+        for (const legacy of archived ? [false, true] : [false]) {
+          const rebuilt = [];
+          taskRepository.buildFeatureContextForTask = id => { rebuilt.push(id); return fc; };
+          for (const id of [pair.d, pair.n]) {
+            const task = taskRepository.getTaskById(id);
+            const context = legacy ? { features: {px_t: 999}, labels: {[label]: 999} } : fc;
+            taskRepository.listTrainableLiveTasks = () => archived ? [] : [task];
+            taskRepository.listArchivedTasks = () => archived ? {total:1, tasks:[{
+              original_task_id:id, task_type:task.task_type, process_code:pc,
+              snapshot_json:JSON.stringify({feature_context:context}),
+            }]} : {total:0,tasks:[]};
+            calls.length = 0;
+            const result = await trainer.trainFromArchivedTasks({ purpose:'RESEARCH', actor:{name:'S4X'} });
+            assert.strictEqual(result.ok, false);
+            if (id === pair.d) {
+              assert.strictEqual(calls.length, 0, '放大任务不得进入训练装配');
+              assert.match(String(result.error), /未找到含特征的训练数据/);
+            } else {
+              assert.strictEqual(result.error, sentinel, '普通任务应到达训练配置前置');
+              assert.strictEqual(calls.length, 1);
+              assert.strictEqual(calls[0].process, pc);
+              assert.strictEqual(calls[0].samples[0]._sample_class,'B');
+              assert.strictEqual(calls[0].samples[0]._label_verification_status,'UNVERIFIED');
+              assert.deepStrictEqual(calls[0].samples.map(s => [s._task_id, s._process_code, s.px_t, s[label],
+                s._task_feature_contract_version]), [[pair.n, pc, 100, 50, fc.contract_version]]);
+            }
+          }
+          // 归档/实时两路对普通样本都在装配与配置前复核当前事实，不复核已拒绝的放大任务。
+          assert.deepStrictEqual(rebuilt, (archived && !legacy ? [] : [pair.d,pair.n]).concat(pair.n,pair.n));
+        }
       } finally {
-        taskRepository.listTrainableLiveTasks = saved.live; taskRepository.buildFeatureContextForTask = saved.build;
-        taskRepository.listArchivedTasks = saved.archived; mlBridge.setSchema = saved.setSchema;
+        taskRepository.listTrainableLiveTasks = saved.live;
+        taskRepository.listArchivedTasks = saved.archived;
+        taskRepository.buildFeatureContextForTask = saved.build;
+        config.prepareTrainingConfig = saved.prepare;
       }
-    });
+    }
 
-    await test('[T03b] 已归档的旧快照里即便带着特征，放大任务也进不了训练池（归档来源那一路）', async () => {
-      const pair = twins({ task_status: 'archived', process_code: 's4xproc2' });
-      const mlBridge = require(dist('services', 'ml-bridge-service')).mlBridgeService;
-      const trainer = require(dist('services', 'archive-training-service'));
-      const saved = { live: taskRepository.listTrainableLiveTasks, archived: taskRepository.listArchivedTasks, setSchema: mlBridge.setSchema };
-      const calls = [];
-      const archivedRow = (id, type) => ({
-        original_task_id: id, task_type: type, process_code: 's4xproc2',
-        snapshot_json: JSON.stringify({ feature_context: { features: { px_t: 100 }, labels: { px_y: 50 }, dq_flag_count: 0 } }),
-      });
-      try {
-        taskRepository.listTrainableLiveTasks = () => [];
-        mlBridge.setSchema = async (...args) => { calls.push(args); throw new Error('S4X 桩：不真训练'); };
-        taskRepository.listArchivedTasks = () => ({ tasks: [archivedRow(pair.d, DED)], total: 1 });
-        const onlyDed = await trainer.trainFromArchivedTasks({ purpose: 'RESEARCH', actor: { name: 'S4X' } });
-        assert.match(String(onlyDed.error), /未找到含特征的训练数据/);
-        assert.strictEqual(calls.length, 0);
-        taskRepository.listArchivedTasks = () => ({ tasks: [archivedRow(pair.n, 'current_optimization')], total: 1 });
-        await trainer.trainFromArchivedTasks({ purpose: 'RESEARCH', actor: { name: 'S4X' } }).catch(() => undefined);
-        assert.ok(calls.length >= 1, '普通归档任务照常入池');
-      } finally {
-        taskRepository.listTrainableLiveTasks = saved.live; taskRepository.listArchivedTasks = saved.archived; mlBridge.setSchema = saved.setSchema;
-      }
-    });
+    await test('[T03] 实时任务：放大孪生不能进入训练装配，普通任务特征与标签照常入池', () => probeTrainingPool(false));
+    await test('[T03b] 归档来源：完整契约直接读取、旧快照重算；两路都排除放大任务，保留普通任务', () => probeTrainingPool(true));
 
     await test('[T04] 相似案例：findSimilarArchivedTasks 不把放大任务当案例（放大任务自己也检索不到同类放大任务）；普通任务照常检索', () => {
       const proc = 's4xcbr';
@@ -247,8 +275,13 @@ async function main() {
       const d = mkTask(DED, { task_status: 'draft', process_code: proc });
       putProc(n, 'px_cur', 111, { sampled_at: '2026-09-01 08:00:00' });
       putProc(d, 'px_cur', 999, { sampled_at: '2026-09-02 08:00:00' });   // 放大任务的更新、更「新鲜」
-      const rows = db.prepare(sqlAfter('src/main/ipc/ml.ts', 'const latestRows = db.prepare(')).all(proc);
-      assert.deepStrictEqual(rows.filter(r => r.field_code === 'px_cur').map(r => r.actual_value), [111], '只剩普通任务的值，且放大任务的新值不得排到前面');
+      const other = mkTask('current_optimization', { task_status: 'draft', process_code: proc });
+      putProc(other, 'px_cur', 222, { sampled_at: '2026-09-03 08:00:00' });
+      const query = db.prepare(sqlAfter('src/main/ipc/ml.ts', 'const latestRows = db.prepare('));
+      const values = id => query.all(proc, id).filter(r => r.field_code === 'px_cur').map(r => r.actual_value);
+      assert.deepStrictEqual(values(n), [111], '指定普通任务的实测值不被同工艺更新值覆盖');
+      assert.deepStrictEqual(values(other), [222], '切换任务只取该任务的值');
+      assert.deepStrictEqual(values(d), [], '显式指定放大任务也不得作为当前工况');
     });
 
     await test('[T09] 预测—实绩看板与 TrustScore 校准报告：放大任务的预测 / 反馈不计入；普通孪生照常计入', () => {
@@ -306,7 +339,10 @@ async function main() {
       const { ruleRepository } = require(dist('repositories', 'rule-repository'));
       const { caseAutoSedimentationService } = require(dist('services', 'case-auto-sedimentation-service'));
       const n = mkTask('current_optimization'); const d = mkTask(DED);
-      assert.ok(ruleRepository.createCaseReviewFromTask(n), '普通任务照常生成案例复盘');
+      assert.strictEqual(ruleRepository.createCaseReviewFromTask(n), null, '无建议不能自动变成成功案例');
+      putRec(n, 's4x_case', 'increase', 'partially_accepted');
+      putRec(d, 's4x_case', 'increase', 'partially_accepted');
+      assert.strictEqual(ruleRepository.createCaseReviewFromTask(n)?.case_type, 'deviation', '普通任务只记录决策偏差');
       assert.strictEqual(ruleRepository.createCaseReviewFromTask(d), null, '放大任务不生成案例复盘');
       assert.strictEqual(db.prepare('SELECT COUNT(*) AS c FROM case_reviews WHERE linked_task_id=?').get(d).c, 0);
       const sedD = caseAutoSedimentationService.sediment(d, null);
@@ -318,6 +354,8 @@ async function main() {
     await test('[T14] 蒸馏语料：create 拒绝放大任务；读取口径（SFT / DPO / few-shot / 列表）排除放大任务的旁路行；普通任务的行照常', () => {
       const { distillationCorpusRepository: corpus } = require(dist('repositories', 'distillation-corpus-repository'));
       const n = mkTask('current_optimization'); const d = mkTask(DED);
+      const { qualify } = require('./fixtures/q163-corpus');
+      qualify(db, n); qualify(db, d);
       assert.throws(() => corpus.create({ task_id: d, usable_for_sft: true, desensitized_prompt: 'p' }), e => e.errorCode === 'SCALEUP_DEDUCTION_CORPUS_FORBIDDEN');
       assert.ok(corpus.create({ task_id: n, usable_for_sft: true, desensitized_prompt: 'p' }), '普通任务照常写语料');
       const raw = (id, tag) => db.prepare(`INSERT INTO distillation_corpus
@@ -368,10 +406,17 @@ async function main() {
       db.prepare("INSERT OR IGNORE INTO process_defs (process_code,process_name,is_builtin) VALUES (?, 'S4X SOP', 1)").run(proc);
       const n = mkTask('current_optimization', { process_code: proc, production_batch_id: 'B-S4X-N' });
       const d = mkTask(DED, { process_code: proc, production_batch_id: 'B-S4X-D' });
-      putProc(n, 'px_sop', 11); putProc(d, 'px_sop', 99);
-      putFeedback(n, { sample_class: 'A' }); putFeedback(d, { sample_class: 'A' });
-      const vals = db.prepare(sqlAround('src/services/sop-service.ts', 'WITH ranked_a_events AS (')).all(proc, 'px_sop', 'px_sop', 'px_sop').map(r => r.v);
-      assert.deepStrictEqual(vals, [11], '运行包络只含普通任务的批次值');
+      const other = mkTask('current_optimization', { process_code: 's4xproc2', production_batch_id: 'B-S4X-OTHER' });
+      for (const [id, value] of [[n,11],[d,99],[other,77]]) {
+        putProc(id, 'px_sop', value);
+        db.prepare("UPDATE task_process_metric_values SET unit='℃' WHERE task_id=? AND field_code='px_sop'").run(id);
+        putFeedback(id, { sample_class: 'A' });
+      }
+      const query = db.prepare(sqlAround('src/services/sop-service.ts', 'WITH ranked_a_events AS ('));
+      const values = (pc, unit) => query.all(pc, 'px_sop', unit, 'px_sop', unit, 'px_sop', unit).map(r => r.v);
+      assert.deepStrictEqual(values(proc, '℃'), [11], '运行包络只含本工艺普通任务的批次值，不取放大任务 99');
+      assert.deepStrictEqual(values('s4xproc2', '℃'), [77], '另一工艺的测点独立取值');
+      assert.deepStrictEqual(values(proc, 'MPa'), [], '单位不匹配不混入包络');
     });
 
     await test('[T18] 建议证据里的案例复盘：不引用放大任务的案例；普通任务的案例照常引用', () => {

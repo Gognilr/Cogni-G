@@ -466,11 +466,6 @@ export type {
   AccuracyBenchmarkResult,
 } from '../shared/contracts/accuracy-benchmark';
 export {
-  graphTaskGenerationService,
-  GraphTaskGenerationService,
-  GraphTaskGenerationError,
-} from './graph-task-generation-service';
-export {
   GRAPH_TASK_GENERATION_CONTRACT,
   graphTaskGenerationSha256,
   buildGraphTaskGenerationPreview,

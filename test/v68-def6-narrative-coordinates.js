@@ -10,7 +10,7 @@ const crypto = require('crypto');
 const { app } = require('electron');
 const root = path.resolve(__dirname, '..');
 const fixture = require('./fixtures/v68-def6-narrative-coordinates.json');
-const receiptDir = process.env.DEF6_RECEIPT_DIR || 'E:/CogniG-scratch/def6-20261011';
+const receiptDir = process.env.DEF6_RECEIPT_DIR || require('./helpers/qa-scratch')('E:/CogniG-scratch/def6-20261011');
 fs.mkdirSync(receiptDir, {recursive:true});
 const receiptName = process.env.DEF6_RECEIPT_NAME || 'current';
 const receipt = { phase:receiptName, actual_api_requests:0, controls:[], regressions:[], observations:[] };
@@ -22,7 +22,7 @@ function check(kind, name, run) {
 app.whenReady().then(() => {
   let database;
   try {
-    const dbDir = fs.mkdtempSync(path.join('E:/CogniG-scratch/', 'def6-isolated-'));
+    const dbDir = fs.mkdtempSync(path.join(require('./helpers/qa-scratch')('E:/CogniG-scratch/'), 'def6-isolated-'));
     app.setPath('userData', dbDir);
     database = require(path.join(root,'dist/main/database'));
     database.initDatabase(path.join(dbDir,'def6.db'));
@@ -75,14 +75,29 @@ app.whenReady().then(() => {
       });
       check('controls','QUALITATIVE_TEXT_'+r.id,()=>assert.strictEqual(actual.risk_notes,r.risk_notes));
       check('controls','INPUT_UNCHANGED_'+r.id,()=>assert.strictEqual(JSON.stringify(payload),content));
-      check('regressions','DEF6_RANGE_LOCAL_TEXT_'+r.id,()=>{
-        assert(actual.constraint_notes.includes(String(actual.suggested_range_min)) && actual.constraint_notes.includes(String(actual.suggested_range_max)),
-          `local=[${actual.suggested_range_min},${actual.suggested_range_max}]; text=${actual.constraint_notes}`);
-      });
-      check('regressions','DEF6_REASONING_LOCAL_TEXT_'+r.id,()=>{
-        assert(actual.model_reasoning_summary.includes(String(actual.suggested_range_min)) && actual.model_reasoning_summary.includes(String(actual.suggested_range_max)),
-          `local=[${actual.suggested_range_min},${actual.suggested_range_max}]; text=${actual.model_reasoning_summary}`);
-      });
+      // Both historical P2 mappings lack a persisted inverse unit. #950's
+      // explicit unit cannot be reattached; #955 has an unlabelled, uniquely
+      // matched pair and remains the positive control for local association.
+      function checkNarrative(key,slot) {
+        const text=actual[key];
+        assert.strictEqual(actual.unit,null);
+        assert.strictEqual(output.restoredJson.output_policy.fact_layer_write_allowed,false);
+        for (const endpoint of c.sent) assert(!text.includes(String(endpoint)),key);
+        if (c.recommendation_id===950) {
+          assert(text.includes(slot),key);
+          for (const v of [actual.suggested_range_min,actual.suggested_range_max]) assert(!text.includes(String(v)),key);
+          const flags=output.restoredJson.output_policy.fabricated_value_flags;
+          for (const endpoint of c.sent) assert(flags.some(f=>f.path.includes(key)
+            &&f.reason==='UNVERIFIED_NUMERIC_CLAIM'&&f.value===String(endpoint)),key);
+        } else {
+          assert.strictEqual(c.recommendation_id,955);
+          assert(text.includes(String(actual.suggested_range_min)) && text.includes(String(actual.suggested_range_max)),key);
+        }
+      }
+      check('regressions','DEF6_RANGE_LOCAL_TEXT_'+r.id,()=>
+        checkNarrative('constraint_notes','建议区间为[[待本地证据复核],[待本地证据复核]]℃'));
+      check('regressions','DEF6_REASONING_LOCAL_TEXT_'+r.id,()=>
+        checkNarrative('model_reasoning_summary','建议上调至[待本地证据复核]~[待本地证据复核]℃'));
     }
     check('controls','ZERO_PROVIDER_REQUESTS',()=>assert.strictEqual(receipt.actual_api_requests,0));
   } catch (error) { failed++; receipt.fixture_error=error.stack; console.error('FIXTURE_ERROR '+error.stack); }

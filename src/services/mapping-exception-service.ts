@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { UtcTimestamp } from '../shared/contracts/timestamp';
 import type { AutomaticMappingPlan } from '../shared/types/automatic-mapping';
 import { validateAutomaticMappingPlan } from './mapping-revision-service';
 import {
@@ -54,14 +55,14 @@ export const MappingExceptionListSchema = z.object({
   source_kind: SourceKindSchema.optional(),
   status: StatusSchema.optional(),
   exception_type: ExceptionTypeSchema.optional(),
-  profile_id: z.string().uuid().optional(),
+  profile_id: z.guid().optional(),
   assigned_to_me: z.boolean().optional(),
   unresolved_only: z.boolean().optional(),
   limit: z.number().int().min(1).max(200).optional(),
 }).strict().optional();
 
 export const MappingExceptionGetSchema = z.object({
-  exception_id: z.string().uuid(),
+  exception_id: z.guid(),
 }).strict();
 
 export const MaterializeReceiptExceptionsSchema = z.object({
@@ -72,13 +73,13 @@ export const SubmitMappingExceptionSchema = z.object({
   source_kind: z.enum(['DCS', 'LIMS']),
   source_reference: z.string().trim().min(1).max(512),
   import_batch_id: z.number().int().positive().nullable().optional(),
-  profile_id: z.string().uuid().nullable().optional(),
+  profile_id: z.guid().nullable().optional(),
   profile_version: z.number().int().positive().nullable().optional(),
   process_code: z.string().trim().min(1).max(128).regex(IDENTIFIER).nullable().optional(),
   exception_type: ExceptionTypeSchema,
   conflict_kind: z.string().trim().min(1).max(128).regex(IDENTIFIER),
   raw_tag: z.string().trim().min(1).max(256),
-  sampled_at: z.string().datetime().nullable().optional(),
+  sampled_at: UtcTimestamp.nullable().optional(),
   candidate_value: z.number().finite().nullable().optional(),
   source_unit: z.string().trim().min(1).max(64).nullable().optional(),
   candidates: z.array(CandidateSchema).max(3),
@@ -94,7 +95,7 @@ export const SubmitMappingExceptionSchema = z.object({
 });
 
 export const AssignMappingExceptionSchema = z.object({
-  exception_id: z.string().uuid(),
+  exception_id: z.guid(),
   expected_row_revision: z.number().int().positive(),
   assigned_to_user_id: z.number().int().positive(),
   assigned_to_name: z.string().trim().min(1).max(128),
@@ -102,7 +103,7 @@ export const AssignMappingExceptionSchema = z.object({
 }).strict();
 
 export const ProposeMappingRuleSchema = z.object({
-  exception_id: z.string().uuid(),
+  exception_id: z.guid(),
   expected_row_revision: z.number().int().positive(),
   field_code: z.string().trim().min(1).max(128).regex(IDENTIFIER),
   scale_factor: z.number().finite(),
@@ -113,12 +114,12 @@ export const ProposeMappingRuleSchema = z.object({
 }).strict();
 
 export const PreviewExceptionRuleImpactSchema = z.object({
-  exception_id: z.string().uuid(),
+  exception_id: z.guid(),
   expected_row_revision: z.number().int().positive(),
 }).strict();
 
 export const ApproveExceptionRuleSchema = z.object({
-  exception_id: z.string().uuid(),
+  exception_id: z.guid(),
   expected_row_revision: z.number().int().positive(),
   idempotency_key: z.string().trim().regex(IDEMPOTENCY_KEY),
   expected_mapping_revision: z.number().int().nonnegative(),
@@ -128,7 +129,7 @@ export const ApproveExceptionRuleSchema = z.object({
 }).strict();
 
 export const FinishMappingExceptionSchema = z.object({
-  exception_id: z.string().uuid(),
+  exception_id: z.guid(),
   expected_row_revision: z.number().int().positive(),
   resolution_note: z.string().trim().min(1).max(2000),
   outcome: z.enum(['RESOLVED', 'REJECTED']),
@@ -520,7 +521,7 @@ export class MappingExceptionService {
           mapping_revision: published.mapping_revision,
           snapshot_sha256: published.snapshot_sha256,
           selected_receipt_ids: [],
-          note: '规则发布不自动回灌；历史回执必须另行显式选择',
+          note: '规则发布后由持久重算作业自动补齐历史回执',
           row_revision: updated.row_revision,
         },
       });

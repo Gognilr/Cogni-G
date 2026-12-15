@@ -1,9 +1,12 @@
 import { getDatabase } from '../main/database';
+import { captureClosedReport } from '../services/closed-task-report';
 import { AnalysisTask } from '../shared/types';
 import { TaskType, TaskStatus, TaskSource, ConfidentialityLevel } from '../shared/enums';
 import { v4 as uuidv4 } from 'uuid';
 import { batchTraceService } from '../services/batch-trace-service';
 import { getActiveMode } from '../services/runtime-mode-service';
+import { buildFeatureContext, type TaskFeatureContext } from '../services/ml-task-feature-context';
+export { computeProcessDerivativeFeatures } from '../services/ml-task-feature-context';
 import { executeTaskCascade, previewTaskCascadeImpact, type CascadeImpactRow } from './task-cascade-policy';
 
 /**
@@ -18,57 +21,11 @@ export const SCALEUP_DEDUCTION_CREATE_GRANT: unique symbol = Symbol('scaleup-ded
 export const SCALEUP_DEDUCTION_MANUAL_CREATE_MESSAGE = '放大推演任务只能从放大推演页发起，不能手工新建；请到「放大推演」页选择起始级、目标级与基准任务。';
 export const SCALEUP_DEDUCTION_TYPE_LOCKED_MESSAGE = '放大推演任务的类型不能被改动（也不能把别的任务改成放大推演）；它的数值来自放大基准，混作普通任务会污染训练与案例。';
 
-/** 仅接受有限实数（拒绝 NaN/±Infinity/null/非数值），否则返回 null。 */
-function _numFinite(x: unknown): number | null {
-  return typeof x === 'number' && Number.isFinite(x) ? x : null;
-}
-
 /** P1：分页 limit 上界封顶——防渲染进程传入超大 limit 触发内存峰值。 */
 const MAX_PAGE_LIMIT = 500;
 function clampPageLimit(limit: unknown, fallback: number): number {
   const n = typeof limit === 'number' && Number.isFinite(limit) ? Math.floor(limit) : fallback;
   return Math.min(Math.max(1, n), MAX_PAGE_LIMIT);
-}
-
-/**
- * P6-1 时序导数特征（特征契约·训练侧）。
- *
- * ⚠ 公式必须与预测侧 ml/server.py 的 `_compute_derivative_features` 逐字一致
- * （训练/预测同提交对齐，错位是静默精度灾难）：
- *   {fc}__rate  = (t0 - t1) / dt
- *   {fc}__accel = (t0 - 2*t1 + t2) / dt^2
- *   {fc}__dev   = setpoint - actual            （有设定值与实测值时）
- * 其中：
- *   t0 = current_value（缺失回退 actual_value）；t1/t2 = T-1/T-2 历史切片；
- *   dt = sample_interval_mins（缺失/非正回退 120 分钟，与 DB 列默认一致）。
- * 任一输入缺失/非有限则不产出对应列——由 schema 对齐时中位数填充（新旧模型混用守卫已覆盖）。
- */
-export function computeProcessDerivativeFeatures(r: {
-  field_code: string;
-  actual_value: number | null;
-  current_value: number | null;
-  value_t_minus_1: number | null;
-  value_t_minus_2: number | null;
-  setpoint_value: number | null;
-  sample_interval_mins: number | null;
-}): Record<string, number> {
-  const out: Record<string, number> = {};
-  const cur = _numFinite(r.current_value);
-  const av = _numFinite(r.actual_value);
-  const t0 = cur !== null ? cur : av;
-  const t1 = _numFinite(r.value_t_minus_1);
-  const t2 = _numFinite(r.value_t_minus_2);
-  const sp = _numFinite(r.setpoint_value);
-  let dt = _numFinite(r.sample_interval_mins);
-  if (dt === null || dt <= 0) dt = 120;
-  if (t0 !== null && t1 !== null) {
-    out[`${r.field_code}__rate`] = (t0 - t1) / dt;
-    if (t2 !== null) out[`${r.field_code}__accel`] = (t0 - 2 * t1 + t2) / (dt * dt);
-  }
-  if (sp !== null && av !== null) {
-    out[`${r.field_code}__dev`] = sp - av;
-  }
-  return out;
 }
 
 export class TaskRepository {
@@ -742,96 +699,10 @@ export class TaskRepository {
     ).all(taskId, latest.dispatch_round) as Array<{ id: number; provider_id: string | null; model_name: string; status: string; recommendation_count: number; arbitration_score: number | null; arb_breakdown_json: string | null; error_message: string | null; dispatch_round: string | null; created_at: string }>;
   }
 
-  /**
-   * 构建任务的【原始】扁平特征 context，供 ML 训练跨任务复用。
-   *   features = 工艺参数 actual_value + 时序导数 + 原料指标 value_number + 周期轨迹特征
-   *   labels   = 产品质量 actual/current 值（模型预测目标）
-   *   dq_flag_count = 数据质量标记数（人工录入可信度特征）
-   * 全部为原始物理值——本地可信 ML 在原始空间训练/预测才自洽（脱敏仅用于外发）。
-   *
-   * 方案 A 解耦：本方法不再绑定"归档时刻"。归档（archiveTask）持久化它到 snapshot，
-   * 而"反馈完成/复盘完成"的活跃任务由 ML 训练侧现场调用本方法即时构建——
-   * 使 ML 飞轮不再依赖人工归档（归档回归"回收站/结案"语义）。
-   * 主表子表数据在反馈完成后已稳定，现场构建与归档快照特征契约逐字一致。
-   */
-  buildFeatureContextForTask(taskId: number): { features: Record<string, number>; labels: Record<string, number>; dq_flag_count: number } | null {
-    const db = getDatabase();
-    const task = this.getTaskById(taskId);
-    if (!task) return null;
-    // V6.8 S4-2a（§3.6）：放大推演任务的数值是起始规模基准值贴着目标级字段名，不是目标装置的真实观测——
-    // 归档快照与「反馈完成即训练」两条路径共用本方法，在这里返回 null 即两路都拿不到特征。
-    if (task.task_type === TaskType.SCALE_UP_DEDUCTION) return null;
-    try {
-      const features: Record<string, number> = {};
-      const labels: Record<string, number> = {};
-      // P6-1：拉取时序切片列以计算导数特征（不再用 actual_value IS NOT NULL 过滤——
-      // 即便实测值缺失，只要有 current_value/T-1 仍可产出 rate/accel）。
-      const pmRows = db.prepare(
-        `SELECT field_code, actual_value, current_value, value_t_minus_1, value_t_minus_2,
-                setpoint_value, sample_interval_mins, fluctuation_value
-           FROM task_process_metric_values WHERE task_id = ?`
-      ).all(taskId) as Array<{
-        field_code: string;
-        actual_value: number | null;
-        current_value: number | null;
-        value_t_minus_1: number | null;
-        value_t_minus_2: number | null;
-        setpoint_value: number | null;
-        sample_interval_mins: number | null;
-        fluctuation_value: number | null;
-      }>;
-      for (const r of pmRows) {
-        if (!r.field_code) continue;
-        // 基础特征：工艺参数实测值（与既有契约一致，仅在 actual_value 为数值时写入）
-        if (typeof r.actual_value === 'number' && Number.isFinite(r.actual_value)) {
-          features[r.field_code] = r.actual_value;
-        }
-        // V6.1 M9（window_feature_schema winfeat.v1 · window.std）：稳态窗落表把 std 写在
-        // fluctuation_value 列，任务训练特征必须产出 {fc}__std——historian 配对训练样本带
-        // 该列，预测侧 _extract_feature_row 也读同列产出同键；任务路径不产出就是三侧契约
-        // 断点（训练有 __std 而预测/任务训练静默缺失）。
-        if (typeof r.fluctuation_value === 'number' && Number.isFinite(r.fluctuation_value)) {
-          features[`${r.field_code}__std`] = r.fluctuation_value;
-        }
-        // P6-1 时序导数三族（公式与预测侧 ml/server.py 逐字一致）
-        const deriv = computeProcessDerivativeFeatures(r);
-        for (const k of Object.keys(deriv)) features[k] = deriv[k];
-      }
-      const rmRows = db.prepare(
-        'SELECT field_code, value_number FROM task_raw_material_metric_values WHERE task_id = ? AND value_number IS NOT NULL'
-      ).all(taskId) as Array<{ field_code: string; value_number: number }>;
-      for (const r of rmRows) if (typeof r.value_number === 'number') features[r.field_code] = r.value_number;
-      const prRows = db.prepare(
-        'SELECT field_code, actual_value_number, current_value_number FROM task_product_result_values WHERE task_id = ?'
-      ).all(taskId) as Array<{ field_code: string; actual_value_number: number | null; current_value_number: number | null }>;
-      for (const r of prRows) {
-        const v = r.actual_value_number ?? r.current_value_number;
-        if (typeof v === 'number') labels[r.field_code] = v;
-      }
-      const dqCount = (db.prepare('SELECT COUNT(*) as cnt FROM task_data_quality_flags WHERE task_id = ?').get(taskId) as { cnt: number }).cnt;
-      // P0-D2：周期轨迹特征——任务关联了已结束周期时，合并 cycle_features 缓存
-      // （{field_code}__cyc_max/__cyc_min/__cyc_mean/__cyc_rise_rate/__cyc_integral，
-      // 与预测侧 ml/server.py 的 _CYC_TRAJ_SUFFIXES 逐字一致，特征契约，永不改名）。
-      if (task.cycle_id != null) {
-        const cfRows = db.prepare(
-          'SELECT field_code, features_json FROM cycle_features WHERE cycle_id = ?'
-        ).all(task.cycle_id) as Array<{ field_code: string; features_json: string }>;
-        for (const r of cfRows) {
-          if (!r.field_code) continue;
-          let stats: { max?: number; min?: number; mean?: number; rise_rate?: number; integral?: number };
-          try { stats = JSON.parse(r.features_json); } catch { continue; }
-          if (typeof stats.max === 'number') features[`${r.field_code}__cyc_max`] = stats.max;
-          if (typeof stats.min === 'number') features[`${r.field_code}__cyc_min`] = stats.min;
-          if (typeof stats.mean === 'number') features[`${r.field_code}__cyc_mean`] = stats.mean;
-          if (typeof stats.rise_rate === 'number') features[`${r.field_code}__cyc_rise_rate`] = stats.rise_rate;
-          if (typeof stats.integral === 'number') features[`${r.field_code}__cyc_integral`] = stats.integral;
-        }
-      }
-      return { features, labels, dq_flag_count: dqCount };
-    } catch (e) {
-      console.warn('[buildFeatureContextForTask] 构建特征 context 失败:', e);
-      return null;
-    }
+  /** 归档快照与即时训练调用同一原始物理特征装配器；预测也复用，不触碰脱敏包。 */
+  buildFeatureContextForTask(taskId: number): TaskFeatureContext | null {
+    try { return buildFeatureContext(getDatabase(), taskId); }
+    catch (error) { console.warn('[buildFeatureContextForTask] 读取训练特征失败:', error); return null; }
   }
 
   /**
@@ -858,7 +729,7 @@ export class TaskRepository {
    * snapshot_json 中保存整个任务快照（含 recommendations、feedbacks 计数摘要），
    * 便于归档后查阅而无需关联多张子表。
    */
-  archiveTask(taskId: number, archivedBy: string): { success: boolean; error?: string } {
+  archiveTask(taskId: number, archivedBy: string, justTransitioned = false): { success: boolean; error?: string } {
     const db = getDatabase();
     const task = this.getTaskById(taskId);
     if (!task) return { success: false, error: '任务不存在' };
@@ -866,33 +737,29 @@ export class TaskRepository {
       return { success: false, error: `任务状态 ${task.task_status} 不允许归档，需为 review_completed` };
     }
 
-    // #11 幂等：归档表已有该任务行(如曾结案→复活回草稿→再次走完流程)时，
-    // 不再直接报错(旧逻辑 return {success:false} 不抛错，外层事务不回滚→主表状态
-    // 已被改成 archived 却无新归档行，数据不一致)。改为事务内 delete+insert 刷新快照。
-    const existing = db.prepare('SELECT id FROM analysis_tasks_archive WHERE original_task_id = ?').get(taskId) as { id: number } | undefined;
-
-    // 构建快照摘要
-    const recCount = (db.prepare('SELECT COUNT(*) as cnt FROM recommendations WHERE task_id = ?').get(taskId) as { cnt: number }).cnt;
-    const feedCount = (db.prepare('SELECT COUNT(*) as cnt FROM execution_feedbacks WHERE task_id = ?').get(taskId) as { cnt: number }).cnt;
-
-    // 方案① + Item 2：持久化【原始】扁平特征 context，供 ML 训练跨任务复用。
-    // 构建逻辑已抽出为 buildFeatureContextForTask()，归档与"反馈完成即可训练"两处共用同一契约。
-    const featureContext = this.buildFeatureContextForTask(taskId);
-
-    const snapshot = JSON.stringify({
-      task_code: task.task_code,
-      task_type: task.task_type,
-      target_summary: task.target_summary,
-      recommendation_count: recCount,
-      feedback_count: feedCount,
-      archived_at: new Date().toISOString(),
-      feature_context: featureContext,
-    });
-
+    // 结案是一次性事件。旧归档不以今天的依据回填；合法内部复活沿用原清理路径。
+    if (justTransitioned && (!db.inTransaction || task.task_status !== TaskStatus.ARCHIVED)) {
+      throw new Error('REPORT_CLOSE_TRANSACTION_REQUIRED');
+    }
     const doArchive = db.transaction(() => {
-      if (existing) {
-        db.prepare('DELETE FROM analysis_tasks_archive WHERE original_task_id = ?').run(taskId);
+      const existing = db.prepare('SELECT id FROM analysis_tasks_archive WHERE original_task_id = ?').get(taskId);
+      if (task.task_status === TaskStatus.ARCHIVED && !justTransitioned) {
+        if (existing) return;
+        throw new Error('REPORT_HISTORICAL_BACKFILL_FORBIDDEN');
       }
+      if (existing) throw new Error('REPORT_ARCHIVE_CONFLICT');
+      const now = new Date().toISOString();
+      const snapshot = JSON.stringify({
+        task_code: task.task_code,
+        task_type: task.task_type,
+        target_summary: task.target_summary,
+        recommendation_count: (db.prepare('SELECT COUNT(*) AS n FROM recommendations WHERE task_id=?').get(taskId) as {n:number}).n,
+        feedback_count: (db.prepare('SELECT COUNT(*) AS n FROM execution_feedbacks WHERE task_id=?').get(taskId) as {n:number}).n,
+        archived_at: now,
+        feature_context: this.buildFeatureContextForTask(taskId),
+        closed_report: captureClosedReport(taskId, now),
+      });
+
       db.prepare(`
         INSERT INTO analysis_tasks_archive (
           original_task_id, task_code, task_name, task_type, task_source,
@@ -913,7 +780,6 @@ export class TaskRepository {
         task.process_code ?? null
       );
       // 更新主表状态为 archived
-      const now = new Date().toISOString();
       db.prepare('UPDATE analysis_tasks SET task_status = ?, updated_at = ? WHERE id = ?').run('archived', now, taskId);
     });
 
@@ -982,8 +848,14 @@ export class TaskRepository {
     const offset = Math.max(0, params.offset ?? 0);
 
     const countRow = db.prepare(`SELECT COUNT(*) as count FROM analysis_tasks_archive ${whereClause}`).get(...values) as { count: number };
+    // 对列表和训练端仍只投影原有摘要；不可通过通用归档列表取出正文或附录。
     const rows = db.prepare(
-      `SELECT * FROM analysis_tasks_archive ${whereClause} ORDER BY archived_at DESC LIMIT ? OFFSET ?`
+      `SELECT id,original_task_id,task_code,task_name,task_type,task_source,linked_batch_code,
+          plant_code,shift_code,operator_name,creator_name,creator_user_id,confidentiality_level,task_status,
+          target_summary,constraint_summary,expert_note,review_status,feedback_status,task_created_at,task_updated_at,
+          archived_by,archived_at,process_code,
+          CASE WHEN json_valid(snapshot_json) THEN json_remove(snapshot_json,'$.closed_report') ELSE NULL END AS snapshot_json
+        FROM analysis_tasks_archive ${whereClause} ORDER BY archived_at DESC LIMIT ? OFFSET ?`
     ).all(...values, limit, offset) as Array<Record<string, unknown>>;
 
     return { tasks: rows, total: countRow.count };
