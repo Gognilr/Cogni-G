@@ -2299,7 +2299,7 @@ window.submitFeedback = async function(taskId) {
   if (state.batch) {
     var form = state.dialog.querySelector('#fbEvidence');
     try { evidence = _fbReadEvidence(form); }
-    catch (e) { if (form) form.open = true; showToast(e.message, 'error'); return; }
+    catch (e) { if (form) form.open = true; showToast(gwApiErr(e, t('操作失败')), 'error'); return; }
   }
   state.busy = true;
   var fields = Array.from(state.dialog.querySelectorAll('textarea,input')).filter(function(field) { return !field.readOnly; });

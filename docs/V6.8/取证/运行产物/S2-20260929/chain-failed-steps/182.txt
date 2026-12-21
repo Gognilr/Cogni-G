@@ -1,6 +1,0 @@
-$ .\ml\.venv\Scripts\python.exe test\v67-j49-window-std-runtime.py
-
---- stderr ---
-bash: line 1: .ml.venvScriptspython.exe: command not found
-
-exit=127

@@ -2,6 +2,21 @@
 
 /** Only for isolated historical-schema drill copies, never a product upgrade/backfill. */
 module.exports = function reverseV117Fixture(db, migrations) {
+  const hasCol = (tbl, col) => db.prepare(`PRAGMA table_info(${tbl})`).all().some(c => c.name === col);
+  const hasTbl = (tbl) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(tbl);
+  const v7Reverse = [
+    [() => hasTbl('scaleup_morris_runs'), migrations.V131_REVERSE_SQL],
+    [() => hasTbl('lab_receipt_snapshots'), migrations.V130_REVERSE_SQL],
+    [() => hasTbl('task_knowledge_notes'), migrations.V129_REVERSE_SQL],
+    [() => hasTbl('lab_verifier_grants'), migrations.V128_REVERSE_SQL],
+    [() => true, migrations.V127_REVERSE_SQL],
+    [() => hasCol('prediction_observations', 'actual_capture_method'), migrations.V126_REVERSE_SQL],
+    [() => true, migrations.V125_REVERSE_SQL],
+    [() => hasTbl('mapping_change_proposals'), migrations.V123_REVERSE_SQL],
+  ];
+  for (const [pred, sql] of v7Reverse) {
+    if (sql && pred()) db.exec(sql);
+  }
   if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='historian_field_keys'").get()) {
     const n=db.prepare('SELECT COUNT(*) n FROM historian_observations').get().n;
     if(n) require('node:assert/strict').throws(()=>migrations.reverseV119ForTest(db),/拒绝/);

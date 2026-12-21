@@ -1,5 +1,5 @@
 import { ipcMain } from 'electron';
-import { createHash } from 'crypto';
+import { contentSha256 } from '../../shared/contracts/canonical-hash';
 import { productionBatchAccessService } from '../../services/production-batch-access-service';
 import { auditRepository } from '../../repositories/audit-repository';
 import type { DataQualityFlag } from '../../shared/types';
@@ -130,9 +130,9 @@ export function registerProcessHandlers(ctx: IpcContext): void {
     return user;
   }
 
-  const fingerprint = (row: DataQualityFlag) => createHash('sha256').update(JSON.stringify([
+  const fingerprint = (row: DataQualityFlag) => contentSha256([
     row.task_id, row.id, row.field_code, row.quality_type, row.quality_note, row.affected_duration_minutes,
-  ])).digest('hex');
+  ]);
   function canRemoveFlag(user: FlagSession, row: DataQualityFlag) {
     const entry = manualFlags.get(user)?.get(row.id);
     return !!entry && entry.database === getDatabase() && entry.fingerprint === fingerprint(row) &&

@@ -220,12 +220,18 @@ class ParameterBoundaryCardService {
     const limitRows = (tableExists(db, 'industrial_limits')
       ? db.prepare('SELECT param_code, param_name, min_value, max_value, unit FROM industrial_limits WHERE enabled = 1 ORDER BY param_code ASC').all()
       : []) as LimitRow[];
+    const conflictFields = new Set(
+      set.failure_codes
+        .filter(code => code.startsWith('CONSTRAINT_CONFLICT:'))
+        .map(code => code.slice('CONSTRAINT_CONFLICT:'.length)),
+    );
     for (const limit of limitRows) {
       const compiled = compiledBySource.get(`industrial_limits|${limit.param_code}`) ?? [];
       const blocked = compiled.find(c => c.status === 'BLOCKED' || c.reason);
+      const problem = problemOf(blocked) ?? (conflictFields.has(limit.param_code) ? 'range_conflict' : null);
       push(limit.param_code, baseItem({
         item_id: `physical_limit|${limit.param_code}`, type: 'physical_limit', hard: true,
-        problem: problemOf(blocked), lower: limit.min_value, upper: limit.max_value, unit: textOrNull(limit.unit),
+        problem, lower: limit.min_value, upper: limit.max_value, unit: textOrNull(limit.unit),
         source_name: textOrNull(limit.param_name), compiled: compiled.length > 0,
         source: { source_type: 'industrial_limits', source_id: limit.param_code },
         editor: { kind: 'industrial_limit', param_code: limit.param_code, param_name: limit.param_name, min_value: limit.min_value, max_value: limit.max_value, unit: textOrNull(limit.unit) },

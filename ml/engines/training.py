@@ -762,7 +762,7 @@ class TrainingEngine:
                 return {'ok':False,'code':'TRAINING_CONFIG_REVISION_MISMATCH','error':'训练配置已变更或尚未由主进程确认'}
             try: captured = run_config(self._schema_override, validation_override)
             except ValueError as exc: return {'ok':False,'code':str(exc),'error':'临时验证策略不符合已审配置'}
-            if self._status == self.STATUS_TRAINING:
+            if getattr(self, '_status', self.STATUS_IDLE) == self.STATUS_TRAINING:
                 return {'ok': False, 'error': '已有训练进行中，未写入数据池；请稍后重试'}
             publication_token = self._generation_store.token()
             captured_revision = self._config_revision or 0
@@ -894,7 +894,7 @@ class TrainingEngine:
             if run_id in self._excel_outcomes:
                 return {'ok': True, 'process_code': self._process_code, 'training_run_id': run_id,
                         'message': '本次 Excel 训练已受理'}
-            if self._status == self.STATUS_TRAINING:
+            if getattr(self, '_status', self.STATUS_IDLE) == self.STATUS_TRAINING:
                 return {'ok': False, 'error': '本工艺已有训练进行中，请稍后'}
             publication_token = self._generation_store.token()
             self._status = self.STATUS_TRAINING
@@ -937,7 +937,7 @@ class TrainingEngine:
     def clear_data(self) -> dict:
         """Reset current ML data and eligibility; retain historical files as inert evidence."""
         with self._lock:
-            if self._status == self.STATUS_TRAINING:
+            if getattr(self, '_status', self.STATUS_IDLE) == self.STATUS_TRAINING:
                 return {'ok': False, 'error': '训练进行中，无法清空'}
             self._generation_store.deactivate(revoke_archives=True)
             self._model_state_epoch += 1
@@ -3790,7 +3790,7 @@ class TrainingEngine:
         with self._lock:
             if config_revision is not None and not valid_revision(config_revision):
                 return {'ok':False,'code':'TRAINING_CONFIG_REVISION_REQUIRED','error':'配置版本无效'}
-            if self._status == self.STATUS_TRAINING:
+            if getattr(self, '_status', self.STATUS_IDLE) == self.STATUS_TRAINING:
                 return {'ok':False,'code':'TRAINING_CONFIG_BUSY','error':'训练正在使用已确认配置'}
             if not feature_cols or not label_cols:
                 next_schema = None
@@ -3821,7 +3821,7 @@ class TrainingEngine:
             self._schema_override = next_schema
             self._config_revision = config_revision
             self._config_confirmed = config_revision is not None
-        return {'ok': True, 'process_code':self._process_code, 'config_revision':config_revision, 'feature_count': len(feature_cols), 'label_count': len(label_cols),
+        return {'ok': True, 'process_code': getattr(self, '_process_code', None), 'config_revision':config_revision, 'feature_count': len(feature_cols), 'label_count': len(label_cols),
                 'model_type': model_type,
                 'monotonic_features': len(monotonic or {}),
                 'hyperparam_search': bool(hyperparam_search),

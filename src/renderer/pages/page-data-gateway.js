@@ -767,7 +767,7 @@ window.dgDoImport = async function () {
   if (!_dgPreview) return;
   // Q-134：能不能导入先判（表头对应是否已确认），不要让人输完密码、勾完核验才被告知
   var planPre = _dgBatchImportPlan(_dgPreview);
-  if (!planPre.ok) { showToast(planPre.message, 'error'); return; }
+  if (!planPre.ok) { showToast(gwApiErr(planPre, t('生成映射计划失败')), 'error'); return; }
   var token = await _dgRequestToken();
   if (!token) return;
   var layoutEl = document.querySelector('input[name="dgLayout"]:checked');

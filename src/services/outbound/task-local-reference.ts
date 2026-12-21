@@ -2,7 +2,7 @@
  * W5-2 · Q184：本机参考只在直连的最后一步加入一次，绝不修改通用请求、
  * 预览、图谱证据、诊断/工具对话或训练输入。队列保留会话约束，不保存笔记。
  */
-import { createHash } from 'crypto';
+import { contentSha256 } from '../../shared/contracts/canonical-hash';
 import type { ModelCallConfig } from '../external-model-call-service';
 import type { ModelProviderConfig } from '../model-config-service';
 import { isLiteralLoopback } from '../routing-lock';
@@ -22,7 +22,7 @@ export interface TaskReferenceGuard {
   tokenLimit: number;
 }
 
-const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const digest = (value: unknown) => contentSha256(value);
 const marker = 'TASK_LOCAL_REFERENCE';
 function unavailable(): never {
   throw new OutboundPreviewRejectedError('本任务参考笔记、权限或本机模型已变化，请重新发起分析。');

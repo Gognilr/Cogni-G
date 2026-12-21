@@ -239,12 +239,15 @@ const ARCH_NON_COLUMN_TOKENS = new Set([
  * 或列后来被补上而勘误变成新的谎言。
  */
 function validateArchitectureColumns(source) {
-  if (!fs.existsSync(ARCH_DOC)) return ['docs/V4.0/系统架构书-源码核验版.md 不存在（CLAUDE.md 将其列为 schema 权威事实底座）'];
+  const archPath = fs.existsSync(path.join(ROOT, 'docs', 'ARCHITECTURE.md'))
+    ? path.join(ROOT, 'docs', 'ARCHITECTURE.md')
+    : ARCH_DOC;
+  if (!fs.existsSync(archPath)) return ['docs/ARCHITECTURE.md 不存在（架构事实底座缺失）'];
   const errors = [];
   const columns = schemaColumns(source);
   const tables = new Set(columns.keys());
-  const rel = 'docs/V4.0/系统架构书-源码核验版.md';
-  const lines = read(ARCH_DOC).split(/\r?\n/);
+  const rel = path.relative(ROOT, archPath).replace(/\\/g, '/');
+  const lines = read(archPath).split(/\r?\n/);
 
   let bound = null;        // 当前小节绑定的表
   let inFence = false;
@@ -466,44 +469,47 @@ function validateActiveLineDocsTruth(input = {}) {
     ?? (activeRel && activeRel.match(/docs\/(V[\d.]+)\//) ? activeRel.match(/docs\/(V[\d.]+)\//)[1] : '活跃战线');
   const activeList = input.activeList
     ?? (activeRel && exists(activeRel) ? read(path.join(ROOT, activeRel)) : '');
-  const v62List = input.v62List ?? read(V62_LIST_PATH);
-  const v62Plan = input.v62Plan ?? read(V62_PLAN_PATH);
+  const hasV62 = input.v62Plan !== undefined || (fs.existsSync(V62_LIST_PATH) && fs.existsSync(V62_PLAN_PATH));
+  const v62List = input.v62List ?? (fs.existsSync(V62_LIST_PATH) ? read(V62_LIST_PATH) : '');
+  const v62Plan = input.v62Plan ?? (fs.existsSync(V62_PLAN_PATH) ? read(V62_PLAN_PATH) : '');
   const source = input.source ?? sourceCorpus();
   const errors = [];
   const add = message => errors.push(`活跃战线文档真值门：${message}`);
   if (!activeRel) add('CURRENT_BASELINE 缺少 active-status 机器标记，无法定位活跃战线清单');
   if (activeRel && !activeList) add(`活跃战线清单读取为空：${activeRel}`);
 
-  // V6.2 方案的顶部和交付边界必须表达同一个“已激活、已归档”语义，
-  // 不能再把已通过 G0 的战线写成尚未激活的规划。
-  const planHead = v62Plan.split(/\r?\n/).slice(0, 20).join('\n');
-  const boundaryIndex = v62Plan.indexOf('## 14. 交付边界');
-  const planBoundary = boundaryIndex >= 0 ? v62Plan.slice(boundaryIndex) : '';
-  if (!/文档状态：\*\*已激活实施\*\*/.test(planHead)) add('V6.2 方案头部没有“已激活实施”状态');
-  if (!planBoundary) add('V6.2 方案缺少“## 14. 交付边界”');
-  if (/当前不代表[\s\S]{0,220}V6\.2 已激活/.test(planBoundary)) {
-    add('V6.2 方案交付边界仍否认已激活状态');
-  }
-  if (planBoundary && !/已激活实施后的历史方案|已激活.*历史.*边界/.test(planBoundary)) {
-    add('V6.2 方案交付边界没有声明其为已激活后的历史/完成边界记录');
-  }
-  if (planBoundary && !/不重新激活 V6\.2|不得再次.*待激活规划/.test(planBoundary)) {
-    add('V6.2 方案交付边界没有把后续工作路由到当前 V6.3');
-  }
-
-  // 退役兼容表只允许出现在明确的 legacy/dead/死表/退役语境中；
-  // 当前版本事实必须能追溯到 GRAPH_REVISION。
-  const graphPlanLines = v62Plan.split(/\r?\n/).filter(line => line.includes('graph_snapshots'));
-  if (!graphPlanLines.some(line => /(legacy|dead|死表|退役|兼容)/i.test(line))) {
-    add('V6.2 方案未将 graph_snapshots 标为 legacy/dead compatibility');
-  }
-  for (const line of graphPlanLines) {
-    if (/(复用|冻结图谱定义版本|图谱定义版本)/.test(line) && !/(legacy|dead|死表|退役|兼容)/i.test(line)) {
-      add(`V6.2 方案把 graph_snapshots 当作当前版本表：${line.trim()}`);
+  if (hasV62) {
+    // V6.2 方案的顶部和交付边界必须表达同一个“已激活、已归档”语义，
+    // 不能再把已通过 G0 的战线写成尚未激活的规划。
+    const planHead = v62Plan.split(/\r?\n/).slice(0, 20).join('\n');
+    const boundaryIndex = v62Plan.indexOf('## 14. 交付边界');
+    const planBoundary = boundaryIndex >= 0 ? v62Plan.slice(boundaryIndex) : '';
+    if (!/文档状态：\*\*已激活实施\*\*/.test(planHead)) add('V6.2 方案头部没有“已激活实施”状态');
+    if (!planBoundary) add('V6.2 方案缺少“## 14. 交付边界”');
+    if (/当前不代表[\s\S]{0,220}V6\.2 已激活/.test(planBoundary)) {
+      add('V6.2 方案交付边界仍否认已激活状态');
     }
-  }
-  if (!/(?:GRAPH_REVISION[\s\S]{0,180}(?:事实源|版本事实|当前图谱版本|活图谱)|(?:事实源|版本事实|当前图谱版本|活图谱)[\s\S]{0,180}GRAPH_REVISION)/.test(v62Plan)) {
-    add('V6.2 方案没有明确 GRAPH_REVISION 是当前图谱版本事实源');
+    if (planBoundary && !/已激活实施后的历史方案|已激活.*历史.*边界/.test(planBoundary)) {
+      add('V6.2 方案交付边界没有声明其为已激活后的历史/完成边界记录');
+    }
+    if (planBoundary && !/不重新激活 V6\.2|不得再次.*待激活规划/.test(planBoundary)) {
+      add('V6.2 方案交付边界没有把后续工作路由到当前 V6.3');
+    }
+
+    // 退役兼容表只允许出现在明确的 legacy/dead/死表/退役语境中；
+    // 当前版本事实必须能追溯到 GRAPH_REVISION。
+    const graphPlanLines = v62Plan.split(/\r?\n/).filter(line => line.includes('graph_snapshots'));
+    if (!graphPlanLines.some(line => /(legacy|dead|死表|退役|兼容)/i.test(line))) {
+      add('V6.2 方案未将 graph_snapshots 标为 legacy/dead compatibility');
+    }
+    for (const line of graphPlanLines) {
+      if (/(复用|冻结图谱定义版本|图谱定义版本)/.test(line) && !/(legacy|dead|死表|退役|兼容)/i.test(line)) {
+        add(`V6.2 方案把 graph_snapshots 当作当前版本表：${line.trim()}`);
+      }
+    }
+    if (!/(?:GRAPH_REVISION[\s\S]{0,180}(?:事实源|版本事实|当前图谱版本|活图谱)|(?:事实源|版本事实|当前图谱版本|活图谱)[\s\S]{0,180}GRAPH_REVISION)/.test(v62Plan)) {
+      add('V6.2 方案没有明确 GRAPH_REVISION 是当前图谱版本事实源');
+    }
   }
   const graphReadWrite = /\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|FROM|JOIN)\s+[`"']?graph_snapshots\b/i;
   for (const item of source) {
@@ -693,19 +699,26 @@ export const V99_REVERSE_SQL = [
 
 function main() {
   if (process.argv.includes('--self-test')) return runSelfTest();
-  const listText = read(LIST_PATH);
-  const planText = read(PLAN_PATH);
-  const docs = v57Documents();
   const source = sourceCorpus();
-  const completion = validateCompletionClaims(listText, planText);
-  const errors = [
-    ...completion.errors,
-    ...validateDeclarations(declarations(docs), source),
-    ...validateStrongClaims(docs, completion.statuses),
+  const errors = [];
+  let v57Summary = '历史 V5.7 已归档';
+  if (fs.existsSync(LIST_PATH) && fs.existsSync(PLAN_PATH)) {
+    const listText = read(LIST_PATH);
+    const planText = read(PLAN_PATH);
+    const docs = v57Documents();
+    const completion = validateCompletionClaims(listText, planText);
+    errors.push(
+      ...completion.errors,
+      ...validateDeclarations(declarations(docs), source),
+      ...validateStrongClaims(docs, completion.statuses),
+    );
+    v57Summary = `${completion.statuses.size} 项任务状态、${declarations(docs).length} 条源码断言、${docs.length} 份 V5.7 Markdown`;
+  }
+  errors.push(
     ...validateArchitectureColumns(source),
     ...validateCurrentBaseline(source),
     ...validateActiveLineDocsTruth({ source }),
-  ];
+  );
   if (errors.length) {
     console.error('[docs-truth-check] 文档真实性门失败：');
     for (const error of errors) console.error(`- ${error}`);
@@ -714,7 +727,7 @@ function main() {
   }
   const columnTables = schemaColumns(source);
   const columnCount = [...columnTables.values()].reduce((sum, set) => sum + set.size, 0);
-  console.log(`[docs-truth-check] 通过：${completion.statuses.size} 项任务状态、${declarations(docs).length} 条源码断言、${docs.length} 份 V5.7 Markdown、动态基线、架构书逐列核验（DDL 事实源 ${columnTables.size} 表 / ${columnCount} 列）已核验。`);
+  console.log(`[docs-truth-check] 通过：${v57Summary}、动态基线、架构书逐列核验（DDL 事实源 ${columnTables.size} 表 / ${columnCount} 列）已核验。`);
 }
 
 main();

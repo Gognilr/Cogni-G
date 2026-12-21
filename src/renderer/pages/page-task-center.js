@@ -1060,7 +1060,7 @@ function _ctTaskPredictionReceipt(r,taskId,processCode) {
   else if(r.state!=='recorded'||r.process_code!==processCode||!Array.isArray(r.targets)||!r.targets.length)html+=msg('记录来源无法核实，不显示数值。');
   else {
     html+='<p class="meta-row">'+tr('预测记录')+' #'+escapeHtml(r.receipt_id)+' · '+tr('模型训练版本')+' '+escapeHtml(r.training_run_id)+' · '+escapeHtml(formatUtcDate(r.computed_at))+'</p>'+msg('以下为该次计算，不代表某次决策已经采纳。')+
-      '<table class="data-table metric-table"><thead><tr><th>'+tr('预测目标')+'</th><th>'+tr('预测值')+'</th><th>'+tr('原始分位数（q10 / q90）')+'</th><th>'+tr('留存校准区间（覆盖率未核实）')+'</th></tr></thead><tbody>';
+      '<table class="data-table metric-table"><thead><tr><th>'+tr('预测目标')+'</th><th class="col-num">'+tr('预测值')+'</th><th>'+tr('原始分位数（q10 / q90）')+'</th><th>'+tr('留存校准区间（覆盖率未核实）')+'</th></tr></thead><tbody>';
     r.targets.forEach(function(a){html+='<tr><td>'+escapeHtml(a.label)+'</td><td class="mono-num">'+value(a.point,a.code)+(a.unit?' '+escapeHtml(a.unit):'')+'</td><td>'+range(a.quantile,a.code)+'</td><td>'+range(a.calibrated,a.code)+'</td></tr>';});
     html+='</tbody></table>';
     var comparison=r.feedback_comparison;
@@ -1073,7 +1073,7 @@ function _ctTaskPredictionReceipt(r,taskId,processCode) {
         evidence+='<tr><td>'+escapeHtml(a.label)+'</td><td>'+value(found[0].actual,a.code)+unit+'</td><td>'+value(found[0].delta,a.code)+unit+'</td></tr>';
       });
       if(evidence)html+='<p class="meta-row">'+tr('本次反馈对照（仅监测，不改写原预测）')+' #'+escapeHtml(comparison.feedback_id)+'</p>'+
-        '<table class="data-table metric-table"><thead><tr><th>'+tr('预测目标')+'</th><th>'+tr('反馈实绩')+'</th><th>'+tr('偏差（实绩减原预测）')+'</th></tr></thead><tbody>'+evidence+'</tbody></table>';
+        '<table class="data-table metric-table"><thead><tr><th>'+tr('预测目标')+'</th><th class="col-num">'+tr('反馈实绩')+'</th><th class="col-num">'+tr('偏差（实绩减原预测）')+'</th></tr></thead><tbody>'+evidence+'</tbody></table>';
     }
     r.targets.forEach(function(a){
       var exp=a.attribution||{},rows=exp.features||[],local=exp.kind==='local_shap';

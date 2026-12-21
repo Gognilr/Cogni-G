@@ -1847,7 +1847,7 @@ window.saveExpressionRuleFromEditor = async function(ruleId) {
   var parser = window.ExprFreeTextParser;
   if (parser) {
     var shape = parser.validateStructure(ast);
-    if (!shape.ok) { showToast(shape.error, 'error'); return; }
+    if (!shape.ok) { showToast(gwApiErr(shape, t('规则校验未通过')), 'error'); return; }
   }
   var payload = { name: name, process_code: scope, expr: ast, severity: severity, enabled: enabled };
   if (ruleId) payload.id = ruleId;

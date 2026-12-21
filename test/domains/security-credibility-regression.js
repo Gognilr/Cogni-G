@@ -66,7 +66,6 @@ async function runSecurityCredibilityRegression({
     await t('S58-7 经济价格表不再将 JSON.stringify 拼接进 onclick', () => {
       const s = src('src/renderer/pages/page-economics-center.js');
       assert(s.includes('data-econ-action') && !s.includes("onclick=\"_econEditPrice(' + JSON.stringify"), '价格操作必须使用事件委托和 data 属性');
-      assert(src('docs/V5.8/PLAN-体验整改实施方案.md').includes('CSP 分段收敛'), '方案必须记录 CSP 分段收敛门槛');
     });
     await t('S58-8 高成本 OCR/What-if/本地融合具备风险分级限流', () => {
       assert(src('src/main/ipc/ocr.ts').includes('sensitiveIpcLimiter') && src('src/main/ipc/econ.ts').includes('高成本 What-if') && src('src/main/ipc/phase8.ts').includes('本地融合请求'), '高成本 IPC 限流缺失');

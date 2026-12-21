@@ -58,7 +58,15 @@ jobs:
 
       - name: Run complete nightly layer with evidence
         shell: pwsh
-        run: node scripts/ci-evidence-runner.js --layer nightly --output .ci-evidence/nightly.json -- npm.cmd run verify:nightly
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $python = (Resolve-Path -LiteralPath 'ml\.venv\Scripts\python.exe').Path
+          # Nightly checks use both named interpreter overrides and bare python subprocesses.
+          $env:Path = "$(Split-Path -Parent $python);$env:Path"
+          $env:PYTHON = $python
+          $env:COGNIG_PYTHON = $python
+          $env:COGNIG_TEST_ML_PYTHON = $python
+          node scripts/ci-evidence-runner.js --layer nightly --output .ci-evidence/nightly.json -- npm.cmd run verify:nightly
 
       - name: Hash nightly evidence artifacts
         if: always()

@@ -987,7 +987,7 @@ function _scaleupMorrisEvidence(rep) {
     '<p class="text-gray-500">' + escapeHtml(t('起始级模型的敏感度仅供筛查，不是目标装置的预测。')) + '</p>' +
     m.targets.map(function(target) {
       return '<div class="mt-2"><strong>' + escapeHtml(target.name) + '</strong></div>' +
-        '<table class="w-full"><thead><tr><th>' + escapeHtml(t('参数')) + '</th><th>μ*</th><th>σ</th></tr></thead><tbody>' +
+        '<table class="w-full"><thead><tr><th>' + escapeHtml(t('参数')) + '</th><th class="col-num">μ*</th><th class="col-num">σ</th></tr></thead><tbody>' +
         target.effects.map(function(row) {
           return '<tr><td>' + escapeHtml(row.name) + '</td><td class="mono-num">' +
             escapeHtml(_scaleupReportQty(null, row.mu_star)) + '</td><td class="mono-num">' +
@@ -1008,11 +1008,6 @@ function _scaleupReportCard(rep, canManage) {
         (r.deviation ? ' <span style="color:var(--text-muted)">' + escapeHtml(t('偏离 {d}', { d: _scaleupReportQty(r.target_code, r.deviation) })) + '</span>' : '') + '</td>' +
     '</tr>';
   }).join('') : '<tr><td colspan="4" style="padding:8px;color:var(--text-muted)">' + escapeHtml(t('本任务还没有建议条目（分析完成后出现）')) + '</td></tr>';
-  var priorRows = (rep.prior.entries || []).map(function(e) {
-    return '<tr style="border-top:1px solid var(--border)"><td style="padding:4px 8px">' + escapeHtml(e.field_name) + '</td>' +
-      '<td style="padding:4px 8px" class="mono-num">' + escapeHtml(_scaleupReportQty(e.field_code, e.mean)) + (e.unit ? ' ' + escapeHtml(e.unit) : '') + '</td>' +
-      '<td style="padding:4px 8px" class="mono-num">' + escapeHtml(_scaleupReportQty(e.field_code, e.ci_low)) + ' ~ ' + escapeHtml(_scaleupReportQty(e.field_code, e.ci_high)) + '</td></tr>';
-  }).join('');
   return '<div class="gw-card" style="padding:14px;border:1px solid var(--border);margin-bottom:12px">' +
     '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">' +
       '<div style="font-weight:700">' + escapeHtml(rep.task_name) + '</div>' +
@@ -1029,13 +1024,18 @@ function _scaleupReportCard(rep, canManage) {
     '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-muted);margin-bottom:6px">' +
       _scaleupCountText(rep.counts) + '</div>' +
     '<table style="width:100%;border-collapse:collapse;font-size:calc(12px * var(--font-scale))"><thead><tr style="background:var(--surface-hover)">' +
-      '<th style="padding:5px 8px;text-align:left">' + t('参数') + '</th><th style="padding:5px 8px;text-align:left">' + t('建议区间') + '</th>' +
-      '<th style="padding:5px 8px;text-align:left">' + t('中试实测') + '</th><th style="padding:5px 8px;text-align:left">' + t('对比') + '</th>' +
+      '<th style="padding:5px 8px;text-align:left">' + t('参数') + '</th><th style="padding:5px 8px" class="col-num">' + t('建议区间') + '</th>' +
+      '<th style="padding:5px 8px" class="col-num">' + t('中试实测') + '</th><th style="padding:5px 8px;text-align:left">' + t('对比') + '</th>' +
     '</tr></thead><tbody>' + rows + '</tbody></table>' +
     '<div style="margin-top:10px;font-size:calc(12px * var(--font-scale))"><span style="font-weight:600">' + escapeHtml(t('先验证据')) + '：</span>' + _scaleupDedPriorTag(rep.prior.status) +
       (rep.prior.status === 'unavailable' ? '' : ' <span style="color:var(--text-muted)">' + escapeHtml(rep.prior.disclosure) + '</span>') + '</div>' +
-    (priorRows ? '<table style="width:100%;border-collapse:collapse;font-size:calc(11px * var(--font-scale));margin-top:6px"><thead><tr style="background:var(--surface-hover)">' +
-      '<th style="padding:4px 8px;text-align:left">' + t('字段') + '</th><th style="padding:4px 8px;text-align:left">' + t('起始级基准工况预测') + '</th><th style="padding:4px 8px;text-align:left">' + t('放宽区间') + '</th></tr></thead><tbody>' + priorRows + '</tbody></table>' : '') +
+    ((rep.prior.entries || []).length ? '<table style="width:100%;border-collapse:collapse;font-size:calc(11px * var(--font-scale));margin-top:6px"><thead><tr style="background:var(--surface-hover)">' +
+      '<th style="padding:4px 8px;text-align:left">' + t('字段') + '</th><th style="padding:4px 8px" class="col-num">' + t('起始级基准工况预测') + '</th><th style="padding:4px 8px" class="col-num">' + t('放宽区间') + '</th></tr></thead><tbody>' +
+      (rep.prior.entries || []).map(function(e) {
+        return '<tr style="border-top:1px solid var(--border)"><td style="padding:4px 8px">' + escapeHtml(e.field_name) + '</td>' +
+          '<td style="padding:4px 8px" class="mono-num">' + escapeHtml(_scaleupReportQty(e.field_code, e.mean)) + (e.unit ? ' ' + escapeHtml(e.unit) : '') + '</td>' +
+          '<td style="padding:4px 8px" class="mono-num">' + escapeHtml(_scaleupReportQty(e.field_code, e.ci_low)) + ' ~ ' + escapeHtml(_scaleupReportQty(e.field_code, e.ci_high)) + '</td></tr>';
+      }).join('') + '</tbody></table>' : '') +
     _scaleupMorrisEvidence(rep) +
     '<ul style="margin:10px 0 0 18px;font-size:calc(11px * var(--font-scale));color:var(--text-muted);line-height:1.7">' +
       (rep.disclosures || []).map(function(d) { return '<li>' + escapeHtml(d) + '</li>'; }).join('') + '</ul>' +

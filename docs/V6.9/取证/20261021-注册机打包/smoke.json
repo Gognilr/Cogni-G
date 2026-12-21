@@ -1,9 +1,0 @@
-{
-  "exit": 0,
-  "checks": 5,
-  "menuOpened": true,
-  "emptyRecordsHandled": true,
-  "missingPrivateKeyRejected": true,
-  "cleanExit": true,
-  "noKeysDirectoryCreated": true
-}

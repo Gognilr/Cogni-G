@@ -432,6 +432,7 @@ async function run({
         try {
           fs.copyFileSync(g1Base, g1Fail);
           const d = new BetterSqliteG1(g1Fail);
+          require('./migration-reliability').reverseEvidenceFixturePacks(d, migG1);
           require('../helpers/reverse-v117-fixture')(d,migG1); d.exec(migG1.V60_REVERSE_SQL + migG1.V59_REVERSE_SQL + V48_REVERSE_SQL);
           d.prepare(`INSERT INTO data_lineage_records
             (id, entity_type, entity_id, field_code, value_kind, acquisition_source, verification_status, quality_grade,

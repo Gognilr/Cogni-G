@@ -1185,7 +1185,7 @@ window.dataDirReset = async function () {
 
 async function renderReleaseTab(tabEl) {
   if (!tabEl) return;
-  var version = 'V1.1.5.6（5.6）';
+  var version = 'V1.0.0';
   try {
     var v = await window.api.app.getDisplayVersion();
     version = v || version;

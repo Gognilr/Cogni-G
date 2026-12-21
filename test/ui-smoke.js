@@ -831,10 +831,10 @@ async function main() {
   // G4：技术包三段 SemVer 不能泄露为用户可见正式产品版本。
   currentLabel = 'g4-product-version';
   try {
-    await win.waitForFunction(() => document.getElementById('statusVersion')?.textContent?.includes('V1.1.5.6（5.6）'), { timeout: 5000 });
-    logOk('Q2 状态栏显示正式产品版本 V1.1.5.6（5.6）');
+    await win.waitForFunction(() => document.getElementById('statusVersion')?.textContent?.includes('V1.0.0'), { timeout: 5000 });
+    logOk('Q2 状态栏显示正式产品版本 V1.0.0');
   } catch (e) {
-    await fail(win, 'product-version-mismatch', '状态栏未显示正式产品版本 V1.1.5.6（5.6）');
+    await fail(win, 'product-version-mismatch', '状态栏未显示正式产品版本 V1.0.0');
   }
 
   await runV51ReleaseChecks(win);

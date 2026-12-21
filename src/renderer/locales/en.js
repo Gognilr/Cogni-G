@@ -5468,6 +5468,17 @@ window.__I18N_EN = {
 
   // ── 审计操作日志动态 key（auditActionLabels[code] 经 t(map[code]) 消费 + 详情键标签，extract 无法静态发现，#15③）──
   // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
+  "切换安全运行档位": "Switch security profile",
+  "启动决策比选流水线": "Start decision comparison pipeline",
+  "图谱派生衡算模型已核准": "Graph-derived balance model approved",
+  "图谱派生衡算模型已退役": "Graph-derived balance model retired",
+  "图谱自动派生守恒模型": "Graph-derived conservation model",
+  "控制边界暂不支持自动核验": "Control boundaries not supported for auto-check",
+  "物料平衡校验": "Mass balance check",
+  "独立化验凭证核验通过": "Independent lab evidence verified",
+  "生产建议可调变量校验": "Production recommendation MV check",
+  "能量平衡校验": "Energy balance check",
+  // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
   "放大推演停用单步幅度规则": "Scale-up deduction: single-step change rule not applied",
   "放大推演模型先验": "Scale-up deduction model prior",
   // ── V6.7 D1/D2：由 human-labels.js 的 EN 表生成，勿手改（npm run human:label-check -- --sync-i18n）──
@@ -12691,4 +12702,6 @@ window.__I18N_EN = {
   '未确认候选登记结果，请先刷新训练收据列表核对。': 'Registration was not confirmed. Refresh the training receipts and check the entry before retrying.',
   '已核对该训练收据的注册记录。': 'Registration confirmed for this training receipt.',
   '分组列混用了百分数格式与其他标识。均值仍可核对；请统一分组标识后再比较构成。': 'The group column mixes percentage formatting with other labels. The means remain available. Use consistent group labels to compare the mix.',
+  '生成映射计划失败': 'Failed to build mapping plan',
+  '规则校验未通过': 'Rule validation failed',
 };

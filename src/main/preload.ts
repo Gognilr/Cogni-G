@@ -331,7 +331,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   historian: {
     workbookReview: (input: unknown) => ipcRenderer.invoke('historian:workbookReview', input),
-    manageWorkbookReview: (input: unknown) => ipcRenderer.invoke('historian:manageWorkbookReview', input),
+    manageWorkbookReview: (input: { capabilityToken?: string; [key: string]: unknown }) => ipcRenderer.invoke('historian:manageWorkbookReview', input),
     pickFile:          ()                                                       => ipcRenderer.invoke('historian:pickFile'),
     pickMappingCsv:    ()                                                       => ipcRenderer.invoke('historian:pickMappingCsv'),
     // V6.1 P6：opts 可带 automaticMapping 受控选择上下文（工艺/来源/厂区/装置/布局），
@@ -403,8 +403,7 @@ contextBridge.exposeInMainWorld('api', {
     getBoundaryConflicts: (process_code: string) => ipcRenderer.invoke('rule:getBoundaryConflicts', { process_code }),
     exportConstraintRules: () => ipcRenderer.invoke('rule:exportConstraintRules'),
     previewConstraintRulesImport: () => ipcRenderer.invoke('rule:previewConstraintRulesImport'),
-    importConstraintRules: (previewId: string, capabilityToken?: string, skipRows?: number[]) =>
-      ipcRenderer.invoke('rule:importConstraintRules', previewId, capabilityToken, skipRows),
+    importConstraintRules: (previewId: string, capabilityToken?: string, skipRows?: number[]) => ipcRenderer.invoke('rule:importConstraintRules', previewId, capabilityToken, skipRows),
     listExpertExperiences: (params?: unknown) => ipcRenderer.invoke('rule:listExpertExperiences', params),
     createExpertExperience: (data: unknown, capabilityToken?: string) => ipcRenderer.invoke('rule:createExpertExperience', data, capabilityToken),
     getExpertExperienceDetail: (expId: number) => ipcRenderer.invoke('rule:getExpertExperienceDetail', expId),
@@ -615,8 +614,7 @@ contextBridge.exposeInMainWorld('api', {
     listPreferences: () => ipcRenderer.invoke('settingsControl:listPreferences'),
     // V6.8 S3-4：当前安全档位（single_user / controlled），只读；设置页据此隐藏单机档下用不到的职责授权入口
     getSecurityProfile: () => ipcRenderer.invoke('settingsControl:getSecurityProfile'),
-    setSecurityProfile: (expectedProfile: 'single_user' | 'controlled', profile: 'single_user' | 'controlled', capabilityToken: string) =>
-      ipcRenderer.invoke('settingsControl:setSecurityProfile', { expectedProfile, profile, capabilityToken }),
+    setSecurityProfile: (expectedProfile: 'single_user' | 'controlled', profile: 'single_user' | 'controlled', capabilityToken: string) => ipcRenderer.invoke('settingsControl:setSecurityProfile', { expectedProfile, profile, capabilityToken }),
     getPreference: (key: string) => ipcRenderer.invoke('settingsControl:getPreference', { key }),
     setPreference: (key: string, value: string) => ipcRenderer.invoke('settingsControl:setPreference', { key, value }),
     setPreferences: (values: Record<string, string>) => ipcRenderer.invoke('settingsControl:setPreferences', { values }),
@@ -652,7 +650,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   // V6.3 S4：生产范围授权（user_access_scopes，管理员专用）
   labVerifier: {
-    manage: (input: unknown) => ipcRenderer.invoke('labVerifier:manage', input),
+    manage: (input: { capabilityToken?: string; [key: string]: unknown }) => ipcRenderer.invoke('labVerifier:manage', input),
   },
   labCellReview: {
     listReceipts: (input: unknown) => ipcRenderer.invoke('labCellReview:listReceipts', input),

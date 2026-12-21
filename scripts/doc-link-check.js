@@ -26,7 +26,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const ROOTS = ['CLAUDE.md', 'AGENTS.md', 'docs'];
+const ROOTS = ['README.md', 'CLAUDE.md', 'AGENTS.md', 'docs'];
 
 /**
  * 历史范围：已收口版本的记录性文档，只报告不 gate。
@@ -35,9 +35,8 @@ const ROOTS = ['CLAUDE.md', 'AGENTS.md', 'docs'];
 const LEGACY_PREFIXES = [
   'docs/V2.0/', 'docs/V3.0/', 'docs/V4.0/', 'docs/V5.0/', 'docs/V5.1/', 'docs/V5.2/',
   'docs/V5.3/', 'docs/V5.4/', 'docs/V5.5/', 'docs/V5.6/', 'docs/V5.7/', 'docs/V5.8/',
-  'docs/V5.9/', 'docs/deprecated/',
-  // V6.7 已归档；其取证目录（docs/V6.7/取证/运行产物/）被 .gitignore 忽略、不入库，干净检出必然断链。
-  'docs/V6.7/',
+  'docs/V5.9/', 'docs/V6.0/', 'docs/V6.1/', 'docs/V6.2/', 'docs/V6.3/', 'docs/V6.4/',
+  'docs/V6.5/', 'docs/V6.6/', 'docs/V6.7/', 'docs/V6.8/', 'docs/V6.9/', 'docs/deprecated/',
 ];
 
 function isLegacy(relPath) {

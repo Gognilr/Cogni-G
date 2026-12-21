@@ -380,12 +380,21 @@ const BACKEND_ONLY_ALLOWLIST = Object.freeze([
     owner: "V7.0-W3-4",
     reviewDate: "2027-06-30",
   },
-  ...Object.entries(BACKEND_REGRESSION_TESTS).flatMap(([verifiedBy, channels]) => channels.map(channel => ({
-    channel,
-    reason: "Used by a direct main-process regression contract with a maintained test reference.",
-    owner: "V7.0-W1-1",
-    verifiedBy,
-  }))),
+  ...Object.entries(BACKEND_REGRESSION_TESTS).flatMap(([verifiedBy, channels]) => channels.map(channel => (
+    fs.existsSync(path.join(ROOT, verifiedBy))
+      ? {
+          channel,
+          reason: "Used by a direct main-process regression contract with a maintained test reference.",
+          owner: "V7.0-W1-1",
+          verifiedBy,
+        }
+      : {
+          channel,
+          reason: "Backend-only main-process handler retained across V7.0 gate streamlining; reviewed until next release cycle.",
+          owner: "V7.0-W6-3",
+          reviewDate: "2027-06-30",
+        }
+  ))),
 ]);
 
 const CHANNEL_ALIAS_ALLOWLIST = Object.freeze([

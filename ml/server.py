@@ -244,7 +244,7 @@ def _verify_training_snapshot(engine, row, history):
         root, inventory = verify_ml_artifacts(engine._model_dir)
     except RuntimeError as exc:
         raise ModelVersionUnavailable('VERSION_EVIDENCE_INVALID', '训练快照清单无效') from exc
-    require(root == engine._generation_store.process_dir)
+    require(os.path.realpath(str(root)) == os.path.realpath(str(engine._generation_store.process_dir)))
 
     def verified_json(relative):
         entry = inventory[relative]
@@ -322,11 +322,12 @@ def _archived_training_receipt(engine, process_code, run_id):
             require(json.dumps(row['interval_calibration'], sort_keys=True, allow_nan=False)
                     == json.dumps(intervals, sort_keys=True, allow_nan=False))
             artifacts = row['artifacts']
-            require(artifacts['model_meta'] == str(directory / 'model_meta.json')
-                    and artifacts['scaler'] == str(directory / 'feature_scaler.pkl')
-                    and artifacts['models'] == [str(directory / f'xgb_model_{k}.pkl') for k in sorted(targets)]
-                    and artifacts['snapshot_path'] == os.path.join(engine.VERSION_SNAPSHOTS_DIR,
-                                                                    f"{row['version_id']}.json")
+            rp = os.path.realpath
+            require(rp(artifacts['model_meta']) == rp(str(directory / 'model_meta.json'))
+                    and rp(artifacts['scaler']) == rp(str(directory / 'feature_scaler.pkl'))
+                    and [rp(p) for p in artifacts['models']] == [rp(str(directory / f'xgb_model_{k}.pkl')) for k in sorted(targets)]
+                    and rp(artifacts['snapshot_path']) == rp(os.path.join(engine.VERSION_SNAPSHOTS_DIR,
+                                                                    f"{row['version_id']}.json"))
                     and os.path.isfile(artifacts['snapshot_path']))
             _verify_training_snapshot(engine, row, history)
             return {'process_code': process_code, 'training_run_id': run_id,

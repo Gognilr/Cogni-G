@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'crypto';
+import { randomUUID } from 'crypto';
+import { contentSha256 } from '../shared/contracts/canonical-hash';
 import { z } from 'zod';
 import { getDatabase } from '../main/database';
 import { assertEntityAccess } from '../main/entity-access-guard';
@@ -39,7 +40,7 @@ function currentActor(admin: boolean) {
       actual.username !== session.username || actual.role !== session.role ||
       (admin && actual.role !== 'admin')) deny();
   const db = getDatabase();
-  const revision = createHash('sha256').update(JSON.stringify([actual.created_at, actual.password_hash])).digest('hex');
+  const revision = contentSha256([actual.created_at, actual.password_hash]);
   const original = sessions.get(session);
   if (original && (original.db !== db || original.revision !== revision)) deny();
   if (!original) sessions.set(session, { db, revision });

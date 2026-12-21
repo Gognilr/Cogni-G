@@ -319,8 +319,9 @@ class ReverseInferenceEngine:
                         'error': '已有反算任务进行中，请等待其完成或先取消'}
             import uuid as _uuid
             job_id = _uuid.uuid4().hex[:12]
-            pinned=self._training.pin_for_inference()
-            served=pinned._loaded_training_run_id
+            pin_fn = getattr(self._training, 'pin_for_inference', None)
+            pinned = pin_fn() if callable(pin_fn) else self._training
+            served = getattr(pinned, '_loaded_training_run_id', None)
             num_pareto = int(payload.get('num_pareto_solutions', 1) or 1)
             mode = 'pareto' if num_pareto >= 2 else (payload.get('method') or 'differential_evolution')
             self._job = {
@@ -361,7 +362,7 @@ class ReverseInferenceEngine:
                 payload = dict(payload)
                 payload['feature_bounds'] = cons
             res=self._infer_pinned(pinned,payload,progress_cb=_prog)
-            res['served_training_run_id']=pinned._loaded_training_run_id
+            res['served_training_run_id'] = getattr(pinned, '_loaded_training_run_id', None)
             with self._job_lock:
                 j = self._job
                 if not j or j.get('id') != job_id:

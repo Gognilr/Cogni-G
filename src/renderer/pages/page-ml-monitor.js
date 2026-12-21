@@ -974,7 +974,7 @@ async function _mlStopServiceConfirmed() {
   } catch (e) {
     if (dot) dot.style.background = 'var(--danger)';
     if (label) { label.style.color = 'var(--danger)'; label.textContent = t('停止失败: ') + (e.message || ''); }
-    showToast(e.message || t('停止失败'), 'error');
+    showToast(gwApiErr(e, t('停止失败')), 'error');
     if (stopBtn) { stopBtn.disabled = false; }
     if (restartBtn) { restartBtn.disabled = false; }
   }

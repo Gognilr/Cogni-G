@@ -871,6 +871,22 @@
     },
   };
   var originalKey = key => key;
+  [
+    [AUDIT, 'DECISION_PIPELINE_STARTED', t => t('启动决策比选流水线'), 'Start decision comparison pipeline'],
+    [AUDIT, 'LAB_CELL_REVIEW_VERIFIED', t => t('独立化验凭证核验通过'), 'Independent lab evidence verified'],
+    [AUDIT, 'PRODUCTION_RECOMMENDATION_MV_CHECKED', t => t('生产建议可调变量校验'), 'Production recommendation MV check'],
+    [AUDIT, 'RECONCILIATION_GRAPH_MODEL_APPROVED', t => t('图谱派生衡算模型已核准'), 'Graph-derived balance model approved'],
+    [AUDIT, 'RECONCILIATION_GRAPH_MODEL_RETIRED', t => t('图谱派生衡算模型已退役'), 'Graph-derived balance model retired'],
+    [AUDIT, 'SECURITY_PROFILE_CHANGED', t => t('切换安全运行档位'), 'Switch security profile'],
+    [REASONS, 'ENERGY_BALANCE', t => t('能量平衡校验'), 'Energy balance check'],
+    [REASONS, 'MASS_BALANCE', t => t('物料平衡校验'), 'Mass balance check'],
+    [REASONS, 'SYSTEM_GRAPH', t => t('图谱自动派生守恒模型'), 'Graph-derived conservation model'],
+    [REASONS, 'UNSUPPORTED_CONTROL_BOUNDARIES', t => t('控制边界暂不支持自动核验'), 'Control boundaries not supported for auto-check'],
+  ].forEach(function (entry) {
+    var zh = entry[2](originalKey);
+    entry[0][entry[1]] = zh;
+    EN[zh] = entry[3];
+  });
   Object.keys(deferredEnums).forEach(function (domain) {
     var table = ENUMS[domain] = {};
     Object.entries(deferredEnums[domain]).forEach(function (pair) {
