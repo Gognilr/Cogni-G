@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>工智策 · 许可证签发工具</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 左侧导航栏 -->
+    <aside class="sidebar">
+      <div class="brand">
+        <img class="brand-logo" src="./assets/logo.png" alt="工智策">
+        <div class="brand-text">
+          <div class="brand-title">工智策</div>
+          <div class="brand-subtitle">许可证签发工具 v2.0</div>
+        </div>
+      </div>
+
+      <div class="offline-pill">离线授权专用 · 不生成或替换密钥</div>
+
+      <nav class="nav-list" aria-label="功能导航">
+        <button class="nav-item active" data-tab="issue" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z"/><path d="M12 8v8M8 12h8"/></svg>
+          <span>新签发许可证</span>
+        </button>
+        <button class="nav-item" data-tab="reissue" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          <span>换机补发 / 续期</span>
+        </button>
+        <button class="nav-item" data-tab="records" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h10M7 17h6"/></svg>
+          <span>颁发记录</span>
+          <span class="nav-badge" id="nav-record-count">0</span>
+        </button>
+        <button class="nav-item" data-tab="env" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.5 9-8 10-4.5-1-8-5-8-10V6l8-4z"/><path d="M9 12l2 2 4-4"/></svg>
+          <span>验签与环境</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="key-status-card" id="sidebar-key-card">
+          <div class="key-status-row">
+            <span class="status-dot" id="sidebar-key-dot"></span>
+            <span class="key-status-text" id="sidebar-key-text">正在检查密钥…</span>
+          </div>
+          <div class="key-dir-path" id="sidebar-key-dir" title=""></div>
+          <div class="key-dir-actions">
+            <button class="btn-link hidden" id="btn-sidebar-unlock" type="button">解锁私钥</button>
+            <button class="btn-link hidden" id="btn-sidebar-lock" type="button">锁定</button>
+            <button class="btn-link" id="btn-sidebar-change-dir" type="button">更换目录</button>
+            <button class="btn-link" id="btn-sidebar-open-dir" type="button">打开目录</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 主内容区 -->
+    <main class="main-area">
+      <!-- 密钥异常横幅 -->
+      <div class="env-alert hidden" id="global-env-alert">
+        <div class="env-alert-content">
+          <strong id="global-env-alert-title">签发密钥未就绪</strong>
+          <span id="global-env-alert-desc"></span>
+        </div>
+        <div class="env-alert-actions">
+          <button class="btn btn-sm btn-primary hidden" id="btn-alert-unlock" type="button">输入口令解锁</button>
+          <button class="btn btn-sm btn-secondary" id="btn-alert-choose-dir" type="button">选择 .keys 目录</button>
+          <button class="btn btn-sm btn-ghost" id="btn-alert-recheck" type="button">重新检查</button>
+        </div>
+      </div>
+
+      <!-- 页面 1：新签发许可证 -->
+      <section class="tab-panel active" id="panel-issue">
+        <header class="page-header">
+          <div>
+            <h1>新签发许可证</h1>
+            <p class="page-desc">生成与当前工智策客户端公钥配对的 Ed25519 离线授权文件（.json）</p>
+          </div>
+        </header>
+
+        <div class="two-col">
+          <!-- 左侧表单 -->
+          <div class="col-main">
+            <div class="card">
+              <div class="card-title">1. 选择授权版本</div>
+              <div class="tier-grid" id="issue-tier-grid"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">2. 客户与有效期</div>
+              <div class="form-row">
+                <label class="field-label" for="issue-licensee">
+                  被授权方名称 <span class="req">*</span>
+                  <span class="label-hint" id="issue-licensee-count">0 / 200</span>
+                </label>
+                <input id="issue-licensee" class="input" type="text" maxlength="200" placeholder="例如：XX 化工有限公司（1# 焦化车间）">
+              </div>
+
+              <div class="form-grid-2">
+                <div class="form-row">
+                  <label class="field-label" for="issue-days">有效天数 <span class="req">*</span></label>
+                  <input id="issue-days" class="input mono" type="number" min="1" max="36500" step="1" value="365">
+                  <div class="preset-pills" id="issue-days-presets">
+                    <button type="button" class="pill" data-days="30">30天</button>
+                    <button type="button" class="pill" data-days="90">90天</button>
+                    <button type="button" class="pill" data-days="180">180天</button>
+                    <button type="button" class="pill active" data-days="365">1年</button>
+                    <button type="button" class="pill" data-days="1095">3年</button>
+                    <button type="button" class="pill" data-days="3650">10年</button>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <label class="field-label" for="issue-grace">宽限天数</label>
+                  <input id="issue-grace" class="input mono" type="number" min="0" max="36500" step="1" value="7">
+                  <div class="field-help">到期后允许客户过渡使用的缓冲天数（0–36500）</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">3. 机器绑定</div>
+              <div class="segmented" id="issue-binding-mode">
+                <button type="button" class="seg-btn active" data-mode="bound">绑定客户机器（推荐）</button>
+                <button type="button" class="seg-btn" data-mode="unbound">不绑定机器</button>
+              </div>
+
+              <div id="issue-bound-box" class="mode-box">
+                <label class="field-label" for="issue-fp">
+                  客户机器码（32位十六进制）<span class="req">*</span>
+                  <span class="label-hint" id="issue-fp-status">未填写</span>
+                </label>
+                <div class="input-with-btn">
+                  <input id="issue-fp" class="input mono" type="text" maxlength="64" placeholder="粘贴客户「激活软件」页面显示的 32 位机器码" spellcheck="false">
+                  <button type="button" class="btn btn-secondary" id="btn-issue-paste-fp">粘贴</button>
+                </div>
+              </div>
+
+              <div id="issue-unbound-box" class="mode-box hidden">
+                <div class="warn-box">
+                  <strong>注意：不绑定机器意味着该许可证可在任意电脑上激活使用。</strong>
+                  <label class="check-line">
+                    <input type="checkbox" id="issue-unbound-confirm">
+                    <span>我确认本次签发不限制使用电脑</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">4. 授权工艺包范围</div>
+              <div class="segmented" id="issue-pack-mode">
+                <button type="button" class="seg-btn active" data-mode="all">全部工艺包（默认）</button>
+                <button type="button" class="seg-btn" data-mode="selected">指定工艺包</button>
+              </div>
+
+              <div id="issue-packs-box" class="mode-box hidden">
+                <div class="pack-toolbar">
+                  <input id="issue-pack-search" class="input input-sm" type="text" placeholder="搜索工艺名称或编码…">
+                  <button type="button" class="btn btn-sm btn-ghost" id="btn-packs-select-none">清空</button>
+                </div>
+                <div class="pack-grid" id="issue-pack-grid"></div>
+                <div class="custom-pack-row">
+                  <input id="issue-custom-pack" class="input input-sm mono" type="text" placeholder="添加自定义 process_code（字母/数字/_/-）">
+                  <button type="button" class="btn btn-sm btn-secondary" id="btn-add-custom-pack">添加</button>
+                </div>
+                <div class="selected-chips" id="issue-custom-chips"></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">5. 内部备注（可选）</div>
+              <input id="issue-notes" class="input" type="text" maxlength="500" placeholder="例如：合同编号、联系人或交付用途（仅保存在本地颁发记录，不写入许可证文件）">
+            </div>
+          </div>
+
+          <!-- 右侧实时预览与签发 -->
+          <div class="col-side">
+            <div class="card sticky-card">
+              <div class="card-title">签发核对预览</div>
+              <div class="summary-list" id="issue-summary"></div>
+              <div class="divider"></div>
+              <div class="feature-preview-title">包含功能（<span id="issue-feature-count">0</span> 项）</div>
+              <div class="tag-cloud" id="issue-feature-tags"></div>
+
+              <div class="inline-error hidden" id="issue-error"></div>
+
+              <button type="button" class="btn btn-primary btn-block btn-lg" id="btn-issue-submit">
+                确认并签发许可证
+              </button>
+              <div class="submit-hint">签发过程将自动使用生产公钥二次验签，绝不联网。</div>
+
+              <div class="result-card hidden" id="issue-result">
+                <div class="result-title">许可证已签发成功</div>
+                <div class="result-path mono" id="issue-result-path"></div>
+                <div class="result-tip">请仅将该 JSON 文件发给客户，在最新版客户端「激活软件」页面导入。切勿发送 .keys 目录或私钥。</div>
+                <div class="result-actions">
+                  <button type="button" class="btn btn-sm btn-primary" id="btn-issue-reveal">定位文件</button>
+                  <button type="button" class="btn btn-sm btn-secondary" id="btn-issue-save-copy">另存副本…</button>
+                  <button type="button" class="btn btn-sm btn-ghost" id="btn-issue-copy-path">复制路径</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 页面 2：换机补发 / 续期 -->
+      <section class="tab-panel" id="panel-reissue">
+        <header class="page-header">
+          <div>
+            <h1>换机补发 / 续期</h1>
+            <p class="page-desc">基于已验签的原许可证生成新证，严格保留原功能、工艺包范围与宽限天数，防止误扩权</p>
+          </div>
+        </header>
+
+        <div class="two-col">
+          <div class="col-main">
+            <div class="card">
+              <div class="card-title">1. 选择原许可证来源</div>
+              <div class="segmented" id="reissue-source-mode">
+                <button type="button" class="seg-btn active" data-mode="record">从颁发记录选择</button>
+                <button type="button" class="seg-btn" data-mode="file">导入原许可证 JSON</button>
+              </div>
+
+              <div id="reissue-source-record-box" class="mode-box">
+                <select id="reissue-record-select" class="input">
+                  <option value="">请选择历史颁发记录…</option>
+                </select>
+                <div class="field-help">若没有历史记录，可切换至“导入原许可证 JSON”直接拖入原文件。</div>
+              </div>
+
+              <div id="reissue-source-file-box" class="mode-box hidden">
+                <div class="drop-zone" id="reissue-drop-zone">
+                  <div class="drop-title">将原许可证 .json 文件拖放到此处</div>
+                  <div class="drop-sub">或点击下方按钮浏览本地文件（立即执行 Ed25519 验签）</div>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-reissue-pick-file">选择文件…</button>
+                </div>
+              </div>
+
+              <div class="inline-error hidden" id="reissue-source-error"></div>
+              <div class="verified-box hidden" id="reissue-origin-card"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">2. 新机器授权</div>
+              <div class="segmented" id="reissue-binding-mode">
+                <button type="button" class="seg-btn active" data-mode="bound">绑定客户新机器</button>
+                <button type="button" class="seg-btn" data-mode="unbound">不绑定机器</button>
+              </div>
+
+              <div id="reissue-bound-box" class="mode-box">
+                <label class="field-label" for="reissue-fp">
+                  客户新机器码（32位十六进制）<span class="req">*</span>
+                  <span class="label-hint" id="reissue-fp-status">未填写</span>
+                </label>
+                <div class="input-with-btn">
+                  <input id="reissue-fp" class="input mono" type="text" maxlength="64" placeholder="粘贴新电脑的 32 位机器码" spellcheck="false">
+                  <button type="button" class="btn btn-secondary" id="btn-reissue-paste-fp">粘贴</button>
+                </div>
+              </div>
+
+              <div id="reissue-unbound-box" class="mode-box hidden">
+                <div class="warn-box">
+                  <strong>注意：不绑定机器意味着该许可证可在任意电脑上激活使用。</strong>
+                  <label class="check-line">
+                    <input type="checkbox" id="reissue-unbound-confirm">
+                    <span>我确认本次补发不限制使用电脑</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">3. 期限策略</div>
+              <div class="segmented" id="reissue-expiry-mode">
+                <button type="button" class="seg-btn active" data-mode="keep" id="btn-reissue-keep-expiry">沿用原到期时间</button>
+                <button type="button" class="seg-btn" data-mode="renew">续期（从今天重新计日）</button>
+              </div>
+              <div id="reissue-keep-note" class="field-help mode-box">仅换机不延期：保留原到期时间与宽限天数。</div>
+              <div id="reissue-renew-box" class="mode-box hidden">
+                <label class="field-label" for="reissue-days">续期有效天数 <span class="req">*</span></label>
+                <input id="reissue-days" class="input mono" type="number" min="1" max="36500" step="1" value="365">
+                <div class="preset-pills" id="reissue-days-presets">
+                  <button type="button" class="pill" data-days="30">30天</button>
+                  <button type="button" class="pill" data-days="90">90天</button>
+                  <button type="button" class="pill" data-days="180">180天</button>
+                  <button type="button" class="pill active" data-days="365">1年</button>
+                  <button type="button" class="pill" data-days="1095">3年</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-title">4. 内部备注（可选）</div>
+              <input id="reissue-notes" class="input" type="text" maxlength="500" placeholder="留空将自动记录关联的原许可证说明">
+            </div>
+          </div>
+
+          <div class="col-side">
+            <div class="card sticky-card">
+              <div class="card-title">补发变更核对</div>
+              <div class="summary-list" id="reissue-summary">
+                <div class="empty-hint">请先选择并验证原许可证。</div>
+              </div>
+              <div class="inline-error hidden" id="reissue-error"></div>
+              <button type="button" class="btn btn-primary btn-block btn-lg" id="btn-reissue-submit" disabled>
+                确认并补发许可证
+              </button>
+              <div class="submit-hint">不会给旧许可证自动增加新版功能，确保严格符合原授权合同。</div>
+
+              <div class="result-card hidden" id="reissue-result">
+                <div class="result-title">补发许可证已签发成功</div>
+                <div class="result-path mono" id="reissue-result-path"></div>
+                <div class="result-actions">
+                  <button type="button" class="btn btn-sm btn-primary" id="btn-reissue-reveal">定位文件</button>
+                  <button type="button" class="btn btn-sm btn-secondary" id="btn-reissue-save-copy">另存副本…</button>
+                  <button type="button" class="btn btn-sm btn-ghost" id="btn-reissue-copy-path">复制路径</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 页面 3：颁发记录 -->
+      <section class="tab-panel" id="panel-records">
+        <header class="page-header">
+          <div>
+            <h1>颁发记录</h1>
+            <p class="page-desc">查看本地 issued_licenses.json 中的全部历史签发记录，支持检索、定位文件与一键换机续期</p>
+          </div>
+          <div class="header-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-records-open-dir">打开 .keys 目录</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-records-refresh">刷新</button>
+          </div>
+        </header>
+
+        <div class="card">
+          <div class="toolbar">
+            <input id="records-search" class="input input-sm" type="text" placeholder="搜索被授权方、机器码、记录 ID 或备注…">
+            <div class="preset-pills" id="records-tier-filter">
+              <button type="button" class="pill active" data-tier="all">全部</button>
+              <button type="button" class="pill" data-tier="standard">标准版</button>
+              <button type="button" class="pill" data-tier="enterprise">企业版</button>
+              <button type="button" class="pill" data-tier="flagship">旗舰版</button>
+            </div>
+          </div>
+
+          <div class="inline-error hidden" id="records-error"></div>
+
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>被授权方</th>
+                  <th>版本</th>
+                  <th>到期时间 / 状态</th>
+                  <th>机器绑定</th>
+                  <th>工艺包</th>
+                  <th style="text-align:right">操作</th>
+                </tr>
+              </thead>
+              <tbody id="records-tbody"></tbody>
+            </table>
+          </div>
+          <div class="empty-state hidden" id="records-empty">暂无符合条件的颁发记录</div>
+        </div>
+      </section>
+
+      <!-- 页面 4：验签与环境 -->
+      <section class="tab-panel" id="panel-env">
+        <header class="page-header">
+          <div>
+            <h1>验签与环境</h1>
+            <p class="page-desc">核验本地签发私钥与客户端生产公钥是否配套，并可独立验证任意许可证文件真伪</p>
+          </div>
+        </header>
+
+        <div class="card">
+          <div class="card-title-row">
+            <div class="card-title" style="margin:0">签发环境体检</div>
+            <div class="header-actions">
+              <button type="button" class="btn btn-sm btn-ghost" id="btn-env-reset-dir">恢复默认目录</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="btn-env-change-dir">更换 .keys 目录…</button>
+              <button type="button" class="btn btn-sm btn-primary" id="btn-env-recheck">重新检查</button>
+            </div>
+          </div>
+          <div class="env-grid" id="env-status-grid"></div>
+
+          <div class="pubkey-box">
+            <div class="pubkey-header">
+              <span>当前客户端生产公钥（Ed25519 SPKI DER Base64）</span>
+              <button type="button" class="btn btn-sm btn-secondary" id="btn-copy-pubkey">复制公钥</button>
+            </div>
+            <code class="mono pubkey-value" id="env-pubkey"></code>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">独立许可证验签</div>
+          <div class="drop-zone" id="verify-drop-zone">
+            <div class="drop-title">将待检查的许可证 .json 文件拖放到此处</div>
+            <div class="drop-sub">使用当前客户端生产公钥校验 Ed25519 数字签名、有效期与授权内容</div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-verify-pick-file">选择许可证文件…</button>
+          </div>
+          <div class="inline-error hidden" id="verify-error"></div>
+          <div class="verify-result hidden" id="verify-result"></div>
+        </div>
+
+        <div class="card security-note">
+          <div class="card-title">安全提示</div>
+          <ul>
+            <li>本工具完全离线运行，不连接互联网，也不自动生成或替换密钥对。</li>
+            <li>私钥文件 <code>license_private.pem</code> 仅在本地主进程内存中读取签名，绝不外泄或打入客户端安装包。</li>
+            <li>签发完成后请仅将生成的 <code>license_*.json</code> 文件交付给客户，严禁发送 <code>.keys</code> 目录。</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 二次确认弹窗 -->
+  <div class="modal-backdrop hidden" id="confirm-modal">
+    <div class="modal">
+      <div class="modal-title" id="confirm-modal-title">确认签发许可证</div>
+      <div class="modal-body" id="confirm-modal-body"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="btn-modal-cancel">取消</button>
+        <button type="button" class="btn btn-primary" id="btn-modal-ok">确认签发</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 记录详情弹窗 -->
+  <div class="modal-backdrop hidden" id="detail-modal">
+    <div class="modal modal-lg">
+      <div class="modal-title" id="detail-modal-title">许可证记录详情</div>
+      <div class="modal-body" id="detail-modal-body"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="btn-detail-close">关闭</button>
+        <button type="button" class="btn btn-secondary" id="btn-detail-reveal">定位文件</button>
+        <button type="button" class="btn btn-primary" id="btn-detail-reissue">换机补发 / 续期</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 内置加密私钥解锁弹窗 -->
+  <div class="modal-backdrop hidden" id="unlock-modal">
+    <div class="modal">
+      <div class="modal-title">解锁内置签发私钥</div>
+      <div class="modal-body">
+        <p class="page-desc" style="margin-bottom:12px">本工具内置了 AES-256-GCM 口令加密的签发私钥。解锁后仅在当前会话内存中有效，关闭或点击“锁定”后立即清除。</p>
+        <div class="form-row">
+          <label class="field-label" for="unlock-passphrase">解锁口令</label>
+          <input id="unlock-passphrase" class="input" type="password" placeholder="请输入打包时设置的解锁口令" autocomplete="off">
+        </div>
+        <div class="inline-error hidden" id="unlock-error"></div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="btn-unlock-cancel">稍后再说</button>
+        <button type="button" class="btn btn-primary" id="btn-unlock-ok">解锁签发</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast 提示 -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

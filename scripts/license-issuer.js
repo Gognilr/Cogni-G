@@ -81,11 +81,15 @@ function loadRecords(keyDir) {
     return value;
   } catch { throw new Error('签发记录无法读取或格式损坏；已停止，不会覆盖原记录'); }
 }
-function saveLicense({ keyDir, payload, expectedPublicKey = PRODUCTION_PUBLIC_KEY_B64, notes = '' }) {
+function saveLicense({ keyDir, payload, expectedPublicKey = PRODUCTION_PUBLIC_KEY_B64, notes = '', privatePem = null }) {
   const records = loadRecords(keyDir);
-  const privateFile = path.join(keyDir, 'license_private.pem');
-  if (!fs.existsSync(privateFile)) throw new Error('找不到原签发私钥，请将原配套 .keys 放到注册机旁边；不要生成新密钥');
-  const license = signLicense(payload, fs.readFileSync(privateFile, 'utf8'), expectedPublicKey);
+  let pem = privatePem;
+  if (!pem) {
+    const privateFile = path.join(keyDir, 'license_private.pem');
+    if (!fs.existsSync(privateFile)) throw new Error('找不到原签发私钥，请将原配套 .keys 放到注册机旁边；不要生成新密钥');
+    pem = fs.readFileSync(privateFile, 'utf8');
+  }
+  const license = signLicense(payload, pem, expectedPublicKey);
   verifyLicense(license, expectedPublicKey);
   const id = 'LIC-' + crypto.randomUUID();
   const file = path.join(keyDir, 'license_' + payload.tier + '_' + id.slice(4) + '.json');
