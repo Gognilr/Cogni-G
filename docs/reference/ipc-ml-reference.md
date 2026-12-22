@@ -3,7 +3,7 @@
 > 由 `scripts/ipc-reference-gen.js` 从源码生成，**请勿手改**；`npm run ipc:reference` 刷新。
 > 用于本地接口治理与交接，不表示对外开放公网 API。
 
-- 生成时间：2026-12-14T13:52:32.837Z
+- 生成时间：2026-12-22T00:44:15.605Z
 - 命名空间：88　preload 方法：596　handler：706　ML 端点：38
 
 ## 一、IPC 通道（window.api）
@@ -1050,41 +1050,41 @@
 
 | 端点 | 源码位置 |
 |---|---|
-| `/clear_data` | ml/server.py:888 |
-| `/cluster_info` | ml/server.py:895 |
-| `/dag_analysis` | ml/server.py:915 |
-| `/data_pool_columns` | ml/server.py:857 |
-| `/discover_correlations` | ml/server.py:850 |
-| `/drift_status` | ml/server.py:861 |
-| `/excel_training_outcome` | ml/server.py:760 |
-| `/export_template` | ml/server.py:796 |
-| `/get_version_snapshot` | ml/server.py:877 |
-| `/health` | ml/server.py:718 |
-| `/model_card_evidence` | ml/server.py:908 |
-| `/model_version_status` | ml/server.py:692 |
-| `/ocr_extract` | ml/server.py:777 |
-| `/parse_historian_xlsx` | ml/server.py:763 |
-| `/parse_lab_xlsx` | ml/server.py:772 |
-| `/predict` | ml/server.py:678 |
-| `/prop_lookup` | ml/server.py:783 |
-| `/prune_versions` | ml/server.py:697 |
-| `/rag/embed` | ml/server.py:970 |
-| `/rag/rebuild` | ml/server.py:991 |
-| `/rag/retrieve` | ml/server.py:980 |
-| `/rag/status` | ml/server.py:1024 |
-| `/reconcile` | ml/server.py:712 |
-| `/reverse_infer` | ml/server.py:819 |
-| `/reverse_infer_cancel` | ml/server.py:837 |
-| `/reverse_infer_status` | ml/server.py:831 |
-| `/reverse_infer_submit` | ml/server.py:825 |
-| `/set_schema` | ml/server.py:800 |
-| `/similar_batches` | ml/server.py:793 |
-| `/similar_episodes` | ml/server.py:788 |
-| `/suggest_sampling` | ml/server.py:656 |
-| `/train` | ml/server.py:740 |
-| `/train_from_excel` | ml/server.py:752 |
-| `/train_status` | ml/server.py:892 |
-| `/training_activity` | ml/server.py:662 |
-| `/training_versions` | ml/server.py:652 |
-| `/update_bbn` | ml/server.py:931 |
-| `/validate_excel` | ml/server.py:756 |
+| `/clear_data` | ml/server.py:889 |
+| `/cluster_info` | ml/server.py:896 |
+| `/dag_analysis` | ml/server.py:947 |
+| `/data_pool_columns` | ml/server.py:858 |
+| `/discover_correlations` | ml/server.py:851 |
+| `/drift_status` | ml/server.py:862 |
+| `/excel_training_outcome` | ml/server.py:761 |
+| `/export_template` | ml/server.py:797 |
+| `/get_version_snapshot` | ml/server.py:878 |
+| `/health` | ml/server.py:719 |
+| `/model_card_evidence` | ml/server.py:940 |
+| `/model_version_status` | ml/server.py:693 |
+| `/ocr_extract` | ml/server.py:778 |
+| `/parse_historian_xlsx` | ml/server.py:764 |
+| `/parse_lab_xlsx` | ml/server.py:773 |
+| `/predict` | ml/server.py:679 |
+| `/prop_lookup` | ml/server.py:784 |
+| `/prune_versions` | ml/server.py:698 |
+| `/rag/embed` | ml/server.py:1002 |
+| `/rag/rebuild` | ml/server.py:1023 |
+| `/rag/retrieve` | ml/server.py:1012 |
+| `/rag/status` | ml/server.py:1056 |
+| `/reconcile` | ml/server.py:713 |
+| `/reverse_infer` | ml/server.py:820 |
+| `/reverse_infer_cancel` | ml/server.py:838 |
+| `/reverse_infer_status` | ml/server.py:832 |
+| `/reverse_infer_submit` | ml/server.py:826 |
+| `/set_schema` | ml/server.py:801 |
+| `/similar_batches` | ml/server.py:794 |
+| `/similar_episodes` | ml/server.py:789 |
+| `/suggest_sampling` | ml/server.py:657 |
+| `/train` | ml/server.py:741 |
+| `/train_from_excel` | ml/server.py:753 |
+| `/train_status` | ml/server.py:893 |
+| `/training_activity` | ml/server.py:663 |
+| `/training_versions` | ml/server.py:653 |
+| `/update_bbn` | ml/server.py:963 |
+| `/validate_excel` | ml/server.py:757 |

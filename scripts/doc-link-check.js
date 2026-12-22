@@ -32,12 +32,7 @@ const ROOTS = ['README.md', 'CLAUDE.md', 'AGENTS.md', 'docs'];
  * 历史范围：已收口版本的记录性文档，只报告不 gate。
  * 新增战线目录**不要**加进来——活跃文档断链必须当场修。
  */
-const LEGACY_PREFIXES = [
-  'docs/V2.0/', 'docs/V3.0/', 'docs/V4.0/', 'docs/V5.0/', 'docs/V5.1/', 'docs/V5.2/',
-  'docs/V5.3/', 'docs/V5.4/', 'docs/V5.5/', 'docs/V5.6/', 'docs/V5.7/', 'docs/V5.8/',
-  'docs/V5.9/', 'docs/V6.0/', 'docs/V6.1/', 'docs/V6.2/', 'docs/V6.3/', 'docs/V6.4/',
-  'docs/V6.5/', 'docs/V6.6/', 'docs/V6.7/', 'docs/V6.8/', 'docs/V6.9/', 'docs/deprecated/',
-];
+const LEGACY_PREFIXES = [];
 
 function isLegacy(relPath) {
   const posix = relPath.split(path.sep).join('/');

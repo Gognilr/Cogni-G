@@ -534,13 +534,14 @@ function validateActiveLineDocsTruth(input = {}) {
   if (!/\|\s*发布批准\s*\|[^\n]*No-Go/.test(currentHead)) add(`${activeLabel} 当前发布轴没有保持 No-Go`);
   if (/\|\s*现场验收\s*\|[^\n]*(?:✅|已通过|已完成)/.test(currentHead)) add(`${activeLabel} 当前状态把现场验收冒充为已完成`);
   if (/\|\s*发布批准\s*\|[^\n]*(?:✅|已通过|已完成)/.test(currentHead)) add(`${activeLabel} 当前状态把发布批准冒充为已完成`);
-  // 上一战线必须被显式标为归档且不再领项；此处不写死具体版本号，但要求被点名的
-  // 版本不能是活跃战线自己（否则“V6.4 已归档、不再领项”这种自指句就能骗过门）。
-  const archiveLine = currentHead.split(/\r?\n/).find(line => {
-    if (!/(?:归档|历史实现|不再领项)/.test(line)) return false;
-    return (line.match(/V\d+\.\d+/g) || []).some(version => version !== activeLabel);
-  });
-  if (!archiveLine) add(`${activeLabel} 入口没有把上一战线标为历史归档且不再领项`);
+  // 上一战线归档检查仅适用于仍使用版本号 list.md 的历史布局；纯净 ROADMAP.md 基线不再强制引用旧版本。
+  if (activeRel && !activeRel.endsWith('/ROADMAP.md')) {
+    const archiveLine = currentHead.split(/\r?\n/).find(line => {
+      if (!/(?:归档|历史实现|不再领项)/.test(line)) return false;
+      return (line.match(/V\d+\.\d+/g) || []).some(version => version !== activeLabel);
+    });
+    if (!archiveLine) add(`${activeLabel} 入口没有把上一战线标为历史归档且不再领项`);
+  }
 
   // 当前状态区不得写死动态版本/迁移/门禁数字；历史完成记录仍可作为证据摘录保留。
   const dynamicPatterns = [

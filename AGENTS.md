@@ -4,7 +4,7 @@
 >
 > **共同工程契约（开工必读）**：[docs/AI_ENGINEERING_CONTRACT.md](docs/AI_ENGINEERING_CONTRACT.md)
 >
-> **当前路线与唯一任务状态源**：[docs/ROADMAP.md](docs/ROADMAP.md)（`v1.0.0` 商业初版基线；历史阶段记录保留于 Git 标签 `archive/pre-v1.0.0`）
+> **当前路线与唯一任务状态源**：[docs/ROADMAP.md](docs/ROADMAP.md)
 
 ## 强制阅读顺序
 

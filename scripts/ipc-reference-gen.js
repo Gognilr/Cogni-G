@@ -433,9 +433,9 @@ for (const u of unconsumedRows) {
 }
 out.push('');
 
-fs.mkdirSync(DELIVERY_DIR, { recursive: true });
-fs.writeFileSync(path.join(DELIVERY_DIR, 'IPC接口域清单.md'), out.join('\n'), 'utf8');
+fs.mkdirSync(OUT_DIR, { recursive: true });
+fs.writeFileSync(path.join(OUT_DIR, 'ipc-domain-inventory.md'), out.join('\n'), 'utf8');
 
 console.log(`[ipc-reference] 域清单：${byDomain.size} 域 · ${rows.length} 行 · 新轨 ${stats.return_mode_ipc_result} / 旧轨 ${stats.return_mode_raw_or_unknown} / 无 handler ${stats.return_mode_no_handler} · schema ${stats.has_schema_true} · token ${stats.needs_token_true}`);
 console.log(`[ipc-reference] 未消费入口：${unconsumedRows.length}（域分布见文档）`);
-console.log('[ipc-reference] 已写入 docs/交付文档/IPC接口域清单.md');
+console.log('[ipc-reference] 已写入 docs/reference/ipc-domain-inventory.md');
