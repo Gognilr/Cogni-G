@@ -1134,7 +1134,7 @@ function _scaleupLevelCompletePct(row) {
   var pts = 0;
   if (row.process_code) pts++;
   var basis = null;
-  try { basis = row.scale_basis_json ? JSON.parse(row.scale_basis_json) : null; } catch (e) {}
+  try { basis = row.scale_basis_json ? JSON.parse(row.scale_basis_json) : null; } catch (e) { /* 忽略非关键回退异常 */ }
   if (basis && Object.keys(basis).length > 0) pts++;
   if (row.dataset_note) pts++;
   return Math.round(pts / 3 * 100);
@@ -2290,7 +2290,7 @@ window.scaleupRenderEconomyBox = async function(projectId, canManage) {
     '</div>' +
     (function() {
       var risk = null;
-      try { risk = selectedRun.risk_json ? JSON.parse(selectedRun.risk_json) : null; } catch (e) {}
+      try { risk = selectedRun.risk_json ? JSON.parse(selectedRun.risk_json) : null; } catch (e) { /* 忽略非关键回退异常 */ }
       var fp = risk ? gwParseNum(risk.risk_screening_index != null ? risk.risk_screening_index : risk.failure_probability) : null;
       return '<div>' + (econ ? scaleupRenderEconResult(econ, fp, th) : '<div class="gw-card" style="padding:14px;border:1px solid var(--border)">' + gwEmpty({ icon: 'bar-chart-3', title: t('暂无经济性评估'), desc: t('选择推演记录并点击评估经济性') }) + '</div>') + '</div>';
     }())+

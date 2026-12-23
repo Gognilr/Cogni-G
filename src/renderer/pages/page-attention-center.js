@@ -196,7 +196,7 @@ function _attnOpenDrawer(findingKey) {
 }
 
 async function _attnDrawerAck(findingKey, state) {
-  if (window._attnDrawerHandle) { try { window._attnDrawerHandle.close(); } catch (e) {} }
+  if (window._attnDrawerHandle) { try { window._attnDrawerHandle.close(); } catch (e) { /* 忽略非关键回退异常 */ } }
   await _attnSetAck(findingKey, state);
 }
 

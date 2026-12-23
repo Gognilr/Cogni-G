@@ -9,6 +9,7 @@
  */
 import { ipcMain } from 'electron';
 import { z } from 'zod';
+import type { IpcContext } from '../ipc-context';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
 import { mlBridgeService } from '../../services/ml-bridge-service';
@@ -22,7 +23,7 @@ import {
 const ProcessCode = z.string().trim().max(64).optional();
 const FieldCode = z.string().trim().min(1).max(128);
 
-export function registerMlDiscoveryHandlers(): void {
+export function registerMlDiscoveryHandlers(ctx?: IpcContext): void {
   // G5：符号回归机理发现（SINDy）——从当前工艺数据池发现可读经验关联式
   ipcMain.handle('ml:discoverCorrelations', async (_event, target: unknown, inputs: unknown, processCode?: unknown) => {
     const parsed = parseIpcInput(z.object({
@@ -101,7 +102,13 @@ export function registerMlDiscoveryHandlers(): void {
     }).strict(), input);
     if (!parsed.ok) return parsed.result;
     try {
-      return ipcOk(saveRepeatabilityR(parsed.data));
+      let username = 'system';
+      if (ctx) {
+        ctx.requireAuth();
+        const actor = ctx.currentUser();
+        username = actor.display_name || actor.username;
+      }
+      return ipcOk(saveRepeatabilityR(parsed.data, { username }));
     } catch (e) {
       return ipcErr('REPEATABILITY_SAVE_FAILED', (e as Error).message);
     }

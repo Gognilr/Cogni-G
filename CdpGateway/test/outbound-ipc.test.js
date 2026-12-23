@@ -63,7 +63,7 @@ async function main(){
       }
       const rows = invoke('audit:list', 200).filter(row => row.label === 'same label');
       assert.equal(rows.filter(row => row.event === 'confirmed').length, 2);
-      assert.equal(rows.filter(row => row.event === 'request' && row.ok).length, 2);
+      assert.equal(rows.filter(row => row.event === 'request' && row.ok && row.http_status === 200).length, 2);
     });
     await check('T8_CONNECTION_TEST_EXPLICIT_EXCEPTION',async()=>{const before=received.length;const r=await invoke('config:testConnection',models[0]);assert.equal(r.ok,true,r.error);assert.equal(received.length,before+1);});
     await check('W2_GATEWAY_SAVED_CREDENTIAL_STAYS_IN_MAIN',async()=>{

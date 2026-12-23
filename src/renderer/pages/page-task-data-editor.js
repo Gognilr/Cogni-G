@@ -1486,7 +1486,7 @@ var _editorGraph = null; // 编辑器内只读 X6 实例
 var _editorFlowAnim = true;
 async function _loadEditorFlowAnim() {
   var rm = false;
-  try { rm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+  try { rm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { /* 忽略非关键回退异常 */ }
   try { var vResult = await window.api.settingsControl.getPreference('graph_flow_animation'); var v = vResult && vResult.ok ? vResult.data : vResult; _editorFlowAnim = (v !== '0') && !rm; }
   catch (e) { _editorFlowAnim = !rm; }
 }
@@ -2398,7 +2398,7 @@ async function loadEditorGraphImportPanel(taskId, taskType, taskProcessCode, det
       _graphImportProcessCode = _graphImportProcesses[0].process_code;
     } else if (!taskProcessCode && _graphImportProcesses.length > 1) {
       var pref;
-      try { pref = await window.api.settingsControl.getPreference('graph_default_process_code'); } catch (_) {}
+      try { pref = await window.api.settingsControl.getPreference('graph_default_process_code'); } catch (_) { /* 忽略非关键回退异常 */ }
       if (!view.current()) return;
       var code = pref && pref.ok === true ? pref.data : pref;
       if (typeof code === 'string' && allowed.has(code) && active.has(code)) _graphImportProcessCode = code;
@@ -4197,7 +4197,7 @@ function _initEditorValidation() {
   var inputs = document.querySelectorAll('.value-unit-box input, .grid-input');
   inputs.forEach(function(inp) {
     if (inp && inp.value !== '') {
-      try { window.checkInputRange(inp); } catch (e) {}
+      try { window.checkInputRange(inp); } catch (e) { /* 忽略非关键回退异常 */ }
     }
   });
 }

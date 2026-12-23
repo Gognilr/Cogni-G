@@ -735,7 +735,7 @@ window.mlCheckBundleStatus = async function() {
       modeEl.innerHTML = '<span class="tag tag-done" style="display:inline-flex;align-items:center;gap:4px">' + icon('check',{size:13,color:'var(--success)'}) + t('已打包模式') + '</span> <span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('使用独立可执行文件，无需 Python 环境') + '</span>';
     } else if (runMode === 'script') {
       var pyPath = bs.runCommand || '';
-      if (!pyPath) { try { pyPath = await window.api.ml.getPythonPath(); } catch (e) {} }
+      if (!pyPath) { try { pyPath = await window.api.ml.getPythonPath(); } catch (e) { /* 忽略非关键回退异常 */ } }
       modeEl.innerHTML = '<span class="tag tag-awaiting">' + t('Python 脚本模式') + '</span> ' +
         '<span style="font-size:calc(11px * var(--font-scale));color:var(--text-muted)">' + t('路径: ') + escapeHtml(pyPath || t('(默认)')) + '</span> ' +
         '<a href="#" style="font-size:calc(11px * var(--font-scale))" ' + gwAction('ml.showPythonPathConfigLink') + '>' + t('配置') + '</a>';
@@ -755,10 +755,10 @@ window.mlCheckBundleStatus = async function() {
 
 window.mlShowPythonPathConfig = async function() {
   var curPath = '';
-  try { curPath = await window.api.ml.getPythonPath(); } catch (e) { }
+  try { curPath = await window.api.ml.getPythonPath(); } catch (e) { /* 忽略非关键回退异常 */ }
   // 取真实运行模式：已打包模式下本设置不生效，给出明确横幅免得用户白配
   var runMode = '';
-  try { var bs = await window.api.ml.getBundleStatus(); runMode = bs && bs.runMode; } catch (e) { }
+  try { var bs = await window.api.ml.getBundleStatus(); runMode = bs && bs.runMode; } catch (e) { /* 忽略非关键回退异常 */ }
   var banner = '';
   if (runMode === 'packaged') {
     banner = '<div style="font-size:calc(12px * var(--font-scale));background:color-mix(in srgb,var(--success) 12%,transparent);border:1px solid color-mix(in srgb,var(--success) 40%,var(--border));border-radius:6px;padding:9px 12px;margin-bottom:12px;line-height:1.6;display:flex;gap:8px;align-items:flex-start">' +

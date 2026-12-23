@@ -159,33 +159,19 @@ function safeCount(db: Database.Database, table: string, whereSql: string, param
   }
 }
 
-function ensureRepeatabilitySchema(db: Database.Database): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS ml_repeatability_inputs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      process_code TEXT NOT NULL,
-      field_code TEXT NOT NULL,
-      r_value REAL NOT NULL,
-      unit TEXT,
-      note TEXT,
-      updated_by TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      UNIQUE(process_code, field_code)
-    );
-  `);
-}
-
 function listRepeatabilityRecords(db: Database.Database, processCode: string): RepeatabilityRecord[] {
-  if (!tableExists(db, 'ml_repeatability_inputs')) return [];
+  if (!tableExists(db, 'field_dictionary')) return [];
   try {
     const rows = db.prepare(`
-      SELECT id, process_code, field_code, r_value, unit, note, updated_by, updated_at
-      FROM ml_repeatability_inputs
-      WHERE process_code = ?
-      ORDER BY updated_at DESC
-    `).all(processCode) as Array<{
+      SELECT rowid AS id, COALESCE(process_code, ?) AS process_code, field_code, repeatability_r AS r_value,
+             unit, repeatability_note AS note, COALESCE(updated_at, '') AS updated_at
+      FROM field_dictionary
+      WHERE repeatability_r IS NOT NULL
+        AND (process_code = ? OR process_code IS NULL OR ? = 'default')
+      ORDER BY updated_at DESC, field_code ASC
+    `).all(processCode, processCode, processCode) as Array<{
       id: number; process_code: string; field_code: string; r_value: number;
-      unit: string | null; note: string | null; updated_by: string; updated_at: string;
+      unit: string | null; note: string | null; updated_at: string;
     }>;
     return rows.map(r => ({
       id: r.id,
@@ -194,7 +180,7 @@ function listRepeatabilityRecords(db: Database.Database, processCode: string): R
       rValue: r.r_value,
       unit: r.unit,
       note: r.note,
-      updatedBy: r.updated_by,
+      updatedBy: 'field_dictionary',
       updatedAt: r.updated_at,
     }));
   } catch {
@@ -202,7 +188,7 @@ function listRepeatabilityRecords(db: Database.Database, processCode: string): R
   }
 }
 
-/** 就地补填重复性限 r（原子 upsert，立即解锁上岗阶梯第 3 步）。 */
+/** 就地补填重复性限 r（直写权威表 field_dictionary.repeatability_r，同步解锁探索阶梯与生产上岗门）。 */
 export function saveRepeatabilityR(
   input: { processCode: string; fieldCode: string; rValue: number; unit?: string | null; note?: string | null },
   actor?: { username?: string },
@@ -211,31 +197,63 @@ export function saveRepeatabilityR(
   const pc = String(input.processCode || 'default').trim();
   const fc = String(input.fieldCode || '').trim();
   if (!pc || !fc) throw new Error('工艺编码和指标字段不能为空');
-  if (typeof input.rValue !== 'number' || !Number.isFinite(input.rValue) || input.rValue <= 0) {
-    throw new Error('重复性限 r 必须是大于 0 的有限数值');
+  if (typeof input.rValue !== 'number' || !Number.isFinite(input.rValue) || input.rValue <= 0 || input.rValue > 1e12) {
+    throw new Error('重复性限 r 必须是大于 0 且不超过 1e12 的有限数值');
   }
   const db = resolveDb(deps);
-  ensureRepeatabilitySchema(db);
+  if (!tableExists(db, 'field_dictionary')) {
+    throw new Error('field_dictionary 表不存在');
+  }
   const now = new Date().toISOString();
   const by = actor?.username || 'system';
-  db.prepare(`
-    INSERT INTO ml_repeatability_inputs (process_code, field_code, r_value, unit, note, updated_by, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(process_code, field_code) DO UPDATE SET
-      r_value = excluded.r_value,
-      unit = excluded.unit,
-      note = excluded.note,
-      updated_by = excluded.updated_by,
-      updated_at = excluded.updated_at
-  `).run(pc, fc, input.rValue, input.unit ?? null, input.note ?? null, by, now);
 
-  const row = db.prepare(`
-    SELECT id, process_code, field_code, r_value, unit, note, updated_by, updated_at
-    FROM ml_repeatability_inputs WHERE process_code = ? AND field_code = ? LIMIT 1
-  `).get(pc, fc) as {
-    id: number; process_code: string; field_code: string; r_value: number;
-    unit: string | null; note: string | null; updated_by: string; updated_at: string;
-  };
+  const commit = db.transaction(() => {
+    const info = db.prepare(`
+      UPDATE field_dictionary
+      SET repeatability_r = ?,
+          repeatability_note = COALESCE(?, repeatability_note),
+          unit = COALESCE(?, unit),
+          updated_at = ?
+      WHERE field_code = ?
+    `).run(input.rValue, input.note ?? null, input.unit ?? null, now, fc);
+    if (info.changes === 0) {
+      throw new Error(`字段字典中未找到字段 ${fc}，请先在工艺组态或参数字典中登记该字段`);
+    }
+    if (tableExists(db, 'audit_logs')) {
+      try {
+        db.prepare(`
+          INSERT INTO audit_logs (
+            action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json
+          ) VALUES ('REPEATABILITY_R_SAVED', 'field_dictionary', 0, ?, ?, ?)
+        `).run(fc, by, JSON.stringify({
+          process_code: pc,
+          field_code: fc,
+          r_value: input.rValue,
+          unit: input.unit ?? null,
+          note: input.note ?? null,
+        }));
+      } catch {
+        // 审计写失败不阻断主流程
+      }
+    }
+    return db.prepare(`
+      SELECT rowid AS id, COALESCE(process_code, ?) AS process_code, field_code, repeatability_r AS r_value,
+             unit, repeatability_note AS note, COALESCE(updated_at, ?) AS updated_at
+      FROM field_dictionary WHERE field_code = ? LIMIT 1
+    `).get(pc, now, fc) as {
+      id: number; process_code: string; field_code: string; r_value: number;
+      unit: string | null; note: string | null; updated_at: string;
+    };
+  });
+
+  const row = commit();
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require('./industrial-quantity-service') as { industrialQuantityService?: { clearCache?: () => void } };
+    mod.industrialQuantityService?.clearCache?.();
+  } catch {
+    // 纯 Node 单测忽略缓存清理
+  }
   return {
     id: row.id,
     processCode: row.process_code,
@@ -243,7 +261,7 @@ export function saveRepeatabilityR(
     rValue: row.r_value,
     unit: row.unit,
     note: row.note,
-    updatedBy: row.updated_by,
+    updatedBy: by,
     updatedAt: row.updated_at,
   };
 }
@@ -376,8 +394,8 @@ function buildPromotionLadder(
   fitted: boolean,
   rRecords: RepeatabilityRecord[],
 ): PromotionGateStep[] {
-  const ruleCount = safeCount(db, 'constraint_rules', 'is_enabled = 1 AND (process_code = ? OR process_code IS NULL)', [processCode]);
-  const limitCount = safeCount(db, 'industrial_limits', 'is_enabled = 1 AND (process_code = ? OR process_code IS NULL)', [processCode]);
+  const ruleCount = safeCount(db, 'constraint_rules', 'enabled = 1', []);
+  const limitCount = safeCount(db, 'industrial_limits', 'enabled = 1', []);
   const hasRules = ruleCount + limitCount > 0;
   return [
     {

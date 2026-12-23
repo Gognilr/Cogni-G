@@ -9,6 +9,7 @@ var _dgActiveTab = 'pipeline';
 var _dgRenderSerial = 0;
 var _dgReviewChosen = false;
 var _dgCachedToken = null;
+var _dgSmartDropExpanded = true; // 默认在「导入流水线」展开大拖拽区
 // ── 基础 / 高级 分层（降低门槛）：基础=导入/映射/浏览；高级=稳态/越限/化验/时滞 ──
 var _dgAdvancedMode = false;
 var DG_BASIC_TABS = ['pipeline', 'exceptions', 'mapping-proposals', 'workbook-review'];
@@ -229,9 +230,12 @@ async function renderDataGateway() {
         (_dgActiveTab === 'workbook-review' ? '' : _dgProcessSelectorHtml()) +
         '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" ' + gwAction('dg.toggleSmartDrop') + '>' + escapeHtml(t('一拖即喂')) + '</button>' +
       '</div>' +
-      '<div id="dgSmartDropHost" style="display:none;flex-shrink:0;padding:8px 12px 0"></div>' +
+      '<div id="dgSmartDropHost" style="display:none;flex-shrink:0;max-height:58vh;overflow:auto;padding:8px 12px 0"></div>' +
       '<div id="dgTabContent" style="flex:1;overflow:auto"></div>' +
     '</div>';
+  if (_dgActiveTab === 'pipeline' && _dgSmartDropExpanded) {
+    window.dgToggleSmartDrop(true);
+  }
   _dgLoadTab(_dgActiveTab);
 }
 
@@ -246,12 +250,17 @@ window.dgToggleSmartDrop = function (forceOpen) {
   var host = document.getElementById('dgSmartDropHost');
   if (!host || !window.SmartDropImport) return;
   var show = typeof forceOpen === 'boolean' ? forceOpen : (host.style.display === 'none');
+  if (typeof forceOpen !== 'boolean') _dgSmartDropExpanded = show;
   host.style.display = show ? 'block' : 'none';
   if (show) {
     window.SmartDropImport.mount(host, {
       processCode: _dgProcess || undefined,
-      onClose: function () { host.style.display = 'none'; },
+      onClose: function () {
+        _dgSmartDropExpanded = false;
+        host.style.display = 'none';
+      },
       onGoPipeline: function () {
+        _dgSmartDropExpanded = false;
         host.style.display = 'none';
         window.dgSwitchTab('pipeline');
       },

@@ -2005,10 +2005,10 @@ window.createDesenRule = async function() {
 window.showCreateStrategyTemplateModal = async function(templateId) {
   // 问题#14③：加载已有模板（编码自动生成）+ 已有脱敏规则（关联规则改多选）
   var templates = [], rules = window._desenRulesCache || [];
-  try { templates = await window.api.audit.listStrategyTemplates(); } catch (e) {}
+  try { templates = await window.api.audit.listStrategyTemplates(); } catch (e) { /* 忽略非关键回退异常 */ }
   var existing = templateId ? (templates || []).find(function(row) { return row.id === templateId; }) : null;
   if (templateId && !existing) { showToast(t('策略模板已不存在'), 'error'); return; }
-  if (!rules.length) { try { rules = await window.api.audit.listDesensitizationRules(); } catch (e) {} }
+  if (!rules.length) { try { rules = await window.api.audit.listDesensitizationRules(); } catch (e) { /* 忽略非关键回退异常 */ } }
   var _stAutoCode = existing ? existing.template_code : window.genSequentialCode('TPL_', (templates || []).map(function(t){ return t.template_code; }));
   var selectedRules = new Set(existing ? existing.rule_ids : []);
   var ruleChecklist = (rules && rules.length)

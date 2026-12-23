@@ -280,7 +280,9 @@ async function renderDecisionCenter() {
   var decisionOffset = (_decisionPage - 1) * _decisionPageSize;
   var decisionDisplay = tasks.slice(decisionOffset, decisionOffset + _decisionPageSize);
 
+  var stageBar = (typeof window.cgRenderStageBar === 'function') ? window.cgRenderStageBar('decision') : '';
   var html = '<div class="page-container flex-col h-full">' +
+    stageBar +
     '<div class="gw-card flex-1 flex flex-col overflow-hidden">';
   html += _renderAuthorizedDecisionTaskSelector(tasks);
   if (totalDecision === 0) {
@@ -933,7 +935,7 @@ window.viewDecisionDetail = async function(taskId, landing) {
       _arbRows.forEach(function(a) { if (a.model_name) names[a.model_name] = true; });
       _hasMulti = Object.keys(names).length >= 2 || _arbRows.length >= 2;
       _arbRows.forEach(function(a, i) {
-        var bd = null; try { bd = a.arb_breakdown_json ? JSON.parse(a.arb_breakdown_json) : null; } catch (_e) {}
+        var bd = null; try { bd = a.arb_breakdown_json ? JSON.parse(a.arb_breakdown_json) : null; } catch (_e) { /* 忽略非关键回退异常 */ }
         _modelMeta[a.model_name] = { arb: a.arbitration_score, breakdown: bd, status: a.status, recCount: a.recommendation_count, error: a.error_message, rank: i };
       });
       var bestArb = -1;
@@ -1316,7 +1318,7 @@ window.viewDecisionDetail = async function(taskId, landing) {
           : '';
         // P2-1: 证据字段 chips（依据了哪些测点）
         var _efItems = null;
-        try { _efItems = r.evidence_fields_json ? JSON.parse(r.evidence_fields_json) : null; } catch (_e) {}
+        try { _efItems = r.evidence_fields_json ? JSON.parse(r.evidence_fields_json) : null; } catch (_e) { /* 忽略非关键回退异常 */ }
         var _evidenceRow = '';
         if (_efItems && _efItems.length > 0) {
           var _efChips = _efItems.map(function(ef) {
@@ -1414,7 +1416,7 @@ window.viewDecisionDetail = async function(taskId, landing) {
         // G9 知识引用脚注
         var _citationsBlock = '';
         var _cits = null;
-        try { _cits = r.citations_json ? JSON.parse(r.citations_json) : null; } catch (_e) {}
+        try { _cits = r.citations_json ? JSON.parse(r.citations_json) : null; } catch (_e) { /* 忽略非关键回退异常 */ }
         if (_cits && _cits.length > 0) {
           var _citLines = _cits.map(function(c, idx) {
             return '<div style="display:flex;gap:6px;align-items:baseline">' +
@@ -1563,7 +1565,7 @@ window.viewDecisionDetail = async function(taskId, landing) {
 
     // 内容落地后初始化结论叠加画布（X6 需容器已有尺寸）
     // #12：只在已获授权且任务实际落屏后清未读，不让旧页请求改新会话状态。
-    try { if (window.api.task.setUnread) Promise.resolve(window.api.task.setUnread(taskId, false)).catch(function() {}); } catch (_) {}
+    try { if (window.api.task.setUnread) Promise.resolve(window.api.task.setUnread(taskId, false)).catch(function() { /* 忽略非关键回退异常 */ }); } catch (_) { /* 忽略非关键回退异常 */ }
     _initDecisionGraphOverlay();
     return true;
   } catch (e) {
@@ -2576,7 +2578,7 @@ window.openRejectionDrawer = function(recId, batchMode) {
   // 统一使用 gwDrawer：提供焦点陷阱、Esc 关闭与触发元素焦点归还。
   // 先关闭既有实例，避免重复提交和跨任务残留。
   if (window._rejectionDrawerHandle) {
-    try { window._rejectionDrawerHandle.close(); } catch (e) {}
+    try { window._rejectionDrawerHandle.close(); } catch (e) { /* 忽略非关键回退异常 */ }
   }
 
   // X1：每次打开重置「标签→关联字段」映射，避免跨 Drawer 残留
@@ -2678,7 +2680,7 @@ window.closeRejectionDrawer = function() {
   if (window._rejectionDrawerHandle) {
     var handle = window._rejectionDrawerHandle;
     window._rejectionDrawerHandle = null;
-    try { handle.close(); } catch (e) {}
+    try { handle.close(); } catch (e) { /* 忽略非关键回退异常 */ }
     return;
   }
   // 兼容已在页面内的历史实例（热更新或旧会话残留）。
@@ -3074,7 +3076,7 @@ function _buildDecisionOverlayNodeCfg(nd) {
 // Q10：介质流向动画开关（默认开；setting=graph_flow_animation，'0'=关；系统「减少动态」强制关）。
 async function _loadDecisionFlowAnim() {
   var rm = false;
-  try { rm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+  try { rm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { /* 忽略非关键回退异常 */ }
   try { var vResult = await window.api.settingsControl.getPreference('graph_flow_animation'); var v = vResult && vResult.ok ? vResult.data : vResult; return (v !== '0') && !rm; }
   catch (e) { return !rm; }
 }

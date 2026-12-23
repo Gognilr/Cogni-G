@@ -366,12 +366,18 @@
             ? '<button type="button" class="gw-btn-outline" style="font-size:12px;padding:3px 10px" data-sdi-action="close">' + _esc(_t('收起')) + '</button>'
             : '') +
         '</div>' +
-        '<div data-sdi-dropzone="1" style="border:2px dashed var(--border);border-radius:10px;padding:18px;text-align:center;cursor:pointer;background:rgba(128,128,128,0.03)">' +
-          '<div style="font-size:13px;color:var(--text-primary)">' +
+        '<div data-sdi-dropzone="1" style="border:2px dashed var(--accent, var(--border));border-radius:12px;padding:28px 20px;text-align:center;cursor:pointer;background:rgba(59,130,246,0.04);transition:border-color .15s,background .15s">' +
+          '<div style="font-size:15px;font-weight:600;color:var(--text-primary)">' +
             _esc(_state.busy ? _t('正在智能识别与剖析…') : _t('把 Excel / CSV / .cdpr 文件拖到这里')) +
           '</div>' +
-          '<div style="margin-top:8px">' +
-            '<button type="button" class="gw-btn-outline" data-sdi-action="pick"' + (_state.busy ? ' disabled' : '') + '>' + _esc(_t('选择本机文件')) + '</button>' +
+          '<div class="cg-drop-pills">' +
+            '<span class="cg-drop-pill">' + _esc(_t('历史汇总表')) + '</span>' +
+            '<span class="cg-drop-pill">' + _esc(_t('.cdpr 结果包')) + '</span>' +
+            '<span class="cg-drop-pill">' + _esc(_t('时序导出')) + '</span>' +
+            '<span class="cg-drop-pill">' + _esc(_t('化验单')) + '</span>' +
+          '</div>' +
+          '<div style="margin-top:14px">' +
+            '<button type="button" class="gw-btn primary" data-sdi-action="pick"' + (_state.busy ? ' disabled' : '') + '>' + _esc(_t('选择本机文件')) + '</button>' +
           '</div>' +
         '</div>' +
         statusBar +

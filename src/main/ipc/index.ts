@@ -83,7 +83,7 @@ function registerAllIpcHandlersInner(ctx: IpcContext): void {
   registerTaskHandlers(ctx);
   registerProcessHandlers(ctx);
   registerMlHandlers(ctx);
-  registerMlDiscoveryHandlers();
+  registerMlDiscoveryHandlers(ctx);
   registerAuditHandlers(ctx);
   registerModelHandlers(ctx);
   registerGraphHandlers(ctx);

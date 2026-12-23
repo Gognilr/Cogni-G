@@ -56,10 +56,10 @@ function safeQuery<T>(db: Database.Database, tableName: string, sql: string, par
 }
 
 function readTask(db: Database.Database, taskId: number): TaskRow {
-  if (!tableExists(db, 'tasks')) {
+  if (!tableExists(db, 'analysis_tasks')) {
     throw new Error('任务表不存在，无法生成本地报告');
   }
-  const row = db.prepare('SELECT * FROM tasks WHERE id = ? LIMIT 1').get(taskId) as TaskRow | undefined;
+  const row = db.prepare('SELECT * FROM analysis_tasks WHERE id = ? LIMIT 1').get(taskId) as TaskRow | undefined;
   if (!row) {
     throw new Error(`未找到任务 #${taskId}`);
   }
@@ -99,28 +99,27 @@ export function generateLocalEngineReport(
   const processCode = task.process_code ? String(task.process_code) : null;
   const objective = task.objective ? String(task.objective).trim() : '';
 
-  // 本地确定性证据采集（可选表安全降级）
+  // 本地确定性证据采集（严格对齐真实 DDL 表与列名）
   const rawMaterialCount = safeCount(db, 'task_raw_materials', 'task_id = ?', [taskId]);
-  const metricCount = safeCount(db, 'task_metric_values', 'task_id = ?', [taskId]);
-  const dqFlagCount = safeCount(db, 'data_quality_flags', 'task_id = ?', [taskId]);
+  const metricCount =
+    safeCount(db, 'task_process_metric_values', 'task_id = ?', [taskId]) +
+    safeCount(db, 'task_raw_material_metric_values', 'task_id = ?', [taskId]) +
+    safeCount(db, 'task_product_result_values', 'task_id = ?', [taskId]);
+  const dqFlagCount = safeCount(db, 'task_data_quality_flags', 'task_id = ?', [taskId]);
   const recCount = safeCount(db, 'recommendations', 'task_id = ?', [taskId]);
   const snapshotCount = safeCount(db, 'decision_snapshots', 'task_id = ?', [taskId]);
-  const auditCount = safeCount(db, 'audit_logs', "entity_type = 'task' AND entity_id = ?", [String(taskId)]);
+  const auditCount = safeCount(db, 'audit_logs', "action_target_type = 'task' AND action_target_id = ?", [taskId]);
   const summaryBatchCount = safeCount(db, 'summary_table_imports', processCode ? 'process_code = ? OR process_code IS NULL' : '1 = 1', processCode ? [processCode] : []);
 
-  const ruleCount = processCode
-    ? safeCount(db, 'constraint_rules', 'is_enabled = 1 AND (process_code = ? OR process_code IS NULL)', [processCode])
-    : safeCount(db, 'constraint_rules', 'is_enabled = 1', []);
-  const limitCount = processCode
-    ? safeCount(db, 'industrial_limits', 'is_enabled = 1 AND (process_code = ? OR process_code IS NULL)', [processCode])
-    : safeCount(db, 'industrial_limits', 'is_enabled = 1', []);
+  const ruleCount = safeCount(db, 'constraint_rules', 'enabled = 1', []);
+  const limitCount = safeCount(db, 'industrial_limits', 'enabled = 1', []);
 
   const peerTasks = safeQuery<{ id: number; task_code?: string; task_name?: string; task_status?: string }>(
     db,
-    'tasks',
+    'analysis_tasks',
     processCode
-      ? 'id != ? AND process_code = ? ORDER BY id DESC LIMIT 5'
-      : 'id != ? ORDER BY id DESC LIMIT 5',
+      ? 'SELECT id, task_code, task_name, task_status FROM analysis_tasks WHERE id != ? AND process_code = ? ORDER BY id DESC LIMIT 5'
+      : 'SELECT id, task_code, task_name, task_status FROM analysis_tasks WHERE id != ? ORDER BY id DESC LIMIT 5',
     processCode ? [taskId, processCode] : [taskId],
   );
 

@@ -704,13 +704,20 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     repeatabilityR: z.number().finite().positive().nullable().optional(),
     note: z.string().max(500).nullable().optional(),
   }).strict();
-  ipcMain.handle('rule:applyInlineBoundaryUpdate', (_event, input: unknown) => {
-    const parsed = parseIpcInput(InlineBoundarySchema, input);
-    if (!parsed.ok) return parsed.result;
+  ipcMain.handle('rule:applyInlineBoundaryUpdate', (_event, input: unknown, capabilityToken?: string) => {
+    const adminErr = requireAdminOrErr();
+    if (adminErr) return adminErr;
+    const structural = parseIpcInput(InlineBoundarySchema, input);
+    if (!structural.ok) return structural.result;
+    const auth = authorizeConstraintMutation(
+      'rule:applyInlineBoundaryUpdate',
+      InlineBoundarySchema,
+      structural.data,
+      capabilityToken,
+    );
+    if (!auth.ok) return auth.result;
     try {
-      ctx.requireAuth();
-      const actor = ctx.currentUser();
-      return ipcOk(applyInlineBoundaryUpdate(parsed.data, { username: actor.username }));
+      return ipcOk(applyInlineBoundaryUpdate(auth.data, { username: actorName() }));
     } catch (e) {
       return ipcErr('BOUNDARY_INLINE_UPDATE_FAILED', (e as Error).message);
     }

@@ -418,7 +418,7 @@ contextBridge.exposeInMainWorld('api', {
     // V6.8 S6-2：边界矛盾检查（只读、提示不阻断）
     getBoundaryConflicts: (process_code: string) => ipcRenderer.invoke('rule:getBoundaryConflicts', { process_code }),
     /** Batch 3（P2）：红线总表跨表原地保存与最近 5 任务试检 */
-    applyInlineBoundaryUpdate: (input: unknown) => ipcRenderer.invoke('rule:applyInlineBoundaryUpdate', input),
+    applyInlineBoundaryUpdate: (input: unknown, capabilityToken?: string) => ipcRenderer.invoke('rule:applyInlineBoundaryUpdate', input, capabilityToken),
     dryRunBoundaryOnRecentTasks: (input: unknown) => ipcRenderer.invoke('rule:dryRunBoundaryOnRecentTasks', input),
     exportConstraintRules: () => ipcRenderer.invoke('rule:exportConstraintRules'),
     previewConstraintRulesImport: () => ipcRenderer.invoke('rule:previewConstraintRulesImport'),

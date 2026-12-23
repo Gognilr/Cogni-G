@@ -556,8 +556,8 @@
     function close() {
       document.removeEventListener('keydown', onKey, true);
       if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
-      if (prevFocus && typeof prevFocus.focus === 'function') { try { prevFocus.focus(); } catch (e) {} }
-      if (typeof opts.onClose === 'function') { try { opts.onClose(); } catch (e) {} }
+      if (prevFocus && typeof prevFocus.focus === 'function') { try { prevFocus.focus(); } catch (e) { /* 忽略非关键回退异常 */ } }
+      if (typeof opts.onClose === 'function') { try { opts.onClose(); } catch (e) { /* 忽略非关键回退异常 */ } }
     }
     function focusables() {
       return Array.prototype.slice.call(drawer.querySelectorAll(

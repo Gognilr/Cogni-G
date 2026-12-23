@@ -103,6 +103,12 @@
     _state.notice = '';
     _render();
     try {
+      var capToken = typeof requestCapabilityToken === 'function'
+        ? await requestCapabilityToken('rule.expression.edit', _t('修改安全边界会影响规则引擎拦截，请二次验证'))
+        : undefined;
+      if (typeof requestCapabilityToken === 'function' && !capToken) {
+        return;
+      }
       var res = await window.api.rule.applyInlineBoundaryUpdate({
         targetKind: _state.targetKind,
         fieldCode: fc,
@@ -111,7 +117,7 @@
         max: hi,
         unit: String(_state.unit || '').trim() || null,
         note: String(_state.note || '').trim() || null,
-      });
+      }, capToken);
       if (!res || !res.ok || !res.data) {
         _state.error = (res && res.errorMsg) || _t('原地保存失败');
       } else {
@@ -146,6 +152,12 @@
     _state.notice = '';
     _render();
     try {
+      var capToken = typeof requestCapabilityToken === 'function'
+        ? await requestCapabilityToken('rule.expression.edit', _t('修改安全边界会影响规则引擎拦截，请二次验证'))
+        : undefined;
+      if (typeof requestCapabilityToken === 'function' && !capToken) {
+        return;
+      }
       var res = await window.api.rule.applyInlineBoundaryUpdate({
         targetKind: 'dict',
         fieldCode: fc,
@@ -154,7 +166,7 @@
         max: max,
         unit: (card && card.unit) || null,
         note: _t('一键对齐参数边界冲突'),
-      });
+      }, capToken);
       if (!res || !res.ok || !res.data) {
         _state.error = (res && (res.errorMsg || res.error)) || _t('一键对齐失败');
       } else {

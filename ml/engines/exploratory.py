@@ -21,6 +21,27 @@ DEFAULT_EXPLORATORY_ROOT = Path(__file__).resolve().parent.parent / "models_expl
 DEFAULT_PRODUCTION_ROOT = Path(__file__).resolve().parent.parent / "models"
 
 
+def _production_root() -> Path:
+    configured = os.environ.get("ML_MODEL_DIR", "").strip()
+    if configured:
+        return Path(os.path.expanduser(configured)).resolve()
+    return DEFAULT_PRODUCTION_ROOT.resolve()
+
+
+def _default_exploratory_root() -> Path:
+    # 打包态（PyInstaller）与沙箱/测试隔离下，包内目录可能位于只读 Program Files；
+    # 优先读 ML_EXPLORATORY_DIR，其次派生自 ML_MODEL_DIR 的同级兄弟目录 models_exploratory，
+    # 既保证可写与沙箱隔离，又物理隔离于生产 models/ 目录之外。
+    explicit = os.environ.get("ML_EXPLORATORY_DIR", "").strip()
+    if explicit:
+        return Path(os.path.expanduser(explicit)).resolve()
+    prod_env = os.environ.get("ML_MODEL_DIR", "").strip()
+    if prod_env:
+        prod_path = Path(os.path.expanduser(prod_env)).resolve()
+        return (prod_path.parent / "models_exploratory").resolve()
+    return DEFAULT_EXPLORATORY_ROOT.resolve()
+
+
 def _stamp(payload: Dict[str, Any]) -> Dict[str, Any]:
     out = dict(payload)
     out["track"] = "exploratory"
@@ -38,11 +59,12 @@ def validate_process_code(process_code: Optional[str]) -> str:
 
 def resolve_exploratory_dir(process_code: Optional[str], base_dir: Optional[Path] = None) -> Path:
     pc = validate_process_code(process_code)
-    root = (Path(base_dir) if base_dir is not None else DEFAULT_EXPLORATORY_ROOT).resolve()
-    prod_root = DEFAULT_PRODUCTION_ROOT.resolve()
-    # 物理隔离硬防线：探索根目录绝不能位于生产根目录内或与之重叠
-    if root == prod_root or prod_root in root.parents or root in prod_root.parents:
-        raise ValueError("EXPLORATORY_ROOT_OVERLAPS_PRODUCTION")
+    root = (Path(base_dir) if base_dir is not None else _default_exploratory_root()).resolve()
+    prod_roots = {DEFAULT_PRODUCTION_ROOT.resolve(), _production_root()}
+    # 物理隔离硬防线：探索根目录绝不能位于任何生产根目录内或与之重叠
+    for prod_root in prod_roots:
+        if root == prod_root or prod_root in root.parents or root in prod_root.parents:
+            raise ValueError("EXPLORATORY_ROOT_OVERLAPS_PRODUCTION")
     target = (root / pc).resolve()
     target.relative_to(root)  # 若发生穿越则抛 ValueError
     return target

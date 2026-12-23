@@ -512,7 +512,7 @@ function releaseFocusTrap() {
   var app = document.getElementById('app');
   if (app) app.removeAttribute('inert');
   if (_focusTrapLastEl && typeof _focusTrapLastEl.focus === 'function') {
-    try { _focusTrapLastEl.focus(); } catch(e) {}
+    try { _focusTrapLastEl.focus(); } catch(e) { /* 忽略非关键回退异常 */ }
   }
   _focusTrapLastEl = null;
 }
@@ -1814,7 +1814,7 @@ async function _refreshLicenseStatus() {
   try { applyRoleVisibility(); } catch (_e2) { /* 未登录/DOM 未就绪时忽略 */ }
   applyFeatureVisibility();
   // 状态栏文案同步（refreshLicenseStatus 只刷底栏，不动缓存）
-  if (typeof window.refreshLicenseStatus === 'function') { try { window.refreshLicenseStatus(); } catch (_e3) {} }
+  if (typeof window.refreshLicenseStatus === 'function') { try { window.refreshLicenseStatus(); } catch (_e3) { /* 忽略非关键回退异常 */ } }
   // 当前所在页若因授权变化而受限，主动弹回安全页，避免停留在空白受限页
   if (currentPage && PAGE_FEATURE_KEYS[currentPage] &&
       !window.featureVisible(PAGE_FEATURE_KEYS[currentPage])) {
@@ -1847,6 +1847,15 @@ var _pageRuntimeScripts = {
     'pages/process-graph/wide-node-drawer.js',
     'pages/process-graph/dict-workbench.js',
     'pages/page-process-graph.js'
+  ],
+  // 低频 / 条件可见页面按路由首次加载，减少首屏同步 JS 解析体量（约 374 KB）
+  'page-economics-center': ['pages/page-economics-center.js'],
+  'page-training-center': ['pages/page-training-center.js'],
+  'page-design-gallery': ['pages/page-design-gallery.js'],
+  'page-ml-monitor': [
+    'pages/page-ml-monitor.js',
+    'pages/ml-monitor/readiness-thresholds.js',
+    'pages/ml-monitor/qualification-form.js'
   ]
 };
 // 共享同一在途 Promise。失败节点没有第二次 load/error，必须连同失败缓存一起移除。
@@ -2715,10 +2724,10 @@ window.lockApp = function() {
   taskListFilter = { keyword: '', task_type: '', task_status: '', task_statuses: null, stageLabel: '', page: 1, pageSize: 20, total: 0 };
   currentUserInfo = null;
   _adminUnlocked = false;  // 安全：登出后再次进入「系统设置/许可证」须重新验证密码
-  try { window.api.auth.lock().catch(function() {}); } catch (e) {}
+  try { window.api.auth.lock().catch(function() { /* 忽略非关键回退异常 */ }); } catch (e) { /* 忽略非关键回退异常 */ }
   // 侧边栏用户栏：收起 popover 并隐藏（_updateUserBadge 判空 currentUserInfo 后自动隐藏）
-  try { if (typeof window.closeUserBarPopover === 'function') window.closeUserBarPopover(); } catch (e) {}
-  try { _updateUserBadge(); } catch (e) {}
+  try { if (typeof window.closeUserBarPopover === 'function') window.closeUserBarPopover(); } catch (e) { /* 忽略非关键回退异常 */ }
+  try { _updateUserBadge(); } catch (e) { /* 忽略非关键回退异常 */ }
 
   // ── 健壮性清理：清除任何会让登录框无法交互的残留 UI 状态 ──
   // 根因：原生 <dialog>.showModal() 处于 Top Layer 时，会让 dialog 之外的一切
@@ -2735,26 +2744,26 @@ window.lockApp = function() {
     if (_ae && _ae !== document.body && _appEl0 && _appEl0.contains(_ae) && typeof _ae.blur === 'function') {
       _ae.blur();
     }
-  } catch (e) {}
+  } catch (e) { /* 忽略非关键回退异常 */ }
   if (document.getElementById('globalModal')) closeModal();
   // 1) 强制关闭并移除所有仍打开的原生 <dialog>（globalModal 等）
   try {
     var openDialogs = document.querySelectorAll('dialog[open]');
     for (var di = 0; di < openDialogs.length; di++) {
       var dlg = openDialogs[di];
-      try { dlg.close(); } catch (e) {}
+      try { dlg.close(); } catch (e) { /* 忽略非关键回退异常 */ }
       if (dlg.parentNode) dlg.parentNode.removeChild(dlg);
     }
-  } catch (e) {}
+  } catch (e) { /* 忽略非关键回退异常 */ }
   // 2) 释放焦点陷阱并硬复位其内部状态（防止 releaseFocusTrap 早退导致残留）
-  try { releaseFocusTrap(); } catch (e) {}
+  try { releaseFocusTrap(); } catch (e) { /* 忽略非关键回退异常 */ }
   _focusTrapEl = null;
   _focusTrapLastEl = null;
   // 2b) 移除“任何”元素上残留的 inert（不止 #app）——top-layer dialog 关闭后仍可能有遗留
   try {
     var inertEls = document.querySelectorAll('[inert]');
     for (var ii = 0; ii < inertEls.length; ii++) inertEls[ii].removeAttribute('inert');
-  } catch (e) {}
+  } catch (e) { /* 忽略非关键回退异常 */ }
   // 2c) 关闭仍可能挂在 DOM 里的自定义抽屉/遮罩（如任务数据编辑页的图谱导入抽屉），
   //     这些 backdrop 若 pointer-events:auto 会拦截登录框交互
   try {
@@ -2762,11 +2771,11 @@ window.lockApp = function() {
     if (bd) { bd.style.opacity = '0'; bd.style.pointerEvents = 'none'; }
     var dw = document.getElementById('editorImportDrawer');
     if (dw) dw.style.transform = 'translateX(100%)';
-  } catch (e) {}
+  } catch (e) { /* 忽略非关键回退异常 */ }
   // 2d) 兜底复位 body 上可能被弹窗设置的滚动/指针锁定
-  try { document.body.style.overflow = ''; document.body.style.pointerEvents = ''; } catch (e) {}
+  try { document.body.style.overflow = ''; document.body.style.pointerEvents = ''; } catch (e) { /* 忽略非关键回退异常 */ }
   // 2e) 清除任务数据编辑器全屏 class（否则 editor-fullscreen 样式规则覆盖 authOverlay 内 input 交互）
-  try { var appEl2 = document.getElementById('app'); if (appEl2) appEl2.classList.remove('editor-fullscreen'); } catch (e) {}
+  try { var appEl2 = document.getElementById('app'); if (appEl2) appEl2.classList.remove('editor-fullscreen'); } catch (e) { /* 忽略非关键回退异常 */ }
   // 3) 隐藏可能仍在显示的启动动画遮罩
   var so = document.getElementById('startupOverlay');
   if (so) { so.style.display = 'none'; so.classList.remove('startup-visible', 'startup-fadeout'); }
@@ -2787,7 +2796,7 @@ window.lockApp = function() {
   var errEl = document.getElementById('authError'); if (errEl) errEl.style.display = 'none';
   if (overlay) trapFocus(overlay);
   // 确定性聚焦用户名输入框（不依赖 trapFocus 的 50ms 通用首元素聚焦，避免竞态导致“光标闪但无法输入”）
-  setTimeout(function() { var uu = document.getElementById('authUsername'); if (uu) { try { uu.focus(); } catch (e) {} } }, 60);
+  setTimeout(function() { var uu = document.getElementById('authUsername'); if (uu) { try { uu.focus(); } catch (e) { /* 忽略非关键回退异常 */ } } }, 60);
 };
 
 // W-33：登录/初始化统一入口
@@ -3152,7 +3161,7 @@ async function applyStoredSettings(afterLogin) {
       try {
         var storedLang = (s.ui_language === 'en') ? 'en' : 'zh';
         window.__lang = storedLang;
-        try { localStorage.setItem('__lang_hint', storedLang); } catch (_e) {}
+        try { localStorage.setItem('__lang_hint', storedLang); } catch (_e) { /* 忽略非关键回退异常 */ }
         if (typeof applyStaticI18n === 'function') applyStaticI18n();
         if (typeof updateLangToggleLabel === 'function') updateLangToggleLabel();
         if (typeof refreshTopbarTitles === 'function') refreshTopbarTitles();
@@ -3465,7 +3474,7 @@ window.toggleSidebar = function() {
   var app = document.getElementById('app');
   if (!app) return;
   var collapsed = app.classList.toggle('sidebar-collapsed');
-  try { window.api.settingsControl.setPreference('sidebar_collapsed', collapsed ? '1' : '0'); } catch(e) {}
+  try { window.api.settingsControl.setPreference('sidebar_collapsed', collapsed ? '1' : '0'); } catch(e) { /* 忽略非关键回退异常 */ }
 };
 
 // 启动时恢复折叠状态
@@ -3672,7 +3681,7 @@ window.savePageState = function(pageId) {
     var json = JSON.stringify(state);
     var key = _pageStateKey(pageId);
     _pageStateCache[key] = json;
-    window.api.settingsControl.setPreference(key, json).catch(function() {});
+    window.api.settingsControl.setPreference(key, json).catch(function() { /* 忽略非关键回退异常 */ });
   } catch (e) { console.warn('[pageState] save error', pageId, e); }
 };
 
@@ -3723,7 +3732,7 @@ window.restorePageState = async function(pageId, visit) {
 function _saveLastPage(pageId) {
   if (!currentUserInfo) return;
   var key = 'ui_last_page:' + currentUserInfo.id;
-  window.api.settingsControl.setPreference(key, pageId).catch(function() {});
+  window.api.settingsControl.setPreference(key, pageId).catch(function() { /* 忽略非关键回退异常 */ });
 }
 
 window._restoreLastPage = async function() {
@@ -3954,7 +3963,7 @@ window.showQueueStatus = async function() {
     while (p && depth < 4) {
       if (p.classList && (p.classList.contains('table-wrapper') || p.classList.contains('data-table-wrapper'))) return true;
       var ovx = '';
-      try { ovx = getComputedStyle(p).overflowX; } catch (e) {}
+      try { ovx = getComputedStyle(p).overflowX; } catch (e) { /* 忽略非关键回退异常 */ }
       if (ovx === 'auto' || ovx === 'scroll') return true;
       p = p.parentElement; depth++;
     }
@@ -4081,8 +4090,28 @@ window.showQueueStatus = async function() {
       // 修改密码 / 大模型调用队列（原内联：closeModal(); retryCallModelDirect(taskId);）
       'app.changePassword': function () { changePassword(); },
       'app.retryCallModel': function (taskId) { closeModal(); retryCallModelDirect(taskId); },
+      'app.goStage': function (pageId) { if (pageId && typeof switchPage === 'function') switchPage(pageId); },
     });
   }
+  window.cgRenderStageBar = function (activeStage) {
+    var steps = [
+      { key: 'analysis', num: '1', page: 'page-task-center', title: t('分析任务'), sub: t('准备数据与生成报告') },
+      { key: 'decision', num: '2', page: 'page-decision-center', title: t('决策分析'), sub: t('审核建议与拍板定稿') },
+      { key: 'feedback', num: '3', page: 'page-feedback-center', title: t('反馈与验证'), sub: t('回填实测形成闭环') },
+    ];
+    return '<div class="cg-stage-bar" role="navigation" aria-label="' + escapeHtml(t('任务闭环流程')) + '">' +
+      steps.map(function (s, idx) {
+        var active = activeStage === s.key;
+        var sep = idx > 0 ? '<span class="cg-stage-arrow" aria-hidden="true">→</span>' : '';
+        return sep + '<button type="button" class="cg-stage-step' + (active ? ' active' : '') + '" ' +
+          (active ? 'aria-current="step" ' : '') + gwAction('app.goStage', s.page) + '>' +
+          '<span class="cg-stage-num">' + s.num + '</span>' +
+          '<span>' + escapeHtml(s.title) + '</span>' +
+          '<span class="cg-stage-sub">' + escapeHtml(s.sub) + '</span>' +
+        '</button>';
+      }).join('') +
+    '</div>';
+  };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _registerAppActions);
   else _registerAppActions();
 })();

@@ -39,14 +39,14 @@ function getStream(logFile: string): fs.WriteStream | null {
   if (existing) return existing;
   try {
     ensureLogFile(logFile);
-    try { if (fs.statSync(logFile).size > MAX_SIZE) fs.renameSync(logFile, logFile + '.bak'); } catch { }
+    try { if (fs.statSync(logFile).size > MAX_SIZE) fs.renameSync(logFile, logFile + '.bak'); } catch { /* 轮转失败不阻断日志写入 */ }
     ensureLogFile(logFile);
     const stream = fs.createWriteStream(logFile, { flags: 'a' });
     // createWriteStream 的 open/error 是异步事件；必须消费错误，下一次日志会重建流。
     stream.on('error', () => { if (streams.get(logFile) === stream) streams.delete(logFile); });
     streams.set(logFile, stream);
     return stream;
-  } catch { }
+  } catch { /* 日志流初始化失败时降级返回 null，不影响主流程 */ }
   return null;
 }
 

@@ -180,22 +180,28 @@ const PROVIDER_PRESETS = [
 ];
 
 // ── AI 调用（OpenAI 兼容格式） ────────────────────────────────────────────────
-let abortController: AbortController | null = null;
-/** 最近一次 HTTP 响应状态，供出网台账记录（只记状态码，不记正文）。 */
-let lastHttpStatus: number | null = null;
+/** 所有在途外发请求的 AbortController 集合（单模型与多模型统一纳管，彻底避免模块级单值相互覆盖）。 */
+const activeControllers = new Set<AbortController>();
 
 async function callOpenAICompatible(
   messages: OutboundMessage[],
-  config: { baseUrl: string; apiKey: string; model: string; timeout?: number; temperature?: number; maxTokens?: number; approvedBodySha256?: string; connectionTest?: boolean },
+  config: {
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    timeout?: number;
+    temperature?: number;
+    maxTokens?: number;
+    approvedBodySha256?: string;
+    connectionTest?: boolean;
+    onHttpStatus?: (status: number | null) => void;
+  },
   onProgress: (msg: string) => void,
-  controllerRegistry?: AbortController[]   // 多模型并行时由调用方提供，用于外部 abort
 ): Promise<ProviderCompletion> {
   if (!config.apiKey) throw new Error('未配置 API Key');
   const url = await assertPublicHttpsDestination(config.baseUrl);
   const localController = new AbortController();
-  abortController = localController;   // 单模型 abort 兼容
-  if (controllerRegistry) controllerRegistry.push(localController);
-  lastHttpStatus = null;
+  activeControllers.add(localController);
 
   // V6.9 G12：改流式接收并汇总（为什么见 chat-stream.ts 文件头）。
   // 「超时」配置改为空闲超时：连续这么久没有任何字节才判卡死；真实分析常要几分钟，
@@ -224,11 +230,11 @@ async function callOpenAICompatible(
       body,
       idleTimeoutMs: (config.timeout || 120) * 1000,
       signal: localController.signal,
-      onStatus: (status) => { lastHttpStatus = status; },
+      onStatus: (status) => { config.onHttpStatus?.(status); },
       onProgress,
     }));
   } finally {
-    abortController = null;
+    activeControllers.delete(localController);
   }
 }
 
@@ -412,6 +418,7 @@ ipcMain.handle('gateway:send', async (event, cdpPayload: Record<string, unknown>
   const onProgress = (msg: string) => event.sender.send('gateway:progress', msg);
   const auditStarted = Date.now();
   const auditBase = auditContext(cdpPayload, config, String(config.model || ''));
+  let httpStatus: number | null = null;
   try {
     const approved=consumeGatewayApproval(event.sender.id,cdpPayload,[config],approval);
     const { result, rawResponse } = await runGatewayPipeline({
@@ -425,6 +432,7 @@ ipcMain.handle('gateway:send', async (event, cdpPayload: Record<string, unknown>
           temperature: readRequestNumber(cdpPayload, 'temperature'),
           maxTokens: readRequestNumber(cdpPayload, 'max_tokens'),
           approvedBodySha256:approved.requests[0].bodySha256,
+          onHttpStatus: (status) => { httpStatus = status; },
         },
         progress
       ),
@@ -433,20 +441,17 @@ ipcMain.handle('gateway:send', async (event, cdpPayload: Record<string, unknown>
       onProgress,
     });
     appendOutboundAudit({ ...auditBase, event: 'request', ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
-      ok: true, http_status: lastHttpStatus, finish_reason: (result.finish_reason as string | null) ?? null,
+      ok: true, http_status: httpStatus, finish_reason: (result.finish_reason as string | null) ?? null,
       response_chars: rawResponse.length, error: null });
     return { ok: true, result, rawResponse };
   } catch (e: any) {
     appendOutboundAudit({ ...auditBase, event: 'request', ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
-      ok: false, http_status: lastHttpStatus, finish_reason: null, response_chars: null, error: String(e.message || e) });
+      ok: false, http_status: httpStatus, finish_reason: null, response_chars: null, error: String(e.message || e) });
     return { ok: false, error: gatewayText(e.message) };
   }
 });
 
-// 多模型并行发送：返回每个模型的独立结果
-// 用局部数组跟踪每个模型的 AbortController，供 gateway:abort 正确中止全部
-const activeMultiControllers: AbortController[] = [];
-
+// 多模型并行发送：返回每个模型的独立结果（各请求独立捕获 httpStatus，无并发串扰）
 ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unknown>, models: Record<string, unknown>[], approval?: {token?:unknown;hashes?:unknown}) => {
   if (!Array.isArray(models) || models.length === 0) {
     return { ok: false, error: gatewayText('请至少选择一个模型') };
@@ -465,10 +470,7 @@ ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unk
   try { approved=consumeGatewayApproval(event.sender.id,cdpPayload,models,approval); }
   catch(e) { return {ok:false,error:gatewayText((e as Error).message),results:[]}; }
 
-  // 清空并注册本次调用的所有 controller
-  activeMultiControllers.length = 0;
-
-  // 并行调用，各自独立上报进度
+  // 并行调用，各自独立上报进度与记录独立 HTTP 状态码
   const tasks = models.map(async (cfg, idx) => {
     const label = String(cfg.label || cfg.model || `模型${idx + 1}`);
     const request = approved.requests[idx];
@@ -476,11 +478,9 @@ ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unk
       .digest('hex').slice(0, 12);
     const sendProgress = (msg: string) =>
       event.sender.send('gateway:progress', `[${label}] ${msg}`);
-    // 并行时每个模型各记一条：台账要能回答"这一次到底发给了谁、各自什么结果"。
-    // ⚠ lastHttpStatus 是模块级的，并行下会串——所以这里只记 null，
-    //   宁可少记一个字段，也不记一个可能张冠李戴的状态码。
     const auditStarted = Date.now();
     const auditBase = auditContext(cdpPayload, cfg, String(cfg.model || ''));
+    let httpStatus: number | null = null;
     try {
       const { result, rawResponse } = await runGatewayPipeline({
         cdpPayload,
@@ -493,9 +493,9 @@ ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unk
             temperature: readRequestNumber(cdpPayload, 'temperature'),
             maxTokens: readRequestNumber(cdpPayload, 'max_tokens'),
             approvedBodySha256: request.bodySha256,
+            onHttpStatus: (status) => { httpStatus = status; },
           },
           progress,
-          activeMultiControllers   // 传入共享数组，函数内部 push 自己的 controller
         ),
         modelName: label,
         modelVersion: String(cfg.model),
@@ -503,18 +503,17 @@ ipcMain.handle('gateway:sendMulti', async (event, cdpPayload: Record<string, unk
         messages: { building: '开始调用...', parsing: '解析响应...' },
       });
       appendOutboundAudit({ ...auditBase, event: 'request', ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
-        ok: true, http_status: null, finish_reason: (result.finish_reason as string | null) ?? null,
+        ok: true, http_status: httpStatus, finish_reason: (result.finish_reason as string | null) ?? null,
         response_chars: rawResponse.length, error: null });
       return { ok: true as const, label, modelId, result, rawResponse };
     } catch (e: any) {
       appendOutboundAudit({ ...auditBase, event: 'request', ts: new Date().toISOString(), duration_ms: Date.now() - auditStarted,
-        ok: false, http_status: null, finish_reason: null, response_chars: null, error: String((e as Error).message || e) });
+        ok: false, http_status: httpStatus, finish_reason: null, response_chars: null, error: String((e as Error).message || e) });
       return { ok: false as const, label, error: gatewayText((e as Error).message) };
     }
   });
 
   const results = await Promise.all(tasks);
-  activeMultiControllers.length = 0;  // 调用结束后清空
   const succeeded = results.filter(r => r.ok);
   const failed    = results.filter(r => !r.ok);
   event.sender.send('gateway:progress',
@@ -556,11 +555,8 @@ ipcMain.handle('audit:list', (_ev, limit?: number) => readOutboundAudit(typeof l
 ipcMain.handle('audit:path', () => AUDIT_FILE);
 
 ipcMain.handle('gateway:abort', () => {
-  // 单模型：中止模块级 abortController
-  abortController?.abort();
-  // 多模型并行：中止 activeMultiControllers 中所有正在运行的 controller
-  activeMultiControllers.forEach(c => c.abort());
-  activeMultiControllers.length = 0;
+  for (const c of activeControllers) c.abort();
+  activeControllers.clear();
   return { ok: true };
 });
 

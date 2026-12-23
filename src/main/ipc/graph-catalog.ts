@@ -2,6 +2,8 @@ import { ipcMain } from 'electron';
 import { IpcContext } from '../ipc-context';
 import { graphRepository } from '../../repositories/graph-repository';
 import type { UpsertEquipmentClassParams } from '../../repositories/graph-repository';
+import { auditRepository } from '../../repositories/audit-repository';
+import { industrialQuantityService } from '../../services/industrial-quantity-service';
 import { ipcOk, ipcErr, type IpcResult } from '../ipc-result';
 import { getDatabase } from '../database';
 import { productionBatchAccessService } from '../../services/production-batch-access-service';
@@ -23,11 +25,11 @@ export function registerGraphCatalogHandlers(
   registerGraphAreaStageHandlers(ctx, requireGraphEdit);
   registerGraphProductHandlers(requireGraphEdit);
   registerGraphEquipmentHandlers(requireGraphEdit);
-  registerGraphBatchDictHandlers(requireGraphEdit);
+  registerGraphBatchDictHandlers(ctx, requireGraphEdit);
 }
 
 /** Batch 3（P2）：类 Excel 字典宽表行内批量原子保存。 */
-function registerGraphBatchDictHandlers(requireGraphEdit: RequireGraphEdit): void {
+function registerGraphBatchDictHandlers(ctx: IpcContext, requireGraphEdit: RequireGraphEdit): void {
   const ItemSchema = z.object({
     field_code: z.string().trim().min(1).max(128),
     field_name: z.string().trim().min(1).max(256),
@@ -51,16 +53,38 @@ function registerGraphBatchDictHandlers(requireGraphEdit: RequireGraphEdit): voi
     try {
       const tx = db.transaction(() => {
         let savedCount = 0;
+        const fieldCodes: string[] = [];
         for (const item of parsed.data.items) {
           if (item.safe_range_min != null && item.safe_range_max != null && item.safe_range_min > item.safe_range_max) {
             throw new Error(`字段 ${item.field_code} 区间不合法：下限不能大于上限`);
           }
           graphRepository.upsertField(item);
+          fieldCodes.push(item.field_code);
           savedCount++;
         }
+        const now = new Date().toISOString();
+        const hasPes = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='production_evidence_snapshots' LIMIT 1").get());
+        if (hasPes) {
+          db.prepare(`
+            UPDATE production_evidence_snapshots
+            SET snapshot_status = 'STALE',
+                invalidated_at = ?,
+                invalidation_reason = ?
+            WHERE snapshot_status = 'ACTIVE'
+          `).run(now, `批量更新参数字典（${savedCount} 项）`);
+        }
+        const actor = (() => { try { const u = ctx.currentUser(); return u.display_name || u.username; } catch { return '系统'; } })();
+        auditRepository.writeAuditLog({
+          action_code: 'DICT_BATCH_UPDATED',
+          action_target_type: 'field_dictionary',
+          operator_name: actor,
+          detail_json: JSON.stringify({ saved_count: savedCount, field_codes: fieldCodes.slice(0, 50) }),
+        });
         return savedCount;
       });
-      return ipcOk({ savedCount: tx() });
+      const savedCount = tx();
+      industrialQuantityService.clearCache();
+      return ipcOk({ savedCount });
     } catch (e) {
       return ipcErr('BATCH_DICT_SAVE_FAILED', (e as Error).message);
     }

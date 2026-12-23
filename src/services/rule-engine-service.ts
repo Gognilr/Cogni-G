@@ -1159,7 +1159,7 @@ export class RuleEngineService {
         const parsed = parseFloat(value);
         if (!isNaN(parsed) && parsed >= 0 && parsed <= 0.5) return parsed;
       }
-    } catch {}
+    } catch { /* 设置读取失败时回退默认软约束裕度 0.08 */ }
     return 0.08; // 默认值
   }
 

@@ -155,7 +155,27 @@ async function _loadDashboard() {
   var isOperator = typeof isOperatorRole === 'function' && isOperatorRole();
 
   // 四块并列；开工清单对操作员不出、全部完成后自动隐藏，其余三块有数据才出现（见各自的渲染函数）。
+  var quickHubHtml = '<div class="cg-quick-hub">' +
+    '<button type="button" class="cg-quick-card" ' + gwAction('dash.switchPage', 'page-data-gateway') + '>' +
+      '<div class="cg-quick-card-title">' + icon('upload', { size: 15 }) + '<span>' + escapeHtml(t('一拖即喂数据')) + '</span></div>' +
+      '<div class="cg-quick-card-desc">' + escapeHtml(t('拖入历史汇总表 / 时序 / 化验单 / .cdpr 自动分诊')) + '</div>' +
+    '</button>' +
+    '<button type="button" class="cg-quick-card" ' + gwAction('dash.switchPage', 'page-task-center') + '>' +
+      '<div class="cg-quick-card-title">' + icon('play', { size: 15 }) + '<span>' + escapeHtml(t('跑通最小闭环')) + '</span></div>' +
+      '<div class="cg-quick-card-desc">' + escapeHtml(t('无大模型也能生成离线 6 章核查报告与任务闭环')) + '</div>' +
+    '</button>' +
+    '<button type="button" class="cg-quick-card" ' + gwAction('dash.switchPage', 'page-insights') + '>' +
+      '<div class="cg-quick-card-title">' + icon('activity', { size: 15 }) + '<span>' + escapeHtml(t('探索数据洞察')) + '</span></div>' +
+      '<div class="cg-quick-card-desc">' + escapeHtml(t('SHAP 影响排行 · What-if 反推 · 相似批次')) + '</div>' +
+    '</button>' +
+    '<button type="button" class="cg-quick-card" ' + gwAction('dash.switchPage', 'page-process-graph') + '>' +
+      '<div class="cg-quick-card-title">' + icon('link', { size: 15 }) + '<span>' + escapeHtml(t('建图与字典宽表')) + '</span></div>' +
+      '<div class="cg-quick-card-desc">' + escapeHtml(t('宽屏 4-Tab 节点维护 · Excel 导入一键生图')) + '</div>' +
+    '</button>' +
+  '</div>';
+
   body.innerHTML =
+    quickHubHtml +
     '<div class="dash-grid">' +
       _startupChecklistCard(startup, isOperator) +
       _todoCard({ tasks: tasks, pendingDec: pendingDec, pendingFb: pendingFb, importExc: importExc, draftRules: draftRules, expDrafts: expDrafts, findings: findings }, isOperator) +

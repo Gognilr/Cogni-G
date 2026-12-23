@@ -208,7 +208,9 @@ async function renderFeedbackCenter() {
       '<button class="gw-btn-outline" style="height:36px;box-sizing:border-box;padding:0 14px;font-size:calc(12px * var(--font-scale))" ' + gwAction('fb.resetFilter') + '>' + t('重置') + '</button>' +
     '</div>';
 
+    var stageBar = (typeof window.cgRenderStageBar === 'function') ? window.cgRenderStageBar('feedback') : '';
     var html = '<div class="page-container flex-col h-full">' +
+      stageBar +
       '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
       '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;gap:8px">' + tabHtml + filterBar + '</div>';
 

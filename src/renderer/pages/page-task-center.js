@@ -29,6 +29,7 @@ var TASK_FILTER_ALL_STAGES = '__all_stages__';
 
 // S1-5：任务当前在哪一页处理（列表里显示并可点击跳转）。分析阶段就在本页；结果生成后归决策分析，
 // 决策定稿以后归反馈与验证。
+var _taskMiniLoopExpanded = true; // 默认展开最小闭环 / 本地报告引导台
 function taskStagePage(status) {
   if (ANALYSIS_TASK_STATUSES.indexOf(status) >= 0) return { key: 'analysis', label: '分析任务', pageId: 'page-task-center' };
   if (status === 'result_generated' || status === 'awaiting_expert_decision') return { key: 'decision', label: '决策分析', pageId: 'page-decision-center' };
@@ -131,7 +132,9 @@ async function renderTaskCenter() {
   }
 
   var filterBar = _taskFilterBar();
+  var stageBar = (typeof window.cgRenderStageBar === 'function') ? window.cgRenderStageBar('analysis') : '';
   var html = '<div class="page-container flex-col h-full">' +
+    stageBar +
     '<div class="gw-card flex-1 flex flex-col overflow-hidden">' +
     '<div class="toolbar p-4 border-b" style="display:flex;align-items:center;justify-content:space-between">' +
     filterBar +
@@ -139,11 +142,11 @@ async function renderTaskCenter() {
     '<button class="gw-btn-outline" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('task.goRecycleBin') + '>' +
     '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></svg>' +
     t('任务回收站') + '</button>' +
-    '<button class="gw-btn-outline" ' + gwAction('task.toggleMiniLoop') + '>' + t('最小闭环 / 本地报告') + '</button>' +
+    '<button class="gw-btn-outline cg-btn-spotlight" ' + gwAction('task.toggleMiniLoop') + '>' + t('最小闭环 / 本地报告') + '</button>' +
     '<button class="gw-btn primary" ' + gwAction('task.showCreateModal') + '>' + t('+ 创建任务') + '</button>' +
     '</div>' +
   '</div>' +
-  '<div id="taskMiniLoopHost" style="display:none"></div>';
+  '<div id="taskMiniLoopHost" style="display:none;max-height:48vh;overflow:auto;flex-shrink:0;border-bottom:1px solid var(--border)"></div>';
 
   if (taskListData.length === 0) {
     html += '<div class="table-wrapper flex-1 overflow-auto">' + gwEmpty({ icon: 'list', title: t('暂无匹配的分析任务') }) + '</div>';
@@ -244,6 +247,15 @@ async function renderTaskCenter() {
 
   html += '</div></div>';
   el.innerHTML = html;
+  if (_taskMiniLoopExpanded && window.TaskMiniLoopPanel) {
+    var mlHost = document.getElementById('taskMiniLoopHost');
+    if (mlHost) {
+      mlHost.style.display = 'block';
+      window.TaskMiniLoopPanel.mount(mlHost, {
+        onClose: function () { _taskMiniLoopExpanded = false; mlHost.style.display = 'none'; },
+      });
+    }
+  }
 }
 
 // 各任务类型的说明与字段提示
@@ -2273,7 +2285,7 @@ window.changeFieldDesensLevel = async function(category, fieldCode, newLevel, ta
 window.chooseOutboundMethod = async function(taskId) {
   closeModal();
   var providers = [];
-  try { providers = await window.api.model.listProviders(); } catch(e) {}
+  try { providers = await window.api.model.listProviders(); } catch(e) { /* 忽略非关键回退异常 */ }
   var enabledProviders = (providers || []).filter(function(p) { return p.enabled; });
   var hasProviders = enabledProviders.length > 0;
   // 仅本地锁：沙箱或本任务锁定 local_only 时云端模型不可选（主进程入队与服务层另有同判据拦截）
@@ -3792,8 +3804,9 @@ gwRegisterActions({
     var host = document.getElementById('taskMiniLoopHost');
     if (!host || !window.TaskMiniLoopPanel) return;
     var show = host.style.display === 'none';
+    _taskMiniLoopExpanded = show;
     host.style.display = show ? 'block' : 'none';
-    if (show) window.TaskMiniLoopPanel.mount(host, { onClose: function () { host.style.display = 'none'; } });
+    if (show) window.TaskMiniLoopPanel.mount(host, { onClose: function () { _taskMiniLoopExpanded = false; host.style.display = 'none'; } });
   },
   // S1-5：跳到任务当前所在的页面（决策分析页直接打开该任务）
   'task.gotoStagePage': function (tid, key) {
@@ -4044,7 +4057,7 @@ window.outboundPreviewCountdown = function(expiresAtMs, nowMs, maxExpiresAtMs) {
     if (!requestId || !Number.isInteger(taskId) || typeof request.request_sha256 !== 'string'
       || typeof request.content_sha256 !== 'string' || typeof request.outbound_body !== 'string') {
       active = false;
-      if (requestId) window.api.model.resolveOutboundPreview(requestId, null).catch(function() {});
+      if (requestId) window.api.model.resolveOutboundPreview(requestId, null).catch(function() { /* 忽略非关键回退异常 */ });
       showToast(t('完整外发预览数据无效，已阻断发送'), 'error');
       setTimeout(next, 0);
       return;
@@ -4130,7 +4143,7 @@ window.outboundPreviewCountdown = function(expiresAtMs, nowMs, maxExpiresAtMs) {
     var dialog = document.getElementById('globalModal');
     if (!dialog) {
       active = false;
-      window.api.model.resolveOutboundPreview(requestId, null).catch(function() {});
+      window.api.model.resolveOutboundPreview(requestId, null).catch(function() { /* 忽略非关键回退异常 */ });
       setTimeout(next, 0);
       return;
     }

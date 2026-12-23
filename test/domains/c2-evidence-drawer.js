@@ -30,11 +30,13 @@ async function run({
 
       await t('SC2-3 index.html 已挂载脚本，且先于三个接入页面加载', () => {
         const idx = fs.readFileSync(path.join(R, 'src/renderer/index.html'), 'utf8');
+        const appJs = fs.readFileSync(path.join(R, 'src/renderer/app.js'), 'utf8');
         const evIdx = idx.indexOf('pages/evidence-drawer.js');
         assert(evIdx >= 0, 'index.html 应引入 evidence-drawer.js');
         for (const page of ['page-task-data-editor.js', 'page-decision-center.js', 'page-economics-center.js']) {
           const pIdx = idx.indexOf('pages/' + page);
-          assert(pIdx >= 0 && evIdx < pIdx, `evidence-drawer.js 必须先于 ${page} 加载`);
+          const isLazyInApp = appJs.includes("'pages/" + page + "'");
+          assert((pIdx >= 0 && evIdx < pIdx) || isLazyInApp, `evidence-drawer.js 必须先于 ${page} 加载`);
         }
       });
 

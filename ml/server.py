@@ -4,6 +4,7 @@
 启动: python server.py
 默认端口: 17765（由环境变量 ML_PORT 覆盖；见下方 ML_PORT，主进程 bootstrap.ts 注入 17765）
 """
+import hmac
 import json
 import math
 import os
@@ -174,6 +175,9 @@ def _version_cache_evict(process_code: str = None, run_ids=None) -> int:
             if wanted is not None and key[1] not in wanted:
                 continue
             del _version_cache[key]
+            lock = _version_load_locks.get(key)
+            if lock is not None and not lock.locked():
+                _version_load_locks.pop(key, None)
             removed += 1
     return removed
 
@@ -209,7 +213,11 @@ def _versioned_bundle(process_code: str, run_id):
         with _version_cache_lock:
             _version_cache[key] = entry
             while len(_version_cache) > ML_VERSION_CACHE_MAX:
-                _version_cache.pop(next(iter(_version_cache)))     # 淘汰最久未用
+                evicted_key = next(iter(_version_cache))
+                _version_cache.pop(evicted_key)     # 淘汰最久未用
+                evicted_lock = _version_load_locks.get(evicted_key)
+                if evicted_lock is not None and not evicted_lock.locked():
+                    _version_load_locks.pop(evicted_key, None)
         return entry
 
 
@@ -624,7 +632,7 @@ class MLHandler(BaseHTTPRequestHandler):
         # 本地鉴权：token 不匹配则拒绝（开发模式下 ML_AUTH_TOKEN 为空则跳过）
         if ML_AUTH_TOKEN:
             token = self.headers.get('X-ML-Token', '')
-            if token != ML_AUTH_TOKEN:
+            if not hmac.compare_digest(token, ML_AUTH_TOKEN):
                 self._send_error(403, 'Unauthorized: invalid or missing X-ML-Token')
                 return
 
@@ -1071,7 +1079,7 @@ class MLHandler(BaseHTTPRequestHandler):
         # 本地鉴权
         if ML_AUTH_TOKEN:
             token = self.headers.get('X-ML-Token', '')
-            if token != ML_AUTH_TOKEN:
+            if not hmac.compare_digest(token, ML_AUTH_TOKEN):
                 self._send_error(403, 'Unauthorized: invalid or missing X-ML-Token')
                 return
 

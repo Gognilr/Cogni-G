@@ -4,9 +4,9 @@
 // deleting the columns they reference. The original guarded v119/118/117
 // reversals still run separately; this helper never stamps user_version.
 function reverseEvidenceFixturePacks(db, mig) {
-  require('node:assert/strict').equal(db.pragma('user_version', { simple: true }), 131);
+  require('node:assert/strict').equal(db.pragma('user_version', { simple: true }), 132);
   db.transaction(() => {
-    for (const version of [131, 130, 129, 128, 127, 126, 125]) {
+    for (const version of [132, 131, 130, 129, 128, 127, 126, 125]) {
       db.exec(mig['V' + version + '_REVERSE_SQL']);
     }
   })();
@@ -51,6 +51,12 @@ async function runMigrationReliability({
     // 回退到 LATEST-1 并删掉最新包的产物 → 存量库"待升级"态 → 重迁应回补产物。
     // ⚠ 每新增一个迁移版本包，必须在此登记该包的「可删产物 + 回补校验」，否则本段 loud 失败。
     const LATEST_PACK_ARTIFACTS = {
+      132: {
+        drop: mig.V132_REVERSE_SQL,
+        check: "SELECT 1 WHERE (SELECT count(*) FROM sqlite_master WHERE "
+          + "(type='table' AND name IN ('summary_table_imports','summary_table_import_rows','cdpr_auto_route_receipts')) OR "
+          + "(type='index' AND name IN ('idx_summary_table_import_rows_batch','idx_cdpr_auto_route_receipts_task')))=5",
+      },
       131: {
         drop: mig.V131_REVERSE_SQL,
         check: "SELECT 1 FROM sqlite_master WHERE tbl_name='scaleup_morris_runs' AND ("

@@ -98,7 +98,7 @@ export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
   'ml:saveRepeatabilityR': { auth: 'login', entity: 'system', audit: 'REPEATABILITY_R_SAVED' },
   // Batch 3（P2）：字典宽表批量更新、红线原地保存与试检
   'graph:batchUpsertFields': { auth: 'login', stepUp: 'session', capabilityOp: 'graph.edit', entity: 'system', audit: 'DICT_BATCH_UPDATED' },
-  'rule:applyInlineBoundaryUpdate': { auth: 'login', entity: 'system', audit: 'BOUNDARY_INLINE_UPDATED' },
+  'rule:applyInlineBoundaryUpdate': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'rule.expression.edit', entity: 'system', audit: 'BOUNDARY_INLINE_UPDATED' },
   'rule:dryRunBoundaryOnRecentTasks': { auth: 'login', entity: 'system' },
 });
 

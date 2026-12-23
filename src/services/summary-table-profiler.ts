@@ -12,6 +12,7 @@ import * as path from 'path';
 import { randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
 import { safeXlsxIngestionService } from './safe-xlsx-ingestion-service';
+import { decodeTextBuffer } from './file-adapters/shared';
 import type {
   CdprAutoRouteResult,
   DropFileCategory,
@@ -58,20 +59,26 @@ function assertLocalRegularFile(filePath: string, maxBytes: number): { realPath:
     throw new Error('文件路径不能为空');
   }
   const trimmed = filePath.trim();
+  if (/^[\\/]{2}/.test(trimmed)) {
+    throw new Error('不允许读取网络共享（UNC）路径文件');
+  }
   if (!path.isAbsolute(trimmed)) {
     throw new Error('仅支持本机绝对文件路径');
   }
   if (!fs.existsSync(trimmed)) {
     throw new Error(`文件不存在：${path.basename(trimmed)}`);
   }
-  const stat = fs.statSync(trimmed);
-  if (!stat.isFile()) {
+  const lstat = fs.lstatSync(trimmed);
+  if (lstat.isSymbolicLink()) {
+    throw new Error('不允许读取符号链接文件');
+  }
+  if (!lstat.isFile()) {
     throw new Error('目标路径不是常规文件');
   }
-  if (stat.size > maxBytes) {
+  if (lstat.size > maxBytes) {
     throw new Error(`文件超过大小上限（${Math.round(maxBytes / 1024 / 1024)} MB）`);
   }
-  return { realPath: trimmed, sizeBytes: stat.size };
+  return { realPath: trimmed, sizeBytes: lstat.size };
 }
 
 /** 轻量稳健 CSV/TSV 解析器（支持 BOM、CRLF、双引号包裹与 "" 转义）。 */
@@ -136,7 +143,8 @@ async function readTabularFile(filePath: string, sheetName?: string): Promise<Pa
   const ext = path.extname(filePath).toLowerCase();
   if (ext === '.csv' || ext === '.tsv' || ext === '.txt') {
     const { realPath } = assertLocalRegularFile(filePath, MAX_TEXT_FILE_BYTES);
-    const content = fs.readFileSync(realPath, 'utf8');
+    // 复用 file-adapters/shared 的编码识别，兼容 UTF-8（含 BOM）与中文工厂常见 GBK/GB18030 CSV
+    const content = decodeTextBuffer(fs.readFileSync(realPath)).text;
     const delimiter = ext === '.tsv' ? '\t' : detectDelimiter(content);
     const rows = parseDelimitedText(content, delimiter);
     return { sheetName: path.basename(realPath, ext), availableSheets: [path.basename(realPath, ext)], rows };
@@ -433,15 +441,15 @@ function safeFindTask(db: Database.Database | undefined, hints: { id?: number | 
   if (!db) return null;
   try {
     if (hints.id && Number.isInteger(hints.id) && hints.id > 0) {
-      const row = db.prepare('SELECT id, task_code FROM tasks WHERE id = ? LIMIT 1').get(hints.id) as { id: number; task_code?: string | null } | undefined;
+      const row = db.prepare('SELECT id, task_code FROM analysis_tasks WHERE id = ? LIMIT 1').get(hints.id) as { id: number; task_code?: string | null } | undefined;
       if (row) return { id: row.id, code: row.task_code ?? null };
     }
     if (hints.code && hints.code.trim()) {
-      const row = db.prepare('SELECT id, task_code FROM tasks WHERE task_code = ? LIMIT 1').get(hints.code.trim()) as { id: number; task_code?: string | null } | undefined;
+      const row = db.prepare('SELECT id, task_code FROM analysis_tasks WHERE task_code = ? LIMIT 1').get(hints.code.trim()) as { id: number; task_code?: string | null } | undefined;
       if (row) return { id: row.id, code: row.task_code ?? null };
     }
   } catch {
-    // 兼容精简测试库或无 tasks 表环境
+    // 兼容精简环境
   }
   return null;
 }
@@ -763,36 +771,6 @@ export async function profileSummaryTable(input: {
   };
 }
 
-function ensureSummaryTableSchema(db: Database.Database): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS summary_table_imports (
-      id TEXT PRIMARY KEY,
-      file_name TEXT NOT NULL,
-      sheet_name TEXT,
-      process_code TEXT,
-      batch_name TEXT,
-      header_row_index INTEGER NOT NULL DEFAULT 0,
-      imported_rows INTEGER NOT NULL DEFAULT 0,
-      input_columns_json TEXT NOT NULL,
-      outcome_columns_json TEXT NOT NULL,
-      ignored_columns_json TEXT NOT NULL,
-      warnings_json TEXT NOT NULL,
-      created_by TEXT,
-      created_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS summary_table_import_rows (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      batch_id TEXT NOT NULL,
-      row_index INTEGER NOT NULL,
-      inputs_json TEXT NOT NULL,
-      outcomes_json TEXT NOT NULL,
-      FOREIGN KEY (batch_id) REFERENCES summary_table_imports(id) ON DELETE CASCADE
-    );
-    CREATE INDEX IF NOT EXISTS idx_summary_table_import_rows_batch
-      ON summary_table_import_rows(batch_id);
-  `);
-}
-
 /** 确认导入自由历史汇总表：仅持久化 input + outcome 列，ignored 列不入库。 */
 export async function importSummaryTable(
   input: SummaryTableImportConfirmInput,
@@ -822,7 +800,6 @@ export async function importSummaryTable(
   }
 
   const db = resolveDb(deps);
-  ensureSummaryTableSchema(db);
   const batchId = `STB-${randomUUID().slice(0, 12).toUpperCase()}`;
   const createdAt = new Date().toISOString();
   const fileName = path.basename(input.filePath);
@@ -887,22 +864,6 @@ export async function importSummaryTable(
     warnings,
     createdAt,
   };
-}
-
-function ensureCdprRouteSchema(db: Database.Database): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS cdpr_auto_route_receipts (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      file_name TEXT NOT NULL,
-      task_id INTEGER NOT NULL,
-      task_code TEXT,
-      matched_by TEXT NOT NULL,
-      recommendation_count INTEGER NOT NULL DEFAULT 0,
-      is_cdpr1 INTEGER NOT NULL DEFAULT 0,
-      routed_by TEXT,
-      routed_at TEXT NOT NULL
-    );
-  `);
 }
 
 /** .cdpr 离线结果文件自动识别与受控归位（confirm=false 仅预检；confirm=true 写归位回执）。 */
@@ -995,7 +956,6 @@ export function inspectAndRouteCdpr(
   }
 
   const targetDb = resolveDb(deps);
-  ensureCdprRouteSchema(targetDb);
   targetDb.prepare(`
     INSERT INTO cdpr_auto_route_receipts (
       file_name, task_id, task_code, matched_by, recommendation_count, is_cdpr1, routed_by, routed_at

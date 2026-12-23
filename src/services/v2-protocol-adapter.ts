@@ -197,7 +197,7 @@ export class V2ProtocolAdapter {
         log.warn(`[V2ProtocolAdapter] AJV Schema 警告（直接解析路径）: ${JSON.stringify(schemaResult.errors)}`);
       }
       return this.validateAndNormalizeResponse(parsed);
-    } catch {}
+    } catch { /* 直接 JSON.parse 失败，回退至 Markdown 代码块清理路径 */ }
     // 2. 移除常见 markdown 代码块标记
     const cleaned = responseText
       .replace(/```\s*json\s*\n?/gi, '')
@@ -211,7 +211,7 @@ export class V2ProtocolAdapter {
           log.warn(`[V2ProtocolAdapter] AJV Schema 警告（Markdown 清理路径）: ${JSON.stringify(schemaResult.errors)}`);
         }
         return this.validateAndNormalizeResponse(parsed);
-      } catch {}
+      } catch { /* 清理 Markdown 后仍非纯 JSON，回退至文本提取路径 */ }
     }
     // 3. 尝试用正则提取第一个完整JSON对象
     const extracted = this.extractFromText(responseText);
@@ -452,7 +452,7 @@ export class V2ProtocolAdapter {
       const candidate = text.substring(firstBrace, lastBrace + 1);
       try {
         return this.validateAndNormalizeResponse(JSON.parse(candidate));
-      } catch {}
+      } catch { /* 贪婪花括号截取失败，回退至正则与括号平衡提取 */ }
     }
     // 策略2：原有正则匹配
     const jsonMatch = text.match(/\{[\s\S]*\}/);
@@ -464,7 +464,7 @@ export class V2ProtocolAdapter {
       try {
         const balanced = this.extractBalancedJson(text);
         if (balanced) return this.validateAndNormalizeResponse(JSON.parse(balanced));
-      } catch {}
+      } catch { /* 平衡括号提取仍失败，交由上层截断救援策略处理 */ }
       return null;
     }
   }

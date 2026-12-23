@@ -57,6 +57,7 @@ function _resolveScopeName(scopeType, scopeCode) {
   return name || scopeCode;
 }
 
+var _rulesInlineWorkbenchExpanded = true; // 默认展开原地红线总表 / 人话向导
 function _rulesCenterTabBar() {
   function btn(key, label) {
     return '<div class="audit-tab' + (_rulesCenterTab === key ? ' active' : '') + '" ' + gwAction('rules.switchTab', key) + '>' + label + '</div>';
@@ -67,8 +68,8 @@ function _rulesCenterTabBar() {
   return '<div class="audit-tabs" style="display:flex;align-items:center;flex-wrap:wrap">' + btn('boundary', t('参数边界')) +
     '<span class="audit-tab-group-title" role="presentation" data-audit-group="config">' + t('按规则类型查看') + '</span>' +
     btn('rules', rulesLabel) + btn('expression_rules', t('表达式约束')) + btn('industrial_limits', t('物理极值管理')) +
-    '<button type="button" class="btn btn-outline btn-sm" style="margin-left:auto" ' + gwAction('rules.toggleInlineWorkbench') + '>' + t('原地红线台 / 人话向导') + '</button>' +
-    '</div><div id="rcInlineWorkbenchHost" style="display:none"></div>';
+    '<button type="button" class="btn btn-outline btn-sm cg-btn-spotlight" style="margin-left:auto" ' + gwAction('rules.toggleInlineWorkbench') + '>' + t('原地红线台 / 人话向导') + '</button>' +
+    '</div><div id="rcInlineWorkbenchHost" style="display:none;max-height:56vh;overflow:auto;flex-shrink:0;border-bottom:1px solid var(--border)"></div>';
 }
 
 async function renderRulesCenter() {
@@ -280,10 +281,10 @@ async function _renderRulesListTab() {
 // 加载作用域来源（区域/工段/字段/单元节点）→ 填充 window._crScopeSources，创建/编辑弹窗共用
 async function _loadScopeSources() {
   var areaDefs = [], stageDefs = [], fields = [], nodes = [];
-  try { var ar = await window.api.graph.listAreaDefs(); areaDefs = (ar && ar.data) ? ar.data : (Array.isArray(ar) ? ar : []); } catch (e) {}
-  try { var sr = await window.api.graph.listStageDefs(); stageDefs = (sr && sr.data) ? sr.data : (Array.isArray(sr) ? sr : []); } catch (e) {}
-  try { var fr = await window.api.dict.listFields(); fields = (fr && fr.data) ? fr.data : (Array.isArray(fr) ? fr : []); } catch (e) {}
-  try { var nr = await window.api.graph.listNodes(); nodes = (nr && nr.data) ? nr.data : (Array.isArray(nr) ? nr : []); } catch (e) {}
+  try { var ar = await window.api.graph.listAreaDefs(); areaDefs = (ar && ar.data) ? ar.data : (Array.isArray(ar) ? ar : []); } catch (e) { /* 忽略非关键回退异常 */ }
+  try { var sr = await window.api.graph.listStageDefs(); stageDefs = (sr && sr.data) ? sr.data : (Array.isArray(sr) ? sr : []); } catch (e) { /* 忽略非关键回退异常 */ }
+  try { var fr = await window.api.dict.listFields(); fields = (fr && fr.data) ? fr.data : (Array.isArray(fr) ? fr : []); } catch (e) { /* 忽略非关键回退异常 */ }
+  try { var nr = await window.api.graph.listNodes(); nodes = (nr && nr.data) ? nr.data : (Array.isArray(nr) ? nr : []); } catch (e) { /* 忽略非关键回退异常 */ }
   window._crScopeSources = {
     area:   areaDefs.map(function(a){ return { code: a.area_code, name: a.area_name, process_code: a.process_code }; }),
     stage:  stageDefs.map(function(s){ return { code: s.stage_code, name: s.stage_name, process_code: s.process_code }; }),
@@ -535,7 +536,7 @@ window.showCreateRuleModal = async function() {
   // 问题#11：加载作用域来源（区域/工段/字段/单元节点）+ 已有规则编码（自动生成用）
   var existingCodes = [];
   await _loadScopeSources();
-  try { var rr = await window.api.rule.listConstraintRules(); var rules = (rr && rr.data) ? rr.data : (Array.isArray(rr) ? rr : []); existingCodes = rules.map(function(r){ return r.rule_code; }); } catch (e) {}
+  try { var rr = await window.api.rule.listConstraintRules(); var rules = (rr && rr.data) ? rr.data : (Array.isArray(rr) ? rr : []); existingCodes = rules.map(function(r){ return r.rule_code; }); } catch (e) { /* 忽略非关键回退异常 */ }
 
   var autoCode = window.genSequentialCode('RULE_', existingCodes);
 
@@ -2570,6 +2571,16 @@ async function _renderBoundaryTab() {
     '<div class="p-4 border-b">' + gwToolbar({ filters: filters, actions: [], count: '' }) + '</div>' +
     '<div id="bcBody" class="flex-1 overflow-auto bc-body" style="min-height:0">' + body + '</div>' +
     '</div></div>';
+  if (_rulesInlineWorkbenchExpanded && window.RulesBoundaryWorkbench) {
+    var wbHost = document.getElementById('rcInlineWorkbenchHost');
+    if (wbHost) {
+      wbHost.style.display = 'block';
+      window.RulesBoundaryWorkbench.mount(wbHost, {
+        processCode: _rulesBoundaryProcess || '*',
+        onClose: function () { _rulesInlineWorkbenchExpanded = false; wbHost.style.display = 'none'; },
+      });
+    }
+  }
 }
 
 // 外部入口：带着页签跳到规则与约束页（默认页签是「参数边界」；驾驶舱「待确认草稿规则」要落在约束规则列表，草稿在那里确认）
@@ -2669,8 +2680,9 @@ gwRegisterActions({
     var host = document.getElementById('rcInlineWorkbenchHost');
     if (!host || !window.RulesBoundaryWorkbench) return;
     var show = host.style.display === 'none';
+    _rulesInlineWorkbenchExpanded = show;
     host.style.display = show ? 'block' : 'none';
-    if (show) window.RulesBoundaryWorkbench.mount(host, { processCode: _rulesBoundaryProcess || '*', onClose: function () { host.style.display = 'none'; } });
+    if (show) window.RulesBoundaryWorkbench.mount(host, { processCode: _rulesBoundaryProcess || '*', onClose: function () { _rulesInlineWorkbenchExpanded = false; host.style.display = 'none'; } });
   },
 
   // V6.8 S6-1 参数边界（只读汇总；「在哪里改」打开各来源现有编辑器）

@@ -134,7 +134,10 @@
       "node_modules/**/*",
       "!node_modules/.cache",
       "!img/**/*.html",
-      "!dist/tools/**/*"
+      "!dist/tools/**/*",
+      "!**/*.map",
+      "!**/*.d.ts",
+      "!**/*.d.ts.map"
     ]
   },
   "engines": {

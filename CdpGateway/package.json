@@ -37,7 +37,10 @@
     "files": [
       "dist/**/*",
       "src/renderer/**/*",
-      "assets/icons/**/*"
+      "assets/icons/**/*",
+      "!**/*.map",
+      "!**/*.d.ts",
+      "!**/*.d.ts.map"
     ]
   },
   "engines": {

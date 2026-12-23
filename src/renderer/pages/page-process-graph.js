@@ -21,6 +21,7 @@ var _pgViewMode = 'run';
 var _pgViewRole = '';
 // #5(a)：当前已持久化的「默认工艺」码（''=未设默认/全部工艺）；用于「设为默认」按钮置灰判断
 var _pgDefaultProcessCode = '';
+var _pgPreferWideDrawer = true; // 点击节点默认打开宽屏 4-Tab 详情抽屉
 // Q10/#4：介质流向动画开关（默认开；setting=graph_flow_animation，'0'=关）。
 // 旧实现用 X6 `line/style/animation` 注入 CSS keyframe（pgFlowDash），但①受全局
 // `@media(prefers-reduced-motion:reduce){*{animation-duration:.01ms!important}}`（styles.css:144）
@@ -337,8 +338,8 @@ async function renderProcessGraph() {
         '<button class="btn btn-outline btn-sm" id="pgSetDefaultProcBtn" ' + gwAction('pg.setDefaultProcess') + ' ' +
           'title="' + t('将当前选中工艺设为进入本页时的默认显示（避免全部工艺节点重叠）；选「全部工艺」时点此清除默认') + '" ' +
           'style="font-size:calc(11px * var(--font-scale));padding:2px 8px;margin-left:4px">' + t('设为默认') + '</button>' +
-        '<button class="btn btn-outline btn-sm" ' + gwAction('pg.toggleDictWorkbench') + ' style="font-size:calc(11px * var(--font-scale));padding:2px 8px;margin-left:4px">' + t('字典宽表') + '</button>' +
-        '<button class="btn btn-outline btn-sm" ' + gwAction('pg.openWideNodeDrawer') + ' style="font-size:calc(11px * var(--font-scale));padding:2px 8px;margin-left:4px">' + t('宽屏抽屉') + '</button>' +
+        '<button class="btn btn-outline btn-sm cg-btn-spotlight" ' + gwAction('pg.toggleDictWorkbench') + ' style="font-size:calc(11px * var(--font-scale));padding:2px 10px;margin-left:4px">' + t('字典宽表 / 导表生图') + '</button>' +
+        '<button class="btn btn-outline btn-sm cg-btn-spotlight" ' + gwAction('pg.openWideNodeDrawer') + ' style="font-size:calc(11px * var(--font-scale));padding:2px 10px;margin-left:4px">' + t('宽屏 4-Tab 详情') + '</button>' +
         '<div style="flex:1"></div>' +
         // 只读模式工具
         '<div id="pgReadTools" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;row-gap:6px">' +
@@ -636,7 +637,7 @@ async function _pgInitGraph() {
     });
   });
 
-  // ── 节点点击事件 → 展开详情面板 ─────────────────────────────────────────
+  // ── 节点点击事件 → 默认打开宽屏 4-Tab 详情抽屉（DXF 候选节点仍走经典窄栏）────
   _pgGraph.on('node:click', function (params) {
     var cell = params.node || (params.e && params.cell);
     if (!cell) return;
@@ -645,7 +646,12 @@ async function _pgInitGraph() {
       _pgGraph.disablePanning();
       _pgGraph.enablePanning();
     } catch (e) { /* X6 版本差异忽略 */ }
-    _pgSelectNode(cell.id).catch(function(err) {
+    var isDxfCand = _pgDxfCandidateNodes.some(function (c) { return c.temp_id === cell.id; });
+    _pgSelectNode(cell.id).then(function () {
+      if (_pgPreferWideDrawer && !isDxfCand && window.PgWideNodeDrawer) {
+        _pgOpenWideDrawerForSelected();
+      }
+    }).catch(function(err) {
       showToast(t('属性栏错误: ') + gwApiErr(err, t('未知错误')), 'error');
       console.error('[pgSelectNode]', err);
     });
@@ -803,9 +809,9 @@ async function _pgLoadAndRender() {
 }
 
 // B2 showpiece：画布缩放控制（纯 X6 API，相对/绝对缩放 + 适应视图；不涉及任何节点着色）
-window.pgZoomIn = function () { if (_pgGraph) { try { _pgGraph.zoom(0.15); } catch (e) {} } };
-window.pgZoomOut = function () { if (_pgGraph) { try { _pgGraph.zoom(-0.15); } catch (e) {} } };
-window.pgZoomReset = function () { if (_pgGraph) { try { _pgGraph.zoomTo(1); } catch (e) {} } };
+window.pgZoomIn = function () { if (_pgGraph) { try { _pgGraph.zoom(0.15); } catch (e) { /* 忽略非关键回退异常 */ } } };
+window.pgZoomOut = function () { if (_pgGraph) { try { _pgGraph.zoom(-0.15); } catch (e) { /* 忽略非关键回退异常 */ } } };
+window.pgZoomReset = function () { if (_pgGraph) { try { _pgGraph.zoomTo(1); } catch (e) { /* 忽略非关键回退异常 */ } } };
 // Z1 ㊺：画布全屏。只切一个类，尺寸变化交给已有的 ResizeObserver → _pgGraph.resize；弹窗 / 抽屉层级在其之上
 // Z1 ㊾：画布尺寸大变（进出全屏、退出任务数据后面板收起）时，ResizeObserver 只改画布尺寸不重新适应，图缩在一角
 function _pgRefitSoon() {
@@ -838,7 +844,7 @@ if (!window.__pgFullscreenEscBound) {
     pgToggleCanvasFullscreen(false);
   });
 }
-window.pgZoomFit = function () { if (_pgGraph) { try { _pgGraph.zoomToFit({ padding: 40, maxScale: 1.5 }); } catch (e) {} } };
+window.pgZoomFit = function () { if (_pgGraph) { try { _pgGraph.zoomToFit({ padding: 40, maxScale: 1.5 }); } catch (e) { /* 忽略非关键回退异常 */ } } };
 
 // E5a：只把后端事实包映射为画布样式；无测点、黄金或协调运行时不使用设计值补造。
 function _pgOverlayColor(slot, grade) {
@@ -1843,11 +1849,13 @@ async function _pgSelectNode(nodeId) {
   inner.scrollTop = 0; // 切换节点后面板回到顶部，不继承上个节点的下拉位置
   _pgApplyViewMode();
 
-  // 展开面板（比 Phase 1 宽 40px 以容纳表单）
+  // 默认宽屏抽屉模式下不再挤占画布右侧 300px 窄栏（仍保留 DOM 供经典模式/测试读取）
   var panel = document.getElementById('pgDetailPanel');
-  if (panel) {
+  if (panel && !_pgPreferWideDrawer) {
     panel.style.width = '300px';
     setTimeout(function() { if (_pgGraph) _pgGraph.resize(); }, 280);
+  } else if (panel && _pgPreferWideDrawer) {
+    panel.style.width = '0';
   }
 
   // 异步加载测点列表并填充
@@ -4698,7 +4706,7 @@ window.pgInspectorQuickCreateField = async function(nodeId, nodeType) {
   //         保存后自动绑定到本节点。不再维护独立的精简表单（曾与统一编辑器字段不一致）。
   var _catMap = { source: 'raw_material', sink: 'product', sample: 'intermediate' }; // 设备节点不锁，默认 process 可选
   // 确保字段列表缓存就位（自动编号去重 / 单调目标依赖），即使尚未打开字典页签
-  try { await _pgDictLoadFields(); } catch (_e) {}
+  try { await _pgDictLoadFields(); } catch (_e) { /* 忽略非关键回退异常 */ }
   pgDictOpenFieldEditor(null, { bindNodeId: nodeId, lockCategory: _catMap[nodeType] || null });
 };
 
@@ -4876,7 +4884,7 @@ async function pgOnProcessFilterChange(val) {
   _pgDictRenderStagePanel();
   // #38-A：字典抽屉若已打开，切换工艺后同步刷新字段字典（跟随当前工艺）
   if (document.getElementById('pgDictPanel_field')) {
-    try { await _pgDictLoadFields(); } catch (_e) {}
+    try { await _pgDictLoadFields(); } catch (_e) { /* 忽略非关键回退异常 */ }
   }
 }
 
@@ -6529,7 +6537,7 @@ function _pgDictRenderFieldPanel() {
     if (f.monotonic_json) { try { monoCount = Object.keys(JSON.parse(f.monotonic_json) || {}).length; } catch (e) { monoCount = 0; } }
     // #38：别名 / 派生字段 内联展示（此前表单可填但列表完全不显示 → 填了「消失」）
     var aliasInline = '';
-    if (f.aliases_json) { try { var _al = JSON.parse(f.aliases_json); if (Array.isArray(_al) && _al.length) aliasInline = _al.join(', '); } catch (_ae) {} }
+    if (f.aliases_json) { try { var _al = JSON.parse(f.aliases_json); if (Array.isArray(_al) && _al.length) aliasInline = _al.join(', '); } catch (_ae) { /* 忽略非关键回退异常 */ } }
     var isLabelCat = (f.field_category === 'product' || f.field_category === 'intermediate');
     var lagVal = f.lag_minutes || 0;
     var ecRow = _pgDictEconomicsMap[f.field_code];
@@ -6617,7 +6625,7 @@ function _pgDictFieldFormHtml(entry) {
   var e = entry || {};
   var existingCodes = _pgDictFieldList.map(function(f){ return f.field_code; });
   var aliasStr = '';
-  if (e.aliases_json) { try { var a = JSON.parse(e.aliases_json); if (Array.isArray(a)) aliasStr = a.join(', '); } catch (_x) {} }
+  if (e.aliases_json) { try { var a = JSON.parse(e.aliases_json); if (Array.isArray(a)) aliasStr = a.join(', '); } catch (_x) { /* 忽略非关键回退异常 */ } }
   var ec = isEdit ? (_pgDictEconomicsMap[e.field_code] || null) : null;
   // 一致性：从节点配置弹窗「新建并绑定」打开时，按节点类型锁定分类（物料口/产品口/采样点）
   var lockCat = (!isEdit && _pgFieldEditorBindCtx && _pgFieldEditorBindCtx.lockCategory) ? _pgFieldEditorBindCtx.lockCategory : null;
@@ -6809,7 +6817,7 @@ window.pgDictOpenFieldEditor = function(code, opts) {
   // 复用既有 _pgMono* 行渲染：初始化单调编辑状态
   var monoRows = [];
   if (entry && entry.monotonic_json) {
-    try { var m = JSON.parse(entry.monotonic_json) || {}; for (var k in m) { if (m[k] === 1 || m[k] === -1) monoRows.push({ target: k, dir: m[k] }); } } catch (_e) {}
+    try { var m = JSON.parse(entry.monotonic_json) || {}; for (var k in m) { if (m[k] === 1 || m[k] === -1) monoRows.push({ target: k, dir: m[k] }); } } catch (_e) { /* 忽略非关键回退异常 */ }
   }
   _pgMonoEditState = { code: code || '__new__', field_name: entry ? entry.field_name : '', rows: monoRows };
   var footer =
@@ -6962,8 +6970,8 @@ window.pgDictSaveFieldEditor = async function() {
       didBind = !!br && br.ok !== false;
       if (!didBind) bindFailMsg = gwApiErr(br, t('未知错误'));
     } catch (_be) { bindFailMsg = gwApiErr(_be, t('未知错误')); }
-    try { var rr = await window.api.dict.listFields(); window._pgPickerAllFields = (rr && rr.data) ? rr.data : (Array.isArray(rr) ? rr : []); } catch (_le) {}
-    if (didBind && window._pgPickerBoundCodes) { try { window._pgPickerBoundCodes.add(savedCode); } catch (_se) {} }
+    try { var rr = await window.api.dict.listFields(); window._pgPickerAllFields = (rr && rr.data) ? rr.data : (Array.isArray(rr) ? rr : []); } catch (_le) { /* 忽略非关键回退异常 */ }
+    if (didBind && window._pgPickerBoundCodes) { try { window._pgPickerBoundCodes.add(savedCode); } catch (_se) { /* 忽略非关键回退异常 */ } }
   }
   closeModal();
   _pgFieldEditCode = null;
@@ -6978,7 +6986,7 @@ window.pgDictSaveFieldEditor = async function() {
   }
   await _pgDictLoadFields();
   // 刷新节点测点列表（绑定上下文）
-  if (bindCtx && bindCtx.bindNodeId && !isEdit) { try { await _pgLoadInspectorMetrics(bindCtx.bindNodeId); } catch (_ie) {} }
+  if (bindCtx && bindCtx.bindNodeId && !isEdit) { try { await _pgLoadInspectorMetrics(bindCtx.bindNodeId); } catch (_ie) { /* 忽略非关键回退异常 */ } }
 };
 
 window.pgDictEstimateLag = async function(code) {
@@ -7306,6 +7314,43 @@ async function _pgDictLoadPropCorr() {
   _pgDictRenderPropCorrPanel();
 }
 
+function _pgOpenWideDrawerForSelected() {
+  if (!window.PgWideNodeDrawer) return;
+  var cell = (_pgGraph && _pgSelectedNodeId) ? _pgGraph.getCellById(_pgSelectedNodeId) : null;
+  var node = (cell && typeof cell.getData === 'function') ? cell.getData() : null;
+  if (!node || !node.node_id) {
+    if (typeof showToast === 'function') showToast(t('请先在画布上点击选中一个工艺节点'), 'info');
+    return;
+  }
+  var connected = [];
+  try {
+    var rawEdges = (_pgGraph && typeof _pgGraph.getConnectedEdges === 'function') ? _pgGraph.getConnectedEdges(cell) : [];
+    connected = (rawEdges || []).map(function (e) {
+      var ed = (e && typeof e.getData === 'function' ? e.getData() : {}) || {};
+      var isOut = ed.from_node === node.node_id || (typeof e.getSourceCellId === 'function' && e.getSourceCellId() === node.node_id);
+      var peerId = isOut ? (ed.to_node || (typeof e.getTargetCellId === 'function' ? e.getTargetCellId() : '')) : (ed.from_node || (typeof e.getSourceCellId === 'function' ? e.getSourceCellId() : ''));
+      var peerCell = (_pgGraph && peerId) ? _pgGraph.getCellById(peerId) : null;
+      var peerData = (peerCell && typeof peerCell.getData === 'function') ? peerCell.getData() : null;
+      return {
+        edge_id: ed.edge_id || (e && e.id) || '',
+        direction: isOut ? 'out' : 'in',
+        peer_name: (peerData && (peerData.display_name || peerData.node_code)) || peerId || '—',
+        medium: ed.medium || '',
+        design_pressure: ed.design_pressure != null ? ed.design_pressure : null,
+        design_temperature: ed.design_temperature != null ? ed.design_temperature : null,
+      };
+    });
+  } catch (e) { /* ignore edge read failure */ }
+  window.PgWideNodeDrawer.open(node, {
+    edges: connected,
+    onSaved: function () { if (typeof pgReload === 'function') pgReload(); },
+    onOpenDict: function () {
+      var btn = document.querySelector('[data-action="pg.toggleDictWorkbench"]');
+      if (btn) btn.click();
+    },
+  });
+}
+
 /* ══════════════════════════════════════════════════════════════════════════
  * P1-4 事件委托注册（gwRegisterActions）——本页 179 处内联事件收口。
  * handler 只薄转调原全局函数，不重写业务逻辑；原 this.value/this.checked 一律改读
@@ -7353,42 +7398,7 @@ gwRegisterActions({
       });
     }
   },
-  'pg.openWideNodeDrawer': function () {
-    if (!window.PgWideNodeDrawer) return;
-    var cell = (_pgGraph && _pgSelectedNodeId) ? _pgGraph.getCellById(_pgSelectedNodeId) : null;
-    var node = (cell && typeof cell.getData === 'function') ? cell.getData() : null;
-    if (!node || !node.node_id) {
-      if (typeof showToast === 'function') showToast(t('请先在画布上点击选中一个工艺节点'), 'info');
-      return;
-    }
-    var connected = [];
-    try {
-      var rawEdges = (_pgGraph && typeof _pgGraph.getConnectedEdges === 'function') ? _pgGraph.getConnectedEdges(cell) : [];
-      connected = (rawEdges || []).map(function (e) {
-        var ed = (e && typeof e.getData === 'function' ? e.getData() : {}) || {};
-        var isOut = ed.from_node === node.node_id || (typeof e.getSourceCellId === 'function' && e.getSourceCellId() === node.node_id);
-        var peerId = isOut ? (ed.to_node || (typeof e.getTargetCellId === 'function' ? e.getTargetCellId() : '')) : (ed.from_node || (typeof e.getSourceCellId === 'function' ? e.getSourceCellId() : ''));
-        var peerCell = (_pgGraph && peerId) ? _pgGraph.getCellById(peerId) : null;
-        var peerData = (peerCell && typeof peerCell.getData === 'function') ? peerCell.getData() : null;
-        return {
-          edge_id: ed.edge_id || (e && e.id) || '',
-          direction: isOut ? 'out' : 'in',
-          peer_name: (peerData && (peerData.display_name || peerData.node_code)) || peerId || '—',
-          medium: ed.medium || '',
-          design_pressure: ed.design_pressure != null ? ed.design_pressure : null,
-          design_temperature: ed.design_temperature != null ? ed.design_temperature : null,
-        };
-      });
-    } catch (e) { /* ignore edge read failure */ }
-    window.PgWideNodeDrawer.open(node, {
-      edges: connected,
-      onSaved: function () { if (typeof pgReload === 'function') pgReload(); },
-      onOpenDict: function () {
-        var btn = document.querySelector('[data-action="pg.toggleDictWorkbench"]');
-        if (btn) btn.click();
-      },
-    });
-  },
+  'pg.openWideNodeDrawer': function () { _pgOpenWideDrawerForSelected(); },
   'pg.returnToEditor': function () { pgReturnToEditor(); },
   'pg.fitView': function () { pgFitView(); },
   'pg.zoomIn': function () { pgZoomIn(); },

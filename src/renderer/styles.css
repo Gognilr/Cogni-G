@@ -6211,3 +6211,67 @@ select.pg-inspector-input:not([multiple]) {
   background-position: right 8px center;
   padding-right: 26px;
 }
+
+/* ── 主线转正工作台统一组件（三段式任务流程条 / 驾驶舱直达卡 / 高亮主按钮）── */
+.cg-stage-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px 14px; margin-bottom: 10px;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--bg-card); flex-shrink: 0;
+}
+.cg-stage-step {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border);
+  background: transparent; color: var(--text-secondary);
+  cursor: pointer; font-size: calc(12px * var(--font-scale));
+  transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.cg-stage-step:hover { border-color: var(--accent); color: var(--text-primary); }
+.cg-stage-step.active {
+  border-color: var(--accent);
+  background: var(--accent-translucent);
+  color: var(--text-primary); font-weight: 600;
+}
+.cg-stage-num {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 999px;
+  font-size: calc(11px * var(--font-scale)); font-weight: 700;
+  background: var(--bg-hover); color: var(--text-secondary);
+}
+.cg-stage-step.active .cg-stage-num { background: var(--accent); color: #fff; }
+.cg-stage-sub { font-size: calc(11px * var(--font-scale)); color: var(--text-muted); font-weight: 400; }
+.cg-stage-arrow { color: var(--text-muted); font-size: calc(12px * var(--font-scale)); user-select: none; }
+
+.cg-quick-hub {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px; margin-bottom: 14px;
+}
+.cg-quick-card {
+  display: flex; flex-direction: column; gap: 4px; text-align: left;
+  padding: 12px 14px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--bg-card);
+  color: var(--text-primary);
+  transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.cg-quick-card:hover { border-color: var(--accent); background: var(--bg-hover); transform: translateY(-1px); }
+.cg-quick-card-title { font-size: calc(13px * var(--font-scale)); font-weight: 600; display: flex; align-items: center; gap: 6px; }
+.cg-quick-card-desc { font-size: calc(11px * var(--font-scale)); color: var(--text-secondary); line-height: 1.45; }
+
+.cg-btn-spotlight {
+  border-color: var(--accent) !important;
+  background: var(--accent-translucent) !important;
+  color: var(--accent) !important;
+  font-weight: 600 !important;
+}
+.cg-btn-spotlight:hover {
+  background: var(--accent) !important;
+  color: #fff !important;
+}
+.cg-drop-pills {
+  display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; margin-top: 10px;
+}
+.cg-drop-pill {
+  font-size: calc(11px * var(--font-scale)); color: var(--text-secondary);
+  padding: 2px 9px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--bg-card);
+}

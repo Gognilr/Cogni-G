@@ -1001,10 +1001,34 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     try {
       ctx.requireAuth();
       const actor = ctx.currentUser();
+      const actorInfo = { id: actor.id, username: actor.display_name || actor.username };
       if (parsed.data.taskId) {
         ctx.assertEntityAccess('task', parsed.data.taskId, parsed.data.confirm ? 'write' : 'read');
+      } else {
+        // 未显式指定 taskId 时先做只读预检，确保自动匹配出的目标任务同样通过实体归属授权。
+        const preview = inspectAndRouteCdpr({ filePath: parsed.data.filePath, confirm: false }, actorInfo);
+        if (preview.matchedTaskId) {
+          ctx.assertEntityAccess('task', preview.matchedTaskId, parsed.data.confirm ? 'write' : 'read');
+        }
+        if (!parsed.data.confirm) {
+          return ipcOk(preview);
+        }
       }
-      const res = inspectAndRouteCdpr(parsed.data, { id: actor.id, username: actor.username });
+      const res = inspectAndRouteCdpr(parsed.data, actorInfo);
+      if (res.committed && res.matchedTaskId) {
+        auditRepository.writeAuditLog({
+          action_code: 'CDPR_AUTO_ROUTED',
+          action_target_type: 'task',
+          action_target_id: res.matchedTaskId,
+          action_target_uuid: res.matchedTaskCode ?? undefined,
+          operator_name: actorInfo.username,
+          detail_json: JSON.stringify({
+            file_name: res.fileName,
+            matched_by: res.matchedBy,
+            recommendation_count: res.recommendationCount,
+          }),
+        });
+      }
       return ipcOk(res);
     } catch (e) {
       const code = (e as { errorCode?: string })?.errorCode || 'CDPR_ROUTE_FAILED';

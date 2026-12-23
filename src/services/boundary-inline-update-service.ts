@@ -97,21 +97,88 @@ function assertValidRange(min?: number | null, max?: number | null): void {
   }
 }
 
-function ensureInvalidationSchema(db: Database.Database): void {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS boundary_snapshot_invalidations (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      field_code TEXT NOT NULL,
-      process_code TEXT,
-      target_kind TEXT NOT NULL,
-      reason TEXT NOT NULL,
-      invalidated_by TEXT NOT NULL,
-      invalidated_at TEXT NOT NULL
-    );
-  `);
+function clearQuantityCacheSafely(): void {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require('./industrial-quantity-service') as { industrialQuantityService?: { clearCache?: () => void } };
+    mod.industrialQuantityService?.clearCache?.();
+  } catch {
+    // 纯 Node 单测无 Electron 环境时忽略缓存清理
+  }
 }
 
-/** 同事务落回字典 / 极值 / 规则，并失效关联旧边界快照。 */
+/** 同事务失效受影响的生产证据快照（对齐 production_evidence_snapshots 权威状态）。 */
+function invalidateAffectedEvidenceSnapshots(
+  db: Database.Database,
+  processCode: string | null,
+  reason: string,
+  now: string,
+): number {
+  const pesCols = tableColumns(db, 'production_evidence_snapshots');
+  if (!pesCols.has('snapshot_status') || !pesCols.has('invalidated_at')) {
+    return 0;
+  }
+  const hasAnalysisTasks = tableExists(db, 'analysis_tasks');
+  if (processCode && hasAnalysisTasks) {
+    const info = db.prepare(`
+      UPDATE production_evidence_snapshots
+      SET snapshot_status = 'STALE',
+          invalidated_at = ?,
+          invalidation_reason = ?
+      WHERE snapshot_status = 'ACTIVE'
+        AND task_id IN (SELECT id FROM analysis_tasks WHERE process_code = ?)
+    `).run(now, reason, processCode);
+    return info.changes;
+  }
+  const info = db.prepare(`
+    UPDATE production_evidence_snapshots
+    SET snapshot_status = 'STALE',
+        invalidated_at = ?,
+        invalidation_reason = ?
+    WHERE snapshot_status = 'ACTIVE'
+  `).run(now, reason);
+  return info.changes;
+}
+
+function writeBoundaryAuditLog(
+  db: Database.Database,
+  input: InlineBoundaryUpdateInput,
+  fieldCode: string,
+  by: string,
+  updatedRows: number,
+  invalidatedSnapshots: number,
+): void {
+  if (!tableExists(db, 'audit_logs')) return;
+  try {
+    db.prepare(`
+      INSERT INTO audit_logs (
+        action_code, action_target_type, action_target_id, action_target_uuid, operator_name, detail_json
+      ) VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      'BOUNDARY_INLINE_UPDATED',
+      input.targetKind,
+      input.targetId ?? 0,
+      fieldCode,
+      by,
+      JSON.stringify({
+        target_kind: input.targetKind,
+        field_code: fieldCode,
+        process_code: input.processCode ?? null,
+        min: input.min ?? null,
+        max: input.max ?? null,
+        unit: input.unit ?? null,
+        repeatability_r: input.repeatabilityR ?? null,
+        note: input.note ?? null,
+        updated_rows: updatedRows,
+        invalidated_snapshots: invalidatedSnapshots,
+      }),
+    );
+  } catch {
+    // 审计写失败不覆盖主事务语义
+  }
+}
+
+/** 同事务落回字典 / 极值 / 规则，并失效关联旧生产证据快照。 */
 export function applyInlineBoundaryUpdate(
   input: InlineBoundaryUpdateInput,
   actor?: { username?: string },
@@ -141,7 +208,10 @@ export function applyInlineBoundaryUpdate(
       if (cols.has('safe_range_max') && input.max !== undefined) { sets.push('safe_range_max = ?'); params.push(input.max); }
       if (cols.has('unit') && input.unit !== undefined) { sets.push('unit = ?'); params.push(input.unit); }
       if (cols.has('repeatability_r') && input.repeatabilityR !== undefined) { sets.push('repeatability_r = ?'); params.push(input.repeatabilityR); }
-      if (cols.has('description') && input.note !== undefined) { sets.push('description = ?'); params.push(input.note); }
+      if (cols.has('repeatability_note') && input.note !== undefined && input.repeatabilityR !== undefined) {
+        sets.push('repeatability_note = ?');
+        params.push(input.note);
+      }
       if (cols.has('updated_at')) { sets.push('updated_at = ?'); params.push(now); }
       if (sets.length === 0) throw new Error('没有可更新的字典列');
       params.push(fieldCode);
@@ -151,30 +221,15 @@ export function applyInlineBoundaryUpdate(
     } else if (input.targetKind === 'industrial_limit') {
       const cols = tableColumns(db, 'industrial_limits');
       if (cols.size === 0) throw new Error('industrial_limits 表不存在');
-      const minCol = cols.has('min_value') ? 'min_value' : (cols.has('lower_limit') ? 'lower_limit' : null);
-      const maxCol = cols.has('max_value') ? 'max_value' : (cols.has('upper_limit') ? 'upper_limit' : null);
       const sets: string[] = [];
       const params: unknown[] = [];
-      if (minCol && input.min !== undefined) { sets.push(`${minCol} = ?`); params.push(input.min); }
-      if (maxCol && input.max !== undefined) { sets.push(`${maxCol} = ?`); params.push(input.max); }
+      if (cols.has('min_value') && input.min !== undefined && input.min !== null) { sets.push('min_value = ?'); params.push(input.min); }
+      if (cols.has('max_value') && input.max !== undefined && input.max !== null) { sets.push('max_value = ?'); params.push(input.max); }
       if (cols.has('unit') && input.unit !== undefined) { sets.push('unit = ?'); params.push(input.unit); }
       if (cols.has('updated_at')) { sets.push('updated_at = ?'); params.push(now); }
       if (sets.length === 0) throw new Error('没有可更新的工业极值列');
-      let where = 'field_code = ?';
       params.push(fieldCode);
-      if (input.targetId && cols.has('id')) {
-        where = 'id = ?';
-        params.length = 0;
-        if (minCol && input.min !== undefined) params.push(input.min);
-        if (maxCol && input.max !== undefined) params.push(input.max);
-        if (cols.has('unit') && input.unit !== undefined) params.push(input.unit);
-        if (cols.has('updated_at')) params.push(now);
-        params.push(input.targetId);
-      } else if (pc && cols.has('process_code')) {
-        where += ' AND process_code = ?';
-        params.push(pc);
-      }
-      const info = db.prepare(`UPDATE industrial_limits SET ${sets.join(', ')} WHERE ${where}`).run(...params);
+      const info = db.prepare(`UPDATE industrial_limits SET ${sets.join(', ')} WHERE param_code = ?`).run(...params);
       updatedRows = info.changes;
       if (updatedRows === 0) throw new Error(`未找到工业极值记录：${fieldCode}`);
     } else if (input.targetKind === 'constraint_rule') {
@@ -182,17 +237,17 @@ export function applyInlineBoundaryUpdate(
       if (cols.size === 0) throw new Error('constraint_rules 表不存在');
       const sets: string[] = [];
       const params: unknown[] = [];
-      if (cols.has('min_value') && input.min !== undefined) { sets.push('min_value = ?'); params.push(input.min); }
-      if (cols.has('max_value') && input.max !== undefined) { sets.push('max_value = ?'); params.push(input.max); }
-      if (cols.has('description') && input.note !== undefined) { sets.push('description = ?'); params.push(input.note); }
+      if (cols.has('lower_bound') && input.min !== undefined) { sets.push('lower_bound = ?'); params.push(input.min); }
+      if (cols.has('upper_bound') && input.max !== undefined) { sets.push('upper_bound = ?'); params.push(input.max); }
+      if (cols.has('rule_description') && input.note !== undefined) { sets.push('rule_description = ?'); params.push(input.note); }
       if (cols.has('updated_at')) { sets.push('updated_at = ?'); params.push(now); }
       if (sets.length === 0) throw new Error('没有可更新的约束规则列');
       let where = '';
       if (input.targetId && cols.has('id')) {
         where = 'id = ?';
         params.push(input.targetId);
-      } else if (cols.has('field_code')) {
-        where = 'field_code = ?';
+      } else if (cols.has('target_scope_code')) {
+        where = 'target_scope_code = ?';
         params.push(fieldCode);
       } else {
         throw new Error('更新约束规则必须指定 targetId');
@@ -202,33 +257,15 @@ export function applyInlineBoundaryUpdate(
       if (updatedRows === 0) throw new Error(`未找到约束规则记录：${input.targetId || fieldCode}`);
     }
 
-    // 登记并失效相关旧快照
-    ensureInvalidationSchema(db);
-    let invalidatedSnapshots = 0;
-    const snapCols = tableColumns(db, 'decision_snapshots');
-    if (snapCols.has('id')) {
-      invalidatedSnapshots = Number((db.prepare('SELECT COUNT(*) AS cnt FROM decision_snapshots').get() as { cnt?: number })?.cnt || 0);
-      if (snapCols.has('is_stale')) {
-        db.prepare('UPDATE decision_snapshots SET is_stale = 1').run();
-      }
-    }
-    db.prepare(`
-      INSERT INTO boundary_snapshot_invalidations (
-        field_code, process_code, target_kind, reason, invalidated_by, invalidated_at
-      ) VALUES (?, ?, ?, ?, ?, ?)
-    `).run(
-      fieldCode,
-      pc,
-      input.targetKind,
-      `原地修改边界 [${input.min ?? '—'}, ${input.max ?? '—'}]${input.unit ? ' ' + input.unit : ''}`,
-      by,
-      now,
-    );
+    const reason = `原地修改边界 ${input.targetKind}(${fieldCode}) [${input.min ?? '—'}, ${input.max ?? '—'}]${input.unit ? ' ' + input.unit : ''}`;
+    const invalidatedSnapshots = invalidateAffectedEvidenceSnapshots(db, pc, reason, now);
+    writeBoundaryAuditLog(db, input, fieldCode, by, updatedRows, invalidatedSnapshots);
 
     return { updatedRows, invalidatedSnapshots };
   });
 
   const outcome = commit();
+  clearQuantityCacheSafely();
   return {
     targetKind: input.targetKind,
     fieldCode,
@@ -237,6 +274,29 @@ export function applyInlineBoundaryUpdate(
     updatedAt: now,
     summary: `已更新 ${input.targetKind}（${fieldCode}）${outcome.updatedRows} 条记录，并标记 ${outcome.invalidatedSnapshots} 个旧快照失效`,
   };
+}
+
+/** 从真实三张任务值表联合提取指定任务与字段的实测数值。 */
+function readTaskObservedValue(db: Database.Database, taskId: number, fieldCode: string): number | null {
+  const lookups: Array<{ table: string; col: string }> = [
+    { table: 'task_process_metric_values', col: 'actual_value' },
+    { table: 'task_raw_material_metric_values', col: 'value_number' },
+    { table: 'task_product_result_values', col: 'actual_value_number' },
+  ];
+  for (const { table, col } of lookups) {
+    if (!tableExists(db, table)) continue;
+    try {
+      const row = db.prepare(
+        `SELECT ${col} AS v FROM ${table} WHERE task_id = ? AND field_code = ? AND ${col} IS NOT NULL LIMIT 1`,
+      ).get(taskId, fieldCode) as { v?: number | null } | undefined;
+      if (row && typeof row.v === 'number' && Number.isFinite(row.v)) {
+        return row.v;
+      }
+    } catch {
+      // 单表查询异常继续下一张值表
+    }
+  }
+  return null;
 }
 
 /** 对最近 5 个任务试检新边界区间 [min, max]（纯只读）。 */
@@ -250,7 +310,7 @@ export function dryRunBoundaryOnRecentTasks(
 
   const db = resolveDb(deps);
   const pc = input.processCode ? String(input.processCode).trim() : null;
-  if (!tableExists(db, 'tasks')) {
+  if (!tableExists(db, 'analysis_tasks')) {
     return {
       fieldCode,
       min: input.min ?? null,
@@ -263,31 +323,15 @@ export function dryRunBoundaryOnRecentTasks(
     };
   }
 
-  const tCols = tableColumns(db, 'tasks');
-  const codeExpr = tCols.has('task_code') ? 'task_code' : "'' AS task_code";
-  const nameExpr = tCols.has('task_name') ? 'task_name' : (tCols.has('title') ? 'title AS task_name' : "'' AS task_name");
-  const sql = pc && tCols.has('process_code')
-    ? `SELECT id, ${codeExpr}, ${nameExpr} FROM tasks WHERE process_code = ? ORDER BY id DESC LIMIT 5`
-    : `SELECT id, ${codeExpr}, ${nameExpr} FROM tasks ORDER BY id DESC LIMIT 5`;
-  const recentTasks = (pc && tCols.has('process_code')
+  const sql = pc
+    ? 'SELECT id, task_code, task_name FROM analysis_tasks WHERE process_code = ? ORDER BY id DESC LIMIT 5'
+    : 'SELECT id, task_code, task_name FROM analysis_tasks ORDER BY id DESC LIMIT 5';
+  const recentTasks = (pc
     ? db.prepare(sql).all(pc)
     : db.prepare(sql).all()) as Array<{ id: number; task_code?: string; task_name?: string }>;
 
-  const mvCols = tableColumns(db, 'task_metric_values');
-  const hasMv = mvCols.has('task_id') && mvCols.has('field_code') && (mvCols.has('value_num') || mvCols.has('metric_value'));
-  const valCol = mvCols.has('value_num') ? 'value_num' : 'metric_value';
-
   const results: BoundaryDryRunTaskResult[] = recentTasks.map(task => {
-    let observed: number | null = null;
-    if (hasMv) {
-      try {
-        const row = db.prepare(`SELECT ${valCol} AS v FROM task_metric_values WHERE task_id = ? AND field_code = ? LIMIT 1`)
-          .get(task.id, fieldCode) as { v?: number | null } | undefined;
-        if (row && typeof row.v === 'number' && Number.isFinite(row.v)) observed = row.v;
-      } catch {
-        observed = null;
-      }
-    }
+    const observed = readTaskObservedValue(db, task.id, fieldCode);
 
     if (observed === null) {
       return {

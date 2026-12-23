@@ -37,6 +37,8 @@ import { verifyV130LabSnapshots } from './migrations/v130';
 export { V130_REVERSE_SQL } from './migrations/v130';
 import { verifyV131MorrisRuns } from './migrations/v131';
 export { V131_REVERSE_SQL } from './migrations/v131';
+import { verifyV132SmartDropTables } from './migrations/v132';
+export { V132_REVERSE_SQL } from './migrations/v132';
 import { verifyV124MlTrainingConfigs } from './migrations/v124';
 export { V123_REVERSE_SQL,installMappingChangeProposals,verifyV123MappingChange } from './migrations/v123';
 import { verifyV122AnalysisEnrichments } from './migrations/v122';
@@ -279,6 +281,7 @@ export function verifyPostMigration(database: Database.Database, appliedAny: boo
     verifyV129TaskReference(database);
     verifyV130LabSnapshots(database);
     verifyV131MorrisRuns(database);
+    verifyV132SmartDropTables(database);
   } catch (error) {
     throw new MigrationError('[DB Migration Verify] ' + (error as Error).message, error);
   }
