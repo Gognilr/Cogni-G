@@ -7,7 +7,7 @@
 ## 1. 系统分层与进程模型
 
 ```text
-Renderer（Vanilla JS + HTML/CSS，25 个页面模块 + AntV X6 2D 工艺图谱）
+Renderer（Vanilla JS + HTML/CSS，4 主线 + 2 折叠组导航壳 + AntV X6 2D 工艺图谱）
         │ window.api.*（src/main/preload.ts contextBridge 唯一通信入口）
         │ ipcRenderer.invoke
    认证网关（未登录 fail-closed） → 令牌桶限流 → Capability Guard（高危二次验证）

@@ -26,6 +26,7 @@
 | ML 侧车构建工具链 | Python `3.11.9` x64 / PyInstaller `6.21.0` | `ml/release-toolchain.json` 与 `ml/requirements.lock` |
 | 日常提交门 | `npm run verify`（约 3–4 分钟核心防线） | 根 `package.json` |
 | 发版前门禁 | `npm run test:ui`、`npm run verify:release` | 根 `package.json` |
+| 侧边栏信息架构 | 4 主线常驻置顶（驾驶舱 / 数据接入 / 分析任务 / 数据洞察）+ 2 折叠组（工艺与推演默认展开、治理与系统默认折叠） | `src/renderer/index.html`、`src/renderer/app.js`、`test/domains/shell-navigation-ui.js` |
 
 ---
 

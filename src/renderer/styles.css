@@ -1620,6 +1620,44 @@ tr:hover td { background: var(--bg-hover); }
   padding: 4px 10px;
   letter-spacing: 0.04em;
 }
+/* Batch 4C（P4-5）：系统设置折叠组（默认折叠低频运维项） */
+.settings-nav-group-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s;
+}
+.settings-nav-group-toggle .settings-nav-group-title {
+  padding: 0;
+  color: inherit;
+}
+.settings-nav-group-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.settings-nav-group-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.settings-nav-chevron {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  transition: transform 0.18s ease;
+}
+.settings-nav-group-collapsible.is-collapsed .settings-nav-chevron {
+  transform: rotate(-90deg);
+}
+.settings-nav-group-collapsible.is-collapsed .settings-nav-group-items {
+  display: none;
+}
 .settings-nav-item {
   display: flex;
   align-items: center;
@@ -1632,6 +1670,10 @@ tr:hover td { background: var(--bg-hover); }
   transition: background-color 0.12s, color 0.12s;
 }
 .settings-nav-item:hover { background: var(--bg-hover); color: var(--text-primary); }
+.settings-nav-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .settings-nav-item.active {
   background: var(--accent-translucent, var(--bg-hover));
   color: var(--accent);
@@ -1646,11 +1688,102 @@ tr:hover td { background: var(--bg-hover); }
   padding: 8px 4px 16px 20px;
 }
 .settings-detail > #settingsTabContent { display: flex; flex-direction: column; gap: 16px; }
+
+/* Batch 4C（P4-5）：AI 模型与路由合一视图 */
+.settings-ai-unified {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.settings-ai-overview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-card);
+}
+.settings-ai-overview-main {
+  min-width: 220px;
+  flex: 1;
+}
+.settings-ai-overview-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: calc(14px * var(--font-scale));
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.settings-ai-overview-desc {
+  margin-top: 4px;
+  font-size: calc(12px * var(--font-scale));
+  color: var(--text-muted);
+}
+.settings-ai-overview-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tag.settings-ai-badge-mode {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.settings-ai-section {
+  min-width: 0;
+}
+.settings-ai-section-header,
+.settings-ai-providers-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.settings-ai-section-hint {
+  font-size: calc(11px * var(--font-scale));
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.settings-ai-providers-body {
+  min-height: 260px;
+}
+.settings-ai-providers-body > .page-container {
+  height: auto;
+  min-height: 0;
+  padding: 0;
+}
+.settings-ai-providers-body > .page-container > .gw-card {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  overflow: visible;
+  flex: none;
+}
+.settings-ai-providers-body .mc-body {
+  overflow: visible;
+  flex: none;
+}
+.settings-ai-providers-body .mc-split {
+  align-items: flex-start;
+}
+.settings-ai-providers-body .mc-gallery-col {
+  overflow: visible;
+}
+
 /* 窄窗：左栏收窄为图标条（仍可点，文字隐藏） */
 @media (max-width: 720px) {
   .settings-nav { width: 56px; }
   .settings-nav-item span { display: none; }
   .settings-nav-group-title { font-size: 0; padding: 4px 0; }
+  .settings-nav-group-toggle { justify-content: center; padding: 4px 0; }
 }
 
 .theme-preview {
@@ -2580,6 +2713,83 @@ html[lang="en"] .sidebar-brand-text {
   letter-spacing: 0.14em;
   color: rgba(191, 207, 226, 0.44);
   font-weight: 700;
+}
+
+/* Batch 4B（P4-3）：侧边栏 4 主线分隔 + 2 折叠组 */
+.nav-section-primary {
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.light-theme .nav-section-primary {
+  border-bottom-color: var(--border);
+}
+
+.eye-care-theme .nav-section-primary {
+  border-bottom-color: rgba(0, 0, 0, 0.16);
+}
+
+.nav-group-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  margin-bottom: 2px;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  color: rgba(191, 207, 226, 0.56);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.nav-group-toggle .nav-section-title {
+  padding: 0;
+  color: inherit;
+}
+
+.nav-group-toggle:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(226, 234, 244, 0.9);
+}
+
+.nav-group-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.nav-group-chevron {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  transition: transform 0.2s ease;
+}
+
+.nav-section-collapsible.is-collapsed .nav-group-chevron {
+  transform: rotate(-90deg);
+}
+
+.nav-section-collapsible.is-collapsed .nav-group-body {
+  display: none;
+}
+
+.light-theme .nav-group-toggle {
+  color: var(--text-muted);
+}
+
+.light-theme .nav-group-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.eye-care-theme .nav-group-toggle {
+  color: rgba(160, 210, 165, 0.65);
+}
+
+.eye-care-theme .nav-group-toggle:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e8f5ea;
 }
 
 .nav-item {
@@ -3665,7 +3875,30 @@ html[lang="en"] .sidebar-brand-text {
 /* V6.8 S5-3：保密与审计页签条里的分组标题——不是页签：更小字号、全大写感的字距、竖线分隔，
    不可聚焦、不响应鼠标（pointer-events:none，无 hover），避免与可点页签混淆。 */
 .audit-tab-group-title { flex-shrink: 0; align-self: center; font-size: calc(10px * var(--font-scale)); font-weight: 600; letter-spacing: 0.08em; color: var(--text-muted); opacity: 0.85; padding: 2px 8px; margin-right: 4px; border-radius: 3px; background: var(--bg-secondary); cursor: default; user-select: none; pointer-events: none; white-space: nowrap; }
-.audit-tab-group-title[data-audit-group="config"] { margin-left: 14px; padding-left: 8px; border-left: 2px solid var(--border); border-radius: 0 3px 3px 0; }
+.audit-tab-group-title[data-audit-group="config"],
+.audit-tab-group-title[data-audit-group="outbound"],
+.audit-tab-group-title[data-audit-group="policy"] { margin-left: 14px; padding-left: 8px; border-left: 2px solid var(--border); border-radius: 0 3px 3px 0; }
+/* Batch 4A（P4-2）：保密与审计顶部紧凑保密态速览条 */
+.audit-summary-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-secondary); }
+.audit-summary-pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); font-size: calc(11px * var(--font-scale)); cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.audit-summary-pill:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--bg-card)); }
+.audit-summary-label { color: var(--text-muted); }
+.audit-summary-val { font-weight: 600; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.audit-summary-status { margin-left: auto; padding: 3px 10px; border-radius: 999px; font-size: calc(11px * var(--font-scale)); font-weight: 600; white-space: nowrap; }
+.audit-summary-status.is-ok { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
+.audit-summary-status.is-warning { color: var(--warning); background: color-mix(in srgb, var(--warning) 16%, transparent); }
+.audit-summary-status.is-alert { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.audit-summary-status.is-neutral { color: var(--text-secondary); background: color-mix(in srgb, var(--text-muted) 14%, transparent); }
+/* Batch 4A（P4-1）：工艺知识库三合一工作台 Tab 外壳 */
+.khub-shell { gap: 10px; }
+.khub-header { flex-shrink: 0; padding: 0 2px; }
+.khub-tabs { display: flex; align-items: center; gap: 4px; border-bottom: 2px solid var(--border); }
+.khub-tab { appearance: none; border: none; background: transparent; padding: 9px 18px; font-size: calc(13px * var(--font-scale)); font-weight: 500; color: var(--text-secondary); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -2px; border-radius: var(--radius-sm) var(--radius-sm) 0 0; transition: color 0.15s, background 0.15s; white-space: nowrap; }
+.khub-tab:hover:not(.active) { color: var(--text-primary); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.khub-tab.active { color: var(--accent); font-weight: 600; border-bottom-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.khub-pane > .page-container { padding: 0; height: 100%; }
+.khub-local-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.khub-local-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 /* V6.8 S6-1：参数边界卡（规则与约束 → 参数边界）。一个参数一张卡，每行一项边界；颜色走现有变量。 */
 .bc-body { padding: 14px 16px; }
 .bc-summary { font-size: calc(12px * var(--font-scale)); color: var(--text-muted); margin-bottom: 10px; }
@@ -5460,6 +5693,8 @@ dialog.gw-dialog.closing::backdrop {
 #app.sidebar-collapsed .nav-item span:not(.nav-icon) { display: none; }
 #app.sidebar-collapsed .nav-item > span:last-child { display: none; } /* 文字 span */
 #app.sidebar-collapsed .nav-section-title { display: none; }
+#app.sidebar-collapsed .nav-group-toggle { display: none; }
+#app.sidebar-collapsed .nav-section-collapsible.is-collapsed .nav-group-body { display: block; }
 #app.sidebar-collapsed .sidebar-footer { display: none; }
 /* 用户栏在折叠态保留：头像 + 齿轮纵向堆叠，隐藏姓名/角色文字 */
 #app.sidebar-collapsed .sidebar-user-bar {

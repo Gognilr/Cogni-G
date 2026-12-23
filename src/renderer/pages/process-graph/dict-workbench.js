@@ -1,5 +1,6 @@
 /**
- * Batch 3（P2）：类 Excel 参数字典宽表 + 缺项筛选 + 行内批量原子保存。
+ * Batch 3（P2）+ Batch 4D（P4-6 / P4-7）：
+ * 类 Excel 参数字典宽表 + 缺项筛选 + 行内批量原子保存 + Excel/CSV 台账导入预览 + 按台账一键自动排版生成流程图。
  * 暴露：window.PgDictWorkbench = { mount(containerEl, opts), dispose() }
  */
 (function () {
@@ -22,7 +23,26 @@
     busy: false,
     error: '',
     notice: '',
+    // P4-6：Excel/CSV 导入预览态
+    importPreview: null,
+    // 最近一次有效台账条目（用于一键自动排版生成流程图）
+    lastLedgerItems: null,
+    // P4-7：按台账生成流程图确认条态
+    autoGenOpen: false,
+    autoGenMode: 'new_process', // 'new_process' | 'append'
+    autoGenProcessCode: '',
+    autoGenProcessName: '',
   };
+
+  async function _acquireGraphEditToken(reason) {
+    var token = (_state.opts && _state.opts.capabilityToken) || undefined;
+    if (!token && typeof window.acquireCapabilityToken === 'function') {
+      token = await window.acquireCapabilityToken('graph.edit', reason);
+    } else if (!token && typeof window.requestCapabilityToken === 'function') {
+      token = await window.requestCapabilityToken('graph.edit', reason);
+    }
+    return token;
+  }
 
   async function _loadRows() {
     _state.busy = true;
@@ -51,7 +71,12 @@
     if (!_state.dirty[fieldCode]) _state.dirty[fieldCode] = {};
     if (isNum) {
       var t = String(rawVal || '').trim();
-      _state.dirty[fieldCode][key] = t === '' ? null : Number(t);
+      if (t === '') {
+        _state.dirty[fieldCode][key] = null;
+      } else {
+        var parsed = parseFloat(t);
+        _state.dirty[fieldCode][key] = Number.isFinite(parsed) ? parsed : null;
+      }
     } else {
       _state.dirty[fieldCode][key] = String(rawVal || '').trim() || null;
     }
@@ -98,12 +123,7 @@
     _state.notice = '';
     _render();
     try {
-      var token = (_state.opts && _state.opts.capabilityToken) || undefined;
-      if (!token && typeof window.acquireCapabilityToken === 'function') {
-        token = await window.acquireCapabilityToken('graph.edit', _t('批量保存参数字典变更'));
-      } else if (!token && typeof window.requestCapabilityToken === 'function') {
-        token = await window.requestCapabilityToken('graph.edit', _t('批量保存参数字典变更'));
-      }
+      var token = await _acquireGraphEditToken(_t('批量保存参数字典变更'));
       var res = await window.api.graph.batchUpsertFields({ items: items }, token);
       if (!res || !res.ok) {
         _state.error = (res && res.errorMsg) || _t('批量保存失败');
@@ -114,6 +134,211 @@
       }
     } catch (e) {
       _state.error = (e && e.message) || _t('批量保存失败');
+    } finally {
+      _state.busy = false;
+      _render();
+    }
+  }
+
+  /** P4-6：选择并解析 Excel/CSV 字典台账文件（只读预览） */
+  async function _pickAndParseExcel() {
+    if (!window.api || !window.api.graph || typeof window.api.graph.pickAndParseDictFile !== 'function') {
+      _state.error = _t('当前环境暂不支持字典文件导入');
+      return _render();
+    }
+    _state.busy = true;
+    _state.error = '';
+    _state.notice = '';
+    _render();
+    try {
+      var res = await window.api.graph.pickAndParseDictFile({});
+      if (!res || !res.ok) {
+        _state.error = (res && res.errorMsg) || _t('解析字典文件失败');
+      } else if (res.data && !res.data.canceled && res.data.preview) {
+        _state.importPreview = res.data.preview;
+        var validItems = (res.data.preview.items || []).filter(function (it) { return it.valid !== false; });
+        if (validItems.length > 0) {
+          _state.lastLedgerItems = validItems;
+        }
+        _state.notice = _t('已解析台账文件，请核对预览后确认导入');
+      }
+    } catch (e) {
+      _state.error = (e && e.message) || _t('解析字典文件失败');
+    } finally {
+      _state.busy = false;
+      _render();
+    }
+  }
+
+  /** P4-6：确认将预览中的有效字典行批量写入字段字典 */
+  async function _confirmImportExcel() {
+    var pv = _state.importPreview;
+    if (!pv || !Array.isArray(pv.items)) return;
+    var validItems = pv.items.filter(function (it) { return it.valid !== false; });
+    if (!validItems.length) {
+      _state.error = _t('预览中没有可导入的有效字典记录');
+      return _render();
+    }
+    var payloadItems = validItems.map(function (it) {
+      return {
+        field_code: it.field_code,
+        field_name: it.field_name || it.field_code,
+        unit: it.unit ?? null,
+        safe_range_min: it.safe_range_min ?? null,
+        safe_range_max: it.safe_range_max ?? null,
+        repeatability_r: it.repeatability_r ?? null,
+        test_method: it.test_method ?? null,
+      };
+    });
+    _state.busy = true;
+    _state.error = '';
+    _state.notice = '';
+    _render();
+    try {
+      var token = await _acquireGraphEditToken(_t('批量导入参数字典台账'));
+      var res = await window.api.graph.batchUpsertFields({ items: payloadItems }, token);
+      if (!res || !res.ok) {
+        _state.error = (res && res.errorMsg) || _t('导入参数字典失败');
+      } else {
+        _state.lastLedgerItems = validItems;
+        _state.importPreview = null;
+        _state.notice = _t('台账字典导入完成') + ' (' + ((res.data && res.data.savedCount) || payloadItems.length) + ')';
+        await _loadRows();
+        return;
+      }
+    } catch (e) {
+      _state.error = (e && e.message) || _t('导入参数字典失败');
+    } finally {
+      _state.busy = false;
+      _render();
+    }
+  }
+
+  /** P4-7：汇总用于自动生成流程图的台账条目（优先使用刚导入的带设备/上游列的台账，否则使用当前宽表行） */
+  function _resolveLedgerItemsForAutoGen() {
+    if (Array.isArray(_state.lastLedgerItems) && _state.lastLedgerItems.length > 0) {
+      return _state.lastLedgerItems;
+    }
+    return _filteredRows().map(function (r) {
+      return {
+        field_code: r.field_code,
+        field_name: r.field_name || r.field_code,
+        unit: _currentValue(r, 'unit') ?? null,
+        safe_range_min: _currentValue(r, 'safe_range_min') ?? null,
+        safe_range_max: _currentValue(r, 'safe_range_max') ?? null,
+        repeatability_r: _currentValue(r, 'repeatability_r') ?? null,
+        test_method: _currentValue(r, 'test_method') ?? null,
+        equipment_tag: r.equipment_tag || null,
+        node_type: r.node_type || null,
+        upstream_tag: r.upstream_tag || null,
+      };
+    });
+  }
+
+  function _summarizeAutoGenLedger(items) {
+    var eqSet = {};
+    var edgeCount = 0;
+    (items || []).forEach(function (it) {
+      var tag = String(it.equipment_tag || '').trim() || _t('默认工艺单元');
+      eqSet[tag] = true;
+      if (it.upstream_tag) {
+        String(it.upstream_tag).split(/[,，;；、]+/).forEach(function (u) {
+          var ut = u.trim();
+          if (ut && ut !== tag) {
+            eqSet[ut] = true;
+            edgeCount++;
+          }
+        });
+      }
+    });
+    var nodeCount = Object.keys(eqSet).length;
+    return {
+      fieldCount: (items || []).length,
+      nodeCount: nodeCount,
+      edgeCount: edgeCount > 0 ? edgeCount : Math.max(0, nodeCount - 1),
+    };
+  }
+
+  function _openAutoGenPanel() {
+    var items = _resolveLedgerItemsForAutoGen();
+    if (!items.length) {
+      _state.error = _t('请先导入台账文件或加载字典字段后再生成流程图');
+      return _render();
+    }
+    var curCode = (_state.opts && _state.opts.processCode) || '';
+    _state.autoGenOpen = !_state.autoGenOpen;
+    if (_state.autoGenOpen) {
+      if (!_state.autoGenProcessCode) {
+        _state.autoGenMode = curCode ? 'append' : 'new_process';
+        _state.autoGenProcessCode = curCode || ('proc_' + new Date().toISOString().slice(0, 10).replace(/-/g, ''));
+      }
+      if (!_state.autoGenProcessName) {
+        _state.autoGenProcessName = _state.autoGenMode === 'append' ? _state.autoGenProcessCode : _t('台账自动生成工艺');
+      }
+    }
+    _state.error = '';
+    _render();
+  }
+
+  /** P4-7：确认调用后端按台账自动排版生成流程图 */
+  async function _confirmAutoGenerate() {
+    if (!window.api || !window.api.graph || typeof window.api.graph.autoGenerateFromLedger !== 'function') {
+      _state.error = _t('当前环境暂不支持按台账自动生成流程图');
+      return _render();
+    }
+    var items = _resolveLedgerItemsForAutoGen();
+    if (!items.length) {
+      _state.error = _t('没有可用于生成流程图的台账数据');
+      return _render();
+    }
+    var processCode = String(_state.autoGenProcessCode || '').trim();
+    if (!processCode) {
+      _state.error = _t('请输入目标工艺编码');
+      return _render();
+    }
+    var payloadItems = items.slice(0, 500).map(function (it) {
+      return {
+        field_code: String(it.field_code || '').trim(),
+        field_name: String(it.field_name || it.field_code || '').trim(),
+        unit: it.unit ?? null,
+        safe_range_min: it.safe_range_min ?? null,
+        safe_range_max: it.safe_range_max ?? null,
+        repeatability_r: it.repeatability_r ?? null,
+        test_method: it.test_method ?? null,
+        equipment_tag: it.equipment_tag ?? null,
+        node_type: it.node_type ?? null,
+        upstream_tag: it.upstream_tag ?? null,
+      };
+    }).filter(function (it) { return Boolean(it.field_code); });
+
+    _state.busy = true;
+    _state.error = '';
+    _state.notice = '';
+    _render();
+    try {
+      var token = await _acquireGraphEditToken(_t('按台账自动排版生成工艺流程图'));
+      var res = await window.api.graph.autoGenerateFromLedger({
+        process_code: processCode,
+        process_name: String(_state.autoGenProcessName || '').trim() || processCode,
+        mode: _state.autoGenMode === 'append' ? 'append' : 'new_process',
+        items: payloadItems,
+      }, token);
+      if (!res || !res.ok) {
+        _state.error = (res && res.errorMsg) || _t('自动生成流程图失败');
+      } else {
+        var d = res.data || {};
+        _state.autoGenOpen = false;
+        _state.notice = _t('已自动生成流程图') + ' · ' + _t('节点') + ' ' + (d.created_nodes || 0) + ' / ' + _t('连线') + ' ' + (d.created_edges || 0) + ' / ' + _t('绑定测点') + ' ' + (d.bound_metrics || 0);
+        if (_state.opts && typeof _state.opts.onGraphGenerated === 'function') {
+          await _state.opts.onGraphGenerated(d);
+        } else if (_state.opts && typeof _state.opts.onAutoLayout === 'function') {
+          _state.opts.onAutoLayout();
+        }
+        await _loadRows();
+        return;
+      }
+    } catch (e) {
+      _state.error = (e && e.message) || _t('自动生成流程图失败');
     } finally {
       _state.busy = false;
       _render();
@@ -155,6 +380,68 @@
     _render();
   }
 
+  function _renderImportPreviewBar() {
+    var pv = _state.importPreview;
+    if (!pv) return '';
+    var mappedKeys = Object.keys(pv.mapped_columns || {});
+    var warnList = Array.isArray(pv.warnings) ? pv.warnings.slice(0, 4) : [];
+    var sampleItems = Array.isArray(pv.items) ? pv.items.slice(0, 5) : [];
+    return (
+      '<div style="margin-bottom:10px;padding:10px 12px;border:1px solid var(--accent);border-radius:8px;background:rgba(37,99,235,0.06);font-size:12px">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px">' +
+          '<div>' +
+            '<strong>' + _esc(_t('Excel/CSV 导入预览')) + '</strong> · ' + _esc(pv.file_name || '') +
+            ' · ' + _esc(_t('识别列')) + ' ' + mappedKeys.length +
+            ' · ' + _esc(_t('有效行')) + ' <strong>' + (pv.valid_count || 0) + '</strong>' +
+            (pv.invalid_count ? (' / ' + _esc(_t('异常行')) + ' <span style="color:var(--danger,#dc2626)">' + pv.invalid_count + '</span>') : '') +
+          '</div>' +
+          '<div style="display:flex;align-items:center;gap:6px">' +
+            '<button type="button" class="gw-btn primary" data-dw-action="confirm-import"' + (_state.busy || !(pv.valid_count > 0) ? ' disabled' : '') + '>' + _esc(_t('确认导入字典')) + '</button>' +
+            '<button type="button" class="gw-btn-outline" data-dw-action="cancel-import">' + _esc(_t('取消')) + '</button>' +
+          '</div>' +
+        '</div>' +
+        (warnList.length
+          ? '<div style="margin-bottom:6px;color:var(--warning,#d97706)">' + warnList.map(function (w) { return '<div>• ' + _esc(w) + '</div>'; }).join('') + '</div>'
+          : '') +
+        (sampleItems.length
+          ? '<div style="color:var(--text-secondary)">' + _esc(_t('前几条预览：')) + sampleItems.map(function (it) {
+              return _esc(it.field_code) + '(' + _esc(it.field_name) + (it.equipment_tag ? ' @ ' + _esc(it.equipment_tag) : '') + ')';
+            }).join('，') + '</div>'
+          : '') +
+      '</div>'
+    );
+  }
+
+  function _renderAutoGenBar() {
+    if (!_state.autoGenOpen) return '';
+    var items = _resolveLedgerItemsForAutoGen();
+    var summary = _summarizeAutoGenLedger(items);
+    return (
+      '<div style="margin-bottom:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:rgba(16,185,129,0.06);font-size:12px">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px">' +
+          '<div>' +
+            '<strong>' + _esc(_t('按台账一键自动排版生成流程图')) + '</strong> · ' +
+            _esc(_t('预计设备节点')) + ' <strong>' + summary.nodeCount + '</strong> · ' +
+            _esc(_t('预计连线')) + ' <strong>' + summary.edgeCount + '</strong> · ' +
+            _esc(_t('关联测点')) + ' <strong>' + summary.fieldCount + '</strong>' +
+          '</div>' +
+          '<div style="display:flex;align-items:center;gap:6px">' +
+            '<button type="button" class="gw-btn primary" data-dw-action="confirm-auto-gen"' + (_state.busy ? ' disabled' : '') + '>' + _esc(_t('确认生成流程图')) + '</button>' +
+            '<button type="button" class="gw-btn-outline" data-dw-action="cancel-auto-gen">' + _esc(_t('取消')) + '</button>' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px">' +
+          '<select data-dw-autogen="mode" style="padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg-card);color:var(--text-primary);font-size:12px">' +
+            '<option value="new_process"' + (_state.autoGenMode === 'new_process' ? ' selected' : '') + '>' + _esc(_t('生成独立新工艺')) + '</option>' +
+            '<option value="append"' + (_state.autoGenMode === 'append' ? ' selected' : '') + '>' + _esc(_t('追加到当前工艺')) + '</option>' +
+          '</select>' +
+          '<input type="text" data-dw-autogen="process_code" value="' + _esc(_state.autoGenProcessCode) + '" placeholder="' + _esc(_t('目标工艺编码（如 unit_a_v1）')) + '" style="width:180px;padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--text-primary);font-size:12px" />' +
+          '<input type="text" data-dw-autogen="process_name" value="' + _esc(_state.autoGenProcessName) + '" placeholder="' + _esc(_t('目标工艺名称（选填）')) + '" style="width:180px;padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--text-primary);font-size:12px" />' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
   function _render() {
     var el = _state.container;
     if (!el) return;
@@ -177,9 +464,11 @@
               '<option value="no_r"' + (_state.filterMode === 'no_r' ? ' selected' : '') + '>' + _esc(_t('缺重复性 r')) + '</option>' +
             '</select>' +
           '</div>' +
-          '<div style="display:flex;align-items:center;gap:8px">' +
+          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
             '<span style="font-size:12px;color:var(--text-secondary)">' + _esc(_t('待保存')) + ' <strong data-dw-dirty-count="1">' + dirtyCount + '</strong></span>' +
             '<button type="button" class="gw-btn primary" data-dw-action="save"' + (_state.busy ? ' disabled' : '') + '>' + _esc(_t('批量保存')) + '</button>' +
+            '<button type="button" class="gw-btn-outline" data-dw-action="import-excel"' + (_state.busy ? ' disabled' : '') + '>' + _esc(_t('导入 Excel/CSV')) + '</button>' +
+            '<button type="button" class="gw-btn-outline" data-dw-action="open-auto-gen"' + (_state.busy ? ' disabled' : '') + '>' + _esc(_t('按台账生成流程图')) + '</button>' +
             '<button type="button" class="gw-btn-outline" data-dw-action="export-csv">' + _esc(_t('导出 CSV')) + '</button>' +
             (_state.opts && typeof _state.opts.onAutoLayout === 'function' ? '<button type="button" class="gw-btn-outline" data-dw-action="auto-layout">' + _esc(_t('适配画布视图')) + '</button>' : '') +
             '<button type="button" class="gw-btn-outline" data-dw-action="refresh">' + _esc(_t('刷新')) + '</button>' +
@@ -187,6 +476,8 @@
           '</div>' +
         '</div>' +
         msgHtml +
+        _renderImportPreviewBar() +
+        _renderAutoGenBar() +
         '<div style="overflow:auto;max-height:360px;border:1px solid var(--border);border-radius:8px">' +
           '<table class="gw-table" style="width:100%;font-size:12px;border-collapse:collapse">' +
             '<thead><tr>' +
@@ -235,10 +526,34 @@
       });
     });
 
+    el.querySelectorAll('[data-dw-autogen]').forEach(function (ctrl) {
+      var evt = ctrl.tagName === 'SELECT' ? 'change' : 'input';
+      ctrl.addEventListener(evt, function () {
+        var key = ctrl.getAttribute('data-dw-autogen');
+        if (key === 'mode') {
+          _state.autoGenMode = ctrl.value;
+          if (_state.autoGenMode === 'append' && _state.opts && _state.opts.processCode) {
+            _state.autoGenProcessCode = _state.opts.processCode;
+          }
+          _render();
+        } else if (key === 'process_code') {
+          _state.autoGenProcessCode = ctrl.value;
+        } else if (key === 'process_name') {
+          _state.autoGenProcessName = ctrl.value;
+        }
+      });
+    });
+
     el.querySelectorAll('[data-dw-action]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var act = btn.getAttribute('data-dw-action');
         if (act === 'save') _batchSave();
+        else if (act === 'import-excel') _pickAndParseExcel();
+        else if (act === 'confirm-import') _confirmImportExcel();
+        else if (act === 'cancel-import') { _state.importPreview = null; _render(); }
+        else if (act === 'open-auto-gen') _openAutoGenPanel();
+        else if (act === 'confirm-auto-gen') _confirmAutoGenerate();
+        else if (act === 'cancel-auto-gen') { _state.autoGenOpen = false; _render(); }
         else if (act === 'export-csv') _exportCsv();
         else if (act === 'auto-layout' && _state.opts && typeof _state.opts.onAutoLayout === 'function') _state.opts.onAutoLayout();
         else if (act === 'refresh') _loadRows();
@@ -256,6 +571,8 @@
     dispose: function () {
       _state.container = null;
       _state.opts = {};
+      _state.importPreview = null;
+      _state.autoGenOpen = false;
     },
   };
 })();

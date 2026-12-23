@@ -7336,6 +7336,19 @@ gwRegisterActions({
       window.PgDictWorkbench.mount(host, {
         processCode: _pgCurrentProcessCode || null,
         onAutoLayout: function () { if (typeof pgFitView === 'function') pgFitView(); },
+        onGraphGenerated: async function (result) {
+          if (typeof _pgLoadProcessFilter === 'function') await _pgLoadProcessFilter();
+          if (result && result.process_code) {
+            _pgCurrentProcessCode = result.process_code;
+            var sel = document.getElementById('pgProcessFilter');
+            if (sel) sel.value = result.process_code;
+            if (window.GwFeatureModules && window.GwFeatureModules.processGraphState) {
+              window.GwFeatureModules.processGraphState.set('processCode', result.process_code);
+            }
+          }
+          if (typeof pgReload === 'function') await pgReload();
+          if (typeof pgFitView === 'function') pgFitView();
+        },
         onClose: function () { host.style.display = 'none'; },
       });
     }

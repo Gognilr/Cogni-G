@@ -7,49 +7,74 @@
 // 各非 general 渲染函数（model_config/storage/backup/release/license/users/health/sandbox/danger_zone）按各自边界维护。
 var currentSettingsTab = 'appearance';
 var _dangerZoneExpanded = false; // V6.8 S5-2：危险操作内容默认折叠
+var _SETTINGS_GROUP_STORAGE_PREFIX = 'cognig_settings_group_';
 
-// 导航分组配置（单一事实来源）。V6.8 S5-2（R25）：六组——许可证与账户 / 大模型与路由 / 数据与备份 /
-// 沙盘培训（演示数据安装并入）/ 数据与支持（含反哺语料导出）/ 危险操作（放最底部，内容默认折叠）。
-// admin 专属项（用户管理 / 训练沙箱 / 危险操作）只在管理员下出现；分组内没有可见项时整组不显示。
+// 历史 currentSettingsTab key 归一化：保持旧入口/深链/模块引用兼容
+function _normalizeSettingsTab(tab) {
+  if (tab === 'models' || tab === 'ai_routing' || tab === 'ai_models') return 'model_config';
+  if (tab === 'general') return 'appearance';
+  return tab;
+}
+
+function _isSettingsGroupCollapsed(groupKey, defaultCollapsed) {
+  var saved = null;
+  try { saved = localStorage.getItem(_SETTINGS_GROUP_STORAGE_PREFIX + groupKey); } catch (_e) { saved = null; }
+  if (saved === '1') return true;
+  if (saved === '0') return false;
+  return !!defaultCollapsed;
+}
+
+function _setSettingsGroupCollapsed(groupKey, collapsed, persist) {
+  if (!groupKey) return;
+  var isCollapsed = !!collapsed;
+  var groupEl = document.querySelector('.settings-nav-group-collapsible[data-settings-group="' + groupKey + '"]');
+  if (groupEl) {
+    groupEl.classList.toggle('is-collapsed', isCollapsed);
+    var btn = groupEl.querySelector('.settings-nav-group-toggle');
+    if (btn) btn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+  }
+  if (persist) {
+    try { localStorage.setItem(_SETTINGS_GROUP_STORAGE_PREFIX + groupKey, isCollapsed ? '1' : '0'); } catch (_e) { /* 忽略隐私模式或存储配额异常 */ }
+  }
+}
+
+function _toggleSettingsGroup(groupKey) {
+  var groupEl = document.querySelector('.settings-nav-group-collapsible[data-settings-group="' + groupKey + '"]');
+  if (!groupEl) return;
+  _setSettingsGroupCollapsed(groupKey, !groupEl.classList.contains('is-collapsed'), true);
+}
+
+// Batch 4C（P4-5）：系统设置瘦身为 3 组——常用与账户 / AI 与数据 / 高级与运维（默认折叠）。
+// admin 专属项（用户管理 / 训练沙箱 / 危险操作）仅对管理员可见；危险操作内容区仍保持二次折叠保护。
+// model_config 作为「AI 模型与路由」合一视图的规范 key（兼容 models / ai_routing / ai_models 旧 key）。
 function _settingsNavGroups() {
   var isAdmin = typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role === 'admin';
   var groups = [
-    { title: '许可证与账户', items: [
-      { key: 'license',    icon: 'key',      label: '许可证' },
-      { key: 'security',   icon: 'lock',     label: '安全与通知' },
+    { key: 'account', title: '常用与账户', items: [
       { key: 'appearance', icon: 'settings', label: '外观与语言' },
+      { key: 'security',   icon: 'lock',     label: '安全与通知' },
+      { key: 'license',    icon: 'key',      label: '许可证' },
+      { key: 'users',      icon: 'user',     label: '用户管理', adminOnly: true },
     ] },
-    { title: '大模型与路由', items: [
-      { key: 'model_config', icon: 'plug',    label: '模型配置' },
-      { key: 'ai_routing',   icon: 'shuffle', label: '混合推理策略' },
-      { key: 'ml_bundle',    icon: 'package', label: 'ML 引擎打包' },
-    ] },
-    { title: '数据与备份', items: [
-      { key: 'storage',   icon: 'archive', label: '存储维护' },
-      { key: 'backup',    icon: 'save',    label: '数据备份' },
+    { key: 'ai_data', title: 'AI 与数据', items: [
+      { key: 'model_config',   icon: 'shuffle',  label: 'AI 模型与路由' },
+      { key: 'backup',         icon: 'save',     label: '数据备份' },
       { key: 'plant_calendar', icon: 'calendar', label: '工厂日历' },
-      { key: 'watermark',  icon: 'file',     label: '报告水印' },
+      { key: 'watermark',      icon: 'file',     label: '报告水印' },
+      { key: 'demo_data',      icon: 'zap',      label: '演示数据' },
     ] },
-    { title: '沙盘培训', items: [
-      { key: 'sandbox',   icon: 'flask', label: '训练沙箱', adminOnly: true },
-      { key: 'demo_data', icon: 'zap',   label: '演示数据' },
-    ] },
-    { title: '数据与支持', items: [
+    { key: 'ops', title: '高级与运维', collapsible: true, defaultCollapsed: true, items: [
+      { key: 'storage',       icon: 'archive',  label: '存储维护' },
+      { key: 'ml_bundle',     icon: 'package',  label: 'ML 引擎打包' },
       { key: 'corpus_export', icon: 'download', label: '语料导出' },
-      { key: 'release', icon: 'package',  label: '版本与安装' },
-      { key: 'health',  icon: 'activity', label: '系统体检' },
+      { key: 'release',       icon: 'package',  label: '版本与安装' },
+      { key: 'health',        icon: 'activity', label: '系统体检' },
+      { key: 'sandbox',       icon: 'flask',    label: '训练沙箱', adminOnly: true },
+      { key: 'danger_zone',   icon: 'alert',    label: '危险操作', adminOnly: true, danger: true },
     ] },
   ];
-  if (isAdmin) {
-    groups[0].items.push({ key: 'users', icon: 'user', label: '用户管理' });
-    // 危险操作放在最底部（内容区另默认折叠）
-    groups.push({ title: '危险操作', items: [
-      { key: 'danger_zone', icon: 'alert', label: '危险操作', danger: true },
-    ] });
-  }
-  // 训练沙箱只对管理员开放；非管理员只剩演示数据一项
   groups.forEach(function(g) { g.items = g.items.filter(function(it) { return !it.adminOnly || isAdmin; }); });
-  return groups;
+  return groups.filter(function(g) { return g.items.length > 0; });
 }
 
 async function renderSettings() {
@@ -58,6 +83,7 @@ async function renderSettings() {
   if (currentPage !== 'page-settings') return;
   var el = getPageContentEl();
   if (!el) return;
+  currentSettingsTab = _normalizeSettingsTab(currentSettingsTab);
   var allSettings = { _securityReadFailed: true };
   try {
     var settingResult = await window.api.settingsControl.listPreferences();
@@ -73,16 +99,30 @@ async function renderSettings() {
   if (!validKeys[currentSettingsTab]) currentSettingsTab = 'appearance';
 
   var navHtml = groups.map(function(g) {
+    var itemsHtml = g.items.map(function(it) {
+      var active = currentSettingsTab === it.key;
+      var cls = 'settings-nav-item' + (active ? ' active' : '') + (it.danger ? ' danger' : '');
+      return '<div class="' + cls + '" role="button" tabindex="0" title="' + escapeHtml(t(it.label)) + '" ' + gwAction('settings.switchTab', it.key) + '>' +
+        icon(it.icon, { size: 16, color: it.danger ? 'var(--danger)' : undefined }) +
+        '<span>' + t(it.label) + '</span>' +
+      '</div>';
+    }).join('');
+    if (g.collapsible) {
+      var containsActive = g.items.some(function(it) { return it.key === currentSettingsTab; });
+      // 直达折叠组内页签时自动展开，不覆盖用户已记住的偏好
+      var collapsed = containsActive ? false : _isSettingsGroupCollapsed(g.key, g.defaultCollapsed);
+      var bodyId = 'settingsNavGroup_' + g.key;
+      return '<div class="settings-nav-group settings-nav-group-collapsible' + (collapsed ? ' is-collapsed' : '') + '" data-settings-group="' + escapeHtml(g.key) + '">' +
+        '<button type="button" class="settings-nav-group-toggle" aria-expanded="' + (collapsed ? 'false' : 'true') + '" aria-controls="' + bodyId + '" title="' + escapeHtml(t(g.title)) + '" ' + gwAction('settings.toggleGroup', g.key) + '>' +
+          '<span class="settings-nav-group-title">' + t(g.title) + '</span>' +
+          '<svg class="settings-nav-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>' +
+        '</button>' +
+        '<div class="settings-nav-group-items" id="' + bodyId + '">' + itemsHtml + '</div>' +
+      '</div>';
+    }
     return '<div class="settings-nav-group">' +
       '<div class="settings-nav-group-title">' + t(g.title) + '</div>' +
-      g.items.map(function(it) {
-        var active = currentSettingsTab === it.key;
-        var cls = 'settings-nav-item' + (active ? ' active' : '') + (it.danger ? ' danger' : '');
-        return '<div class="' + cls + '" ' + gwAction('settings.switchTab', it.key) + '>' +
-          icon(it.icon, { size: 16, color: it.danger ? 'var(--danger)' : undefined }) +
-          '<span>' + t(it.label) + '</span>' +
-        '</div>';
-      }).join('') +
+      '<div class="settings-nav-group-items">' + itemsHtml + '</div>' +
     '</div>';
   }).join('');
 
@@ -99,6 +139,7 @@ async function renderSettings() {
 function renderSettingsTabContent(allSettings, currentTheme) {
   var tabEl = document.getElementById('settingsTabContent');
   if (!tabEl) return;
+  currentSettingsTab = _normalizeSettingsTab(currentSettingsTab);
   var loading = '<div class="loading"><div class="spinner"></div><p>' + t('加载中...') + '</p></div>';
   if (currentSettingsTab === 'appearance') {
     tabEl.innerHTML = renderAppearanceSection(allSettings, currentTheme);
@@ -109,16 +150,14 @@ function renderSettingsTabContent(allSettings, currentTheme) {
   } else if (currentSettingsTab === 'watermark') {
     tabEl.innerHTML = renderWatermarkSection(allSettings);
     _settingsBindWatermarkMultiListeners();
-  } else if (currentSettingsTab === 'ai_routing') {
-    tabEl.innerHTML = renderAiRoutingSection();
-    _renderAiRoutingCard();         // Phase 8：异步渲染 AI 路由策略卡
   } else if (currentSettingsTab === 'ml_bundle') {
     tabEl.innerHTML = renderMlBundleSection(allSettings);
     _checkSettingsMlBundleStatus(); // 异步刷新打包状态
   } else if (currentSettingsTab === 'model_config') {
-    // 2026-06-09 菜单重组：模型配置中心从独立导航项并入系统设置 Tab
-    tabEl.innerHTML = '<div id="settingsModelConfigBody">' + loading + '</div>';
-    if (typeof renderModelConfig === 'function') renderModelConfig();
+    // Batch 4C（P4-5）：AI 模型配置与混合推理路由合一视图
+    tabEl.innerHTML = renderAiModelsUnifiedSection();
+    _renderAiRoutingCard();         // 上半区：异步渲染推理模式与路由策略卡
+    if (typeof renderModelConfig === 'function') renderModelConfig(); // 下半区：模型供应商与连通性配置
   } else if (currentSettingsTab === 'storage') {
     tabEl.innerHTML = loading;
     renderStorageMaintenanceTab();
@@ -304,8 +343,7 @@ async function renderPlantCalendarSettingsTab(tabEl) {
 }
 
 window.switchSettingsTab = function(tab) {
-  if (tab === 'models') tab = 'model_config'; // 2026-06-09：模型配置已并入系统设置 Tab
-  if (tab === 'general') tab = 'appearance';  // P0/V1：旧「通用设置」拆分后默认落到外观与语言
+  tab = _normalizeSettingsTab(tab); // 兼容 models / ai_routing / ai_models / general 等历史 key
   // V6.8 S5-2：每次从别的页签进入危险操作都回到折叠态（同页重渲染要复位模块状态）
   if (tab === 'danger_zone' && currentSettingsTab !== 'danger_zone') _dangerZoneExpanded = false;
   currentSettingsTab = tab;
@@ -537,7 +575,7 @@ function renderSecuritySection(allSettings) {
         _stRow(t('归档任务保留'), t('旧版保留天数不会触发自动删除。'), '') +
         _stRow(t('模型请求超时'), t('按模型分别设置，单位为毫秒。旧版全局秒数不生效。'),
           canConfigureModels ?
-            '<button type="button" class="btn btn-outline btn-sm" ' + gwAction('settings.switchTab', 'model_config') + '>' + t('模型配置') + '</button>' :
+            '<button type="button" class="btn btn-outline btn-sm" ' + gwAction('settings.switchTab', 'model_config') + '>' + t('AI 模型与路由') + '</button>' :
             '<span>' + t('如需修改，请联系管理员。') + '</span>') +
       '</div>' +
     '</div>' +
@@ -852,11 +890,42 @@ function renderMlBundleSection(allSettings) {
 // ── AI 混合推理策略（卡片容器，内容由 _renderAiRoutingCard 异步填充）──────────
 function renderAiRoutingSection() {
   return '<div class="settings-card" id="settingsAiRoutingCard">' +
-      '<div class="settings-card-header">' + t('AI 混合推理策略') + '</div>' +
+      '<div class="settings-card-header settings-ai-section-header">' +
+        '<span>' + t('推理模式与路由策略') + '</span>' +
+        '<span class="settings-ai-section-hint">' + t('无本地模型时自动回落为纯云端') + '</span>' +
+      '</div>' +
       '<div class="settings-card-body" id="aiRoutingCardBody">' +
         '<div class="settings-row"><div class="settings-label"><span>' + t('加载中…') + '</span></div></div>' +
       '</div>' +
     '</div>';
+}
+
+// ── Batch 4C（P4-5）：AI 模型与路由合一视图（上半区路由策略 + 下半区模型供应商）──
+function renderAiModelsUnifiedSection() {
+  var loading = '<div class="loading"><div class="spinner"></div><p>' + t('加载中...') + '</p></div>';
+  return '<div class="settings-ai-unified">' +
+    '<div class="settings-ai-overview" id="settingsAiOverview">' +
+      '<div class="settings-ai-overview-main">' +
+        '<div class="settings-ai-overview-title">' + icon('shuffle', { size: 16 }) + '<span>' + t('AI 模型与路由') + '</span></div>' +
+        '<div class="settings-ai-overview-desc">' + t('在同一视图中切换纯云端 / 纯本地 / 混合推理路径，并管理可用模型与连通性') + '</div>' +
+      '</div>' +
+      '<div class="settings-ai-overview-badges" id="settingsAiOverviewBadges">' +
+        '<span class="tag tag-draft">' + t('检测中…') + '</span>' +
+      '</div>' +
+    '</div>' +
+    '<section class="settings-ai-section" aria-label="' + escapeHtml(t('推理模式与路由策略')) + '">' +
+      renderAiRoutingSection() +
+    '</section>' +
+    '<section class="settings-ai-section settings-ai-providers-section" aria-label="' + escapeHtml(t('模型供应商与连通性配置')) + '">' +
+      '<div class="settings-card settings-ai-providers-card">' +
+        '<div class="settings-card-header settings-ai-providers-header">' +
+          '<span>' + t('模型供应商与连通性配置') + '</span>' +
+          '<span class="settings-ai-section-hint">' + t('点击厂商卡片编辑接口地址、密钥与超时参数') + '</span>' +
+        '</div>' +
+        '<div class="settings-ai-providers-body" id="settingsModelConfigBody">' + loading + '</div>' +
+      '</div>' +
+    '</section>' +
+  '</div>';
 }
 
 // ── 字号即时生效（设置页切换时同步 applyFontSize）
@@ -1232,13 +1301,30 @@ async function _renderAiRoutingCard() {
     allProviders = gwUnwrap(_ps, []) || [];
   } catch (e) { /* 忽略 */ }
 
+  var badgesEl = document.getElementById('settingsAiOverviewBadges');
+  if (!document.body.contains(bodyEl)) return;
   if (!status || !routingCfg) {
+    if (badgesEl && document.body.contains(badgesEl)) {
+      badgesEl.innerHTML = '<span class="tag tag-warning">' + t('路由状态未知') + '</span>';
+    }
     bodyEl.innerHTML = '<div class="settings-row"><span style="font-size:calc(12px * var(--font-scale));color:var(--text-muted)">' + t('编排器服务不可用') + '</span></div>';
     return;
   }
 
   var localProviders = allProviders.filter(function(p) { return p.provider_type === 'local' && p.enabled; });
   var cloudProviders = allProviders.filter(function(p) { return p.provider_type === 'cloud' && p.enabled; });
+
+  if (badgesEl && document.body.contains(badgesEl)) {
+    var modeShortMap = { cloud_only: '纯云端', local_only: '纯本地', hybrid: '混合' };
+    var effModeText = t(modeShortMap[status.effective_policy] || status.effective_policy || '纯云端');
+    var readyCloud = cloudProviders.filter(function(p) { return !!p.api_key_configured; }).length;
+    var enabledTotal = allProviders.filter(function(p) { return !!p.enabled; }).length;
+    badgesEl.innerHTML =
+      '<span class="tag settings-ai-badge-mode">' + t('当前：') + escapeHtml(effModeText) + '</span>' +
+      '<span class="tag tag-draft">' + escapeHtml(t('已启用 {n} 个', { n: enabledTotal })) + '</span>' +
+      '<span class="tag tag-draft">' + escapeHtml(t('云端就绪 {n}', { n: readyCloud })) + '</span>' +
+      '<span class="tag ' + (localProviders.length > 0 ? 'tag-success' : 'tag-draft') + '">' + escapeHtml(t('本地 {n}', { n: localProviders.length })) + '</span>';
+  }
 
   function modeBtn(mode, icon, label, desc) {
     var active = routingCfg.policy === mode;
@@ -2115,16 +2201,16 @@ window['getPageState_page-settings'] = function() {
 };
 window['applyPageState_page-settings'] = function(s) {
   if (!s) return;
-  if (s.tab) { currentSettingsTab = s.tab; renderSettings(); }
+  if (s.tab) { currentSettingsTab = _normalizeSettingsTab(s.tab); renderSettings(); }
 };
 
 // ── P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）───────────────
 // 迁移纪律：handler 只转调本文件已有的全局函数/业务逻辑，不重写行为；el === 触发元素。
 gwRegisterActions({
-  // 左侧导航树切换（switchSettingsTab 内部会把旧 key 'models'→'model_config'、
-  // 'general'→'appearance' 归一化，行为原样保留；test/smoke-actions.js 的两处
-  // [onclick*="switchSettingsTab('sandbox'/'general')"] 选择器需改指 settings.switchTab）
+  // 左侧导航树切换与折叠组（switchSettingsTab 内部会把旧 key 'models'/'ai_routing'/'ai_models'→'model_config'、
+  // 'general'→'appearance' 归一化，行为原样保留；保持 smoke-actions.js 的 settings.switchTab 选择器兼容）
   'settings.switchTab': function (tab) { switchSettingsTab(tab); },
+  'settings.toggleGroup': function (groupKey) { _toggleSettingsGroup(groupKey); },
   'settings.openPlantCalendar': function () {
     var sel = document.getElementById('settingsPlantCalendarProcess');
     if (sel && sel.value && typeof window.pgOpenPlantCalendar === 'function') window.pgOpenPlantCalendar(sel.value);

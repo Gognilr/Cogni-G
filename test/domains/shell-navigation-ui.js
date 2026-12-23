@@ -136,8 +136,8 @@ async function runShellNavigationUi({
     });
   }
 
-  // ── V6.0 E4a：侧栏信息架构重构（16→13 项 5 组、去"中心"后缀、菜单序=数据流、两处改名、模式感知收敛）──
-  section('SE4A 侧栏信息架构重构');
+  // ── Batch 4B（P4-3 / P4-4）：侧栏信息架构重构（4 主线置顶 + 2 折叠组 + 三合一知识库 + 深链兼容）──
+  section('SE4A 侧栏信息架构重构（4 主线 + 2 折叠组）');
   {
     const htmlSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'index.html'), 'utf8');
     const appSrc = fs.readFileSync(path.join(R, 'src', 'renderer', 'app.js'), 'utf8');
@@ -148,123 +148,176 @@ async function runShellNavigationUi({
     const navMenuEnd = htmlSrc.indexOf('sidebar-footer sidebar-user-bar');
     const navMenuBlock = htmlSrc.slice(navMenuStart, navMenuEnd);
 
-    // 期望结构：置顶驾驶舱 + 5 组 13 项，序 = 数据流（数据进→分析→决策→验证 / 工艺资产 / 推演工具 / 治理与监控）
+    // 目标信息架构：4 主线常驻置顶 + 2 折叠组（工艺与推演默认展开、治理与系统默认折叠）
+    const EXPECTED_PRIMARY = ['page-dashboard', 'page-data-gateway', 'page-task-center', 'page-insights'];
     const EXPECTED_GROUPS = [
-      { title: '生产主线', pages: ['page-data-gateway', 'page-task-center', 'page-decision-center', 'page-feedback-center'] },
-      { title: '工艺资产', pages: ['page-process-graph', 'page-rules-center', 'page-experience-center', 'page-case-review'] },
-      { title: '推演工具', pages: ['page-economics-center', 'page-scaleup-center', 'page-insights'] },
-      // V6.0 G3c 曾新增「配置变更集」入口（基线 13→14）；V6.8 S5-3（R25）撤出导航、并入「保密与审计 → 审计日志」子页签，基线 14→13。
-      { title: '治理与监控', pages: ['page-ml-monitor', 'page-audit-center', 'page-training-center'] },   // V6.8 S3-4 复核 R1：模型治理仅受控档显示（data-profile-gate），静态 DOM 里仍在，基线 13
+      {
+        key: 'process',
+        title: '工艺与推演',
+        defaultCollapsed: '0',
+        pages: [
+          'page-process-graph',
+          'page-rules-center',
+          'page-experience-center',
+          'page-decision-center',
+          'page-feedback-center',
+          'page-scaleup-center',
+          'page-economics-center',
+        ],
+      },
+      {
+        key: 'governance',
+        title: '治理与系统',
+        defaultCollapsed: '1',
+        pages: [
+          'page-ml-monitor',
+          'page-audit-center',
+          'page-training-center',
+        ],
+      },
     ];
     const EXPECTED_LABELS = {
-      'page-data-gateway': '数据接入', 'page-task-center': '分析任务', 'page-decision-center': '决策分析',
-      'page-feedback-center': '反馈与验证', 'page-process-graph': '工艺组态', 'page-rules-center': '规则与约束',
-      'page-experience-center': '专家经验', 'page-case-review': '案例复盘', 'page-economics-center': '经济推演',
-      'page-scaleup-center': '放大推演', 'page-ml-monitor': '模型治理', 'page-audit-center': '保密与审计',
+      'page-dashboard': '驾驶舱',
+      'page-data-gateway': '数据接入',
+      'page-task-center': '分析任务',
+      'page-insights': '数据洞察',
+      'page-process-graph': '工艺组态',
+      'page-rules-center': '规则与约束',
+      'page-experience-center': '工艺知识库',
+      'page-decision-center': '决策分析',
+      'page-feedback-center': '反馈与验证',
+      'page-scaleup-center': '放大推演',
+      'page-economics-center': '经济推演',
+      'page-ml-monitor': '模型治理',
+      'page-audit-center': '保密与审计',
       'page-training-center': '沙盘培训',
     };
-    // 基线：page id / data-feature 键的对照真值（V6.8 S5-3 起不含已并入审计日志的 page-config-changeset）
-    const PRE_E4A_PAGE_IDS = [
-      'page-task-center', 'page-decision-center', 'page-feedback-center', 'page-economics-center',
-      'page-scaleup-center', 'page-rules-center', 'page-process-graph', 'page-data-gateway',
-      'page-experience-center', 'page-case-review', 'page-training-center', 'page-audit-center', 'page-ml-monitor', 'page-insights',
+    // 业务 nav-item 基线（不含驾驶舱；page-case-review 已并入「工艺知识库」三合一入口，保留深链兼容）
+    const EXPECTED_BUSINESS_IDS = [
+      'page-data-gateway', 'page-task-center', 'page-insights',
+      'page-process-graph', 'page-rules-center', 'page-experience-center',
+      'page-decision-center', 'page-feedback-center', 'page-scaleup-center',
+      'page-economics-center', 'page-ml-monitor', 'page-audit-center', 'page-training-center',
     ];
 
-    await t('SE4A-1 侧栏共 14 个业务 nav-item（不含驾驶舱），page id 集合与基线完全一致（防静默增删；含探索轨数据洞察；模型治理仅受控档显示，见下条）', () => {
+    await t('SE4A-1 侧栏共 4 主线 + 10 折叠项（含驾驶舱共 14 项；不含已合并的 page-case-review）', () => {
       const ids = [...navMenuBlock.matchAll(/class="nav-item[^"]*"[^>]*data-page="([^"]+)"/g)].map(m => m[1])
         .filter(id => id !== 'page-dashboard');
-      assert(ids.length === 14, `业务 nav-item 应为 14 个，实际 ${ids.length}`);
-      const sortedIds = [...ids].sort();
-      const sortedBaseline = [...PRE_E4A_PAGE_IDS].sort();
-      assert(JSON.stringify(sortedIds) === JSON.stringify(sortedBaseline), 'page id 集合与重构前基线不一致——本任务禁止增删业务入口');
+      assert(ids.length === 13, `业务 nav-item（不含驾驶舱）应为 13 个，实际 ${ids.length}`);
+      assert(JSON.stringify([...ids].sort()) === JSON.stringify([...EXPECTED_BUSINESS_IDS].sort()), '业务 page id 集合与 Batch 4B 目标架构不一致');
+      assert(!/data-page="page-case-review"/.test(navMenuBlock), 'page-case-review 已合并入工艺知识库，侧栏不应再留独立入口');
+      assert(/id="page-case-review"/.test(htmlSrc), 'page-case-review 容器须保留以维持深链兼容');
     });
 
-    await t('SE4A-2 page-scaleup-center 的 data-feature="scaleup" 键原样保留（许可证白名单联动，改键=菜单静默消失）', () => {
+    await t('SE4A-2 许可证与模块门禁属性原样保留（data-feature="scaleup" / data-module="economics"）', () => {
       assert(/data-page="page-scaleup-center"\s+data-feature="scaleup"/.test(navMenuBlock), 'data-feature="scaleup" 键缺失或被移动');
-      // 其余 12 项不得被误挂 data-feature（本任务未涉及许可证白名单调整）
-      const otherIds = PRE_E4A_PAGE_IDS.filter(id => id !== 'page-scaleup-center');
+      assert(/data-page="page-economics-center"\s+data-module="economics"/.test(navMenuBlock), 'data-module="economics" 键缺失或被移动');
+      const otherIds = EXPECTED_BUSINESS_IDS.filter(id => id !== 'page-scaleup-center');
       for (const id of otherIds) {
         const re = new RegExp(`data-page="${id}"[^>]*data-feature=`);
         assert(!re.test(navMenuBlock), `${id} 不应被新增 data-feature 键`);
       }
     });
 
-    await t('SE4A-3 5 组视觉分组（分隔线/组标题），无下拉/折叠容器', () => {
+    await t('SE4A-3 4 主线零折叠 + 2 折叠组（工艺与推演默认展开、治理与系统默认折叠，禁下拉与 <details>）', () => {
       const sectionTitles = [...navMenuBlock.matchAll(/nav-section-title" data-i18n="([^"]+)"/g)].map(m => m[1]);
-      assert(JSON.stringify(sectionTitles) === JSON.stringify(EXPECTED_GROUPS.map(g => g.title)), '5 组分组标题及顺序不符目标结构');
+      assert(JSON.stringify(sectionTitles) === JSON.stringify(EXPECTED_GROUPS.map(g => g.title)), '2 个折叠组标题及顺序不符目标结构');
+      assert(/class="nav-section nav-section-primary"/.test(navMenuBlock), '缺少日常主线置顶容器 nav-section-primary');
+      for (const g of EXPECTED_GROUPS) {
+        const re = new RegExp(`data-nav-group="${g.key}"\\s+data-default-collapsed="${g.defaultCollapsed}"`);
+        assert(re.test(navMenuBlock), `折叠组 ${g.title} 默认折叠态不符（期望 ${g.defaultCollapsed}）`);
+        const expanded = g.defaultCollapsed === '1' ? 'false' : 'true';
+        const btnRe = new RegExp(`<button type="button" class="nav-group-toggle" data-nav-group="${g.key}" aria-expanded="${expanded}"`);
+        assert(btnRe.test(navMenuBlock), `折叠组 ${g.title} 触发按钮 aria-expanded 初始值不符`);
+      }
       assert(!/<select/i.test(navMenuBlock), '侧栏禁下拉（V5.1 既定偏好）');
       assert(!/<details/i.test(navMenuBlock), '侧栏禁 <details> 折叠容器');
-      assert(!/collapsible|nav-dropdown|nav-submenu/i.test(navMenuBlock), '侧栏禁可折叠子菜单容器/类名');
     });
 
-    await t('SE4A-4 菜单序 = 业务数据流：每组内 page id 顺序与目标表完全一致', () => {
-      // 按 nav-section 切块，逐组核对组内 data-page 顺序
-      const sectionBlocks = navMenuBlock.split('<div class="nav-section">').slice(1); // 首块是驾驶舱前置内容
-      // 过滤出含 nav-section-title 的组（排除驾驶舱置顶块）
-      const groupBlocks = sectionBlocks.filter(b => /nav-section-title/.test(b));
-      assert(groupBlocks.length === EXPECTED_GROUPS.length, `分组数应为 ${EXPECTED_GROUPS.length}`);
+    await t('SE4A-4 组内菜单顺序与目标架构完全一致', () => {
+      const primaryStart = navMenuBlock.indexOf('nav-section-primary');
+      const firstGroupStart = navMenuBlock.indexOf('nav-section-collapsible');
+      const primaryBlock = navMenuBlock.slice(primaryStart, firstGroupStart);
+      const primaryIds = [...primaryBlock.matchAll(/data-page="([^"]+)"/g)].map(m => m[1]);
+      assert(JSON.stringify(primaryIds) === JSON.stringify(EXPECTED_PRIMARY), `主线 4 项顺序不符：${JSON.stringify(primaryIds)}`);
+
+      const groupBlocks = navMenuBlock.split('<div class="nav-section nav-section-collapsible').slice(1);
+      assert(groupBlocks.length === EXPECTED_GROUPS.length, `折叠组数应为 ${EXPECTED_GROUPS.length}`);
       groupBlocks.forEach((block, i) => {
         const ids = [...block.matchAll(/data-page="([^"]+)"/g)].map(m => m[1]);
-        assert(JSON.stringify(ids) === JSON.stringify(EXPECTED_GROUPS[i].pages), `第 ${i + 1} 组（${EXPECTED_GROUPS[i].title}）内顺序不符`);
+        assert(JSON.stringify(ids) === JSON.stringify(EXPECTED_GROUPS[i].pages), `折叠组（${EXPECTED_GROUPS[i].title}）内顺序不符：${JSON.stringify(ids)}`);
       });
     });
 
-    await t('SE4A-5 显示名统一去"中心"后缀（侧栏 span 与 app.js pageTitles 双处一致）', () => {
+    await t('SE4A-5 显示名统一去"中心"后缀（侧栏 span 与 app.js pageTitles 双处一致，三合一入口为工艺知识库）', () => {
       for (const [pageId, label] of Object.entries(EXPECTED_LABELS)) {
         assert(!/中心$/.test(label), `${pageId} 目标显示名 ${label} 不应以"中心"结尾`);
         const navRe = new RegExp(`data-page="${pageId}"[^]*?<span data-i18n="${label}">${label}</span>`);
         assert(navRe.test(navMenuBlock), `侧栏 ${pageId} 显示名应为「${label}」`);
-        const titleRe = new RegExp(`'${pageId}':\\s*'${label}'`);
-        assert(titleRe.test(appSrc), `app.js pageTitles[${pageId}] 应为「${label}」（topbar 标题须与侧栏一致）`);
+        if (pageId === 'page-insights') {
+          assert(/'page-insights':\s*t\('数据洞察'\)/.test(appSrc), 'app.js pageTitles[page-insights] 应为「数据洞察」');
+        } else {
+          const titleRe = new RegExp(`'${pageId}':\\s*'${label}'`);
+          assert(titleRe.test(appSrc), `app.js pageTitles[${pageId}] 应为「${label}」（topbar 标题须与侧栏一致）`);
+        }
       }
     });
 
-    await t('SE4A-6 反馈结果中心→反馈与验证；模型治理 nav-item 挂 data-profile-gate="controlled" 且默认隐藏（单机档不显示，档位显隐由 v68-s3-4-engine-card 实跑）', () => {
+    await t('SE4A-6 反馈与验证 / 受控档模型治理 / page-case-review 深链兼容均保持有效', () => {
       assert(/data-page="page-feedback-center"[^]*?反馈与验证/.test(navMenuBlock), '"反馈结果"未改名为"反馈与验证"');
       assert(/'page-feedback-center':\s*'反馈与验证'/.test(appSrc), 'pageTitles 中反馈结果中心未改名');
       assert(/data-page="page-ml-monitor"[^>]*data-profile-gate="controlled"[^>]*style="display:none"[^]*?模型治理/.test(navMenuBlock), '模型治理必须是默认隐藏、仅受控档显示的 nav-item');
       assert(/id="page-ml-monitor"/.test(htmlSrc), '模型治理页面容器暂留');
       assert(/'page-ml-monitor':\s*'模型治理'/.test(appSrc), 'pageTitles 中 ML 服务监控中心未改名');
+      assert(/pageId === 'page-case-review' && !isOperatorRole\(\) && window\.KnowledgeHub/.test(appSrc), 'switchPage 缺少 page-case-review 到工艺知识库 cases Tab 的深链兼容');
+      assert(/knowledgeTab:\s*'cases'/.test(appSrc), 'page-case-review 深链必须切入 cases Tab');
     });
 
-    await t('SE4A-7 沙盘培训 PRODUCTION 模式感知收敛：置灰 + 悬停说明（不隐藏，避免"菜单又没了"），叠加于既有 H6 沙箱硬闸之上', () => {
+    await t('SE4A-7 沙盘培训 PRODUCTION 模式感知收敛：置灰 + 悬停说明，叠加于既有 H6 沙箱硬闸之上', () => {
       assert(/id="navTrainingCenter"/.test(htmlSrc), '沙盘培训 nav-item 缺少可寻址锚点');
       assert(/window\.applyTrainingCenterModeGate\s*=\s*function/.test(appSrc), '缺少模式感知收敛函数');
       assert(/window\._runtimeMode === 'PRODUCTION'/.test(appSrc), '收敛函数必须读取 A1 运行模式（PRODUCTION 判定）');
       assert(/classList\.toggle\('nav-item-mode-restricted',\s*restricted\)/.test(appSrc), '必须用置灰类而非 display:none 隐藏');
       assert(/\.nav-item\.nav-item-mode-restricted\s*\{[^}]*opacity/.test(cssSrc), 'CSS 置灰样式缺失');
-      // switchPage 直达同样 fail-closed（不仅是菜单 UX）
       assert(/pageId === 'page-training-center' && window\._runtimeMode === 'PRODUCTION'/.test(appSrc), 'switchPage 缺少 PRODUCTION 下的直达拦截');
-      // 既有 H6 硬闸原样保留，未被本任务替换（防越界改动）
       assert(appSrc.includes("pageId === 'page-training-center' && !window._sandboxActive"), 'H6 训练沙箱硬闸不得被本任务修改');
       assert(/page\s*!==\s*'page-training-center'\s*\|\|\s*!!window\._sandboxActive/.test(appSrc), 'H6 沙箱显隐逻辑不得被本任务修改');
     });
 
-    await t('SE4A-8 applyRuntimeModeBadge 调用模式感知收敛（启动取值 + 订阅推送均覆盖，不新增轮询）', () => {
+    await t('SE4A-8 折叠记忆（localStorage）、切页自动展开与模式门联动均已接线', () => {
       const fnStart = appSrc.indexOf('window.applyRuntimeModeBadge = function');
       const fnBody = appSrc.slice(fnStart, fnStart + 900);
       assert(/applyTrainingCenterModeGate/.test(fnBody), 'applyRuntimeModeBadge 内未调用侧栏收敛函数');
       assert(!/setInterval/.test(fnBody), '不得为收敛引入新轮询');
+      assert(/NAV_GROUP_STORAGE_PREFIX\s*=\s*'cognig_nav_group_'/.test(appSrc), '缺少折叠组 localStorage 键前缀');
+      assert(/localStorage\.setItem\(NAV_GROUP_STORAGE_PREFIX/.test(appSrc) && /localStorage\.getItem\(NAV_GROUP_STORAGE_PREFIX/.test(appSrc), '折叠组须支持 localStorage 读写记忆');
+      assert(/function ensureNavGroupExpandedForPage\(/.test(appSrc), '缺少切页自动展开所属折叠组函数');
+      const switchStart = appSrc.indexOf('function switchPage(pageId, opts)');
+      const switchEnd = appSrc.indexOf('function _renderCurrentPageInner', switchStart);
+      const switchBody = appSrc.slice(switchStart, switchEnd);
+      assert(/ensureNavGroupExpandedForPage\(pageId\)/.test(switchBody), 'switchPage 内须自动展开目标页所属折叠组');
+      assert(/\.nav-section-collapsible\.is-collapsed \.nav-group-body\s*\{\s*display:\s*none;/.test(cssSrc), 'CSS 缺少折叠组隐藏规则');
     });
 
-    await t('SE4A-9 i18n 词条齐备：5 组标题 + 13 项新显示名 + 收敛提示文案均已入 en.js（非空值）', () => {
+    await t('SE4A-9 i18n 词条齐备：2 个折叠组标题 + 14 项导航名 + 收敛提示与知识库副标题均已入 en.js（非空值）', () => {
       const requiredKeys = [
-        '生产主线', '工艺资产', '推演工具', '治理与监控',
-        '数据接入', '分析任务', '决策分析', '反馈与验证', '工艺组态', '规则与约束',
-        '专家经验', '案例复盘', '经济推演', '放大推演', '模型治理', '保密与审计', '沙盘培训',
+        '工艺与推演', '治理与系统',
+        '驾驶舱', '数据接入', '分析任务', '数据洞察',
+        '工艺组态', '规则与约束', '工艺知识库', '决策分析', '反馈与验证', '放大推演', '经济推演',
+        '模型治理', '保密与审计', '沙盘培训',
         '正式数据模式下不可用',
+        '专家经验 · 案例复盘 · SOP · 本地知识库',
       ];
       for (const key of requiredKeys) {
         const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const re = new RegExp(`'${escaped}':\\s*'[^']+'`);
+        const re = new RegExp(`['"]${escaped}['"]:\\s*['"][^'"]+['"]`);
         assert(re.test(enSrc), `en.js 缺失或空值 key：${key}`);
       }
     });
 
     await t('SE4A-10 旧词条未孤儿化：改名前的中文原文仍在页面内部/topbar 副标题等处被引用，未被误删', () => {
-      // 旧 nav 专属显示名（pageTitles 已改，但若源文件其他地方仍引用旧字符串字面量，则 en.js 旧 key 不算孤儿）
       const stillReferenced = [
-        '数据导入中心', // 大量页面内部标题/提示文案仍在用
+        '数据导入中心',
         '经济效益推演中心',
         '研发放大推演中心',
         '沙盘培训中心',

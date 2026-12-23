@@ -31,6 +31,8 @@ import { graphVersionMocService } from '../../services/graph-version-moc-service
 import { contentSha256 } from '../../shared/contracts/canonical-hash';
 import { registerGraphCatalogHandlers } from './graph-catalog';
 import { graphBoundaryEditService, BoundaryEditError, validateEdgeDesign, hasEdgeDesignChange } from '../../services/graph-boundary-edit-service';
+import { parseDictLedgerFile } from '../../services/dict-excel-import-service';
+import { autoGenerateGraphFromLedger } from '../../services/graph-auto-layout-service';
 
 const constraintCompilerInputSchema = z.object({
   process_code: z.string().trim().min(1).max(128),
@@ -994,6 +996,73 @@ export function registerGraphHandlers(ctx: IpcContext): void {
       return ipcOk({ removed: ok });
     } catch (e) {
       return ipcErr('GRAPH_UNBIND_FAILED', (e as Error).message);
+    }
+  });
+
+  // ── P4-6 / P4-7：字典台账 Excel/CSV 导入预览 + 按台账一键自动排版生成流程图 ──
+
+  const pickDictFileSchema = z.object({}).strict().optional();
+  ipcMain.handle('graph:pickAndParseDictFile', async (_event, input?: unknown) => {
+    const parsed = parseIpcInput(pickDictFileSchema, input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAuth();
+      const result = await dialog.showOpenDialog({
+        title: '选择参数字典台账文件（Excel / CSV）',
+        filters: [
+          { name: '表格文件 (*.xlsx, *.csv)', extensions: ['xlsx', 'csv'] },
+          { name: '所有文件', extensions: ['*'] },
+        ],
+        properties: ['openFile'],
+      });
+      if (result.canceled || result.filePaths.length === 0) {
+        return ipcOk({ canceled: true, preview: null });
+      }
+      const preview = await parseDictLedgerFile(result.filePaths[0]);
+      return ipcOk({ canceled: false, preview });
+    } catch (e) {
+      const err = e as Error & { errorCode?: string };
+      return ipcErr(err.errorCode || 'DICT_FILE_PARSE_FAILED', err.message || '字典台账文件解析失败');
+    }
+  });
+
+  const autoLayoutLedgerItemSchema = z.object({
+    field_code: z.string().trim().min(1).max(128),
+    field_name: z.string().trim().min(1).max(256),
+    unit: z.string().max(64).nullable().optional(),
+    safe_range_min: z.number().finite().nullable().optional(),
+    safe_range_max: z.number().finite().nullable().optional(),
+    repeatability_r: z.number().finite().positive().nullable().optional(),
+    test_method: z.string().max(128).nullable().optional(),
+    equipment_tag: z.string().max(128).nullable().optional(),
+    node_type: z.string().max(64).nullable().optional(),
+    upstream_tag: z.string().max(256).nullable().optional(),
+  }).strict();
+
+  const autoGenerateFromLedgerSchema = z.object({
+    process_code: z.string().trim().min(1).max(100),
+    process_name: z.string().trim().max(200).nullable().optional(),
+    mode: z.enum(['append', 'new_process']).default('new_process'),
+    items: z.array(autoLayoutLedgerItemSchema).min(1).max(500),
+  }).strict();
+
+  ipcMain.handle('graph:autoGenerateFromLedger', (_event, input: unknown, capabilityToken?: string) => {
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    const parsed = parseIpcInput(autoGenerateFromLedgerSchema, input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      const result = autoGenerateGraphFromLedger({
+        process_code: parsed.data.process_code,
+        process_name: parsed.data.process_name ?? null,
+        mode: parsed.data.mode,
+        items: parsed.data.items,
+        operator_name: boundaryActor(),
+      });
+      return ipcOk(result);
+    } catch (e) {
+      const err = e as Error & { errorCode?: string };
+      return ipcErr(err.errorCode || 'GRAPH_AUTO_GENERATE_FAILED', err.message || '按台账自动生成流程图失败');
     }
   });
 

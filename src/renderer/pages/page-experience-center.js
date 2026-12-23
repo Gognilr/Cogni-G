@@ -5,6 +5,7 @@
 var _expPage = 1;
 var _expPageSize = 20;
 var _expProcesses = [];
+var _expRenderSeq = 0;
 
 async function _experienceRequestAdminWriteToken(reason) {
   if (!currentUserInfo || currentUserInfo.role !== 'admin') {
@@ -21,10 +22,28 @@ function _experienceWriteFailed(res, prefix) {
 }
 
 async function renderExperienceCenter() {
+  var hostEl = getPageContentEl();
+  if (!hostEl) return;
+  var _khubTab = window.KnowledgeHub ? window.KnowledgeHub.getTab() : 'experience';
+  var el = window.KnowledgeHub ? window.KnowledgeHub.renderShell(hostEl, _khubTab) : hostEl;
+  if (!el) return;
+  if (_khubTab === 'cases') {
+    if (typeof window.renderCaseReviewInto === 'function') {
+      return window.renderCaseReviewInto(el);
+    }
+    el.innerHTML = gwEmpty({ icon: 'alert', title: t('案例复盘模块未加载') });
+    return;
+  }
+  if (_khubTab === 'local-docs') {
+    if (window.KnowledgeHub && typeof window.KnowledgeHub.renderLocalDocsInto === 'function') {
+      window.KnowledgeHub.renderLocalDocsInto(el);
+    }
+    return;
+  }
+  var seq = ++_expRenderSeq;
+  var actor = currentUserInfo;
   // 动态计算：让内容行填满可视区域
   _expPageSize = window.calcPageSize ? window.calcPageSize(40, 0) : 16;
-  var el = getPageContentEl();
-  if (!el) return;
   if (!el.querySelector('#expKeyword')) showSkeleton(el, 5);
   if (!_expFilter) _expFilter = { keyword: '', experience_type: '', enabled: '' };
   var allExp = [];
@@ -33,6 +52,7 @@ async function renderExperienceCenter() {
     var _processResult = await window.api.graph.listProcesses();
     _expProcesses = (_processResult && _processResult.ok && Array.isArray(_processResult.data)) ? _processResult.data : (Array.isArray(_processResult) ? _processResult : []);
   } catch (e) { _expProcesses = []; }
+  if (seq !== _expRenderSeq || actor !== currentUserInfo || currentPage !== 'page-experience-center' || (window.KnowledgeHub && window.KnowledgeHub.getTab() !== 'experience')) return;
   var _unscopedCount = allExp.filter(function(e) { return !e.source_task_id && !e.applicability_scope; }).length;
 
   var experiences = allExp.filter(function(e) {
@@ -393,14 +413,26 @@ window.deleteExpertExperience = function(expId) {
 };
 
 // B4: 状态记忆
+window['leave_page-experience-center'] = function() {
+  if (typeof window['leave_page-case-review'] === 'function') {
+    window['leave_page-case-review']();
+  }
+};
 window['getPageState_page-experience-center'] = function() {
+  var kdState = window.KnowledgeHub ? window.KnowledgeHub.getLocalDocsState() : null;
   return {
+    knowledgeTab: window.KnowledgeHub ? window.KnowledgeHub.getTab() : 'experience',
     page: _expPage,
-    filter: _expFilter ? { keyword: _expFilter.keyword, experience_type: _expFilter.experience_type, enabled: _expFilter.enabled } : null
+    filter: _expFilter ? { keyword: _expFilter.keyword, experience_type: _expFilter.experience_type, enabled: _expFilter.enabled } : null,
+    kdPage: kdState ? kdState.page : 1,
+    kdKeyword: kdState ? kdState.keyword : '',
+    kdType: kdState ? kdState.docType : ''
   };
 };
 window['applyPageState_page-experience-center'] = function(s) {
   if (!s) return;
+  if (s.knowledgeTab && window.KnowledgeHub) window.KnowledgeHub.setTab(s.knowledgeTab);
+  if (window.KnowledgeHub) window.KnowledgeHub.applyLocalDocsState(s);
   if (s.page > 1) _expPage = s.page;
   if (s.filter && _expFilter) {
     if (s.filter.keyword) _expFilter.keyword = s.filter.keyword;

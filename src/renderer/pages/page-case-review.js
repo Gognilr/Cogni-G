@@ -170,17 +170,29 @@ function _renderGoldenEconPanel(goldenRows, econBooks) {
   return html;
 }
 
-async function renderCaseReview() {
+function _isCaseReviewActive() {
+  return currentPage === 'page-case-review' ||
+    (currentPage === 'page-experience-center' && window._knowledgeHubTab === 'cases');
+}
+
+function _caseGetContainerEl() {
+  if (currentPage === 'page-experience-center' && window._knowledgeHubTab === 'cases') {
+    return document.getElementById('khubPaneContent');
+  }
+  return getPageContentEl();
+}
+
+async function renderCaseReview(targetEl) {
   var seq = ++_caseRenderSeq;
   var actor = currentUserInfo;
   var nav = typeof _navSeq === 'number' ? _navSeq : null;
   function active() {
     return !!actor && actor === currentUserInfo && seq === _caseRenderSeq &&
-      currentPage === 'page-case-review' && (nav === null || nav === _navSeq);
+      _isCaseReviewActive() && (nav === null || nav === _navSeq);
   }
   // 动态计算：让内容行填满可视区域
   _casePageSize = window.calcPageSize ? window.calcPageSize(40, 0) : 16;
-  var el = getPageContentEl();
+  var el = targetEl || _caseGetContainerEl();
   if (!el) return;
 
   // ── 工艺名映射（process_code → process_name），容错空映射 ──
@@ -430,7 +442,7 @@ async function _caseLoadSops() {
   if (!el) return;
   var r;
   try { r = await window.api.sop.list(); } catch (e) { r = null; }
-  if (actor !== currentUserInfo || seq !== _caseSopSeq || currentPage !== 'page-case-review' ||
+  if (actor !== currentUserInfo || seq !== _caseSopSeq || !_isCaseReviewActive() ||
       el !== document.getElementById('caseSopList')) return;
   if (!r || r.ok !== true || !Array.isArray(r.data)) {
     el.innerHTML = _caseRetry(t('SOP 文档读取失败'));
@@ -445,7 +457,7 @@ window.caseGenerateSop = async function(taskId) {
   var seq = _caseRenderSeq;
   var nav = typeof _navSeq === 'number' ? _navSeq : null;
   function active() {
-    return actor && currentUserInfo === actor && currentPage === 'page-case-review' && seq === _caseRenderSeq &&
+    return actor && currentUserInfo === actor && _isCaseReviewActive() && seq === _caseRenderSeq &&
       (nav === null || nav === _navSeq);
   }
   if (!active() || !Number.isSafeInteger(taskId) || taskId < 1 || _caseSopBusy.has(taskId)) return;
@@ -585,7 +597,7 @@ function _ccOpen(body, footer, state) {
 
 function _ccCurrent(dialog) {
   var state = _ccSessions.get(dialog);
-  return state && currentPage === 'page-case-review' && currentUserInfo === state.actor &&
+  return state && _isCaseReviewActive() && currentUserInfo === state.actor &&
     currentUserInfo.id === state.actorId && document.getElementById('globalModal') === dialog &&
     dialog.open && !dialog.classList.contains('closing') ? state : null;
 }
@@ -611,7 +623,7 @@ async function _ccTasks(dialog) {
 }
 
 window.showCreateCaseFromTaskModal = async function() {
-  if (currentPage !== 'page-case-review' || !currentUserInfo) return;
+  if (!_isCaseReviewActive() || !currentUserInfo) return;
   var state = { actor:currentUserInfo, actorId:currentUserInfo.id };
   var dialog = _ccOpen(t('加载中…'), '', state);
   var cancel = '<button class="btn btn-outline" ' + gwAction('case.closeModal') + '>' + t('取消') + '</button>';
@@ -915,6 +927,10 @@ function _caseKeywordInputHandler() {
   }, 300);
 }
 
+window.renderCaseReviewInto = function(targetEl) {
+  return renderCaseReview(targetEl);
+};
+
 // ── P1-4 事件委托注册（只在模块加载时执行一次，勿放入 render 函数）───────────────
 // 迁移纪律：handler 只转调本文件已有的全局函数/业务逻辑，不重写行为；el === 触发元素。
 // 命名空间统一用 case.（不用 sop.，避免与既有 data-case-sop-action 委托机制混淆）。
@@ -932,7 +948,7 @@ gwRegisterActions({
   },
   // 原两处内联共用同一全局函数，仅参数不同（0/沙盘入口 vs c.id/行内入口），合并为一个 action
   'case.trainingStart': function (caseId, taskId, el) {
-    if (currentPage !== 'page-case-review' || !el || !getPageContentEl() || !getPageContentEl().contains(el)) return;
+    if (!_isCaseReviewActive() || !el || !_caseGetContainerEl() || !_caseGetContainerEl().contains(el)) return;
     return trainingStartFromCase(caseId, taskId);
   },
   'case.keywordInput': _caseKeywordInputHandler,

@@ -298,6 +298,10 @@ contextBridge.exposeInMainWorld('api', {
     deleteEquipmentClass:  (classCode: string, token?: string)  => ipcRenderer.invoke('graph:deleteEquipmentClass', classCode, token),
     /** Batch 3（P2）：类 Excel 字典宽表批量原子保存 */
     batchUpsertFields:     (input: { items: unknown[] }, token?: string) => ipcRenderer.invoke('graph:batchUpsertFields', input, token),
+    /** Batch 4D（P4-6）：选择并解析字典台账 Excel/CSV（只读预览） */
+    pickAndParseDictFile:  (input?: unknown)                             => ipcRenderer.invoke('graph:pickAndParseDictFile', input),
+    /** Batch 4D（P4-7）：按台账一键自动排版生成新流程图 */
+    autoGenerateFromLedger:(input: unknown, token?: string)              => ipcRenderer.invoke('graph:autoGenerateFromLedger', input, token),
   },
   // ── CogniGraph Builder P0：字段字典（全局 field_code 注册表）────────────────
   dict: {

@@ -11,7 +11,7 @@ const pageTitles = {
   // E4a：显示名去"中心"后缀（page id 不变，纯 i18n 显示层，与侧栏 data-i18n 保持一致）
   'page-task-center': '分析任务',
   'page-rules-center': '规则与约束',
-  'page-experience-center': '专家经验',
+  'page-experience-center': '工艺知识库',
   'page-case-review': '案例复盘',
   'page-decision-center': '决策分析',
   'page-feedback-center': '反馈与验证',
@@ -49,7 +49,7 @@ const pageSubtitles = {
   'page-training-center':  '沙箱演练 · 参数推演 · 评分报告',
   'page-process-graph':    '拓扑图谱 · P&ID · 组态画布 · GraphRAG',
   'page-rules-center':     '约束规则 · 安全红线 · 规则引擎',
-  'page-experience-center':'专家知识 · 工艺沉淀 · 知识管理',
+  'page-experience-center':'专家经验 · 案例复盘 · SOP · 本地知识库',
   'page-case-review':      '历史复盘 · 经验提炼 · CBR 检索',
   'page-prompt-center':    '提示词模板 · 版本管理 · Diff 对比',
   'page-audit-center':     '脱敏策略 · 字段分级 · 审计日志',
@@ -1554,12 +1554,68 @@ async function runStartupAnimation() {
   }
 }
 
+// Batch 4B（P4-3）：侧边栏折叠组状态（localStorage 记忆，切至组内页面自动展开）
+var NAV_GROUP_STORAGE_PREFIX = 'cognig_nav_group_';
+
+function setNavGroupCollapsed(groupKey, collapsed, persist) {
+  if (!groupKey) return;
+  var sec = document.querySelector('.nav-section-collapsible[data-nav-group="' + groupKey + '"]');
+  if (!sec) return;
+  var isCollapsed = !!collapsed;
+  sec.classList.toggle('is-collapsed', isCollapsed);
+  var btn = sec.querySelector('.nav-group-toggle');
+  if (btn) btn.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+  if (persist) {
+    try { localStorage.setItem(NAV_GROUP_STORAGE_PREFIX + groupKey, isCollapsed ? '1' : '0'); } catch (_e) { /* 忽略隐私模式或存储配额异常 */ }
+  }
+}
+
+function toggleNavGroup(groupKey) {
+  var sec = document.querySelector('.nav-section-collapsible[data-nav-group="' + groupKey + '"]');
+  if (!sec) return;
+  setNavGroupCollapsed(groupKey, !sec.classList.contains('is-collapsed'), true);
+}
+
+function ensureNavGroupExpandedForPage(pageId) {
+  if (!pageId) return;
+  var item = document.querySelector('.nav-item[data-page="' + pageId + '"]');
+  if (!item) return;
+  var sec = item.closest('.nav-section-collapsible');
+  if (!sec || !sec.classList.contains('is-collapsed')) return;
+  setNavGroupCollapsed(sec.getAttribute('data-nav-group'), false, false);
+}
+
+function restoreNavGroupStates() {
+  document.querySelectorAll('.nav-section-collapsible[data-nav-group]').forEach(function(sec) {
+    var key = sec.getAttribute('data-nav-group');
+    var defaultCollapsed = sec.getAttribute('data-default-collapsed') === '1';
+    var saved = null;
+    try { saved = localStorage.getItem(NAV_GROUP_STORAGE_PREFIX + key); } catch (_e) { saved = null; }
+    var collapsed = saved === '1' ? true : (saved === '0' ? false : defaultCollapsed);
+    setNavGroupCollapsed(key, collapsed, false);
+  });
+  ensureNavGroupExpandedForPage(currentPage);
+}
+
+window.setNavGroupCollapsed = setNavGroupCollapsed;
+window.toggleNavGroup = toggleNavGroup;
+window.ensureNavGroupExpandedForPage = ensureNavGroupExpandedForPage;
+window.restoreNavGroupStates = restoreNavGroupStates;
+
 function initNavigation() {
   var navMenu = document.querySelector('.nav-menu');
   if (navMenu) {
     navMenu.setAttribute('role', 'navigation');
     navMenu.setAttribute('aria-label', t('主要功能'));
   }
+  document.querySelectorAll('.nav-group-toggle[data-nav-group]').forEach(function(btn) {
+    if (btn.dataset.navGroupBound === '1') return;
+    btn.dataset.navGroupBound = '1';
+    btn.addEventListener('click', function() {
+      toggleNavGroup(this.getAttribute('data-nav-group'));
+    });
+  });
+  restoreNavGroupStates();
   var navItems = document.querySelectorAll('.nav-item');
   navItems.forEach(function(item) {
     item.setAttribute('role', 'link');
@@ -1979,6 +2035,13 @@ function switchPage(pageId, opts) {
   }
   // 门卫已放行：此时才应用目标页签（未解锁时不得改动任何设置页状态）
   if (pageId === 'page-settings' && opts && opts.settingsTab) window.currentSettingsTab = String(opts.settingsTab);
+  // Batch 4A：工艺知识库三合一深链兼容（switchPage('page-case-review') 自动切入案例复盘与 SOP Tab）
+  if (pageId === 'page-case-review' && !isOperatorRole() && window.KnowledgeHub) {
+    return switchPage('page-experience-center', Object.assign({}, opts, { knowledgeTab: 'cases' }));
+  }
+  if (pageId === 'page-experience-center' && opts && opts.knowledgeTab && window.KnowledgeHub) {
+    window.KnowledgeHub.setTab(opts.knowledgeTab);
+  }
 
   // UI-5: 统一 leave_ 生命周期钩子 — 离开当前页时调用对应 leave_ 函数
   if (currentPage && currentPage !== pageId) {
@@ -1998,6 +2061,7 @@ function switchPage(pageId, opts) {
     if (isCurrent) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
   });
+  ensureNavGroupExpandedForPage(pageId);
   document.querySelectorAll('.page').forEach(function(page) {
     page.classList.toggle('active', page.id === pageId);
   });
@@ -2067,7 +2131,7 @@ function switchPage(pageId, opts) {
     }
     // 任务页先给出可用的筛选栏，而非抢跑一次无条件查询。
     if (pageId === 'page-task-center') _showTaskFilterShell();
-    var restored = !(opts && opts.settingsTab) && await window.restorePageState(pageId, visit);
+    var restored = !(opts && (opts.settingsTab || opts.knowledgeTab)) && await window.restorePageState(pageId, visit);
     if (!_isPageVisit(visit) || visit.edited) return;
     visit.ready = true;
     // 既有 applyPageState 钩子负责带状态首绘。无偏好或读取失败才走默认首绘。

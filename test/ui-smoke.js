@@ -626,6 +626,19 @@ async function runSettingsSubPageChecks(win) {
 
 /** 遍历全部导航页 + 执行注册动作 */
 async function sweep(win, lang) {
+  // Batch 4B（P4-4）：先展开所有折叠组，确保折叠组内页面 100% 冒烟覆盖
+  await win.evaluate(() => {
+    document.querySelectorAll('.nav-section-collapsible[data-nav-group]').forEach((sec) => {
+      const key = sec.getAttribute('data-nav-group');
+      if (typeof window.setNavGroupCollapsed === 'function') {
+        window.setNavGroupCollapsed(key, false, false);
+      } else {
+        sec.classList.remove('is-collapsed');
+        const btn = sec.querySelector('.nav-group-toggle');
+        if (btn) btn.setAttribute('aria-expanded', 'true');
+      }
+    });
+  });
   const pageIds = await win.evaluate(() =>
     Array.from(document.querySelectorAll('.nav-item[data-page]'))
       .filter((n) => getComputedStyle(n).display !== 'none' && getComputedStyle(n).visibility !== 'hidden')
