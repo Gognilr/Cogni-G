@@ -99,6 +99,11 @@
     _render();
     try {
       var token = (_state.opts && _state.opts.capabilityToken) || undefined;
+      if (!token && typeof window.acquireCapabilityToken === 'function') {
+        token = await window.acquireCapabilityToken('graph.edit', _t('批量保存参数字典变更'));
+      } else if (!token && typeof window.requestCapabilityToken === 'function') {
+        token = await window.requestCapabilityToken('graph.edit', _t('批量保存参数字典变更'));
+      }
       var res = await window.api.graph.batchUpsertFields({ items: items }, token);
       if (!res || !res.ok) {
         _state.error = (res && res.errorMsg) || _t('批量保存失败');
@@ -113,6 +118,41 @@
       _state.busy = false;
       _render();
     }
+  }
+
+  function _exportCsv() {
+    var rows = _filteredRows();
+    if (!rows.length) {
+      _state.notice = _t('无匹配字典字段');
+      return _render();
+    }
+    var csvCell = function (v) {
+      var s = String(v == null ? '' : v);
+      return /[",\r\n]/.test(s) ? ('"' + s.replace(/"/g, '""') + '"') : s;
+    };
+    var header = ['field_code', 'field_name', 'unit', 'safe_range_min', 'safe_range_max', 'repeatability_r', 'test_method'];
+    var lines = [header.join(',')].concat(rows.map(function (r) {
+      return [
+        r.field_code,
+        r.field_name || '',
+        _currentValue(r, 'unit') ?? '',
+        _currentValue(r, 'safe_range_min') ?? '',
+        _currentValue(r, 'safe_range_max') ?? '',
+        _currentValue(r, 'repeatability_r') ?? '',
+        _currentValue(r, 'test_method') ?? '',
+      ].map(csvCell).join(',');
+    }));
+    var blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'parameter-dictionary.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    _state.notice = _t('已导出参数台账 CSV');
+    _render();
   }
 
   function _render() {
@@ -140,6 +180,8 @@
           '<div style="display:flex;align-items:center;gap:8px">' +
             '<span style="font-size:12px;color:var(--text-secondary)">' + _esc(_t('待保存')) + ' <strong data-dw-dirty-count="1">' + dirtyCount + '</strong></span>' +
             '<button type="button" class="gw-btn primary" data-dw-action="save"' + (_state.busy ? ' disabled' : '') + '>' + _esc(_t('批量保存')) + '</button>' +
+            '<button type="button" class="gw-btn-outline" data-dw-action="export-csv">' + _esc(_t('导出 CSV')) + '</button>' +
+            (_state.opts && typeof _state.opts.onAutoLayout === 'function' ? '<button type="button" class="gw-btn-outline" data-dw-action="auto-layout">' + _esc(_t('适配画布视图')) + '</button>' : '') +
             '<button type="button" class="gw-btn-outline" data-dw-action="refresh">' + _esc(_t('刷新')) + '</button>' +
             (_state.opts && _state.opts.onClose ? '<button type="button" class="gw-btn-outline" data-dw-action="close">' + _esc(_t('收起')) + '</button>' : '') +
           '</div>' +
@@ -197,6 +239,8 @@
       btn.addEventListener('click', function () {
         var act = btn.getAttribute('data-dw-action');
         if (act === 'save') _batchSave();
+        else if (act === 'export-csv') _exportCsv();
+        else if (act === 'auto-layout' && _state.opts && typeof _state.opts.onAutoLayout === 'function') _state.opts.onAutoLayout();
         else if (act === 'refresh') _loadRows();
         else if (act === 'close' && _state.opts && typeof _state.opts.onClose === 'function') _state.opts.onClose();
       });

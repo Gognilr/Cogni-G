@@ -127,6 +127,52 @@
     }
   }
 
+  async function _autoAlignConflict(fieldCode) {
+    var fc = String(fieldCode || '').trim();
+    if (!fc) return;
+    var card = _state.cards.find(function (c) { return c && c.field_code === fc; });
+    var eff = (card && (card.effective_bounds || card.effective || card.bounds)) || null;
+    var min = eff && typeof eff.min === 'number' && Number.isFinite(eff.min) ? eff.min
+      : (card && typeof card.safe_range_min === 'number' && Number.isFinite(card.safe_range_min) ? card.safe_range_min : null);
+    var max = eff && typeof eff.max === 'number' && Number.isFinite(eff.max) ? eff.max
+      : (card && typeof card.safe_range_max === 'number' && Number.isFinite(card.safe_range_max) ? card.safe_range_max : null);
+    if (min == null && max == null) {
+      _state.fieldCode = fc;
+      _state.notice = _t('已载入冲突字段，请手动输入目标边界后保存对齐');
+      return _render();
+    }
+    _state.busy = true;
+    _state.error = '';
+    _state.notice = '';
+    _render();
+    try {
+      var res = await window.api.rule.applyInlineBoundaryUpdate({
+        targetKind: 'dict',
+        fieldCode: fc,
+        processCode: _state.processCode === '*' ? null : _state.processCode,
+        min: min,
+        max: max,
+        unit: (card && card.unit) || null,
+        note: _t('一键对齐参数边界冲突'),
+      });
+      if (!res || !res.ok || !res.data) {
+        _state.error = (res && (res.errorMsg || res.error)) || _t('一键对齐失败');
+      } else {
+        _state.fieldCode = fc;
+        _state.minVal = min == null ? '' : String(min);
+        _state.maxVal = max == null ? '' : String(max);
+        _state.notice = res.data.summary || _t('已一键对齐并保存参数边界');
+        await _loadData();
+        return;
+      }
+    } catch (e) {
+      _state.error = (e && e.message) || _t('一键对齐失败');
+    } finally {
+      _state.busy = false;
+      _render();
+    }
+  }
+
   function _renderRuler() {
     var lo = _parseOptNum(_state.minVal);
     var hi = _parseOptNum(_state.maxVal);
@@ -214,7 +260,11 @@
           ? '<div style="margin-top:10px;font-size:12px;color:var(--warning,#d97706)">' +
               '<strong>' + _esc(_t('待对齐冲突')) + ' (' + _state.conflicts.length + ')</strong>：' +
               _state.conflicts.map(function (c) {
-                return '<button type="button" class="gw-btn-outline" style="margin-left:6px;font-size:11px;padding:1px 6px" data-rbw-align="' + _esc(c.field_code || '') + '">' + _esc(c.field_code || _t('冲突项')) + '</button>';
+                var fc = c.field_code || '';
+                return '<span style="display:inline-flex;align-items:center;gap:4px;margin-left:8px">' +
+                  '<button type="button" class="gw-btn-outline" style="font-size:11px;padding:1px 6px" data-rbw-align="' + _esc(fc) + '">' + _esc(fc || _t('冲突项')) + '</button>' +
+                  '<button type="button" class="gw-btn primary" style="font-size:11px;padding:1px 6px" data-rbw-auto-align="' + _esc(fc) + '"' + (_state.busy ? ' disabled' : '') + '>' + _esc(_t('一键对齐')) + '</button>' +
+                '</span>';
               }).join('') +
             '</div>'
           : '') +
@@ -239,6 +289,11 @@
         _state.fieldCode = btn.getAttribute('data-rbw-align') || '';
         _state.notice = _t('已载入冲突字段，可直接修改后保存对齐');
         _render();
+      });
+    });
+    el.querySelectorAll('[data-rbw-auto-align]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        _autoAlignConflict(btn.getAttribute('data-rbw-auto-align') || '');
       });
     });
     var kEl = el.querySelector('[data-rbw-kind]'); if (kEl) kEl.addEventListener('change', function () { _state.targetKind = kEl.value; });

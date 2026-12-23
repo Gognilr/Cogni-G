@@ -1794,6 +1794,17 @@ export class MLBridgeService {
     return this.callMLService<T>(fullPath, payload ?? {}, timeoutMs);
   }
 
+  /**
+   * Batch 2（P1）：探索轨物理隔离端点调用（仅访问 /exploratory/* → models_exploratory/<pc>/）。
+   */
+  callExploratory<T = Record<string, unknown>>(
+    endpoint: 'status' | 'train' | 'shap' | 'whatif' | 'similar',
+    payload: Record<string, unknown>,
+    timeoutMs = 8_000,
+  ): Promise<T> {
+    return this.callMLService<T>(`/exploratory/${endpoint}`, payload ?? {}, timeoutMs);
+  }
+
   private callMLService<T>(path: string, payload: Record<string, unknown>, customTimeout?: number): Promise<T> {
     const timeout_ms = customTimeout || ML_SERVICE_TIMEOUT;
     const body = JSON.stringify(payload);

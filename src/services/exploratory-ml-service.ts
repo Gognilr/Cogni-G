@@ -87,8 +87,29 @@ export interface ExploratorySimilarResult extends ExploratoryStamp {
   message?: string;
 }
 
+export type ExploratorySidecarCaller = (
+  endpoint: 'status' | 'train' | 'shap' | 'whatif' | 'similar',
+  payload: Record<string, unknown>,
+) => Promise<Record<string, unknown>>;
+
 export interface ExploratoryServiceDeps {
   db?: Database.Database;
+  sidecarCall?: ExploratorySidecarCaller | null;
+}
+
+function resolveSidecarCaller(deps?: ExploratoryServiceDeps): ExploratorySidecarCaller | null {
+  if (deps && 'sidecarCall' in deps) return deps.sidecarCall ?? null;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const mod = require('./ml-bridge-service') as { mlBridgeService?: { callExploratory?: ExploratorySidecarCaller } };
+    if (mod.mlBridgeService && typeof mod.mlBridgeService.callExploratory === 'function') {
+      const bridge = mod.mlBridgeService;
+      return (endpoint, payload) => bridge.callExploratory!(endpoint, payload);
+    }
+  } catch {
+    // 非 Electron 运行时（如纯 Node 单测）自动降级本地计算
+  }
+  return null;
 }
 
 function loadDefaultDb(): Database.Database {
@@ -541,4 +562,194 @@ export function findSimilarExploratoryBatches(
     matches,
     source: 'local_ts_fallback' as const,
   });
+}
+
+function buildSidecarTrainRows(ds: LocalSampleSet): Array<Record<string, number>> {
+  if (!ds.targetName) return [];
+  return ds.samples.map(s => ({ ...s.x, [ds.targetName!]: s.y }));
+}
+
+function assertSidecarExploratoryStamp(raw: Record<string, unknown> | null | undefined): void {
+  if (!raw || typeof raw !== 'object') throw new Error('EXPLORATORY_SIDECAR_EMPTY_RESPONSE');
+  if (raw.production_eligible === true || raw.productionEligible === true) {
+    throw new Error('EXPLORATORY_CANNOT_PROMOTE_TO_PRODUCTION');
+  }
+  if (raw.qualification !== EXPLORATORY_QUALIFICATION) {
+    throw new Error(`EXPLORATORY_QUALIFICATION_VIOLATION:${String(raw.qualification)}`);
+  }
+}
+
+async function ensureSidecarTrained(
+  caller: ExploratorySidecarCaller,
+  pc: string,
+  ds: LocalSampleSet,
+): Promise<Record<string, unknown> | null> {
+  const status = await caller('status', { process_code: pc });
+  assertSidecarExploratoryStamp(status);
+  const trainedCount = Number(status.sample_count || 0);
+  const needTrain = ds.samples.length >= 3 && (!status.trained || trainedCount !== ds.samples.length);
+  if (needTrain && ds.targetName) {
+    const trained = await caller('train', {
+      process_code: pc,
+      rows: buildSidecarTrainRows(ds),
+      feature_names: ds.featureNames,
+      target_name: ds.targetName,
+    });
+    assertSidecarExploratoryStamp(trained);
+    if (trained.ok === true) return trained;
+  }
+  return status.trained ? status : null;
+}
+
+function mapSidecarShap(rawList: unknown): ShapFeatureItem[] {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'))
+    .map(it => ({
+      feature: String(it.feature || ''),
+      importance: Number(it.importance || 0),
+      direction: (it.direction === 'negative' ? 'negative' : 'positive') as 'positive' | 'negative',
+      coef: Number(it.coef || 0),
+      mean: Number(it.mean || 0),
+      min: Number(it.min || 0),
+      max: Number(it.max || 0),
+    }))
+    .filter(it => Boolean(it.feature));
+}
+
+/** 异步概览：优先调用 Python 侧车 /exploratory/*（物理隔离目录），离线或异常时无缝降级本地计算。 */
+export async function getExploratoryOverviewAsync(
+  processCode?: string,
+  deps?: ExploratoryServiceDeps,
+): Promise<ExploratoryOverview> {
+  const pc = String(processCode || 'default').trim() || 'default';
+  const db = resolveDb(deps);
+  const ds = loadLocalSummarySamples(db, pc);
+  const rRecords = listRepeatabilityRecords(db, pc);
+  const caller = resolveSidecarCaller(deps);
+  if (caller && ds.samples.length >= 3 && ds.targetName) {
+    try {
+      const ready = await ensureSidecarTrained(caller, pc, ds);
+      if (ready) {
+        const shapRes = await caller('shap', { process_code: pc });
+        assertSidecarExploratoryStamp(shapRes);
+        if (shapRes.ok === true) {
+          const shapRanking = mapSidecarShap(shapRes.shap_ranking);
+          const sampleCount = Number(shapRes.sample_count || ds.samples.length);
+          const ladder = buildPromotionLadder(db, pc, sampleCount, shapRanking.length > 0, rRecords);
+          return assertExploratoryQualification({
+            processCode: pc,
+            targetName: String(shapRes.target_name || ds.targetName),
+            sampleCount,
+            r2: typeof shapRes.r2 === 'number' && Number.isFinite(shapRes.r2) ? shapRes.r2 : null,
+            featureNames: ds.featureNames,
+            shapRanking,
+            promotionLadder: ladder,
+            repeatabilityRecords: rRecords,
+            source: 'python_sidecar' as const,
+          });
+        }
+      }
+    } catch (e) {
+      if (e instanceof Error && /EXPLORATORY_CANNOT_PROMOTE|EXPLORATORY_QUALIFICATION_VIOLATION/.test(e.message)) {
+        throw e;
+      }
+    }
+  }
+  return getExploratoryOverview(pc, deps);
+}
+
+/** 异步 What-if 与反推：优先调用 Python 侧车 /exploratory/whatif，离线时无缝降级本地计算。 */
+export async function runExploratoryWhatIfAsync(
+  processCode: string,
+  inputs: Record<string, number>,
+  targetValue?: number,
+  deps?: ExploratoryServiceDeps,
+): Promise<ExploratoryWhatIfResult> {
+  const pc = String(processCode || 'default').trim() || 'default';
+  const db = resolveDb(deps);
+  const ds = loadLocalSummarySamples(db, pc);
+  const caller = resolveSidecarCaller(deps);
+  if (caller && ds.samples.length >= 3 && ds.targetName) {
+    try {
+      const ready = await ensureSidecarTrained(caller, pc, ds);
+      if (ready) {
+        const res = await caller('whatif', {
+          process_code: pc,
+          inputs,
+          ...(typeof targetValue === 'number' && Number.isFinite(targetValue) ? { target_value: targetValue } : {}),
+        });
+        assertSidecarExploratoryStamp(res);
+        if (res.ok === true && typeof res.predicted === 'number' && Number.isFinite(res.predicted)) {
+          const rh = res.reverse_hint && typeof res.reverse_hint === 'object' ? (res.reverse_hint as Record<string, unknown>) : null;
+          return assertExploratoryQualification({
+            processCode: pc,
+            targetName: String(res.target_name || ds.targetName),
+            predicted: res.predicted,
+            contributions: Array.isArray(res.contributions) ? (res.contributions as ExploratoryWhatIfResult['contributions']) : [],
+            reverseHint: rh ? {
+              feature: String(rh.feature || ''),
+              current: Number(rh.current || 0),
+              suggested: Number(rh.suggested || 0),
+              clampedToHistory: Boolean(rh.clamped_to_history),
+              targetValue: Number(rh.target_value || 0),
+            } : null,
+            source: 'python_sidecar' as const,
+          });
+        }
+      }
+    } catch (e) {
+      if (e instanceof Error && /EXPLORATORY_CANNOT_PROMOTE|EXPLORATORY_QUALIFICATION_VIOLATION/.test(e.message)) {
+        throw e;
+      }
+    }
+  }
+  return runExploratoryWhatIf(pc, inputs, targetValue, deps);
+}
+
+/** 异步相似批次检索：优先调用 Python 侧车 /exploratory/similar，离线时无缝降级本地计算。 */
+export async function findSimilarExploratoryBatchesAsync(
+  processCode: string,
+  inputs: Record<string, number>,
+  topK = 5,
+  deps?: ExploratoryServiceDeps,
+): Promise<ExploratorySimilarResult> {
+  const pc = String(processCode || 'default').trim() || 'default';
+  const db = resolveDb(deps);
+  const ds = loadLocalSummarySamples(db, pc);
+  const caller = resolveSidecarCaller(deps);
+  if (caller && ds.samples.length >= 3 && ds.targetName) {
+    try {
+      const ready = await ensureSidecarTrained(caller, pc, ds);
+      if (ready) {
+        const res = await caller('similar', {
+          process_code: pc,
+          inputs,
+          top_k: Math.max(1, Math.min(Math.floor(topK || 5), 20)),
+        });
+        assertSidecarExploratoryStamp(res);
+        if (res.ok === true && Array.isArray(res.matches)) {
+          const matches = (res.matches as Array<Record<string, unknown>>).map((m, idx) => ({
+            rank: Number(m.rank || idx + 1),
+            sampleIndex: Number(m.sample_index || idx + 1),
+            distance: Number(m.distance || 0),
+            similarity: Number(m.similarity || 0),
+            outcome: Number(m.outcome || 0),
+            inputs: (m.inputs && typeof m.inputs === 'object' ? m.inputs : {}) as Record<string, number>,
+          }));
+          return assertExploratoryQualification({
+            processCode: pc,
+            targetName: String(res.target_name || ds.targetName),
+            matches,
+            source: 'python_sidecar' as const,
+          });
+        }
+      }
+    } catch (e) {
+      if (e instanceof Error && /EXPLORATORY_CANNOT_PROMOTE|EXPLORATORY_QUALIFICATION_VIOLATION/.test(e.message)) {
+        throw e;
+      }
+    }
+  }
+  return findSimilarExploratoryBatches(pc, inputs, topK, deps);
 }

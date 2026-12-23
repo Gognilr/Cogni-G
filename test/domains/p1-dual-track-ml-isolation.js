@@ -11,8 +11,11 @@ const {
   EXPLORATORY_QUALIFICATION,
   assertExploratoryQualification,
   getExploratoryOverview,
+  getExploratoryOverviewAsync,
   runExploratoryWhatIf,
+  runExploratoryWhatIfAsync,
   findSimilarExploratoryBatches,
+  findSimilarExploratoryBatchesAsync,
   saveRepeatabilityR,
 } = require('../../dist/services/exploratory-ml-service');
 
@@ -122,6 +125,104 @@ function runNodeIsolationTest() {
   db.close();
 }
 
-runPythonIsolationTest();
-runNodeIsolationTest();
-console.log('PASS: p1-dual-track-ml-isolation (Python + Node isolation verified)');
+async function runSidecarBridgeTest() {
+  const db = new Database(':memory:');
+  db.exec(`
+    CREATE TABLE summary_table_imports (id TEXT PRIMARY KEY, process_code TEXT);
+    CREATE TABLE summary_table_import_rows (id INTEGER PRIMARY KEY AUTOINCREMENT, batch_id TEXT NOT NULL, inputs_json TEXT NOT NULL, outcomes_json TEXT NOT NULL);
+    INSERT INTO summary_table_imports (id, process_code) VALUES ('STB-2', 'PROC-PY');
+  `);
+  const insert = db.prepare('INSERT INTO summary_table_import_rows (batch_id, inputs_json, outcomes_json) VALUES (?, ?, ?)');
+  for (let i = 0; i < 6; i++) {
+    insert.run('STB-2', JSON.stringify({ temp: 180 + i * 3, press: 1.2 + i * 0.05 }), JSON.stringify({ yield: 90 + i * 1.1 }));
+  }
+
+  const calls = [];
+  let trained = false;
+  const fakeSidecar = async (endpoint, payload) => {
+    calls.push(endpoint);
+    if (endpoint === 'status') {
+      return { ok: true, trained, sample_count: trained ? 6 : 0, track: 'exploratory', qualification: 'EXPLORATORY_ONLY', production_eligible: false };
+    }
+    if (endpoint === 'train') {
+      trained = true;
+      return { ok: true, sample_count: payload.rows.length, r2: 0.98, track: 'exploratory', qualification: 'EXPLORATORY_ONLY', production_eligible: false };
+    }
+    if (endpoint === 'shap') {
+      return {
+        ok: true,
+        target_name: 'yield',
+        sample_count: 6,
+        r2: 0.98,
+        shap_ranking: [{ feature: 'temp', importance: 0.7, direction: 'positive', coef: 0.35, mean: 187.5, min: 180, max: 195 }],
+        track: 'exploratory',
+        qualification: 'EXPLORATORY_ONLY',
+        production_eligible: false,
+      };
+    }
+    if (endpoint === 'whatif') {
+      return {
+        ok: true,
+        target_name: 'yield',
+        predicted: 93.4,
+        contributions: [{ feature: 'temp', value: 189, baseline: 187.5, effect: 0.525 }],
+        reverse_hint: { feature: 'temp', current: 189, suggested: 192, clamped_to_history: false, target_value: 94.5 },
+        track: 'exploratory',
+        qualification: 'EXPLORATORY_ONLY',
+        production_eligible: false,
+      };
+    }
+    if (endpoint === 'similar') {
+      return {
+        ok: true,
+        target_name: 'yield',
+        matches: [{ rank: 1, sample_index: 3, distance: 0.12, similarity: 0.8929, outcome: 92.2, inputs: { temp: 186, press: 1.3 } }],
+        track: 'exploratory',
+        qualification: 'EXPLORATORY_ONLY',
+        production_eligible: false,
+      };
+    }
+    throw new Error('unexpected endpoint: ' + endpoint);
+  };
+
+  // 1. 正常打通 Python 侧车链路
+  const ov = await getExploratoryOverviewAsync('PROC-PY', { db, sidecarCall: fakeSidecar });
+  assert.strictEqual(ov.source, 'python_sidecar');
+  assert.strictEqual(ov.qualification, EXPLORATORY_QUALIFICATION);
+  assert.strictEqual(ov.productionEligible, false);
+  assert.ok(calls.includes('train') && calls.includes('shap'));
+
+  const wi = await runExploratoryWhatIfAsync('PROC-PY', { temp: 189, press: 1.35 }, 94.5, { db, sidecarCall: fakeSidecar });
+  assert.strictEqual(wi.source, 'python_sidecar');
+  assert.strictEqual(wi.predicted, 93.4);
+  assert.strictEqual(wi.reverseHint.suggested, 192);
+
+  const sim = await findSimilarExploratoryBatchesAsync('PROC-PY', { temp: 186, press: 1.3 }, 3, { db, sidecarCall: fakeSidecar });
+  assert.strictEqual(sim.source, 'python_sidecar');
+  assert.strictEqual(sim.matches.length, 1);
+
+  // 2. 侧车离线自动降级 local_ts_fallback
+  const offlineCaller = async () => { throw new Error('ECONNREFUSED'); };
+  const fb = await getExploratoryOverviewAsync('PROC-PY', { db, sidecarCall: offlineCaller });
+  assert.strictEqual(fb.source, 'local_ts_fallback');
+  assert.strictEqual(fb.qualification, EXPLORATORY_QUALIFICATION);
+
+  // 3. 侧车返回篡改的 production_eligible=true 必须硬拒绝，不得静默降级
+  const tamperedCaller = async () => ({ ok: true, trained: true, sample_count: 6, qualification: 'EXPLORATORY_ONLY', production_eligible: true });
+  await assert.rejects(
+    () => getExploratoryOverviewAsync('PROC-PY', { db, sidecarCall: tamperedCaller }),
+    /EXPLORATORY_CANNOT_PROMOTE_TO_PRODUCTION/,
+  );
+
+  db.close();
+}
+
+(async () => {
+  runPythonIsolationTest();
+  runNodeIsolationTest();
+  await runSidecarBridgeTest();
+  console.log('PASS: p1-dual-track-ml-isolation (Python + Node + Sidecar Bridge verified)');
+})().catch(err => {
+  console.error(err);
+  process.exit(1);
+});

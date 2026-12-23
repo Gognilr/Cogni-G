@@ -7332,12 +7332,44 @@ gwRegisterActions({
     }
     var show = host.style.display === 'none';
     host.style.display = show ? 'block' : 'none';
-    if (show) window.PgDictWorkbench.mount(host, { processCode: _pgCurrentProcessCode || null, onClose: function () { host.style.display = 'none'; } });
+    if (show) {
+      window.PgDictWorkbench.mount(host, {
+        processCode: _pgCurrentProcessCode || null,
+        onAutoLayout: function () { if (typeof pgFitView === 'function') pgFitView(); },
+        onClose: function () { host.style.display = 'none'; },
+      });
+    }
   },
   'pg.openWideNodeDrawer': function () {
     if (!window.PgWideNodeDrawer) return;
-    var node = (window._pgSelectedNodeData) || { node_id: 'DEMO_NODE', node_name: t('示例工艺节点') };
+    var cell = (_pgGraph && _pgSelectedNodeId) ? _pgGraph.getCellById(_pgSelectedNodeId) : null;
+    var node = (cell && typeof cell.getData === 'function') ? cell.getData() : null;
+    if (!node || !node.node_id) {
+      if (typeof showToast === 'function') showToast(t('请先在画布上点击选中一个工艺节点'), 'info');
+      return;
+    }
+    var connected = [];
+    try {
+      var rawEdges = (_pgGraph && typeof _pgGraph.getConnectedEdges === 'function') ? _pgGraph.getConnectedEdges(cell) : [];
+      connected = (rawEdges || []).map(function (e) {
+        var ed = (e && typeof e.getData === 'function' ? e.getData() : {}) || {};
+        var isOut = ed.from_node === node.node_id || (typeof e.getSourceCellId === 'function' && e.getSourceCellId() === node.node_id);
+        var peerId = isOut ? (ed.to_node || (typeof e.getTargetCellId === 'function' ? e.getTargetCellId() : '')) : (ed.from_node || (typeof e.getSourceCellId === 'function' ? e.getSourceCellId() : ''));
+        var peerCell = (_pgGraph && peerId) ? _pgGraph.getCellById(peerId) : null;
+        var peerData = (peerCell && typeof peerCell.getData === 'function') ? peerCell.getData() : null;
+        return {
+          edge_id: ed.edge_id || (e && e.id) || '',
+          direction: isOut ? 'out' : 'in',
+          peer_name: (peerData && (peerData.display_name || peerData.node_code)) || peerId || '—',
+          medium: ed.medium || '',
+          design_pressure: ed.design_pressure != null ? ed.design_pressure : null,
+          design_temperature: ed.design_temperature != null ? ed.design_temperature : null,
+        };
+      });
+    } catch (e) { /* ignore edge read failure */ }
     window.PgWideNodeDrawer.open(node, {
+      edges: connected,
+      onSaved: function () { if (typeof pgReload === 'function') pgReload(); },
       onOpenDict: function () {
         var btn = document.querySelector('[data-action="pg.toggleDictWorkbench"]');
         if (btn) btn.click();

@@ -13,9 +13,9 @@ import { ipcOk, ipcErr } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
 import { mlBridgeService } from '../../services/ml-bridge-service';
 import {
-  getExploratoryOverview,
-  runExploratoryWhatIf,
-  findSimilarExploratoryBatches,
+  getExploratoryOverviewAsync,
+  runExploratoryWhatIfAsync,
+  findSimilarExploratoryBatchesAsync,
   saveRepeatabilityR,
 } from '../../services/exploratory-ml-service';
 
@@ -52,18 +52,18 @@ export function registerMlDiscoveryHandlers(): void {
   });
 
   // Batch 2（P1）：双轨 ML 探索概览 / What-if / 相似批次 / 就地补填重复性限 r
-  ipcMain.handle('ml:exploratoryOverview', (_event, input?: unknown) => {
+  ipcMain.handle('ml:exploratoryOverview', async (_event, input?: unknown) => {
     const parsed = parseIpcInput(z.object({ processCode: ProcessCode }).strict().optional(), input);
     if (!parsed.ok) return parsed.result;
     try {
-      return ipcOk(getExploratoryOverview(parsed.data?.processCode || undefined));
+      return ipcOk(await getExploratoryOverviewAsync(parsed.data?.processCode || undefined));
     } catch (e) {
       return ipcErr('EXPLORATORY_OVERVIEW_FAILED', (e as Error).message);
     }
   });
 
   const NumericInputsSchema = z.record(z.string().min(1).max(128), z.number().finite());
-  ipcMain.handle('ml:exploratoryWhatIf', (_event, input: unknown) => {
+  ipcMain.handle('ml:exploratoryWhatIf', async (_event, input: unknown) => {
     const parsed = parseIpcInput(z.object({
       processCode: ProcessCode,
       inputs: NumericInputsSchema,
@@ -71,13 +71,13 @@ export function registerMlDiscoveryHandlers(): void {
     }).strict(), input);
     if (!parsed.ok) return parsed.result;
     try {
-      return ipcOk(runExploratoryWhatIf(parsed.data.processCode || 'default', parsed.data.inputs, parsed.data.targetValue));
+      return ipcOk(await runExploratoryWhatIfAsync(parsed.data.processCode || 'default', parsed.data.inputs, parsed.data.targetValue));
     } catch (e) {
       return ipcErr('EXPLORATORY_WHATIF_FAILED', (e as Error).message);
     }
   });
 
-  ipcMain.handle('ml:exploratorySimilar', (_event, input: unknown) => {
+  ipcMain.handle('ml:exploratorySimilar', async (_event, input: unknown) => {
     const parsed = parseIpcInput(z.object({
       processCode: ProcessCode,
       inputs: NumericInputsSchema,
@@ -85,7 +85,7 @@ export function registerMlDiscoveryHandlers(): void {
     }).strict(), input);
     if (!parsed.ok) return parsed.result;
     try {
-      return ipcOk(findSimilarExploratoryBatches(parsed.data.processCode || 'default', parsed.data.inputs, parsed.data.topK ?? 5));
+      return ipcOk(await findSimilarExploratoryBatchesAsync(parsed.data.processCode || 'default', parsed.data.inputs, parsed.data.topK ?? 5));
     } catch (e) {
       return ipcErr('EXPLORATORY_SIMILAR_FAILED', (e as Error).message);
     }
