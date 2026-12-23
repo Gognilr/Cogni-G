@@ -12,6 +12,12 @@ import { z } from 'zod';
 import { ipcOk, ipcErr } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
 import { mlBridgeService } from '../../services/ml-bridge-service';
+import {
+  getExploratoryOverview,
+  runExploratoryWhatIf,
+  findSimilarExploratoryBatches,
+  saveRepeatabilityR,
+} from '../../services/exploratory-ml-service';
 
 const ProcessCode = z.string().trim().max(64).optional();
 const FieldCode = z.string().trim().min(1).max(128);
@@ -42,6 +48,62 @@ export function registerMlDiscoveryHandlers(): void {
       return ipcOk({ total_rows: Number(res.total_rows || 0), columns: res.columns || {} });
     } catch (e) {
       return ipcErr('ML_UNAVAILABLE', `ML 服务未就绪，无法读取数据池（${(e as Error).message}）`);
+    }
+  });
+
+  // Batch 2（P1）：双轨 ML 探索概览 / What-if / 相似批次 / 就地补填重复性限 r
+  ipcMain.handle('ml:exploratoryOverview', (_event, input?: unknown) => {
+    const parsed = parseIpcInput(z.object({ processCode: ProcessCode }).strict().optional(), input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      return ipcOk(getExploratoryOverview(parsed.data?.processCode || undefined));
+    } catch (e) {
+      return ipcErr('EXPLORATORY_OVERVIEW_FAILED', (e as Error).message);
+    }
+  });
+
+  const NumericInputsSchema = z.record(z.string().min(1).max(128), z.number().finite());
+  ipcMain.handle('ml:exploratoryWhatIf', (_event, input: unknown) => {
+    const parsed = parseIpcInput(z.object({
+      processCode: ProcessCode,
+      inputs: NumericInputsSchema,
+      targetValue: z.number().finite().optional(),
+    }).strict(), input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      return ipcOk(runExploratoryWhatIf(parsed.data.processCode || 'default', parsed.data.inputs, parsed.data.targetValue));
+    } catch (e) {
+      return ipcErr('EXPLORATORY_WHATIF_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('ml:exploratorySimilar', (_event, input: unknown) => {
+    const parsed = parseIpcInput(z.object({
+      processCode: ProcessCode,
+      inputs: NumericInputsSchema,
+      topK: z.number().int().min(1).max(20).optional(),
+    }).strict(), input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      return ipcOk(findSimilarExploratoryBatches(parsed.data.processCode || 'default', parsed.data.inputs, parsed.data.topK ?? 5));
+    } catch (e) {
+      return ipcErr('EXPLORATORY_SIMILAR_FAILED', (e as Error).message);
+    }
+  });
+
+  ipcMain.handle('ml:saveRepeatabilityR', (_event, input: unknown) => {
+    const parsed = parseIpcInput(z.object({
+      processCode: z.string().trim().min(1).max(64),
+      fieldCode: z.string().trim().min(1).max(128),
+      rValue: z.number().finite().positive(),
+      unit: z.string().max(32).nullable().optional(),
+      note: z.string().max(500).nullable().optional(),
+    }).strict(), input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      return ipcOk(saveRepeatabilityR(parsed.data));
+    } catch (e) {
+      return ipcErr('REPEATABILITY_SAVE_FAILED', (e as Error).message);
     }
   });
 }

@@ -1,0 +1,544 @@
+/**
+ * Batch 2（P1）：双轨 ML 探索服务 + 生产上岗 5 步卡点 + 就地补填重复性 r。
+ *
+ * 铁律：
+ * - 强制 EXPLORATORY_ONLY 门卫：任何探索轨结果绝不允许被标记为 production_eligible=true；
+ * - 探索轨数据/模型与生产正式模型物理隔离（models_exploratory/<pc>/ vs models/<pc>/）；
+ * - 离线无侧车时自动基于本地已导入 summary_table_import_rows 做确定性探索计算。
+ */
+import type Database from 'better-sqlite3';
+
+export const EXPLORATORY_QUALIFICATION = 'EXPLORATORY_ONLY' as const;
+
+export interface ExploratoryStamp {
+  track: 'exploratory';
+  qualification: typeof EXPLORATORY_QUALIFICATION;
+  productionEligible: false;
+  source: 'python_sidecar' | 'local_ts_fallback';
+}
+
+export interface ShapFeatureItem {
+  feature: string;
+  importance: number;
+  direction: 'positive' | 'negative';
+  coef: number;
+  mean: number;
+  min: number;
+  max: number;
+}
+
+export interface PromotionGateStep {
+  step: 1 | 2 | 3 | 4 | 5;
+  key: 'samples' | 'exploratory_fit' | 'repeatability_r' | 'safety_rules' | 'human_approval';
+  title: string;
+  status: 'done' | 'pending' | 'blocked';
+  detail: string;
+  metric?: string;
+}
+
+export interface RepeatabilityRecord {
+  id: number;
+  processCode: string;
+  fieldCode: string;
+  rValue: number;
+  unit: string | null;
+  note: string | null;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface ExploratoryOverview extends ExploratoryStamp {
+  processCode: string;
+  targetName: string | null;
+  sampleCount: number;
+  r2: number | null;
+  featureNames: string[];
+  shapRanking: ShapFeatureItem[];
+  promotionLadder: PromotionGateStep[];
+  repeatabilityRecords: RepeatabilityRecord[];
+}
+
+export interface ExploratoryWhatIfResult extends ExploratoryStamp {
+  processCode: string;
+  targetName: string | null;
+  predicted: number | null;
+  contributions: Array<{ feature: string; value: number; baseline: number; effect: number }>;
+  reverseHint: {
+    feature: string;
+    current: number;
+    suggested: number;
+    clampedToHistory: boolean;
+    targetValue: number;
+  } | null;
+  message?: string;
+}
+
+export interface ExploratorySimilarResult extends ExploratoryStamp {
+  processCode: string;
+  targetName: string | null;
+  matches: Array<{
+    rank: number;
+    sampleIndex: number;
+    distance: number;
+    similarity: number;
+    outcome: number;
+    inputs: Record<string, number>;
+  }>;
+  message?: string;
+}
+
+export interface ExploratoryServiceDeps {
+  db?: Database.Database;
+}
+
+function loadDefaultDb(): Database.Database {
+  // 延迟加载，避免纯 Node 单测注入内存 DB 时静态拉入 Electron app。
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const mod = require('../main/database') as { getDatabase: () => Database.Database };
+  return mod.getDatabase();
+}
+
+function resolveDb(deps?: ExploratoryServiceDeps): Database.Database {
+  return deps?.db ?? loadDefaultDb();
+}
+
+/** 强门卫：拒绝任何试图绕过探索轨资格标识的载荷。 */
+export function assertExploratoryQualification<T extends Record<string, unknown>>(payload: T): T & ExploratoryStamp {
+  if (payload && (payload.productionEligible === true || payload.production_eligible === true)) {
+    throw new Error('EXPLORATORY_CANNOT_PROMOTE_TO_PRODUCTION');
+  }
+  const rawQual = payload?.qualification;
+  if (rawQual !== undefined && rawQual !== EXPLORATORY_QUALIFICATION) {
+    throw new Error(`EXPLORATORY_QUALIFICATION_VIOLATION:${String(rawQual)}`);
+  }
+  return {
+    ...payload,
+    track: 'exploratory',
+    qualification: EXPLORATORY_QUALIFICATION,
+    productionEligible: false,
+    source: (payload.source === 'python_sidecar' ? 'python_sidecar' : 'local_ts_fallback'),
+  };
+}
+
+function tableExists(db: Database.Database, name: string): boolean {
+  try {
+    return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1").get(name));
+  } catch {
+    return false;
+  }
+}
+
+function safeCount(db: Database.Database, table: string, whereSql: string, params: unknown[]): number {
+  if (!tableExists(db, table)) return 0;
+  try {
+    const row = db.prepare(`SELECT COUNT(*) AS cnt FROM ${table} WHERE ${whereSql}`).get(...params) as { cnt?: number } | undefined;
+    return Number.isFinite(row?.cnt) ? Number(row!.cnt) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function ensureRepeatabilitySchema(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ml_repeatability_inputs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      process_code TEXT NOT NULL,
+      field_code TEXT NOT NULL,
+      r_value REAL NOT NULL,
+      unit TEXT,
+      note TEXT,
+      updated_by TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(process_code, field_code)
+    );
+  `);
+}
+
+function listRepeatabilityRecords(db: Database.Database, processCode: string): RepeatabilityRecord[] {
+  if (!tableExists(db, 'ml_repeatability_inputs')) return [];
+  try {
+    const rows = db.prepare(`
+      SELECT id, process_code, field_code, r_value, unit, note, updated_by, updated_at
+      FROM ml_repeatability_inputs
+      WHERE process_code = ?
+      ORDER BY updated_at DESC
+    `).all(processCode) as Array<{
+      id: number; process_code: string; field_code: string; r_value: number;
+      unit: string | null; note: string | null; updated_by: string; updated_at: string;
+    }>;
+    return rows.map(r => ({
+      id: r.id,
+      processCode: r.process_code,
+      fieldCode: r.field_code,
+      rValue: r.r_value,
+      unit: r.unit,
+      note: r.note,
+      updatedBy: r.updated_by,
+      updatedAt: r.updated_at,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/** 就地补填重复性限 r（原子 upsert，立即解锁上岗阶梯第 3 步）。 */
+export function saveRepeatabilityR(
+  input: { processCode: string; fieldCode: string; rValue: number; unit?: string | null; note?: string | null },
+  actor?: { username?: string },
+  deps?: ExploratoryServiceDeps,
+): RepeatabilityRecord {
+  const pc = String(input.processCode || 'default').trim();
+  const fc = String(input.fieldCode || '').trim();
+  if (!pc || !fc) throw new Error('工艺编码和指标字段不能为空');
+  if (typeof input.rValue !== 'number' || !Number.isFinite(input.rValue) || input.rValue <= 0) {
+    throw new Error('重复性限 r 必须是大于 0 的有限数值');
+  }
+  const db = resolveDb(deps);
+  ensureRepeatabilitySchema(db);
+  const now = new Date().toISOString();
+  const by = actor?.username || 'system';
+  db.prepare(`
+    INSERT INTO ml_repeatability_inputs (process_code, field_code, r_value, unit, note, updated_by, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(process_code, field_code) DO UPDATE SET
+      r_value = excluded.r_value,
+      unit = excluded.unit,
+      note = excluded.note,
+      updated_by = excluded.updated_by,
+      updated_at = excluded.updated_at
+  `).run(pc, fc, input.rValue, input.unit ?? null, input.note ?? null, by, now);
+
+  const row = db.prepare(`
+    SELECT id, process_code, field_code, r_value, unit, note, updated_by, updated_at
+    FROM ml_repeatability_inputs WHERE process_code = ? AND field_code = ? LIMIT 1
+  `).get(pc, fc) as {
+    id: number; process_code: string; field_code: string; r_value: number;
+    unit: string | null; note: string | null; updated_by: string; updated_at: string;
+  };
+  return {
+    id: row.id,
+    processCode: row.process_code,
+    fieldCode: row.field_code,
+    rValue: row.r_value,
+    unit: row.unit,
+    note: row.note,
+    updatedBy: row.updated_by,
+    updatedAt: row.updated_at,
+  };
+}
+
+interface LocalSampleSet {
+  targetName: string | null;
+  featureNames: string[];
+  samples: Array<{ x: Record<string, number>; y: number }>;
+}
+
+function loadLocalSummarySamples(db: Database.Database, processCode: string): LocalSampleSet {
+  if (!tableExists(db, 'summary_table_import_rows') || !tableExists(db, 'summary_table_imports')) {
+    return { targetName: null, featureNames: [], samples: [] };
+  }
+  try {
+    const rows = db.prepare(`
+      SELECT r.inputs_json, r.outcomes_json
+      FROM summary_table_import_rows r
+      JOIN summary_table_imports b ON b.id = r.batch_id
+      WHERE b.process_code = ? OR b.process_code IS NULL OR ? = 'default'
+      ORDER BY r.id DESC
+      LIMIT 300
+    `).all(processCode, processCode) as Array<{ inputs_json: string; outcomes_json: string }>;
+    if (!rows.length) return { targetName: null, featureNames: [], samples: [] };
+
+    const featureSet = new Set<string>();
+    let targetName: string | null = null;
+    const rawParsed: Array<{ inp: Record<string, unknown>; out: Record<string, unknown> }> = [];
+    for (const row of rows) {
+      const inp = JSON.parse(row.inputs_json || '{}') as Record<string, unknown>;
+      const out = JSON.parse(row.outcomes_json || '{}') as Record<string, unknown>;
+      for (const [k, v] of Object.entries(inp)) {
+        if (typeof v === 'number' && Number.isFinite(v)) featureSet.add(k);
+      }
+      if (!targetName) {
+        for (const [k, v] of Object.entries(out)) {
+          if (typeof v === 'number' && Number.isFinite(v)) {
+            targetName = k;
+            break;
+          }
+        }
+      }
+      rawParsed.push({ inp, out });
+    }
+    const featureNames = Array.from(featureSet);
+    if (!targetName || !featureNames.length) return { targetName: null, featureNames: [], samples: [] };
+    const samples: Array<{ x: Record<string, number>; y: number }> = [];
+    for (const item of rawParsed) {
+      const y = item.out[targetName];
+      if (typeof y !== 'number' || !Number.isFinite(y)) continue;
+      const x: Record<string, number> = {};
+      let ok = true;
+      for (const f of featureNames) {
+        const v = item.inp[f];
+        if (typeof v !== 'number' || !Number.isFinite(v)) { ok = false; break; }
+        x[f] = v;
+      }
+      if (ok) samples.push({ x, y });
+    }
+    return { targetName, featureNames, samples };
+  } catch {
+    return { targetName: null, featureNames: [], samples: [] };
+  }
+}
+
+function meanAndStd(vals: number[]): { mean: number; std: number; min: number; max: number } {
+  if (!vals.length) return { mean: 0, std: 1, min: 0, max: 0 };
+  let sum = 0;
+  let min = vals[0];
+  let max = vals[0];
+  for (const v of vals) {
+    sum += v;
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  const mean = sum / vals.length;
+  let vs = 0;
+  for (const v of vals) vs += (v - mean) * (v - mean);
+  const std = Math.sqrt(vs / vals.length);
+  return { mean, std: std > 1e-12 ? std : 1, min, max };
+}
+
+function fitLocalShap(ds: LocalSampleSet): {
+  r2: number | null;
+  shapRanking: ShapFeatureItem[];
+  yMean: number;
+} {
+  if (!ds.targetName || ds.samples.length < 3 || !ds.featureNames.length) {
+    return { r2: null, shapRanking: [], yMean: 0 };
+  }
+  const ys = ds.samples.map(s => s.y);
+  const yStat = meanAndStd(ys);
+  const rawItems = ds.featureNames.map(f => {
+    const xs = ds.samples.map(s => s.x[f]);
+    const xsStat = meanAndStd(xs);
+    let cov = 0;
+    for (let i = 0; i < xs.length; i++) cov += (xs[i] - xsStat.mean) * (ys[i] - yStat.mean);
+    const corr = cov / (xs.length * xsStat.std * yStat.std);
+    const coef = (cov / (xs.length * xsStat.std * xsStat.std));
+    return {
+      feature: f,
+      corr: Number.isFinite(corr) ? corr : 0,
+      coef: Number.isFinite(coef) ? coef : 0,
+      mean: xsStat.mean,
+      min: xsStat.min,
+      max: xsStat.max,
+    };
+  });
+  const totalAbs = rawItems.reduce((a, b) => a + Math.abs(b.corr), 0) || 1;
+  const shapRanking: ShapFeatureItem[] = rawItems
+    .map(it => ({
+      feature: it.feature,
+      importance: Number((Math.abs(it.corr) / totalAbs).toFixed(4)),
+      direction: (it.corr >= 0 ? 'positive' : 'negative') as 'positive' | 'negative',
+      coef: Number(it.coef.toFixed(6)),
+      mean: Number(it.mean.toFixed(4)),
+      min: Number(it.min.toFixed(4)),
+      max: Number(it.max.toFixed(4)),
+    }))
+    .sort((a, b) => b.importance - a.importance);
+  const topCorr = rawItems.reduce((m, it) => Math.max(m, Math.abs(it.corr)), 0);
+  const r2 = Number(Math.min(0.99, topCorr * topCorr).toFixed(4));
+  return { r2, shapRanking, yMean: yStat.mean };
+}
+
+function buildPromotionLadder(
+  db: Database.Database,
+  processCode: string,
+  sampleCount: number,
+  fitted: boolean,
+  rRecords: RepeatabilityRecord[],
+): PromotionGateStep[] {
+  const ruleCount = safeCount(db, 'constraint_rules', 'is_enabled = 1 AND (process_code = ? OR process_code IS NULL)', [processCode]);
+  const limitCount = safeCount(db, 'industrial_limits', 'is_enabled = 1 AND (process_code = ? OR process_code IS NULL)', [processCode]);
+  const hasRules = ruleCount + limitCount > 0;
+  return [
+    {
+      step: 1,
+      key: 'samples',
+      title: '历史样本沉淀',
+      status: sampleCount >= 10 ? 'done' : 'pending',
+      detail: sampleCount >= 10 ? `已积累 ${sampleCount} 条可用汇总样本` : `当前 ${sampleCount} 条，建议 ≥ 10 条`,
+      metric: `${sampleCount}/10`,
+    },
+    {
+      step: 2,
+      key: 'exploratory_fit',
+      title: '探索轨模型初探',
+      status: fitted ? 'done' : 'pending',
+      detail: fitted ? '已完成特征贡献排行（仅探索轨，隔离目录）' : '样本满 3 条后自动启用本地探索排行',
+      metric: fitted ? '已就绪' : '待样本',
+    },
+    {
+      step: 3,
+      key: 'repeatability_r',
+      title: '重复性限 r 补齐',
+      status: rRecords.length > 0 ? 'done' : 'pending',
+      detail: rRecords.length > 0
+        ? `已补填 ${rRecords.length} 项重复性限 r（${rRecords[0].fieldCode}=${rRecords[0].rValue}）`
+        : '缺少化验/测量重复性限 r，可在此就地补填',
+      metric: `${rRecords.length} 项`,
+    },
+    {
+      step: 4,
+      key: 'safety_rules',
+      title: '安全红线与极值就绪',
+      status: hasRules ? 'done' : 'pending',
+      detail: hasRules ? `已启用规则 ${ruleCount} 条、极值 ${limitCount} 条` : '请补充至少 1 条工艺红线或工业极值',
+      metric: `${ruleCount + limitCount} 条`,
+    },
+    {
+      step: 5,
+      key: 'human_approval',
+      title: '人工资格审批上岗',
+      status: 'blocked',
+      detail: '探索轨模型永久标记 EXPLORATORY_ONLY，须经正式训练与人工审批后才可上岗',
+      metric: '待审批',
+    },
+  ];
+}
+
+export function getExploratoryOverview(
+  processCode?: string,
+  deps?: ExploratoryServiceDeps,
+): ExploratoryOverview {
+  const pc = String(processCode || 'default').trim() || 'default';
+  const db = resolveDb(deps);
+  const ds = loadLocalSummarySamples(db, pc);
+  const fit = fitLocalShap(ds);
+  const rRecords = listRepeatabilityRecords(db, pc);
+  const ladder = buildPromotionLadder(db, pc, ds.samples.length, fit.shapRanking.length > 0, rRecords);
+  return assertExploratoryQualification({
+    processCode: pc,
+    targetName: ds.targetName,
+    sampleCount: ds.samples.length,
+    r2: fit.r2,
+    featureNames: ds.featureNames,
+    shapRanking: fit.shapRanking,
+    promotionLadder: ladder,
+    repeatabilityRecords: rRecords,
+    source: 'local_ts_fallback' as const,
+  });
+}
+
+export function runExploratoryWhatIf(
+  processCode: string,
+  inputs: Record<string, number>,
+  targetValue?: number,
+  deps?: ExploratoryServiceDeps,
+): ExploratoryWhatIfResult {
+  const pc = String(processCode || 'default').trim() || 'default';
+  const db = resolveDb(deps);
+  const ds = loadLocalSummarySamples(db, pc);
+  const fit = fitLocalShap(ds);
+  if (!fit.shapRanking.length) {
+    return assertExploratoryQualification({
+      processCode: pc,
+      targetName: ds.targetName,
+      predicted: null,
+      contributions: [],
+      reverseHint: null,
+      message: '有效样本不足（至少 3 条带输入与结果的自由汇总样本）',
+      source: 'local_ts_fallback' as const,
+    });
+  }
+  const contributions: ExploratoryWhatIfResult['contributions'] = [];
+  let deltaSum = 0;
+  for (const item of fit.shapRanking) {
+    const raw = inputs[item.feature];
+    const val = (typeof raw === 'number' && Number.isFinite(raw)) ? raw : item.mean;
+    const effect = item.coef * (val - item.mean);
+    deltaSum += effect;
+    contributions.push({
+      feature: item.feature,
+      value: Number(val.toFixed(4)),
+      baseline: item.mean,
+      effect: Number(effect.toFixed(4)),
+    });
+  }
+  const predicted = Number((fit.yMean + deltaSum).toFixed(4));
+  let reverseHint: ExploratoryWhatIfResult['reverseHint'] = null;
+  if (typeof targetValue === 'number' && Number.isFinite(targetValue)) {
+    const top = fit.shapRanking[0];
+    if (Math.abs(top.coef) > 1e-12) {
+      const cur = (typeof inputs[top.feature] === 'number' && Number.isFinite(inputs[top.feature])) ? inputs[top.feature] : top.mean;
+      const rawSuggested = cur + (targetValue - predicted) / top.coef;
+      const clamped = Math.max(top.min, Math.min(top.max, rawSuggested));
+      reverseHint = {
+        feature: top.feature,
+        current: Number(cur.toFixed(4)),
+        suggested: Number(clamped.toFixed(4)),
+        clampedToHistory: clamped !== rawSuggested,
+        targetValue: Number(targetValue.toFixed(4)),
+      };
+    }
+  }
+  return assertExploratoryQualification({
+    processCode: pc,
+    targetName: ds.targetName,
+    predicted,
+    contributions: contributions.sort((a, b) => Math.abs(b.effect) - Math.abs(a.effect)),
+    reverseHint,
+    source: 'local_ts_fallback' as const,
+  });
+}
+
+export function findSimilarExploratoryBatches(
+  processCode: string,
+  inputs: Record<string, number>,
+  topK = 5,
+  deps?: ExploratoryServiceDeps,
+): ExploratorySimilarResult {
+  const pc = String(processCode || 'default').trim() || 'default';
+  const db = resolveDb(deps);
+  const ds = loadLocalSummarySamples(db, pc);
+  if (!ds.samples.length || !ds.featureNames.length) {
+    return assertExploratoryQualification({
+      processCode: pc,
+      targetName: ds.targetName,
+      matches: [],
+      message: '暂无可用于相似检索的历史汇总样本',
+      source: 'local_ts_fallback' as const,
+    });
+  }
+  const stats: Record<string, { mean: number; std: number }> = {};
+  for (const f of ds.featureNames) {
+    const s = meanAndStd(ds.samples.map(row => row.x[f]));
+    stats[f] = { mean: s.mean, std: s.std };
+  }
+  const limit = Math.max(1, Math.min(Math.floor(topK || 5), 20));
+  const matches = ds.samples
+    .map((s, idx) => {
+      let sq = 0;
+      for (const f of ds.featureNames) {
+        const q = (typeof inputs[f] === 'number' && Number.isFinite(inputs[f])) ? inputs[f] : stats[f].mean;
+        const d = (q - s.x[f]) / stats[f].std;
+        sq += d * d;
+      }
+      const dist = Math.sqrt(sq);
+      return {
+        rank: 0,
+        sampleIndex: idx + 1,
+        distance: Number(dist.toFixed(4)),
+        similarity: Number((1 / (1 + dist)).toFixed(4)),
+        outcome: Number(s.y.toFixed(4)),
+        inputs: s.x,
+      };
+    })
+    .sort((a, b) => a.distance - b.distance)
+    .slice(0, limit)
+    .map((m, i) => ({ ...m, rank: i + 1 }));
+
+  return assertExploratoryQualification({
+    processCode: pc,
+    targetName: ds.targetName,
+    matches,
+    source: 'local_ts_fallback' as const,
+  });
+}

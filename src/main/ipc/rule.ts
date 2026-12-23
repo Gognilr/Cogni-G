@@ -18,6 +18,7 @@ import { IPC_POLICIES } from '../ipc-capabilities';
 import { consumeCapabilityOrErr } from '../ipc-capability-guard';
 import { ipcOk, ipcErr, IPC_ERROR_CODES, type IpcResult } from '../ipc-result';
 import { parseIpcInput } from '../ipc-policy';
+import { applyInlineBoundaryUpdate, dryRunBoundaryOnRecentTasks } from '../../services/boundary-inline-update-service';
 import { EntityAccessError } from '../entity-access-guard';
 import { executionFeedbackWorkflowService, FeedbackWorkflowError } from '../../services/execution-feedback-workflow-service';
 import { recommendationDecisionWorkflowService, DecisionWorkflowError } from '../../services/recommendation-decision-workflow-service';
@@ -689,6 +690,47 @@ export function registerRuleHandlers(ctx: IpcContext): void {
     ctx.assertPositiveInt(taskId, 'taskId');
     ctx.assertEntityAccess('task', taskId, 'execute');
     return ruleEngineService.checkRestoredRecommendations(taskId, restoredResult);
+  });
+
+  // Batch 3（P2）：红线总表跨表原地保存 + 最近 5 任务试检
+  const InlineBoundarySchema = z.object({
+    targetKind: z.enum(['dict', 'industrial_limit', 'constraint_rule']),
+    fieldCode: z.string().trim().min(1).max(128),
+    processCode: z.string().trim().max(64).nullable().optional(),
+    targetId: z.number().int().positive().nullable().optional(),
+    min: z.number().finite().nullable().optional(),
+    max: z.number().finite().nullable().optional(),
+    unit: z.string().max(64).nullable().optional(),
+    repeatabilityR: z.number().finite().positive().nullable().optional(),
+    note: z.string().max(500).nullable().optional(),
+  }).strict();
+  ipcMain.handle('rule:applyInlineBoundaryUpdate', (_event, input: unknown) => {
+    const parsed = parseIpcInput(InlineBoundarySchema, input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAuth();
+      const actor = ctx.currentUser();
+      return ipcOk(applyInlineBoundaryUpdate(parsed.data, { username: actor.username }));
+    } catch (e) {
+      return ipcErr('BOUNDARY_INLINE_UPDATE_FAILED', (e as Error).message);
+    }
+  });
+
+  const DryRunBoundarySchema = z.object({
+    fieldCode: z.string().trim().min(1).max(128),
+    processCode: z.string().trim().max(64).nullable().optional(),
+    min: z.number().finite().nullable().optional(),
+    max: z.number().finite().nullable().optional(),
+  }).strict();
+  ipcMain.handle('rule:dryRunBoundaryOnRecentTasks', (_event, input: unknown) => {
+    const parsed = parseIpcInput(DryRunBoundarySchema, input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAuth();
+      return ipcOk(dryRunBoundaryOnRecentTasks(parsed.data));
+    } catch (e) {
+      return ipcErr('BOUNDARY_DRYRUN_FAILED', (e as Error).message);
+    }
   });
 
   // ── 推荐与决策 IPC ────────────────────────────────────────────────────────

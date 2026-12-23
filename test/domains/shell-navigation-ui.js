@@ -152,7 +152,7 @@ async function runShellNavigationUi({
     const EXPECTED_GROUPS = [
       { title: '生产主线', pages: ['page-data-gateway', 'page-task-center', 'page-decision-center', 'page-feedback-center'] },
       { title: '工艺资产', pages: ['page-process-graph', 'page-rules-center', 'page-experience-center', 'page-case-review'] },
-      { title: '推演工具', pages: ['page-economics-center', 'page-scaleup-center'] },
+      { title: '推演工具', pages: ['page-economics-center', 'page-scaleup-center', 'page-insights'] },
       // V6.0 G3c 曾新增「配置变更集」入口（基线 13→14）；V6.8 S5-3（R25）撤出导航、并入「保密与审计 → 审计日志」子页签，基线 14→13。
       { title: '治理与监控', pages: ['page-ml-monitor', 'page-audit-center', 'page-training-center'] },   // V6.8 S3-4 复核 R1：模型治理仅受控档显示（data-profile-gate），静态 DOM 里仍在，基线 13
     ];
@@ -167,13 +167,13 @@ async function runShellNavigationUi({
     const PRE_E4A_PAGE_IDS = [
       'page-task-center', 'page-decision-center', 'page-feedback-center', 'page-economics-center',
       'page-scaleup-center', 'page-rules-center', 'page-process-graph', 'page-data-gateway',
-      'page-experience-center', 'page-case-review', 'page-training-center', 'page-audit-center', 'page-ml-monitor',
+      'page-experience-center', 'page-case-review', 'page-training-center', 'page-audit-center', 'page-ml-monitor', 'page-insights',
     ];
 
-    await t('SE4A-1 侧栏共 13 个业务 nav-item（不含驾驶舱），page id 集合与基线完全一致（防静默增删；模型治理仅受控档显示，见下条）', () => {
+    await t('SE4A-1 侧栏共 14 个业务 nav-item（不含驾驶舱），page id 集合与基线完全一致（防静默增删；含探索轨数据洞察；模型治理仅受控档显示，见下条）', () => {
       const ids = [...navMenuBlock.matchAll(/class="nav-item[^"]*"[^>]*data-page="([^"]+)"/g)].map(m => m[1])
         .filter(id => id !== 'page-dashboard');
-      assert(ids.length === 13, `业务 nav-item 应为 13 个，实际 ${ids.length}`);
+      assert(ids.length === 14, `业务 nav-item 应为 14 个，实际 ${ids.length}`);
       const sortedIds = [...ids].sort();
       const sortedBaseline = [...PRE_E4A_PAGE_IDS].sort();
       assert(JSON.stringify(sortedIds) === JSON.stringify(sortedBaseline), 'page id 集合与重构前基线不一致——本任务禁止增删业务入口');

@@ -31,6 +31,7 @@ import { ipcOk, ipcErr, type IpcResult } from '../ipc-result';
 import { capabilityManager } from '../ipc-capabilities';
 import { getDatabase } from '../database';
 import { productionBatchAccessService } from '../../services/production-batch-access-service';
+import { triageDroppedFile, profileSummaryTable, importSummaryTable } from '../../services/summary-table-profiler';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function registerHistorianHandlers(_ctx: IpcContext): void {
@@ -608,6 +609,70 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
       return ipcOk(await historianImportService.findSimilarEpisodes(parsed.data.processCode, parsed.data.fieldCode, parsed.data.tFrom, parsed.data.tTo, k));
     } catch (e) {
       return ipcErr('SIMILAR_FAILED', (e as Error).message);
+    }
+  });
+
+  // Batch 1（P0）：一拖即喂智能分诊 + 自由历史汇总表五段式剖析与确认导入
+  const TriageDropInput = z.object({
+    filePath: z.string().trim().min(1).max(1024),
+    processCode: z.string().trim().max(64).optional(),
+  }).strict();
+  ipcMain.handle('historian:triageDroppedFile', async (_event, input: unknown) => {
+    const parsed = parseIpcInput(TriageDropInput, input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      _ctx.requireAuth();
+      return ipcOk(await triageDroppedFile(parsed.data));
+    } catch (e) {
+      const code = (e as { errorCode?: string })?.errorCode || 'TRIAGE_FAILED';
+      return ipcErr(code, (e as Error).message);
+    }
+  });
+
+  const ProfileSummaryInput = z.object({
+    filePath: z.string().trim().min(1).max(1024),
+    sheetName: z.string().trim().max(128).optional(),
+    headerRowIndex: z.number().int().min(0).max(200).optional(),
+  }).strict();
+  ipcMain.handle('historian:profileSummaryTable', async (_event, input: unknown) => {
+    const parsed = parseIpcInput(ProfileSummaryInput, input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      _ctx.requireAuth();
+      return ipcOk(await profileSummaryTable(parsed.data));
+    } catch (e) {
+      const code = (e as { errorCode?: string })?.errorCode || 'PROFILE_FAILED';
+      return ipcErr(code, (e as Error).message);
+    }
+  });
+
+  const SummaryColumnDecisionSchema = z.object({
+    index: z.number().int().min(0).max(1000),
+    header: z.string().trim().min(1).max(256),
+    zone: z.enum(['input', 'outcome', 'ignored']),
+    role: z.enum(['time', 'batch_id', 'condition', 'material', 'control', 'yield_or_quality', 'energy_or_cost', 'note', 'unknown']).optional(),
+    unit: z.string().max(64).nullable().optional(),
+    fieldCode: z.string().max(128).nullable().optional(),
+  }).strict();
+  const ImportSummaryInput = z.object({
+    filePath: z.string().trim().min(1).max(1024),
+    sheetName: z.string().trim().max(128).optional(),
+    headerRowIndex: z.number().int().min(0).max(200).optional(),
+    processCode: z.string().trim().max(64).optional(),
+    batchName: z.string().trim().max(256).optional(),
+    columns: z.array(SummaryColumnDecisionSchema).min(1).max(500),
+  }).strict();
+  ipcMain.handle('historian:importSummaryTable', async (_event, input: unknown) => {
+    const parsed = parseIpcInput(ImportSummaryInput, input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      _ctx.requireAuth();
+      const actor = _ctx.currentUser();
+      const result = await importSummaryTable(parsed.data, { id: actor.id, username: actor.username });
+      return ipcOk(result);
+    } catch (e) {
+      const code = (e as { errorCode?: string })?.errorCode || 'SUMMARY_IMPORT_FAILED';
+      return ipcErr(code, (e as Error).message);
     }
   });
 }

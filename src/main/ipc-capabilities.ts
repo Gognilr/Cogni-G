@@ -85,6 +85,21 @@ export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
   'scaleupDeduction:basisTasks': { auth: 'login', entity: 'project' },
   'scaleupDeduction:report': { auth: 'login' },
   'scaleupDeduction:exportReport': { auth: 'login', entity: 'task' },
+  // Batch 1（P0）：一拖即喂分诊、自由汇总表确认导入、.cdpr 自动归位、本地 6 章报告
+  'historian:triageDroppedFile': { auth: 'login', entity: 'system' },
+  'historian:profileSummaryTable': { auth: 'login', entity: 'system' },
+  'historian:importSummaryTable': { auth: 'login', entity: 'system', audit: 'SUMMARY_TABLE_IMPORTED' },
+  'task:autoRouteCdpr': { auth: 'login', entity: 'task', audit: 'CDPR_AUTO_ROUTED' },
+  'task:generateLocalEngineReport': { auth: 'login', entity: 'task' },
+  // Batch 2（P1）：探索轨 ML（EXPLORATORY_ONLY）与就地补填 r
+  'ml:exploratoryOverview': { auth: 'login', entity: 'system' },
+  'ml:exploratoryWhatIf': { auth: 'login', entity: 'system' },
+  'ml:exploratorySimilar': { auth: 'login', entity: 'system' },
+  'ml:saveRepeatabilityR': { auth: 'login', entity: 'system', audit: 'REPEATABILITY_R_SAVED' },
+  // Batch 3（P2）：字典宽表批量更新、红线原地保存与试检
+  'graph:batchUpsertFields': { auth: 'login', stepUp: 'session', capabilityOp: 'graph.edit', entity: 'system', audit: 'DICT_BATCH_UPDATED' },
+  'rule:applyInlineBoundaryUpdate': { auth: 'login', entity: 'system', audit: 'BOUNDARY_INLINE_UPDATED' },
+  'rule:dryRunBoundaryOnRecentTasks': { auth: 'login', entity: 'system' },
 });
 
 /**

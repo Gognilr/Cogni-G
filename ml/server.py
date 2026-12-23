@@ -100,6 +100,7 @@ from engines.bbn import BayesianBeliefUpdater
 from engines.dag import DagAnalysisEngine
 from engines.rag import RagEngine
 from engines.reconciliation import reconcile
+from engines import exploratory as exploratory_engine
 # ─────────────────────────────────────────────
 # HTTP 处理器
 # ─────────────────────────────────────────────
@@ -1025,6 +1026,31 @@ class MLHandler(BaseHTTPRequestHandler):
                 # 入参: {items: [{vector_id, text}], process_code?: str}
                 items = payload.get('items')
                 result = _rag_engine.rebuild(items, process_code=_pc)
+            # ── Batch 2（P1）：探索轨物理隔离路由（models_exploratory/<pc>/） ──
+            elif self.path == '/exploratory/status':
+                result = exploratory_engine.exploratory_status(_pc)
+            elif self.path == '/exploratory/train':
+                result = exploratory_engine.train_exploratory(
+                    _pc,
+                    payload.get('rows') or [],
+                    payload.get('feature_names') or [],
+                    payload.get('target_name') or '',
+                    ridge_alpha=payload.get('ridge_alpha', 0.1),
+                )
+            elif self.path == '/exploratory/shap':
+                result = exploratory_engine.explain_shap(_pc)
+            elif self.path == '/exploratory/whatif':
+                result = exploratory_engine.whatif_simulate(
+                    _pc,
+                    payload.get('inputs') or {},
+                    target_value=payload.get('target_value'),
+                )
+            elif self.path == '/exploratory/similar':
+                result = exploratory_engine.find_similar_batches(
+                    _pc,
+                    payload.get('inputs') or {},
+                    top_k=payload.get('top_k', 5),
+                )
             # ──────────────────────────────────────────────────────────────────
 
             else:

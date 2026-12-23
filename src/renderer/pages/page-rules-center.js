@@ -66,7 +66,9 @@ function _rulesCenterTabBar() {
   // S6-2：分组标题与 S5-3 审计页同一写法（同一类、role=presentation、不可聚焦、无悬停、小号）；页签条也用同一布局
   return '<div class="audit-tabs" style="display:flex;align-items:center;flex-wrap:wrap">' + btn('boundary', t('参数边界')) +
     '<span class="audit-tab-group-title" role="presentation" data-audit-group="config">' + t('按规则类型查看') + '</span>' +
-    btn('rules', rulesLabel) + btn('expression_rules', t('表达式约束')) + btn('industrial_limits', t('物理极值管理')) + '</div>';
+    btn('rules', rulesLabel) + btn('expression_rules', t('表达式约束')) + btn('industrial_limits', t('物理极值管理')) +
+    '<button type="button" class="btn btn-outline btn-sm" style="margin-left:auto" ' + gwAction('rules.toggleInlineWorkbench') + '>' + t('原地红线台 / 人话向导') + '</button>' +
+    '</div><div id="rcInlineWorkbenchHost" style="display:none"></div>';
 }
 
 async function renderRulesCenter() {
@@ -2663,6 +2665,13 @@ function _ilFilterKeywordInputHandler() {
 gwRegisterActions({
   // 规则列表 Tab 切换
   'rules.switchTab': function (key) { _rulesCenterTab = key; renderRulesCenter(); },
+  'rules.toggleInlineWorkbench': function () {
+    var host = document.getElementById('rcInlineWorkbenchHost');
+    if (!host || !window.RulesBoundaryWorkbench) return;
+    var show = host.style.display === 'none';
+    host.style.display = show ? 'block' : 'none';
+    if (show) window.RulesBoundaryWorkbench.mount(host, { processCode: _rulesBoundaryProcess || '*', onClose: function () { host.style.display = 'none'; } });
+  },
 
   // V6.8 S6-1 参数边界（只读汇总；「在哪里改」打开各来源现有编辑器）
   'rules.boundaryProcessChange': function (el) { _rulesBoundaryProcess = el.value; return renderRulesCenter(); },

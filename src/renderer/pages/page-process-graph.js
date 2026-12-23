@@ -337,6 +337,8 @@ async function renderProcessGraph() {
         '<button class="btn btn-outline btn-sm" id="pgSetDefaultProcBtn" ' + gwAction('pg.setDefaultProcess') + ' ' +
           'title="' + t('将当前选中工艺设为进入本页时的默认显示（避免全部工艺节点重叠）；选「全部工艺」时点此清除默认') + '" ' +
           'style="font-size:calc(11px * var(--font-scale));padding:2px 8px;margin-left:4px">' + t('设为默认') + '</button>' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('pg.toggleDictWorkbench') + ' style="font-size:calc(11px * var(--font-scale));padding:2px 8px;margin-left:4px">' + t('字典宽表') + '</button>' +
+        '<button class="btn btn-outline btn-sm" ' + gwAction('pg.openWideNodeDrawer') + ' style="font-size:calc(11px * var(--font-scale));padding:2px 8px;margin-left:4px">' + t('宽屏抽屉') + '</button>' +
         '<div style="flex:1"></div>' +
         // 只读模式工具
         '<div id="pgReadTools" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;row-gap:6px">' +
@@ -7318,6 +7320,30 @@ gwRegisterActions({
   'pg.runConfigCheck': function () { return pgRunConfigCheck(); },
   'pg.replayCursorChange': function (el) { pgReplayCursorChange(el.value); },
   'pg.setDefaultProcess': function () { pgSetDefaultProcess(); },
+  'pg.toggleDictWorkbench': function () {
+    var root = document.querySelector('#page-process-graph .page-container');
+    if (!root || !window.PgDictWorkbench) return;
+    var host = document.getElementById('pgDictWorkbenchHost');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = 'pgDictWorkbenchHost';
+      host.style.display = 'none';
+      root.insertBefore(host, root.firstChild ? root.firstChild.nextSibling : null);
+    }
+    var show = host.style.display === 'none';
+    host.style.display = show ? 'block' : 'none';
+    if (show) window.PgDictWorkbench.mount(host, { processCode: _pgCurrentProcessCode || null, onClose: function () { host.style.display = 'none'; } });
+  },
+  'pg.openWideNodeDrawer': function () {
+    if (!window.PgWideNodeDrawer) return;
+    var node = (window._pgSelectedNodeData) || { node_id: 'DEMO_NODE', node_name: t('示例工艺节点') };
+    window.PgWideNodeDrawer.open(node, {
+      onOpenDict: function () {
+        var btn = document.querySelector('[data-action="pg.toggleDictWorkbench"]');
+        if (btn) btn.click();
+      },
+    });
+  },
   'pg.returnToEditor': function () { pgReturnToEditor(); },
   'pg.fitView': function () { pgFitView(); },
   'pg.zoomIn': function () { pgZoomIn(); },

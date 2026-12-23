@@ -139,9 +139,11 @@ async function renderTaskCenter() {
     '<button class="gw-btn-outline" style="display:inline-flex;align-items:center;gap:6px" ' + gwAction('task.goRecycleBin') + '>' +
     '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></svg>' +
     t('任务回收站') + '</button>' +
+    '<button class="gw-btn-outline" ' + gwAction('task.toggleMiniLoop') + '>' + t('最小闭环 / 本地报告') + '</button>' +
     '<button class="gw-btn primary" ' + gwAction('task.showCreateModal') + '>' + t('+ 创建任务') + '</button>' +
     '</div>' +
-  '</div>';
+  '</div>' +
+  '<div id="taskMiniLoopHost" style="display:none"></div>';
 
   if (taskListData.length === 0) {
     html += '<div class="table-wrapper flex-1 overflow-auto">' + gwEmpty({ icon: 'list', title: t('暂无匹配的分析任务') }) + '</div>';
@@ -3786,6 +3788,13 @@ gwRegisterActions({
     renderTaskCenter();
   },
   'task.goRecycleBin': function () { switchPage('page-recycle-bin'); },
+  'task.toggleMiniLoop': function () {
+    var host = document.getElementById('taskMiniLoopHost');
+    if (!host || !window.TaskMiniLoopPanel) return;
+    var show = host.style.display === 'none';
+    host.style.display = show ? 'block' : 'none';
+    if (show) window.TaskMiniLoopPanel.mount(host, { onClose: function () { host.style.display = 'none'; } });
+  },
   // S1-5：跳到任务当前所在的页面（决策分析页直接打开该任务）
   'task.gotoStagePage': function (tid, key) {
     if (key === 'decision') openExpertDecision(tid);

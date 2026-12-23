@@ -227,7 +227,9 @@ async function renderDataGateway() {
           _dgTabBtn('pairing', t('时滞配对'))
           : '') +
         (_dgActiveTab === 'workbook-review' ? '' : _dgProcessSelectorHtml()) +
+        '<button class="btn btn-outline btn-sm" style="margin:0 6px;flex-shrink:0" ' + gwAction('dg.toggleSmartDrop') + '>' + escapeHtml(t('一拖即喂')) + '</button>' +
       '</div>' +
+      '<div id="dgSmartDropHost" style="display:none;flex-shrink:0;padding:8px 12px 0"></div>' +
       '<div id="dgTabContent" style="flex:1;overflow:auto"></div>' +
     '</div>';
   _dgLoadTab(_dgActiveTab);
@@ -239,6 +241,23 @@ function _dgTabBtn(key, label) {
   return '<div class="audit-tab' + (active ? ' active' : '') + '" tabindex="0" role="tab" ' + gwAction('dg.switchTab', key) + '>' +
     escapeHtml(label) + '</div>';
 }
+
+window.dgToggleSmartDrop = function (forceOpen) {
+  var host = document.getElementById('dgSmartDropHost');
+  if (!host || !window.SmartDropImport) return;
+  var show = typeof forceOpen === 'boolean' ? forceOpen : (host.style.display === 'none');
+  host.style.display = show ? 'block' : 'none';
+  if (show) {
+    window.SmartDropImport.mount(host, {
+      processCode: _dgProcess || undefined,
+      onClose: function () { host.style.display = 'none'; },
+      onGoPipeline: function () {
+        host.style.display = 'none';
+        window.dgSwitchTab('pipeline');
+      },
+    });
+  }
+};
 
 window.dgSwitchTab = function (key, restoring) {
   key = _dgAllowedTab(key);
@@ -3396,6 +3415,9 @@ window['applyPageState_page-data-gateway'] = function(s) {
 // 不在此处重写业务逻辑。用到原内联 `this` 的一律改用 handler 的 el 参数。
 // ═══════════════════════════════════════════════════════════════════════════
 gwRegisterActions({
+  'dg.toggleSmartDrop': function () {
+    if (typeof window.dgToggleSmartDrop === 'function') window.dgToggleSmartDrop();
+  },
   'dg.setProcess': function (el) { window.dgSetProcess(el.value); },
   'dg.introGo': function (el) { window.dgIntroGo(el); },
   'dg.toggleAdvanced': function () { window.dgToggleAdvanced(); },

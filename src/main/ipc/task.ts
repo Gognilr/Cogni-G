@@ -42,6 +42,8 @@ import { graphRecommendationPhysics } from '../../services/outbound/graph-recomm
 import { restoreOutboundIdentityPayload } from '../../services/outbound/outbound-identity-projection';
 import { contextRetrievalService } from '../../services/context-retrieval-service';
 import { graphRagService } from '../../services/graph-rag-service';
+import { generateLocalEngineReport } from '../../services/local-engine-report-service';
+import { inspectAndRouteCdpr } from '../../services/summary-table-profiler';
 
 export function registerTaskHandlers(ctx: IpcContext): void {
 
@@ -966,6 +968,47 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       }).immediate();
     } catch {
       return ipcErr('AUDIT_UNAVAILABLE', '任务笔记未能保存，请稍后重试');
+    }
+  });
+
+  // Batch 1（P0）：无大模型本地确定性 6 章报告
+  const LocalEngineReportInput = z.object({
+    taskId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+    language: z.enum(['zh', 'en']).optional(),
+  }).strict();
+  ipcMain.handle('task:generateLocalEngineReport', (_event, input: unknown) => {
+    const parsed = parseIpcInput(LocalEngineReportInput, input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAuth();
+      ctx.assertEntityAccess('task', parsed.data.taskId, 'read');
+      return ipcOk(generateLocalEngineReport(parsed.data.taskId, { language: parsed.data.language }));
+    } catch (e) {
+      const code = (e as { errorCode?: string })?.errorCode || 'LOCAL_REPORT_FAILED';
+      return ipcErr(code, (e as Error).message);
+    }
+  });
+
+  // Batch 1（P0）：.cdpr 离线结果文件自动识别与受控归位
+  const AutoRouteCdprInput = z.object({
+    filePath: z.string().trim().min(1).max(1024),
+    taskId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    confirm: z.boolean().optional(),
+  }).strict();
+  ipcMain.handle('task:autoRouteCdpr', (_event, input: unknown) => {
+    const parsed = parseIpcInput(AutoRouteCdprInput, input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAuth();
+      const actor = ctx.currentUser();
+      if (parsed.data.taskId) {
+        ctx.assertEntityAccess('task', parsed.data.taskId, parsed.data.confirm ? 'write' : 'read');
+      }
+      const res = inspectAndRouteCdpr(parsed.data, { id: actor.id, username: actor.username });
+      return ipcOk(res);
+    } catch (e) {
+      const code = (e as { errorCode?: string })?.errorCode || 'CDPR_ROUTE_FAILED';
+      return ipcErr(code, (e as Error).message);
     }
   });
 }

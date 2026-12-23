@@ -110,6 +110,10 @@
             <svg class="nav-icon" viewBox="0 0 24 24"><path d="M4 19h16"/><path d="M5 15h4V7H5v8Z"/><path d="M10 15h4V4h-4v11Z"/><path d="M15 15h4V9h-4v6Z"/><path d="M7 7V5"/><path d="M12 4V2"/><path d="M17 9V7"/></svg>
             <span data-i18n="放大推演">放大推演</span>
           </div>
+          <div class="nav-item" data-page="page-insights" role="link" tabindex="0">
+            <svg class="nav-icon" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 14 4-4 4 4 5-6"/></svg>
+            <span data-i18n="数据洞察">数据洞察</span>
+          </div>
         </div>
         <div class="nav-section">
           <div class="nav-section-title" data-i18n="治理与监控">治理与监控</div>
@@ -279,6 +283,11 @@
 
       <!-- P0-B1：数据导入中心（历史数据离线文件导入网关） -->
       <div id="page-data-gateway" class="page">
+        <div class="content sys-workspace"></div>
+      </div>
+
+      <!-- Batch 2（P1）：数据洞察 4 场景工作台（EXPLORATORY_ONLY 探索轨） -->
+      <div id="page-insights" class="page">
         <div class="content sys-workspace"></div>
       </div>
 
@@ -487,7 +496,9 @@
   <script src="pages/pid-symbols.js"></script>
   <!-- 页面模块（按页面导航顺序加载） -->
   <script src="pages/page-dashboard.js"></script>
+  <script src="pages/task-miniloop-panel.js"></script>
   <script src="pages/page-task-center.js"></script>
+  <script src="pages/rules-boundary-workbench.js"></script>
   <script src="pages/page-rules-center.js"></script>
   <script src="pages/page-experience-center.js"></script>
   <script src="pages/page-case-review.js"></script>
@@ -525,7 +536,9 @@
   <script src="pages/data-gateway/pipeline-shell.js"></script>
   <script src="pages/data-gateway/quality-exceptions-drawer.js"></script>
   <script src="pages/data-gateway/workbook-review.js"></script>
+  <script src="pages/data-gateway/smart-drop-import.js"></script>
   <script src="pages/page-data-gateway.js"></script>
+  <script src="pages/page-insights.js"></script>
   <script src="pages/page-attention-center.js"></script>
   <script src="pages/command-palette.js"></script>
   <script src="pages/page-design-gallery.js"></script>

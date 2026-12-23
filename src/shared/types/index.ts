@@ -12,3 +12,6 @@ export type {
   EscalationReason, RoutingPolicy, OrchestratorDecision, AIResultEnvelope,
 } from './ai-envelope';
 export { wrapAsEnvelope } from './ai-envelope';
+// Batch 1（P0）：自由历史汇总表与无大模型本地 6 章报告
+export * from './summary-table';
+export * from './local-engine-report';

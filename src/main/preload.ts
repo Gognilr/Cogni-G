@@ -126,6 +126,10 @@ contextBridge.exposeInMainWorld('api', {
     previewDeleteImpact: (taskId: number) => ipcRenderer.invoke('task:previewDeleteImpact', { task_id: taskId }),
     receiveOfflineResult: (taskId: number, jsonTexts: string | string[], operatorName: string) => ipcRenderer.invoke('task:receiveOfflineResult', taskId, jsonTexts, operatorName),
     saveLocalNotes: (taskId: number, notes: string, noteType?: string, allowTaskModel?: boolean) => allowTaskModel === undefined ? ipcRenderer.invoke('task:saveLocalNotes', taskId, notes, noteType) : ipcRenderer.invoke('task:saveLocalNotes', taskId, notes, noteType, allowTaskModel),
+    /** Batch 1（P0）：无大模型本地确定性 6 章报告 */
+    generateLocalEngineReport: (taskId: number, language?: 'zh' | 'en') => ipcRenderer.invoke('task:generateLocalEngineReport', { taskId, language }),
+    /** Batch 1（P0）：.cdpr 离线结果文件自动识别与归位（confirm=false 仅预检） */
+    autoRouteCdpr: (input: { filePath: string; taskId?: number; confirm?: boolean }) => ipcRenderer.invoke('task:autoRouteCdpr', input),
   },
   process: {
     saveRawMaterial: (taskId: number, material: unknown) => ipcRenderer.invoke('process:saveRawMaterial', taskId, material),
@@ -292,6 +296,8 @@ contextBridge.exposeInMainWorld('api', {
     listEquipmentClasses:  ()                                   => ipcRenderer.invoke('graph:listEquipmentClasses'),
     upsertEquipmentClass:  (params: unknown, token?: string)    => ipcRenderer.invoke('graph:upsertEquipmentClass', params, token),
     deleteEquipmentClass:  (classCode: string, token?: string)  => ipcRenderer.invoke('graph:deleteEquipmentClass', classCode, token),
+    /** Batch 3（P2）：类 Excel 字典宽表批量原子保存 */
+    batchUpsertFields:     (input: { items: unknown[] }, token?: string) => ipcRenderer.invoke('graph:batchUpsertFields', input, token),
   },
   // ── CogniGraph Builder P0：字段字典（全局 field_code 注册表）────────────────
   dict: {
@@ -365,6 +371,12 @@ contextBridge.exposeInMainWorld('api', {
     estimateResidence:   (fieldCode: string, processCode?: string | null)         => ipcRenderer.invoke('historian:estimateResidence', fieldCode, processCode),
     // G8 历史相似工况检索（MASS）
     findSimilarEpisodes: (input: { processCode: string; fieldCode: string; tFrom: string; tTo: string; topK?: number }) => ipcRenderer.invoke('historian:findSimilarEpisodes', input),
+    /** Batch 1（P0）：一拖即喂文件智能分诊 */
+    triageDroppedFile: (input: { filePath: string; processCode?: string }) => ipcRenderer.invoke('historian:triageDroppedFile', input),
+    /** Batch 1（P0）：自由历史汇总表五段式剖析与三区预分类 */
+    profileSummaryTable: (input: { filePath: string; sheetName?: string; headerRowIndex?: number }) => ipcRenderer.invoke('historian:profileSummaryTable', input),
+    /** Batch 1（P0）：确认导入自由历史汇总表 */
+    importSummaryTable: (input: { filePath: string; sheetName?: string; headerRowIndex?: number; processCode?: string; batchName?: string; columns: Array<{ index: number; header: string; zone: 'input' | 'outcome' | 'ignored'; role?: string; unit?: string | null; fieldCode?: string | null }> }) => ipcRenderer.invoke('historian:importSummaryTable', input),
   },
   desensitization: {
     previewFull: (taskId: number) => ipcRenderer.invoke('desensitization:previewFull', taskId),
@@ -401,6 +413,9 @@ contextBridge.exposeInMainWorld('api', {
     getParameterBoundaryCards: (process_code: string) => ipcRenderer.invoke('rule:getParameterBoundaryCards', { process_code }),
     // V6.8 S6-2：边界矛盾检查（只读、提示不阻断）
     getBoundaryConflicts: (process_code: string) => ipcRenderer.invoke('rule:getBoundaryConflicts', { process_code }),
+    /** Batch 3（P2）：红线总表跨表原地保存与最近 5 任务试检 */
+    applyInlineBoundaryUpdate: (input: unknown) => ipcRenderer.invoke('rule:applyInlineBoundaryUpdate', input),
+    dryRunBoundaryOnRecentTasks: (input: unknown) => ipcRenderer.invoke('rule:dryRunBoundaryOnRecentTasks', input),
     exportConstraintRules: () => ipcRenderer.invoke('rule:exportConstraintRules'),
     previewConstraintRulesImport: () => ipcRenderer.invoke('rule:previewConstraintRulesImport'),
     importConstraintRules: (previewId: string, capabilityToken?: string, skipRows?: number[]) => ipcRenderer.invoke('rule:importConstraintRules', previewId, capabilityToken, skipRows),
@@ -567,6 +582,11 @@ contextBridge.exposeInMainWorld('api', {
     autoDetectPython: () => ipcRenderer.invoke('ml:autoDetectPython'),
     getBundleStatus: () => ipcRenderer.invoke('ml:getBundleStatus'),
     buildExe: () => ipcRenderer.invoke('ml:buildExe'),
+    /** Batch 2（P1）：探索轨 ML（EXPLORATORY_ONLY 隔离通道）与就地补填重复性限 r */
+    exploratoryOverview: (processCode?: string) => ipcRenderer.invoke('ml:exploratoryOverview', processCode ? { processCode } : {}),
+    exploratoryWhatIf: (input: { processCode?: string; inputs: Record<string, number>; targetValue?: number }) => ipcRenderer.invoke('ml:exploratoryWhatIf', input),
+    exploratorySimilar: (input: { processCode?: string; inputs: Record<string, number>; topK?: number }) => ipcRenderer.invoke('ml:exploratorySimilar', input),
+    saveRepeatabilityR: (input: { processCode: string; fieldCode: string; rValue: number; unit?: string | null; note?: string | null }) => ipcRenderer.invoke('ml:saveRepeatabilityR', input),
   },
   batchAlignment: {
     suggest: (input: unknown) => ipcRenderer.invoke('batchAlignment:suggest', input),

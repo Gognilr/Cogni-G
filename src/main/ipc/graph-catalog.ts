@@ -5,6 +5,8 @@ import type { UpsertEquipmentClassParams } from '../../repositories/graph-reposi
 import { ipcOk, ipcErr, type IpcResult } from '../ipc-result';
 import { getDatabase } from '../database';
 import { productionBatchAccessService } from '../../services/production-batch-access-service';
+import { z } from 'zod';
+import { parseIpcInput } from '../ipc-policy';
 
 type RequireGraphEdit = (capabilityToken?: string) => IpcResult<never> | null;
 
@@ -21,6 +23,48 @@ export function registerGraphCatalogHandlers(
   registerGraphAreaStageHandlers(ctx, requireGraphEdit);
   registerGraphProductHandlers(requireGraphEdit);
   registerGraphEquipmentHandlers(requireGraphEdit);
+  registerGraphBatchDictHandlers(requireGraphEdit);
+}
+
+/** Batch 3（P2）：类 Excel 字典宽表行内批量原子保存。 */
+function registerGraphBatchDictHandlers(requireGraphEdit: RequireGraphEdit): void {
+  const ItemSchema = z.object({
+    field_code: z.string().trim().min(1).max(128),
+    field_name: z.string().trim().min(1).max(256),
+    unit: z.string().max(64).nullable().optional(),
+    safe_range_min: z.number().finite().nullable().optional(),
+    safe_range_max: z.number().finite().nullable().optional(),
+    repeatability_r: z.number().finite().positive().nullable().optional(),
+    test_method: z.string().max(128).nullable().optional(),
+    description: z.string().max(500).nullable().optional(),
+  }).strict();
+  const BatchSchema = z.object({
+    items: z.array(ItemSchema).min(1).max(500),
+  }).strict();
+
+  ipcMain.handle('graph:batchUpsertFields', (_event, input: unknown, capabilityToken?: string) => {
+    const authErr = requireGraphEdit(capabilityToken);
+    if (authErr) return authErr;
+    const parsed = parseIpcInput(BatchSchema, input);
+    if (!parsed.ok) return parsed.result;
+    const db = getDatabase();
+    try {
+      const tx = db.transaction(() => {
+        let savedCount = 0;
+        for (const item of parsed.data.items) {
+          if (item.safe_range_min != null && item.safe_range_max != null && item.safe_range_min > item.safe_range_max) {
+            throw new Error(`字段 ${item.field_code} 区间不合法：下限不能大于上限`);
+          }
+          graphRepository.upsertField(item);
+          savedCount++;
+        }
+        return savedCount;
+      });
+      return ipcOk({ savedCount: tx() });
+    } catch (e) {
+      return ipcErr('BATCH_DICT_SAVE_FAILED', (e as Error).message);
+    }
+  });
 }
 
 
