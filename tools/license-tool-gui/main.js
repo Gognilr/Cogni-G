@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { pathToFileURL } = require('url');
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, powerMonitor } = require('electron');
 
 // 在开发态直接引用仓库里的 scripts/license-issuer.js；在打包态使用构建时随包打入的副本。
 const issuer = fs.existsSync(path.join(__dirname, 'license-issuer.js'))
@@ -177,12 +177,43 @@ function resolveDefaultKeyDir() {
 }
 
 // 支持测试或高级场景通过环境变量覆盖默认目录，不改变默认路径。
+const AUTO_LOCK_IDLE_MS = 15 * 60 * 1000;
 let currentKeyDir = '';
 let keySourceMode = 'external'; // 'embedded' | 'external'
 let unlockedPrivatePem = null;
+let autoLockTimer = null;
+
+function clearAutoLockTimer() {
+  if (autoLockTimer) {
+    clearTimeout(autoLockTimer);
+    autoLockTimer = null;
+  }
+}
 
 function clearUnlockedKey() {
+  clearAutoLockTimer();
   unlockedPrivatePem = null;
+}
+
+function lockEmbeddedKey(reason) {
+  const wasUnlocked = Boolean(unlockedPrivatePem);
+  clearUnlockedKey();
+  if (wasUnlocked && reason && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('lt:keyAutoLocked', {
+      reason,
+      env: inspectEnvironment(currentKeyDir),
+    });
+  }
+}
+
+function touchUnlockedActivity() {
+  if (!unlockedPrivatePem || keySourceMode !== 'embedded') return false;
+  clearAutoLockTimer();
+  autoLockTimer = setTimeout(() => {
+    lockEmbeddedKey('idle');
+  }, AUTO_LOCK_IDLE_MS);
+  if (typeof autoLockTimer.unref === 'function') autoLockTimer.unref();
+  return true;
 }
 
 function initCurrentKeyDir() {
@@ -258,6 +289,7 @@ function inspectEnvironment(keyDir) {
     keyMode: usingEmbedded ? 'embedded' : 'external',
     embeddedAvailable,
     keyLocked,
+    autoLockMinutes: Math.round(AUTO_LOCK_IDLE_MS / 60000),
     dirExists,
     privateExists,
     keyMatched,
@@ -402,6 +434,7 @@ function registerIpc() {
       const pem = keyVault.decryptPrivateKey(envelope, String(passphrase ?? ''), issuer.PRODUCTION_PUBLIC_KEY_B64);
       unlockedPrivatePem = pem;
       keySourceMode = 'embedded';
+      touchUnlockedActivity();
       return { ok: true, data: inspectEnvironment(currentKeyDir) };
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e) };
@@ -411,6 +444,10 @@ function registerIpc() {
   ipcMain.handle('lt:lockEmbeddedKey', () => {
     clearUnlockedKey();
     return { ok: true, data: inspectEnvironment(currentKeyDir) };
+  });
+
+  ipcMain.handle('lt:touchActivity', () => {
+    return { ok: true, data: { active: touchUnlockedActivity() } };
   });
 
   ipcMain.handle('lt:chooseKeyDir', async () => {
@@ -577,6 +614,7 @@ function registerIpc() {
         notes,
         privatePem: env.keyMode === 'embedded' ? unlockedPrivatePem : null,
       });
+      touchUnlockedActivity();
       return {
         ok: true,
         data: {
@@ -628,6 +666,7 @@ function registerIpc() {
         notes,
         privatePem: env.keyMode === 'embedded' ? unlockedPrivatePem : null,
       });
+      touchUnlockedActivity();
       return {
         ok: true,
         data: {
@@ -646,6 +685,8 @@ app.whenReady().then(() => {
   initCurrentKeyDir();
   registerIpc();
   createWindow();
+  powerMonitor.on('lock-screen', () => lockEmbeddedKey('screen-lock'));
+  powerMonitor.on('suspend', () => lockEmbeddedKey('suspend'));
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

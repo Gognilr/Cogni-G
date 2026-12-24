@@ -1099,6 +1099,27 @@
 
   async function init() {
     bindEvents();
+    let lastActivityPing = 0;
+    const pingActivity = () => {
+      if (!state.env || state.env.keyMode !== 'embedded' || !state.env.keyMatched) return;
+      const now = Date.now();
+      if (now - lastActivityPing < 30000) return;
+      lastActivityPing = now;
+      api.touchActivity();
+    };
+    ['pointerdown', 'keydown'].forEach(ev => {
+      document.addEventListener(ev, pingActivity, { passive: true, capture: true });
+    });
+    api.onKeyAutoLocked(payload => {
+      if (payload && payload.env) applyEnv(payload.env);
+      const reason = payload && payload.reason;
+      const msg = reason === 'screen-lock'
+        ? '系统已锁屏，内置签发私钥已自动锁定并从内存清除'
+        : reason === 'suspend'
+          ? '系统进入休眠，内置签发私钥已自动锁定并从内存清除'
+          : '空闲超时，内置签发私钥已自动锁定并从内存清除';
+      showToast(msg, '');
+    });
     const res = await api.getBootstrap();
     if (!res.ok) {
       showToast('初始化失败', 'err');

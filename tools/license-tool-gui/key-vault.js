@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const VAULT_SCHEMA = 'cogni-g-encrypted-key-v1';
 const KDF_PARAMS = { N: 32768, r: 8, p: 1, keyLen: 32 };
 const MAX_SCRYPT_MEM = 64 * 1024 * 1024;
+const MIN_PASSPHRASE_LENGTH = 16;
 
 function buildAad(expectedPublicKey) {
   return Buffer.from(`${VAULT_SCHEMA}:${expectedPublicKey}`, 'utf8');
@@ -27,8 +28,8 @@ function encryptPrivateKey(privatePem, passphrase, expectedPublicKey) {
   if (typeof privatePem !== 'string' || !privatePem.includes('PRIVATE KEY')) {
     throw new Error('待加密的私钥 PEM 内容无效');
   }
-  if (typeof passphrase !== 'string' || passphrase.length < 8) {
-    throw new Error('解锁口令长度不得少于 8 位');
+  if (typeof passphrase !== 'string' || passphrase.length < MIN_PASSPHRASE_LENGTH) {
+    throw new Error(`解锁口令长度不得少于 ${MIN_PASSPHRASE_LENGTH} 位`);
   }
   assertPrivateKeyMatches(privatePem, expectedPublicKey);
 
@@ -119,6 +120,7 @@ function decryptPrivateKey(envelope, passphrase, expectedPublicKey) {
 
 module.exports = {
   VAULT_SCHEMA,
+  MIN_PASSPHRASE_LENGTH,
   encryptPrivateKey,
   decryptPrivateKey,
   assertPrivateKeyMatches,

@@ -7,6 +7,12 @@ contextBridge.exposeInMainWorld('licenseToolApi', {
   checkEnv: () => ipcRenderer.invoke('lt:checkEnv'),
   unlockEmbeddedKey: (passphrase) => ipcRenderer.invoke('lt:unlockEmbeddedKey', passphrase),
   lockEmbeddedKey: () => ipcRenderer.invoke('lt:lockEmbeddedKey'),
+  touchActivity: () => ipcRenderer.invoke('lt:touchActivity'),
+  onKeyAutoLocked: (handler) => {
+    const cb = (_event, payload) => handler(payload);
+    ipcRenderer.on('lt:keyAutoLocked', cb);
+    return () => ipcRenderer.removeListener('lt:keyAutoLocked', cb);
+  },
   chooseKeyDir: () => ipcRenderer.invoke('lt:chooseKeyDir'),
   resetKeyDir: () => ipcRenderer.invoke('lt:resetKeyDir'),
   openKeyDir: () => ipcRenderer.invoke('lt:openKeyDir'),
