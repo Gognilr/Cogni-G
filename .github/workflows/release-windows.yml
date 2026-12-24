@@ -50,25 +50,42 @@ jobs:
       - name: Clean locked Node install
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           npm ci
           npm --prefix CdpGateway ci
 
       - name: Runtime audits must have no high findings
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           npm audit --omit=dev --audit-level=high
           npm --prefix CdpGateway audit --omit=dev --audit-level=high
 
       - name: Prepare hash-verified wheelhouse
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          # windows-2022 镜像预装的 Python 3.11.9 可能自带更高版本 pip，需钉回工具链契约版本 24.0
+          & "$env:COGNIG_PYTHON_EXE" -m pip install --disable-pip-version-check --no-input --force-reinstall "pip==24.0"
           npm run ml:wheelhouse:prepare -- --python "$env:COGNIG_PYTHON_EXE" --wheelhouse "$env:COGNIG_ML_WHEELHOUSE"
           & "$env:COGNIG_PYTHON_EXE" -m venv ml\.venv
           & "ml\.venv\Scripts\python.exe" -m pip install --no-index --find-links "$env:COGNIG_ML_WHEELHOUSE" --require-hashes --only-binary=:all: --no-cache-dir -r ml\requirements.lock
 
       - name: Verify the full release candidate commit once
         shell: pwsh
-        run: node scripts/ci-evidence-runner.js --layer release-candidate --output .ci-evidence/release-candidate.json -- npm.cmd run verify:nightly
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $python = (Resolve-Path -LiteralPath 'ml\.venv\Scripts\python.exe').Path
+          # Nightly checks use both named interpreter overrides and bare python subprocesses.
+          $env:Path = "$(Split-Path -Parent $python);$env:Path"
+          $env:PYTHON = $python
+          $env:COGNIG_PYTHON = $python
+          $env:COGNIG_TEST_ML_PYTHON = $python
+          node scripts/ci-evidence-runner.js --layer release-candidate --output .ci-evidence/release-candidate.json -- npm.cmd run verify:nightly
 
       - name: Bind release to the successful commit evidence
         shell: pwsh
