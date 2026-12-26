@@ -182,6 +182,7 @@ let currentKeyDir = '';
 let keySourceMode = 'external'; // 'embedded' | 'external'
 let unlockedPrivatePem = null;
 let autoLockTimer = null;
+let idleDeadline = 0; // monotonic, independent of changes to the system clock
 
 function clearAutoLockTimer() {
   if (autoLockTimer) {
@@ -193,6 +194,7 @@ function clearAutoLockTimer() {
 function clearUnlockedKey() {
   clearAutoLockTimer();
   unlockedPrivatePem = null;
+  idleDeadline = 0;
 }
 
 function lockEmbeddedKey(reason) {
@@ -206,14 +208,31 @@ function lockEmbeddedKey(reason) {
   }
 }
 
-function touchUnlockedActivity() {
-  if (!unlockedPrivatePem || keySourceMode !== 'embedded') return false;
+function activeEmbeddedPem() {
+  if (unlockedPrivatePem && performance.now() >= idleDeadline) lockEmbeddedKey('idle');
+  return unlockedPrivatePem;
+}
+
+// This guard also runs synchronously before each privileged write. A delayed
+// timer (sleep or a busy event loop) must never grant an extra signing window.
+function keyForSigning(mode) {
+  if (mode !== 'embedded') return null; // the explicit external-key workflow
+  const pem = activeEmbeddedPem();
+  if (!pem) throw new Error('签发私钥已锁定，请重新输入口令。');
+  return pem;
+}
+
+function armIdleLock() {
+  idleDeadline = performance.now() + AUTO_LOCK_IDLE_MS;
   clearAutoLockTimer();
   autoLockTimer = setTimeout(() => {
     lockEmbeddedKey('idle');
   }, AUTO_LOCK_IDLE_MS);
   if (typeof autoLockTimer.unref === 'function') autoLockTimer.unref();
-  return true;
+}
+
+function touchUnlockedActivity() {
+  if (keySourceMode === 'embedded' && activeEmbeddedPem()) armIdleLock();
 }
 
 function initCurrentKeyDir() {
@@ -234,22 +253,25 @@ function initCurrentKeyDir() {
 
 function inspectEnvironment(keyDir) {
   const embeddedAvailable = hasEmbeddedKey();
-  const usingEmbedded = keySourceMode === 'embedded' && embeddedAvailable;
+  const usingEmbedded = keySourceMode === 'embedded'; // never silently fall back to an external key
   const dirExists = fs.existsSync(keyDir);
   const privateFile = path.join(keyDir, 'license_private.pem');
-  const privateExists = usingEmbedded ? true : fs.existsSync(privateFile);
+  const privateExists = usingEmbedded ? embeddedAvailable : fs.existsSync(privateFile);
   let keyMatched = false;
   let keyLocked = false;
   let keyError = '';
   let actualPublicKey = '';
 
   if (usingEmbedded) {
-    if (unlockedPrivatePem) {
+    if (!embeddedAvailable) clearUnlockedKey();
+    const pem = activeEmbeddedPem();
+    if (pem) {
       try {
-        actualPublicKey = keyVault.assertPrivateKeyMatches(unlockedPrivatePem, issuer.PRODUCTION_PUBLIC_KEY_B64);
+        actualPublicKey = keyVault.assertPrivateKeyMatches(pem, issuer.PRODUCTION_PUBLIC_KEY_B64);
         keyMatched = true;
       } catch (e) {
         clearUnlockedKey();
+        keyLocked = true;
         keyError = e instanceof Error ? e.message : String(e);
       }
     } else {
@@ -393,6 +415,16 @@ function createWindow() {
   });
 
   mainWindow.setMenuBarVisibility(false);
+  // Only input delivered to this native window refreshes its deadline; reads,
+  // background rendering and synthetic DOM events do not count as use.
+  mainWindow.webContents.on('before-input-event', (_event, input) => {
+    if (input.type === 'keyDown' && !input.isAutoRepeat) touchUnlockedActivity();
+  });
+  mainWindow.webContents.on('before-mouse-event', (_event, mouse) => {
+    if (mouse.type === 'mouseDown') touchUnlockedActivity();
+  });
+  mainWindow.webContents.on('render-process-gone', clearUnlockedKey);
+  mainWindow.once('closed', clearUnlockedKey);
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (!assertLocalEntry(url, entryUrl)) event.preventDefault();
@@ -431,10 +463,10 @@ function registerIpc() {
     try {
       if (!hasEmbeddedKey()) throw new Error('当前版本未内置加密私钥');
       const envelope = JSON.parse(fs.readFileSync(EMBEDDED_KEY_PATH, 'utf8'));
-      const pem = keyVault.decryptPrivateKey(envelope, String(passphrase ?? ''), issuer.PRODUCTION_PUBLIC_KEY_B64);
+      const pem = keyVault.decryptPrivateKey(envelope, passphrase, issuer.PRODUCTION_PUBLIC_KEY_B64);
       unlockedPrivatePem = pem;
       keySourceMode = 'embedded';
-      touchUnlockedActivity();
+      armIdleLock();
       return { ok: true, data: inspectEnvironment(currentKeyDir) };
     } catch (e) {
       return { ok: false, error: e instanceof Error ? e.message : String(e) };
@@ -444,10 +476,6 @@ function registerIpc() {
   ipcMain.handle('lt:lockEmbeddedKey', () => {
     clearUnlockedKey();
     return { ok: true, data: inspectEnvironment(currentKeyDir) };
-  });
-
-  ipcMain.handle('lt:touchActivity', () => {
-    return { ok: true, data: { active: touchUnlockedActivity() } };
   });
 
   ipcMain.handle('lt:chooseKeyDir', async () => {
@@ -612,9 +640,8 @@ function registerIpc() {
         payload,
         expectedPublicKey: issuer.PRODUCTION_PUBLIC_KEY_B64,
         notes,
-        privatePem: env.keyMode === 'embedded' ? unlockedPrivatePem : null,
+        privatePem: keyForSigning(env.keyMode),
       });
-      touchUnlockedActivity();
       return {
         ok: true,
         data: {
@@ -664,9 +691,8 @@ function registerIpc() {
         payload,
         expectedPublicKey: issuer.PRODUCTION_PUBLIC_KEY_B64,
         notes,
-        privatePem: env.keyMode === 'embedded' ? unlockedPrivatePem : null,
+        privatePem: keyForSigning(env.keyMode),
       });
-      touchUnlockedActivity();
       return {
         ok: true,
         data: {

@@ -1099,17 +1099,6 @@
 
   async function init() {
     bindEvents();
-    let lastActivityPing = 0;
-    const pingActivity = () => {
-      if (!state.env || state.env.keyMode !== 'embedded' || !state.env.keyMatched) return;
-      const now = Date.now();
-      if (now - lastActivityPing < 30000) return;
-      lastActivityPing = now;
-      api.touchActivity();
-    };
-    ['pointerdown', 'keydown'].forEach(ev => {
-      document.addEventListener(ev, pingActivity, { passive: true, capture: true });
-    });
     api.onKeyAutoLocked(payload => {
       if (payload && payload.env) applyEnv(payload.env);
       const reason = payload && payload.reason;

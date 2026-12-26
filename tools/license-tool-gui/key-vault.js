@@ -11,6 +11,13 @@ const KDF_PARAMS = { N: 32768, r: 8, p: 1, keyLen: 32 };
 const MAX_SCRYPT_MEM = 64 * 1024 * 1024;
 const MIN_PASSPHRASE_LENGTH = 16;
 
+// Count Unicode code points, not UTF-16 units. Never trim or normalize a secret.
+function assertVaultPassphrase(passphrase) {
+  if (typeof passphrase !== 'string' || Array.from(passphrase).length < MIN_PASSPHRASE_LENGTH) {
+    throw new Error(`解锁口令长度不得少于 ${MIN_PASSPHRASE_LENGTH} 位`);
+  }
+}
+
 function buildAad(expectedPublicKey) {
   return Buffer.from(`${VAULT_SCHEMA}:${expectedPublicKey}`, 'utf8');
 }
@@ -28,9 +35,7 @@ function encryptPrivateKey(privatePem, passphrase, expectedPublicKey) {
   if (typeof privatePem !== 'string' || !privatePem.includes('PRIVATE KEY')) {
     throw new Error('待加密的私钥 PEM 内容无效');
   }
-  if (typeof passphrase !== 'string' || passphrase.length < MIN_PASSPHRASE_LENGTH) {
-    throw new Error(`解锁口令长度不得少于 ${MIN_PASSPHRASE_LENGTH} 位`);
-  }
+  assertVaultPassphrase(passphrase);
   assertPrivateKeyMatches(privatePem, expectedPublicKey);
 
   const salt = crypto.randomBytes(32);
@@ -74,9 +79,7 @@ function decryptPrivateKey(envelope, passphrase, expectedPublicKey) {
   if (envelope.public_key_b64 !== expectedPublicKey) {
     throw new Error('内置加密密钥对应的公钥与当前客户端不匹配');
   }
-  if (typeof passphrase !== 'string' || !passphrase.length) {
-    throw new Error('请输入解锁口令');
-  }
+  assertVaultPassphrase(passphrase);
   const p = envelope.kdf_params || {};
   const N = Number(p.N);
   const r = Number(p.r);
