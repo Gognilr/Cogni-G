@@ -17,6 +17,15 @@ var _pgSearchMatches = [];    // 画布搜索命中的节点 ID 列表
 var _pgSearchIndex = -1;      // 当前定位的命中索引
 var _pgSearchHighlightTimer = null;
 var _pgSearchHighlightPrev = null; // { nodeId, stroke, strokeWidth }
+// B3-1（OPT-14 远期）：大图框选多选、批量对齐/分布与可折叠小地图状态
+var _pgRubberbandMode = false;
+var _pgMultiSelectedIds = [];
+var _pgMultiSelectPrevStyles = {}; // { nodeId: { stroke, strokeWidth } }
+var _pgMinimapVisible = false;
+var _pgMinimapUserToggled = false;
+var _pgMinimapMeta = null;
+var _pgMinimapRafId = null;
+var _PG_MINIMAP_AUTO_NODE_THRESHOLD = 24;
 var _pgPendingChanges = {};   // 待保存变更 Map { nodeId: { x, y, display_name, ... } }
 var _pgCtxMenu = null;        // 右键菜单 DOM 元素（只保留一个）
 // 阶段 A：当前选中的工艺过滤（''=全量）
@@ -171,6 +180,12 @@ window['leave_page-process-graph'] = function () {
   _pgClearSearchHighlight();
   _pgSearchMatches = [];
   _pgSearchIndex = -1;
+  if (typeof _pgClearMultiSelection === 'function') _pgClearMultiSelection();
+  _pgRubberbandMode = false;
+  _pgMinimapVisible = false;
+  _pgMinimapUserToggled = false;
+  _pgMinimapMeta = null;
+  if (_pgMinimapRafId) { cancelAnimationFrame(_pgMinimapRafId); _pgMinimapRafId = null; }
   _pgPendingChanges = {};
   // 离开工艺组态中心 → 清除会话级编辑 token（用户要求：停留期间验证一次即可，
   // 离开后重入需重新验证）。函数定义在下方，这里通过 window 引用调用以规避声明顺序。
@@ -300,6 +315,12 @@ async function renderProcessGraph() {
   _pgClearSearchHighlight();
   _pgSearchMatches = [];
   _pgSearchIndex = -1;
+  if (typeof _pgClearMultiSelection === 'function') _pgClearMultiSelection();
+  _pgRubberbandMode = false;
+  _pgMinimapVisible = false;
+  _pgMinimapUserToggled = false;
+  _pgMinimapMeta = null;
+  if (_pgMinimapRafId) { cancelAnimationFrame(_pgMinimapRafId); _pgMinimapRafId = null; }
   _pgPendingChanges = {};
   document.removeEventListener('keydown', _pgKeyHandler);
   _pgOverlaySnapshotId = null;
@@ -406,6 +427,18 @@ async function renderProcessGraph() {
         '<div id="pgEditTools" data-pg-view-modes="config" data-pg-edit-only="true" style="display:none;gap:6px;align-items:center;flex-wrap:wrap;row-gap:6px">' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.undo') + ' title="' + t('撤销 (Ctrl+Z)') + '" id="pgUndoBtn">' + t('↩ 撤销') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.redo') + ' title="' + t('重做 (Ctrl+Y)') + '" id="pgRedoBtn">' + t('↪ 重做') + '</button>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('pg.toggleRubberband') + ' title="' + t('开启/关闭框选多选（拖拽空白区拉框选中多个节点，或按住 Shift 点击节点）') + '" id="pgRubberbandBtn" aria-pressed="false">' + t('框选') + '</button>' +
+          '<div id="pgBatchAlignBar" class="pg-batch-align-bar">' +
+            '<span id="pgSelectedCount" style="font-size:calc(10px * var(--font-scale));color:var(--color-text-secondary,#94A1B5);padding:0 4px"></span>' +
+            '<button class="btn btn-outline btn-xs" ' + gwAction('pg.alignNodes', 'left') + ' title="' + t('左对齐') + '">' + t('左对齐') + '</button>' +
+            '<button class="btn btn-outline btn-xs" ' + gwAction('pg.alignNodes', 'right') + ' title="' + t('右对齐') + '">' + t('右对齐') + '</button>' +
+            '<button class="btn btn-outline btn-xs" ' + gwAction('pg.alignNodes', 'top') + ' title="' + t('顶对齐') + '">' + t('顶对齐') + '</button>' +
+            '<button class="btn btn-outline btn-xs" ' + gwAction('pg.alignNodes', 'bottom') + ' title="' + t('底对齐') + '">' + t('底对齐') + '</button>' +
+            '<button class="btn btn-outline btn-xs" ' + gwAction('pg.alignNodes', 'centerX') + ' title="' + t('水平居中') + '">' + t('水平居中') + '</button>' +
+            '<button class="btn btn-outline btn-xs" ' + gwAction('pg.alignNodes', 'centerY') + ' title="' + t('垂直居中') + '">' + t('垂直居中') + '</button>' +
+            '<button class="btn btn-outline btn-xs" ' + gwAction('pg.alignNodes', 'distributeH') + ' title="' + t('水平等距分布（至少选中 3 个节点）') + '">' + t('水平分布') + '</button>' +
+            '<button class="btn btn-outline btn-xs" ' + gwAction('pg.alignNodes', 'distributeV') + ' title="' + t('垂直等距分布（至少选中 3 个节点）') + '">' + t('垂直分布') + '</button>' +
+          '</div>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.toggleStencil') + ' title="' + t('显示/隐藏组件坞') + '" id="pgStencilToggleBtn">' + t('组件坞') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.addNodeDialog') + ' title="' + t('手动添加节点（对话框）') + '">' + t('＋ 节点') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.openCodeRuleEditor') + ' title="' + t('配置位号自动生成规则') + '" style="display:inline-flex;align-items:center;gap:6px">' + icon('settings',{size:12}) + ' ' + t('编号规则') + '</button>' +
@@ -478,7 +511,19 @@ async function renderProcessGraph() {
             '<button class="pg-zoom-btn" ' + gwAction('pg.zoomOut') + ' title="' + t('缩小') + '" aria-label="' + t('缩小') + '">' + icon('minus', { size: 15 }) + '</button>' +
             '<button class="pg-zoom-btn pg-zoom-btn-wide" ' + gwAction('pg.zoomFit') + ' title="' + t('适应窗口') + '" aria-label="' + t('适应窗口') + '">' + t('适应') + '</button>' +
             '<button class="pg-zoom-btn pg-zoom-btn-wide" ' + gwAction('pg.zoomReset') + ' title="' + t('实际大小') + '" aria-label="' + t('实际大小') + '">100%</button>' +
+            '<button id="pgMinimapBtn" class="pg-zoom-btn pg-zoom-btn-wide" ' + gwAction('pg.toggleMinimap') + ' title="' + t('展开或收起画布小地图') + '" aria-label="' + t('展开或收起画布小地图') + '" aria-pressed="false">' + t('小地图') + '</button>' +
             '<button id="pgFullscreenBtn" class="pg-zoom-btn pg-zoom-btn-wide" ' + gwAction('pg.toggleCanvasFullscreen') + ' title="' + t('全屏查看画布与节点详情（Esc 退出）') + '" aria-label="' + t('全屏查看画布与节点详情（Esc 退出）') + '" aria-pressed="false">' + t('全屏') + '</button>' +
+          '</div>' +
+          // B3-1（OPT-14 远期）：框选透明矩形 + 可折叠小地图浮窗
+          '<div id="pgRubberbandBox" class="pg-rubberband-box" aria-hidden="true"></div>' +
+          '<div id="pgMinimapPanel" class="pg-minimap-panel" aria-label="' + t('画布小地图') + '">' +
+            '<div class="pg-minimap-header">' +
+              '<span>' + t('小地图') + '</span>' +
+              '<button type="button" class="pg-zoom-btn" style="min-width:20px;height:20px;padding:0 4px" ' + gwAction('pg.toggleMinimap') + ' title="' + t('收起小地图') + '" aria-label="' + t('收起小地图') + '">×</button>' +
+            '</div>' +
+            '<div id="pgMinimapBody" class="pg-minimap-body">' +
+              '<svg id="pgMinimapSvg" class="pg-minimap-svg" viewBox="0 0 196 118" preserveAspectRatio="none"></svg>' +
+            '</div>' +
           '</div>' +
           // #5(c)：空状态覆盖层（绝对定位于画布之上）。空状态改用它显示，**绝不替换 #pgCanvas 的 innerHTML**——
           //         后者会销毁 X6 挂载 DOM，导致此后切换工艺时 addNode 加进坏掉的图、整页白屏（须刷新才恢复）。
@@ -542,6 +587,11 @@ async function renderProcessGraph() {
     _pgCanvasWrap.addEventListener('dragover', pgCanvasDragOver);
     _pgCanvasWrap.addEventListener('drop', pgCanvasDrop);
     _pgCanvasWrap.addEventListener('dragleave', pgCanvasDragLeave);
+    _pgBindRubberbandEvents(_pgCanvasWrap);
+  }
+  var _pgMinimapBodyEl = document.getElementById('pgMinimapBody');
+  if (_pgMinimapBodyEl) {
+    _pgBindMinimapEvents(_pgMinimapBodyEl);
   }
   var _pgSearchInputEl = document.getElementById('pgCanvasSearchInput');
   if (_pgSearchInputEl) {
@@ -667,16 +717,26 @@ async function _pgInitGraph() {
         if (view && typeof view.updateLabels === 'function') view.updateLabels();
       });
     });
+    _pgScheduleMinimapRender();
+  });
+  _pgGraph.on('translate', function () {
+    _pgScheduleMinimapRender();
   });
 
-  // ── 节点点击事件 → 默认打开宽屏 4-Tab 详情抽屉（DXF 候选节点仍走经典窄栏）────
+  // ── 节点点击事件 → 编辑态 Shift 多选 / 默认打开宽屏 4-Tab 详情抽屉（DXF 候选节点仍走经典窄栏）────
   _pgGraph.on('node:click', function (params) {
     var cell = params.node || (params.e && params.cell);
     if (!cell) return;
-    // B4修复：重置 panning 状态，防止 autoResize 触发后 panning 状态锁住后续点击
+    if (_pgEditMode && params && params.e && params.e.shiftKey) {
+      _pgToggleMultiSelectNode(cell.id);
+      return;
+    }
+    // B4修复：重置 panning 状态，防止 autoResize 触发后 panning 状态锁住后续点击（框选模式保持禁用平移）
     try {
-      _pgGraph.disablePanning();
-      _pgGraph.enablePanning();
+      if (!_pgRubberbandMode) {
+        _pgGraph.disablePanning();
+        _pgGraph.enablePanning();
+      }
     } catch (e) { /* X6 版本差异忽略 */ }
     var isDxfCand = _pgDxfCandidateNodes.some(function (c) { return c.temp_id === cell.id; });
     _pgSelectNode(cell.id).then(function () {
@@ -702,10 +762,13 @@ async function _pgInitGraph() {
     if (params && params.e) _pgMoveNodeTooltip(params.e);
   });
 
-  // 点击空白处：收起详情面板
+  // 点击空白处：收起详情面板（编辑态非框选时同步清空多选）
   _pgGraph.on('blank:click', function () {
     _pgCloseDetailPanel();
     _pgSelectedNodeId = null;
+    if (_pgEditMode && !_pgRubberbandMode && _pgMultiSelectedIds.length > 0) {
+      _pgClearMultiSelection();
+    }
   });
 
   // #5(a)：若已配置「默认工艺」，进入页面即过滤到它（避免「全部工艺」节点重叠一团）；
@@ -815,6 +878,12 @@ async function _pgLoadAndRender() {
 
     // 工程图标题栏 + 图例（有节点时显示）
     _pgUpdateTitleBlock(nodes.length, edges.length);
+    // B3-1（OPT-14 远期）：大图场景（节点数 >= 24）默认展开小地图；否则按用户开关态同步
+    if (!_pgMinimapUserToggled) {
+      _pgMinimapVisible = nodes.length >= _PG_MINIMAP_AUTO_NODE_THRESHOLD;
+    }
+    _pgSyncMinimapVisibility();
+    _pgScheduleMinimapRender();
 
     // 跨页跳转：消费来自「任务数据编辑」页的待选中节点
     if (window._pgPendingSelectNodeId) {
@@ -2289,6 +2358,7 @@ window.pgEnterEditMode = async function () {
     _pgPendingChanges[node.id].y = pos.y;
 
     _pgRefreshSaveBtn();
+    _pgScheduleMinimapRender();
   });
 
   // 右键菜单（节点上右键）
@@ -2350,6 +2420,8 @@ function _pgLeaveEditMode() {
   _pgUndoStack = [];
   _pgRedoStack = [];
   _pgPendingChanges = {};
+  _pgSetRubberbandMode(false);
+  _pgClearMultiSelection();
   _pgUpdateUndoRedoButtons();
   // 注：不在此清除 token 缓存。用户要求"停留在工艺组态中心期间验证一次即可"，
   // 切换画布只读/编辑模式不应让会话 token 失效；token 仅在「离开本页面」时清除
@@ -2815,10 +2887,29 @@ window.pgUndo = function () {
       _pgRedoStack.push({ type: 'rename', nodeId: op.nodeId, prevName: op.prevName, nextName: nextName });
       if (_pgRedoStack.length > 20) _pgRedoStack.shift();
     }
+  } else if (op.type === 'batch_move' && Array.isArray(op.moves)) {
+    var redoMoves = [];
+    for (var bmi = 0; bmi < op.moves.length; bmi++) {
+      var mv = op.moves[bmi];
+      var bnode = _pgGraph.getCellById(mv.nodeId);
+      if (!bnode) continue;
+      bnode.setPosition(mv.prevX, mv.prevY);
+      var bnd = bnode.getData() || {};
+      bnode.setData(Object.assign({}, bnd, { x: mv.prevX, y: mv.prevY }));
+      if (!_pgPendingChanges[mv.nodeId]) _pgPendingChanges[mv.nodeId] = {};
+      _pgPendingChanges[mv.nodeId].x = mv.prevX;
+      _pgPendingChanges[mv.nodeId].y = mv.prevY;
+      redoMoves.push(mv);
+    }
+    if (redoMoves.length) {
+      _pgRedoStack.push({ type: 'batch_move', moves: redoMoves });
+      if (_pgRedoStack.length > 20) _pgRedoStack.shift();
+    }
   }
 
   _pgRefreshSaveBtn();
   _pgUpdateUndoRedoButtons();
+  _pgScheduleMinimapRender();
 };
 
 window.pgRedo = function () {
@@ -2850,11 +2941,489 @@ window.pgRedo = function () {
       _pgUndoStack.push({ type: 'rename', nodeId: op.nodeId, prevName: op.prevName, nextName: op.nextName });
       if (_pgUndoStack.length > 20) _pgUndoStack.shift();
     }
+  } else if (op.type === 'batch_move' && Array.isArray(op.moves)) {
+    var undoMoves = [];
+    for (var rmi = 0; rmi < op.moves.length; rmi++) {
+      var rmv = op.moves[rmi];
+      var rbnode = _pgGraph.getCellById(rmv.nodeId);
+      if (!rbnode) continue;
+      rbnode.setPosition(rmv.nextX, rmv.nextY);
+      var rbnd = rbnode.getData() || {};
+      rbnode.setData(Object.assign({}, rbnd, { x: rmv.nextX, y: rmv.nextY }));
+      if (!_pgPendingChanges[rmv.nodeId]) _pgPendingChanges[rmv.nodeId] = {};
+      _pgPendingChanges[rmv.nodeId].x = rmv.nextX;
+      _pgPendingChanges[rmv.nodeId].y = rmv.nextY;
+      undoMoves.push(rmv);
+    }
+    if (undoMoves.length) {
+      _pgUndoStack.push({ type: 'batch_move', moves: undoMoves });
+      if (_pgUndoStack.length > 20) _pgUndoStack.shift();
+    }
   }
 
   _pgRefreshSaveBtn();
   _pgUpdateUndoRedoButtons();
+  _pgScheduleMinimapRender();
 };
+
+// ── B3-1（OPT-14 远期）：大图框选多选、批量对齐/分布与可折叠小地图 ─────────────
+/**
+ * 纯几何计算：输入 [{ id, x, y, width, height }] 与对齐/分布模式，返回目标坐标列表。
+ * 模式：left | right | top | bottom | centerX | centerY | distributeH | distributeV
+ */
+function _pgComputeBatchAlign(items, mode) {
+  if (!Array.isArray(items) || items.length < 2) return [];
+  var norm = items.map(function (it) {
+    return {
+      id: it.id,
+      x: Number(it.x) || 0,
+      y: Number(it.y) || 0,
+      width: Math.max(1, Number(it.width) || 120),
+      height: Math.max(1, Number(it.height) || 56),
+    };
+  });
+  var minX = Math.min.apply(null, norm.map(function (i) { return i.x; }));
+  var maxRight = Math.max.apply(null, norm.map(function (i) { return i.x + i.width; }));
+  var minY = Math.min.apply(null, norm.map(function (i) { return i.y; }));
+  var maxBottom = Math.max.apply(null, norm.map(function (i) { return i.y + i.height; }));
+
+  if (mode === 'left') {
+    return norm.map(function (i) { return { id: i.id, x: Math.round(minX), y: Math.round(i.y) }; });
+  }
+  if (mode === 'right') {
+    return norm.map(function (i) { return { id: i.id, x: Math.round(maxRight - i.width), y: Math.round(i.y) }; });
+  }
+  if (mode === 'top') {
+    return norm.map(function (i) { return { id: i.id, x: Math.round(i.x), y: Math.round(minY) }; });
+  }
+  if (mode === 'bottom') {
+    return norm.map(function (i) { return { id: i.id, x: Math.round(i.x), y: Math.round(maxBottom - i.height) }; });
+  }
+  if (mode === 'centerX') {
+    var cx = (minX + maxRight) / 2;
+    return norm.map(function (i) { return { id: i.id, x: Math.round(cx - i.width / 2), y: Math.round(i.y) }; });
+  }
+  if (mode === 'centerY') {
+    var cy = (minY + maxBottom) / 2;
+    return norm.map(function (i) { return { id: i.id, x: Math.round(i.x), y: Math.round(cy - i.height / 2) }; });
+  }
+  if (mode === 'distributeH') {
+    if (norm.length < 3) return [];
+    var sortedH = norm.slice().sort(function (a, b) { return a.x - b.x || a.y - b.y; });
+    var totalW = sortedH.reduce(function (s, i) { return s + i.width; }, 0);
+    var spanH = (sortedH[sortedH.length - 1].x + sortedH[sortedH.length - 1].width) - sortedH[0].x;
+    var gapH = (spanH - totalW) / (sortedH.length - 1);
+    var curX = sortedH[0].x;
+    return sortedH.map(function (i, idx) {
+      var targetX = idx === 0 ? i.x : (idx === sortedH.length - 1 ? i.x : curX);
+      curX = targetX + i.width + gapH;
+      return { id: i.id, x: Math.round(targetX), y: Math.round(i.y) };
+    });
+  }
+  if (mode === 'distributeV') {
+    if (norm.length < 3) return [];
+    var sortedV = norm.slice().sort(function (a, b) { return a.y - b.y || a.x - b.x; });
+    var totalH = sortedV.reduce(function (s, i) { return s + i.height; }, 0);
+    var spanV = (sortedV[sortedV.length - 1].y + sortedV[sortedV.length - 1].height) - sortedV[0].y;
+    var gapV = (spanV - totalH) / (sortedV.length - 1);
+    var curY = sortedV[0].y;
+    return sortedV.map(function (i, idx) {
+      var targetY = idx === 0 ? i.y : (idx === sortedV.length - 1 ? i.y : curY);
+      curY = targetY + i.height + gapV;
+      return { id: i.id, x: Math.round(i.x), y: Math.round(targetY) };
+    });
+  }
+  return [];
+}
+window._pgComputeBatchAlign = _pgComputeBatchAlign;
+
+function _pgApplyMultiSelectionVisuals() {
+  if (!_pgGraph) return;
+  // 先恢复不再选中的节点样式
+  Object.keys(_pgMultiSelectPrevStyles).forEach(function (nid) {
+    if (_pgMultiSelectedIds.indexOf(nid) === -1) {
+      var prev = _pgMultiSelectPrevStyles[nid];
+      var cell = _pgGraph.getCellById(nid);
+      if (cell && typeof cell.attr === 'function' && prev) {
+        try {
+          cell.attr('body/stroke', prev.stroke);
+          cell.attr('body/strokeWidth', prev.strokeWidth);
+        } catch (_) { /* ignore */ }
+      }
+      delete _pgMultiSelectPrevStyles[nid];
+    }
+  });
+  // 高亮新选中的节点
+  _pgMultiSelectedIds.forEach(function (nid) {
+    var cell = _pgGraph.getCellById(nid);
+    if (!cell || typeof cell.attr !== 'function') return;
+    if (!_pgMultiSelectPrevStyles[nid]) {
+      var os = cell.attr('body/stroke');
+      var ow = cell.attr('body/strokeWidth');
+      _pgMultiSelectPrevStyles[nid] = {
+        stroke: os != null ? os : '#334155',
+        strokeWidth: ow != null ? ow : 1.5,
+      };
+    }
+    try {
+      cell.attr('body/stroke', '#3B82F6');
+      cell.attr('body/strokeWidth', 3);
+    } catch (_) { /* ignore */ }
+  });
+  _pgUpdateBatchAlignBar();
+  _pgScheduleMinimapRender();
+}
+
+function _pgClearMultiSelection() {
+  _pgMultiSelectedIds = [];
+  if (_pgGraph) {
+    Object.keys(_pgMultiSelectPrevStyles).forEach(function (nid) {
+      var prev = _pgMultiSelectPrevStyles[nid];
+      var cell = _pgGraph.getCellById(nid);
+      if (cell && typeof cell.attr === 'function' && prev) {
+        try {
+          cell.attr('body/stroke', prev.stroke);
+          cell.attr('body/strokeWidth', prev.strokeWidth);
+        } catch (_) { /* ignore */ }
+      }
+    });
+  }
+  _pgMultiSelectPrevStyles = {};
+  _pgUpdateBatchAlignBar();
+  _pgScheduleMinimapRender();
+}
+
+function _pgSetMultiSelection(ids) {
+  var unique = [];
+  var seen = {};
+  (Array.isArray(ids) ? ids : []).forEach(function (id) {
+    var sid = String(id || '');
+    if (!sid || seen[sid]) return;
+    if (_pgDxfCandidateNodes.some(function (c) { return c.temp_id === sid; })) return;
+    seen[sid] = true;
+    unique.push(sid);
+  });
+  _pgMultiSelectedIds = unique;
+  _pgApplyMultiSelectionVisuals();
+}
+
+function _pgToggleMultiSelectNode(nodeId) {
+  if (!_pgEditMode) return;
+  var sid = String(nodeId || '');
+  if (!sid) return;
+  if (_pgDxfCandidateNodes.some(function (c) { return c.temp_id === sid; })) return;
+  var next = _pgMultiSelectedIds.slice();
+  var idx = next.indexOf(sid);
+  if (idx === -1) next.push(sid);
+  else next.splice(idx, 1);
+  _pgSetMultiSelection(next);
+}
+
+function _pgUpdateBatchAlignBar() {
+  var bar = document.getElementById('pgBatchAlignBar');
+  var cnt = document.getElementById('pgSelectedCount');
+  if (!bar) return;
+  var n = _pgMultiSelectedIds.length;
+  var show = _pgEditMode && n >= 2;
+  bar.style.display = show ? 'inline-flex' : 'none';
+  if (cnt) cnt.textContent = t('已选 {count} 个', { count: n });
+}
+
+function _pgSetRubberbandMode(enabled) {
+  var next = Boolean(enabled) && _pgEditMode;
+  _pgRubberbandMode = next;
+  var btn = document.getElementById('pgRubberbandBtn');
+  if (btn) {
+    btn.className = 'btn btn-sm ' + (next ? 'btn-primary' : 'btn-outline');
+    btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+  }
+  var canvasEl = document.getElementById('pgCanvas');
+  if (canvasEl && _pgEditMode) {
+    canvasEl.style.cursor = next ? 'crosshair' : 'grab';
+  }
+  if (_pgGraph) {
+    try {
+      if (next) _pgGraph.disablePanning();
+      else _pgGraph.enablePanning();
+    } catch (_) { /* ignore */ }
+  }
+  var box = document.getElementById('pgRubberbandBox');
+  if (box && !next) box.style.display = 'none';
+}
+
+window.pgToggleRubberband = function (force) {
+  if (!_pgEditMode) {
+    showToast(t('框选与批量对齐仅可在编辑模式下使用'), 'info');
+    return;
+  }
+  var next = typeof force === 'boolean' ? force : !_pgRubberbandMode;
+  _pgSetRubberbandMode(next);
+  if (!next) _pgClearMultiSelection();
+};
+
+function _pgBindRubberbandEvents(wrapEl) {
+  var dragging = false;
+  var startClientX = 0;
+  var startClientY = 0;
+  var wrapRect = null;
+
+  function onMouseDown(ev) {
+    if (!_pgEditMode || !_pgRubberbandMode || !_pgGraph || ev.button !== 0) return;
+    if (ev.target && ev.target.closest && (ev.target.closest('#pgZoomCtl') || ev.target.closest('#pgMinimapPanel') || ev.target.closest('.x6-node'))) {
+      return;
+    }
+    wrapRect = wrapEl.getBoundingClientRect();
+    startClientX = ev.clientX;
+    startClientY = ev.clientY;
+    dragging = true;
+    var box = document.getElementById('pgRubberbandBox');
+    if (box) {
+      box.style.display = 'block';
+      box.style.left = (startClientX - wrapRect.left) + 'px';
+      box.style.top = (startClientY - wrapRect.top) + 'px';
+      box.style.width = '0px';
+      box.style.height = '0px';
+    }
+    ev.preventDefault();
+  }
+
+  function onMouseMove(ev) {
+    if (!dragging || !wrapRect) return;
+    var box = document.getElementById('pgRubberbandBox');
+    if (!box) return;
+    var x1 = Math.min(startClientX, ev.clientX) - wrapRect.left;
+    var y1 = Math.min(startClientY, ev.clientY) - wrapRect.top;
+    var w = Math.abs(ev.clientX - startClientX);
+    var h = Math.abs(ev.clientY - startClientY);
+    box.style.left = x1 + 'px';
+    box.style.top = y1 + 'px';
+    box.style.width = w + 'px';
+    box.style.height = h + 'px';
+  }
+
+  function onMouseUp(ev) {
+    if (!dragging) return;
+    dragging = false;
+    var box = document.getElementById('pgRubberbandBox');
+    if (box) box.style.display = 'none';
+    if (!_pgGraph) return;
+    var minCX = Math.min(startClientX, ev.clientX);
+    var maxCX = Math.max(startClientX, ev.clientX);
+    var minCY = Math.min(startClientY, ev.clientY);
+    var maxCY = Math.max(startClientY, ev.clientY);
+    if (maxCX - minCX < 4 && maxCY - minCY < 4) {
+      _pgClearMultiSelection();
+      return;
+    }
+    var p1 = typeof _pgGraph.clientToLocal === 'function' ? _pgGraph.clientToLocal(minCX, minCY) : { x: minCX, y: minCY };
+    var p2 = typeof _pgGraph.clientToLocal === 'function' ? _pgGraph.clientToLocal(maxCX, maxCY) : { x: maxCX, y: maxCY };
+    var rx1 = Math.min(p1.x, p2.x);
+    var rx2 = Math.max(p1.x, p2.x);
+    var ry1 = Math.min(p1.y, p2.y);
+    var ry2 = Math.max(p1.y, p2.y);
+    var hits = [];
+    (_pgGraph.getNodes() || []).forEach(function (cell) {
+      var bb = typeof cell.getBBox === 'function' ? cell.getBBox() : null;
+      if (!bb) return;
+      var intersects = bb.x <= rx2 && (bb.x + bb.width) >= rx1 && bb.y <= ry2 && (bb.y + bb.height) >= ry1;
+      if (intersects) hits.push(cell.id);
+    });
+    _pgSetMultiSelection(hits);
+  }
+
+  wrapEl.addEventListener('mousedown', onMouseDown);
+  wrapEl.addEventListener('mousemove', onMouseMove);
+  wrapEl.addEventListener('mouseup', onMouseUp);
+}
+
+window.pgAlignNodes = function (mode) {
+  if (!_pgEditMode) {
+    showToast(t('框选与批量对齐仅可在编辑模式下使用'), 'info');
+    return false;
+  }
+  if (!_pgGraph) return false;
+  var needMin = (mode === 'distributeH' || mode === 'distributeV') ? 3 : 2;
+  if (_pgMultiSelectedIds.length < needMin) {
+    showToast(needMin === 3 ? t('等距分布至少需要选中 3 个节点') : t('批量对齐至少需要选中 2 个节点'), 'info');
+    return false;
+  }
+  var items = [];
+  var cellMap = {};
+  for (var i = 0; i < _pgMultiSelectedIds.length; i++) {
+    var nid = _pgMultiSelectedIds[i];
+    if (_pgDxfCandidateNodes.some(function (c) { return c.temp_id === nid; })) continue;
+    var cell = _pgGraph.getCellById(nid);
+    if (!cell || typeof cell.getPosition !== 'function') continue;
+    var pos = cell.getPosition();
+    var sz = typeof cell.getSize === 'function' ? cell.getSize() : { width: 120, height: 56 };
+    items.push({ id: nid, x: pos.x, y: pos.y, width: sz.width, height: sz.height });
+    cellMap[nid] = cell;
+  }
+  if (items.length < needMin) return false;
+  var targets = _pgComputeBatchAlign(items, mode);
+  if (!targets.length) return false;
+
+  var moves = [];
+  for (var j = 0; j < targets.length; j++) {
+    var tg = targets[j];
+    var c = cellMap[tg.id];
+    if (!c) continue;
+    var cur = c.getPosition();
+    if (Math.round(cur.x) === tg.x && Math.round(cur.y) === tg.y) continue;
+    moves.push({ nodeId: tg.id, prevX: cur.x, prevY: cur.y, nextX: tg.x, nextY: tg.y });
+    c.setPosition(tg.x, tg.y);
+    var nd = (typeof c.getData === 'function' ? c.getData() : {}) || {};
+    if (typeof c.setData === 'function') c.setData(Object.assign({}, nd, { x: tg.x, y: tg.y }));
+    if (!_pgPendingChanges[tg.id]) _pgPendingChanges[tg.id] = {};
+    _pgPendingChanges[tg.id].x = tg.x;
+    _pgPendingChanges[tg.id].y = tg.y;
+  }
+  if (moves.length > 0) {
+    _pgUndoStack.push({ type: 'batch_move', moves: moves });
+    if (_pgUndoStack.length > 20) _pgUndoStack.shift();
+    _pgRedoStack = [];
+    _pgRefreshSaveBtn();
+    _pgUpdateUndoRedoButtons();
+    _pgScheduleMinimapRender();
+  }
+  return moves.length > 0;
+};
+
+// ── 可折叠小地图浮窗 ────────────────────────────────────────────────────────
+function _pgSyncMinimapVisibility() {
+  var panel = document.getElementById('pgMinimapPanel');
+  var btn = document.getElementById('pgMinimapBtn');
+  if (panel) {
+    panel.style.display = _pgMinimapVisible ? 'block' : 'none';
+    panel.setAttribute('data-open', _pgMinimapVisible ? '1' : '0');
+  }
+  if (btn) {
+    btn.setAttribute('aria-pressed', _pgMinimapVisible ? 'true' : 'false');
+    btn.style.color = _pgMinimapVisible ? 'var(--primary, #3B82F6)' : '';
+  }
+}
+
+window.pgToggleMinimap = function (force) {
+  _pgMinimapUserToggled = true;
+  _pgMinimapVisible = typeof force === 'boolean' ? force : !_pgMinimapVisible;
+  _pgSyncMinimapVisibility();
+  if (_pgMinimapVisible) _pgScheduleMinimapRender();
+};
+
+function _pgScheduleMinimapRender() {
+  if (!_pgMinimapVisible || !_pgGraph) return;
+  if (_pgMinimapRafId) return;
+  _pgMinimapRafId = requestAnimationFrame(function () {
+    _pgMinimapRafId = null;
+    _pgRenderMinimap();
+  });
+}
+
+function _pgRenderMinimap() {
+  var svg = document.getElementById('pgMinimapSvg');
+  if (!svg || !_pgGraph || !_pgMinimapVisible) return;
+  var nodes = typeof _pgGraph.getNodes === 'function' ? (_pgGraph.getNodes() || []) : [];
+  if (!nodes.length) {
+    svg.innerHTML = '';
+    _pgMinimapMeta = null;
+    return;
+  }
+  var W = 196;
+  var H = 118;
+  var pad = 10;
+  var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  var nodeBoxes = [];
+  for (var i = 0; i < nodes.length; i++) {
+    var n = nodes[i];
+    var bb = typeof n.getBBox === 'function' ? n.getBBox() : null;
+    if (!bb) continue;
+    nodeBoxes.push({ id: n.id, x: bb.x, y: bb.y, w: bb.width, h: bb.height });
+    if (bb.x < minX) minX = bb.x;
+    if (bb.y < minY) minY = bb.y;
+    if (bb.x + bb.width > maxX) maxX = bb.x + bb.width;
+    if (bb.y + bb.height > maxY) maxY = bb.y + bb.height;
+  }
+  if (!nodeBoxes.length || !isFinite(minX)) {
+    svg.innerHTML = '';
+    _pgMinimapMeta = null;
+    return;
+  }
+  var gw = Math.max(1, maxX - minX);
+  var gh = Math.max(1, maxY - minY);
+  var scale = Math.min((W - pad * 2) / gw, (H - pad * 2) / gh);
+  var offX = pad + ((W - pad * 2) - gw * scale) / 2;
+  var offY = pad + ((H - pad * 2) - gh * scale) / 2;
+  _pgMinimapMeta = { minX: minX, minY: minY, scale: scale, offX: offX, offY: offY, width: W, height: H };
+
+  var mapX = function (gx) { return offX + (gx - minX) * scale; };
+  var mapY = function (gy) { return offY + (gy - minY) * scale; };
+
+  var parts = [];
+  var edges = typeof _pgGraph.getEdges === 'function' ? (_pgGraph.getEdges() || []) : [];
+  for (var ei = 0; ei < edges.length; ei++) {
+    var ed = edges[ei];
+    var sc = typeof ed.getSourceCell === 'function' ? ed.getSourceCell() : null;
+    var tc = typeof ed.getTargetCell === 'function' ? ed.getTargetCell() : null;
+    if (!sc || !tc || typeof sc.getBBox !== 'function' || typeof tc.getBBox !== 'function') continue;
+    var sb = sc.getBBox();
+    var tb = tc.getBBox();
+    parts.push('<line class="pg-minimap-edge" x1="' + mapX(sb.x + sb.width / 2).toFixed(1) + '" y1="' + mapY(sb.y + sb.height / 2).toFixed(1) + '" x2="' + mapX(tb.x + tb.width / 2).toFixed(1) + '" y2="' + mapY(tb.y + tb.height / 2).toFixed(1) + '"/>');
+  }
+  for (var ni = 0; ni < nodeBoxes.length; ni++) {
+    var b = nodeBoxes[ni];
+    var isSel = _pgMultiSelectedIds.indexOf(b.id) !== -1 || _pgSelectedNodeId === b.id;
+    var rx = mapX(b.x);
+    var ry = mapY(b.y);
+    var rw = Math.max(3, b.w * scale);
+    var rh = Math.max(2.5, b.h * scale);
+    parts.push('<rect class="pg-minimap-node' + (isSel ? ' is-selected' : '') + '" x="' + rx.toFixed(1) + '" y="' + ry.toFixed(1) + '" width="' + rw.toFixed(1) + '" height="' + rh.toFixed(1) + '" rx="1"/>');
+  }
+
+  // 当前视口框
+  var wrap = document.getElementById('pgCanvasWrap');
+  if (wrap && typeof _pgGraph.clientToLocal === 'function') {
+    var wr = wrap.getBoundingClientRect();
+    if (wr.width > 0 && wr.height > 0) {
+      var tl = _pgGraph.clientToLocal(wr.left, wr.top);
+      var br = _pgGraph.clientToLocal(wr.right, wr.bottom);
+      var vx1 = Math.max(1, Math.min(W - 2, mapX(tl.x)));
+      var vy1 = Math.max(1, Math.min(H - 2, mapY(tl.y)));
+      var vx2 = Math.max(vx1 + 6, Math.min(W - 1, mapX(br.x)));
+      var vy2 = Math.max(vy1 + 6, Math.min(H - 1, mapY(br.y)));
+      parts.push('<rect class="pg-minimap-viewport" x="' + vx1.toFixed(1) + '" y="' + vy1.toFixed(1) + '" width="' + (vx2 - vx1).toFixed(1) + '" height="' + (vy2 - vy1).toFixed(1) + '" rx="1.5"/>');
+    }
+  }
+  svg.innerHTML = parts.join('');
+}
+
+function _pgBindMinimapEvents(bodyEl) {
+  var dragging = false;
+  function moveViewportTo(ev) {
+    if (!_pgGraph || !_pgMinimapMeta) return;
+    var rect = bodyEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    var sx = ((ev.clientX - rect.left) / rect.width) * _pgMinimapMeta.width;
+    var sy = ((ev.clientY - rect.top) / rect.height) * _pgMinimapMeta.height;
+    var gx = _pgMinimapMeta.minX + (sx - _pgMinimapMeta.offX) / _pgMinimapMeta.scale;
+    var gy = _pgMinimapMeta.minY + (sy - _pgMinimapMeta.offY) / _pgMinimapMeta.scale;
+    if (typeof _pgGraph.centerPoint === 'function') {
+      _pgGraph.centerPoint(gx, gy);
+    }
+    _pgScheduleMinimapRender();
+  }
+  bodyEl.addEventListener('mousedown', function (ev) {
+    if (ev.button !== 0) return;
+    dragging = true;
+    moveViewportTo(ev);
+    ev.preventDefault();
+  });
+  bodyEl.addEventListener('mousemove', function (ev) {
+    if (!dragging) return;
+    moveViewportTo(ev);
+  });
+  bodyEl.addEventListener('mouseup', function () { dragging = false; });
+  bodyEl.addEventListener('mouseleave', function () { dragging = false; });
+}
 
 var _pgKeyHandler = function (e) {
   var tag = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
@@ -7708,6 +8277,9 @@ gwRegisterActions({
   'pg.exitEditMode': function () { pgExitEditMode(); },
   'pg.undo': function () { pgUndo(); },
   'pg.redo': function () { pgRedo(); },
+  'pg.toggleRubberband': function () { pgToggleRubberband(); },
+  'pg.alignNodes': function (mode) { pgAlignNodes(mode); },
+  'pg.toggleMinimap': function () { pgToggleMinimap(); },
   'pg.toggleStencil': function () { pgToggleStencil(); },
   'pg.addNodeDialog': function () { pgAddNodeDialog(); },
   'pg.doAddNodeFromDialog': function () { window._pgDoAddNodeFromDialog(); },

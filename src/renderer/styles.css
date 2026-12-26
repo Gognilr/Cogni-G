@@ -950,6 +950,86 @@ body.sandbox-active .gw-drawer-overlay { inset: 28px 0 0 0; }
 #pgCanvas svg .x6-edge-label text:not([fill="#F59E0B"]) { fill: var(--color-text-primary); stroke: none; font-weight: 500; }
 /* Z1 ㊺：工艺组态画布全屏（层级低于抽屉 900 / 弹窗 1000，弹层照常盖在上面） */
 #pgMainBody.pg-body-fullscreen { position: fixed; inset: 0; z-index: 850; background: var(--color-bg-base); }
+
+/* B3-1（OPT-14 远期）：大图框选矩形、批量对齐栏与可折叠小地图浮窗（亮/暗主题令牌化，严防窄屏横向溢出） */
+.pg-rubberband-box {
+  display: none;
+  position: absolute;
+  z-index: 7;
+  pointer-events: none;
+  border: 1.5px dashed var(--primary, #3B82F6);
+  background: rgba(59, 130, 246, 0.14);
+  border-radius: 3px;
+  box-sizing: border-box;
+}
+.pg-batch-align-bar {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--color-border-base, rgba(255,255,255,0.12));
+  background: var(--color-bg-elevated, var(--color-bg-surface));
+}
+.pg-minimap-panel {
+  display: none;
+  position: absolute;
+  right: 12px;
+  bottom: 52px;
+  z-index: 5;
+  width: 196px;
+  max-width: calc(100% - 24px);
+  background: var(--color-bg-elevated, var(--color-bg-surface));
+  border: 1px solid var(--color-border-base, rgba(255,255,255,0.12));
+  border-radius: var(--radius-md, 8px);
+  box-shadow: var(--elev-2, 0 6px 18px rgba(0,0,0,0.28));
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.pg-minimap-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--color-border-subtle, rgba(255,255,255,0.08));
+  font-size: calc(10px * var(--font-scale));
+  color: var(--text-secondary, var(--color-text-secondary));
+}
+.pg-minimap-body {
+  width: 100%;
+  height: 118px;
+  background: var(--color-bg-base);
+  position: relative;
+  cursor: crosshair;
+  user-select: none;
+}
+.pg-minimap-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.pg-minimap-viewport {
+  fill: rgba(59, 130, 246, 0.12);
+  stroke: var(--primary, #3B82F6);
+  stroke-width: 1.5;
+}
+.pg-minimap-node {
+  fill: var(--color-text-muted, #64748B);
+  fill-opacity: 0.72;
+  stroke: var(--color-border-base, rgba(255,255,255,0.2));
+  stroke-width: 0.6;
+}
+.pg-minimap-node.is-selected {
+  fill: var(--primary, #3B82F6);
+  fill-opacity: 0.95;
+}
+.pg-minimap-edge {
+  stroke: var(--color-text-muted, #64748B);
+  stroke-opacity: 0.4;
+  stroke-width: 0.8;
+}
 #pgMainBody.pg-body-fullscreen #pgDetailInner { width: 360px; }
 
 /* U6：导入流水线六步传送带卡片 — hover/focus 可点提示，弥补此前只有 cursor:pointer 无视觉反馈 */

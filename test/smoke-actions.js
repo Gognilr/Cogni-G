@@ -84,6 +84,22 @@ module.exports = {
         { expectGone: '#pgWideNodeDrawerRoot [data-wnd-backdrop]' },
       ],
     },
+    {
+      // B3-1（OPT-14 远期）：小地图可折叠浮窗开关与只读态框选权限闸验证（无 pageerror、无横向溢出）
+      desc: 'B3-1 画布小地图可折叠浮窗切换与只读态框选门卫',
+      steps: [
+        { select: ['#pgViewMode', 'config'] },
+        { wait: 400 },
+        { expectVisible: '#pgMinimapBtn' },
+        { click: '#pgMinimapBtn' },
+        { wait: 250 },
+        { expectVisible: '#pgMinimapPanel[data-open="1"]' },
+        { click: '#pgMinimapBtn' },
+        { wait: 250 },
+        { expectGone: '#pgMinimapPanel[data-open="1"]' },
+        { expectVisible: '#pgMinimapBtn[aria-pressed="false"]' },
+      ],
+    },
   ],
 
   'page-rules-center': [

@@ -11,8 +11,41 @@ import type Database from 'better-sqlite3';
 
 export const EXPLORATORY_QUALIFICATION = 'EXPLORATORY_ONLY' as const;
 
-export type ExploratoryMethod = 'ridge_standardized_coef' | 'univariate_pearson_approx';
-export type ExploratoryEvaluationScope = 'in_sample';
+export type ExploratoryMethod = 'tree_shap_verified' | 'ridge_standardized_coef' | 'univariate_pearson_approx';
+export type ExploratoryEvaluationScope = 'temporal_or_batch_holdout' | 'in_sample';
+
+export interface ExploratoryModelEvaluation {
+  nonlinearEvaluated: boolean;
+  selectedModel: string;
+  splitStrategy: string | null;
+  trainCount: number;
+  valCount: number;
+  minSamplesRequired: number;
+  linearValR2: number | null;
+  linearValRmse: number | null;
+  treeValR2: number | null;
+  treeValRmse: number | null;
+  rmseImprovementRatio: number | null;
+  r2Improvement: number | null;
+  fallbackReason: string | null;
+  shapVerified: boolean;
+  maxShapIdentityError: number | null;
+}
+
+export interface ExploratoryShapContribution {
+  feature: string;
+  value: number;
+  shapValue: number;
+}
+
+export interface ExploratoryShapDecomposition {
+  verified: true;
+  sampleIndex?: number;
+  baseValue: number;
+  predicted: number;
+  identityError: number;
+  contributions: ExploratoryShapContribution[];
+}
 
 export interface ExploratoryProcessOption {
   code: string;
@@ -77,6 +110,8 @@ export interface ExploratoryOverview extends ExploratoryStamp {
   methodLabel: string;
   evaluationScope: ExploratoryEvaluationScope;
   evaluationScopeLabel: string;
+  modelEvaluation: ExploratoryModelEvaluation | null;
+  shapDecomposition: ExploratoryShapDecomposition | null;
   datasetFingerprint: string | null;
   r2: number | null;
   featureNames: string[];
@@ -92,6 +127,8 @@ export interface ExploratoryWhatIfResult extends ExploratoryStamp {
   methodLabel: string;
   evaluationScope: ExploratoryEvaluationScope;
   evaluationScopeLabel: string;
+  modelEvaluation: ExploratoryModelEvaluation | null;
+  shapDecomposition: ExploratoryShapDecomposition | null;
   totalRowCount: number;
   droppedCount: number;
   includedNullProcess: boolean;
@@ -143,12 +180,21 @@ export interface ExploratoryServiceDeps {
 }
 
 export function getMethodLabel(method: ExploratoryMethod): string {
+  if (method === 'tree_shap_verified') {
+    return '非线性树模型 · 真实逐样本 SHAP（侧车）';
+  }
   return method === 'ridge_standardized_coef'
     ? '线性模型权重（侧车）'
     : '单变量相关性排名（离线近似）';
 }
 
 export const EVALUATION_SCOPE_LABEL = '样本内拟合（非外部验证）';
+
+export function getEvaluationScopeLabel(scope: ExploratoryEvaluationScope): string {
+  return scope === 'temporal_or_batch_holdout'
+    ? '跨批/时间顺序留出验证'
+    : EVALUATION_SCOPE_LABEL;
+}
 
 function resolveSidecarCaller(deps?: ExploratoryServiceDeps): ExploratorySidecarCaller | null {
   if (deps && 'sidecarCall' in deps) return deps.sidecarCall ?? null;
@@ -323,7 +369,7 @@ interface LocalSampleSet {
   targetName: string | null;
   availableTargets: string[];
   featureNames: string[];
-  samples: Array<{ x: Record<string, number>; y: number }>;
+  samples: Array<{ x: Record<string, number>; y: number; batchId: string | null }>;
   totalRowCount: number;
   droppedCount: number;
   dropReasons: ExploratoryDropReasons;
@@ -482,18 +528,21 @@ function loadLocalSummarySamples(
       ? "(b.process_code = ? OR b.process_code IS NULL OR TRIM(b.process_code) = '')"
       : 'b.process_code = ?';
     const rows = db.prepare(`
-      SELECT r.inputs_json, r.outcomes_json
-      FROM summary_table_import_rows r
-      JOIN summary_table_imports b ON b.id = r.batch_id
-      WHERE ${whereSql}
-      ORDER BY r.id DESC
-      LIMIT 300
-    `).all(processCode) as Array<{ inputs_json: string; outcomes_json: string }>;
+      SELECT batch_id, inputs_json, outcomes_json FROM (
+        SELECT r.id, r.batch_id, b.created_at, r.inputs_json, r.outcomes_json
+        FROM summary_table_import_rows r
+        JOIN summary_table_imports b ON b.id = r.batch_id
+        WHERE ${whereSql}
+        ORDER BY b.created_at DESC, r.id DESC
+        LIMIT 300
+      ) sub
+      ORDER BY sub.created_at ASC, sub.id ASC
+    `).all(processCode) as Array<{ batch_id: string | null; inputs_json: string; outcomes_json: string }>;
     if (!rows.length) return empty;
 
     const featureSet = new Set<string>();
     const targetSet = new Set<string>();
-    const rawParsed: Array<{ inp: Record<string, unknown>; out: Record<string, unknown> }> = [];
+    const rawParsed: Array<{ batchId: string | null; inp: Record<string, unknown>; out: Record<string, unknown> }> = [];
     for (const row of rows) {
       let inp: Record<string, unknown> = {};
       let out: Record<string, unknown> = {};
@@ -505,7 +554,7 @@ function loadLocalSummarySamples(
       for (const [k, v] of Object.entries(out)) {
         if (typeof v === 'number' && Number.isFinite(v)) targetSet.add(k);
       }
-      rawParsed.push({ inp, out });
+      rawParsed.push({ batchId: row.batch_id ? String(row.batch_id) : null, inp, out });
     }
     const availableTargets = Array.from(targetSet).sort();
     const featureNames = Array.from(featureSet).sort();
@@ -529,7 +578,7 @@ function loadLocalSummarySamples(
       };
     }
 
-    const samples: Array<{ x: Record<string, number>; y: number }> = [];
+    const samples: Array<{ x: Record<string, number>; y: number; batchId: string | null }> = [];
     let missingTarget = 0;
     let missingFeature = 0;
     for (const item of rawParsed) {
@@ -552,7 +601,7 @@ function loadLocalSummarySamples(
         missingFeature += 1;
         continue;
       }
-      samples.push({ x, y });
+      samples.push({ x, y, batchId: item.batchId });
     }
     const totalRowCount = rawParsed.length;
     const droppedCount = totalRowCount - samples.length;
@@ -649,6 +698,9 @@ function buildPromotionLadder(
   const limitCount = safeCount(db, 'industrial_limits', 'enabled = 1', []);
   const hasRules = ruleCount + limitCount > 0;
   const methodDesc = getMethodLabel(method);
+  const fitDetail = method === 'tree_shap_verified'
+    ? '已完成非线性树模型拟合（跨批/时间顺序留出验证，隔离目录）'
+    : `已完成${methodDesc}（样本内拟合，隔离目录）`;
   return [
     {
       step: 1,
@@ -663,7 +715,7 @@ function buildPromotionLadder(
       key: 'exploratory_fit',
       title: '探索轨模型初探',
       status: fitted ? 'done' : 'pending',
-      detail: fitted ? `已完成${methodDesc}（样本内拟合，隔离目录）` : '样本满 3 条后自动启用探索轨拟合',
+      detail: fitted ? fitDetail : '样本满 3 条后自动启用探索轨拟合',
       metric: fitted ? '已就绪' : '待样本',
     },
     {
@@ -724,6 +776,8 @@ export function getExploratoryOverview(
     methodLabel: getMethodLabel(method),
     evaluationScope: 'in_sample' as const,
     evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+    modelEvaluation: null,
+    shapDecomposition: null,
     datasetFingerprint: ds.datasetFingerprint,
     r2: fit.r2,
     featureNames: ds.featureNames,
@@ -756,6 +810,8 @@ export function runExploratoryWhatIf(
       methodLabel: getMethodLabel(method),
       evaluationScope: 'in_sample' as const,
       evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+      modelEvaluation: null,
+      shapDecomposition: null,
       totalRowCount: ds.totalRowCount,
       droppedCount: ds.droppedCount,
       includedNullProcess: ds.includedNullProcess,
@@ -804,6 +860,8 @@ export function runExploratoryWhatIf(
     methodLabel: getMethodLabel(method),
     evaluationScope: 'in_sample' as const,
     evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+    modelEvaluation: null,
+    shapDecomposition: null,
     totalRowCount: ds.totalRowCount,
     droppedCount: ds.droppedCount,
     includedNullProcess: ds.includedNullProcess,
@@ -835,6 +893,8 @@ export function findSimilarExploratoryBatches(
       methodLabel: getMethodLabel(method),
       evaluationScope: 'in_sample' as const,
       evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+      modelEvaluation: null,
+      shapDecomposition: null,
       totalRowCount: ds.totalRowCount,
       droppedCount: ds.droppedCount,
       includedNullProcess: ds.includedNullProcess,
@@ -878,6 +938,8 @@ export function findSimilarExploratoryBatches(
     methodLabel: getMethodLabel(method),
     evaluationScope: 'in_sample' as const,
     evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+    modelEvaluation: null,
+    shapDecomposition: null,
     totalRowCount: ds.totalRowCount,
     droppedCount: ds.droppedCount,
     includedNullProcess: ds.includedNullProcess,
@@ -933,11 +995,78 @@ async function ensureSidecarTrained(
       feature_names: ds.featureNames,
       target_name: ds.targetName,
       dataset_fingerprint: expectedFingerprint,
+      batch_ids: ds.samples.map(s => s.batchId),
     });
     assertSidecarExploratoryStamp(trained);
     if (trained.ok === true) return trained;
   }
   return status.trained ? status : null;
+}
+
+function toFiniteOrNull(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+function parseModelEvaluation(raw: unknown): ExploratoryModelEvaluation | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  return {
+    nonlinearEvaluated: Boolean(r.nonlinear_evaluated),
+    selectedModel: String(r.selected_model || 'ridge_linear'),
+    splitStrategy: typeof r.split_strategy === 'string' ? r.split_strategy : null,
+    trainCount: Number(r.train_count || 0),
+    valCount: Number(r.val_count || 0),
+    minSamplesRequired: Number(r.min_samples_required || 24),
+    linearValR2: toFiniteOrNull(r.linear_val_r2),
+    linearValRmse: toFiniteOrNull(r.linear_val_rmse),
+    treeValR2: toFiniteOrNull(r.tree_val_r2),
+    treeValRmse: toFiniteOrNull(r.tree_val_rmse),
+    rmseImprovementRatio: toFiniteOrNull(r.rmse_improvement_ratio),
+    r2Improvement: toFiniteOrNull(r.r2_improvement),
+    fallbackReason: typeof r.fallback_reason === 'string' ? r.fallback_reason : null,
+    shapVerified: Boolean(r.shap_verified),
+    maxShapIdentityError: toFiniteOrNull(r.max_shap_identity_error),
+  };
+}
+
+/**
+ * 服务端二次恒等式校验：仅当 verified === true 且 base_value + sum(shap_value) == predicted
+ * 在容差内闭合时才放行真实逐样本 SHAP 分解，绝不伪造。
+ */
+export function parseShapDecomposition(raw: unknown): ExploratoryShapDecomposition | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (r.verified !== true) return null;
+  const baseValue = toFiniteOrNull(r.base_value);
+  const predicted = toFiniteOrNull(r.predicted);
+  if (baseValue === null || predicted === null) return null;
+  if (!Array.isArray(r.contributions) || r.contributions.length === 0) return null;
+  const contributions: ExploratoryShapContribution[] = [];
+  let sum = 0;
+  for (const item of r.contributions) {
+    if (!item || typeof item !== 'object') return null;
+    const rec = item as Record<string, unknown>;
+    const feature = String(rec.feature || '').trim();
+    const value = toFiniteOrNull(rec.value);
+    const shapValue = toFiniteOrNull(rec.shap_value);
+    if (!feature || value === null || shapValue === null) return null;
+    sum += shapValue;
+    contributions.push({ feature, value, shapValue });
+  }
+  const identityError = Math.abs((baseValue + sum) - predicted);
+  const tol = Math.max(1e-3, 1e-3 * Math.max(1, Math.abs(predicted)));
+  if (!Number.isFinite(identityError) || identityError > tol) {
+    return null;
+  }
+  const sampleIndex = toFiniteOrNull(r.sample_index);
+  return {
+    verified: true,
+    ...(sampleIndex !== null ? { sampleIndex } : {}),
+    baseValue,
+    predicted,
+    identityError: Number(identityError.toFixed(8)),
+    contributions,
+  };
 }
 
 function mapSidecarShap(rawList: unknown): ShapFeatureItem[] {
@@ -978,7 +1107,11 @@ export async function getExploratoryOverviewAsync(
         if (shapRes.ok === true) {
           const shapRanking = mapSidecarShap(shapRes.shap_ranking);
           const sampleCount = Number(shapRes.sample_count || ds.samples.length);
-          const method: ExploratoryMethod = 'ridge_standardized_coef';
+          const modelEvaluation = parseModelEvaluation(shapRes.model_evaluation);
+          const shapDecomposition = parseShapDecomposition(shapRes.shap_decomposition);
+          const isTreeVerified = shapRes.method === 'tree_shap_verified' && shapDecomposition !== null;
+          const method: ExploratoryMethod = isTreeVerified ? 'tree_shap_verified' : 'ridge_standardized_coef';
+          const evaluationScope: ExploratoryEvaluationScope = isTreeVerified ? 'temporal_or_batch_holdout' : 'in_sample';
           const ladder = buildPromotionLadder(db, pc, sampleCount, shapRanking.length > 0, rRecords, method);
           return assertExploratoryQualification({
             processCode: pc,
@@ -993,8 +1126,10 @@ export async function getExploratoryOverviewAsync(
             availableTargets: ds.availableTargets,
             method,
             methodLabel: getMethodLabel(method),
-            evaluationScope: 'in_sample' as const,
-            evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+            evaluationScope,
+            evaluationScopeLabel: getEvaluationScopeLabel(evaluationScope),
+            modelEvaluation,
+            shapDecomposition: isTreeVerified ? shapDecomposition : null,
             datasetFingerprint: typeof shapRes.dataset_fingerprint === 'string' ? shapRes.dataset_fingerprint : ds.datasetFingerprint,
             r2: typeof shapRes.r2 === 'number' && Number.isFinite(shapRes.r2) ? shapRes.r2 : null,
             featureNames: ds.featureNames,
@@ -1040,14 +1175,20 @@ export async function runExploratoryWhatIfAsync(
         assertSidecarExploratoryStamp(res);
         if (res.ok === true && typeof res.predicted === 'number' && Number.isFinite(res.predicted)) {
           const rh = res.reverse_hint && typeof res.reverse_hint === 'object' ? (res.reverse_hint as Record<string, unknown>) : null;
-          const method: ExploratoryMethod = 'ridge_standardized_coef';
+          const modelEvaluation = parseModelEvaluation(res.model_evaluation);
+          const shapDecomposition = parseShapDecomposition(res.shap_decomposition);
+          const isTreeVerified = res.method === 'tree_shap_verified' && shapDecomposition !== null;
+          const method: ExploratoryMethod = isTreeVerified ? 'tree_shap_verified' : 'ridge_standardized_coef';
+          const evaluationScope: ExploratoryEvaluationScope = isTreeVerified ? 'temporal_or_batch_holdout' : 'in_sample';
           return assertExploratoryQualification({
             processCode: pc,
             targetName: String(res.target_name || ds.targetName),
             method,
             methodLabel: getMethodLabel(method),
-            evaluationScope: 'in_sample' as const,
-            evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+            evaluationScope,
+            evaluationScopeLabel: getEvaluationScopeLabel(evaluationScope),
+            modelEvaluation,
+            shapDecomposition: isTreeVerified ? shapDecomposition : null,
             totalRowCount: ds.totalRowCount,
             droppedCount: ds.droppedCount,
             includedNullProcess: ds.includedNullProcess,
@@ -1106,14 +1247,19 @@ export async function findSimilarExploratoryBatchesAsync(
             outcome: Number(m.outcome || 0),
             inputs: (m.inputs && typeof m.inputs === 'object' ? m.inputs : {}) as Record<string, number>,
           }));
-          const method: ExploratoryMethod = 'ridge_standardized_coef';
+          const method: ExploratoryMethod = res.method === 'tree_shap_verified'
+            ? 'tree_shap_verified'
+            : 'ridge_standardized_coef';
+          const evaluationScope: ExploratoryEvaluationScope = res.evaluation_scope === 'temporal_or_batch_holdout'
+            ? 'temporal_or_batch_holdout'
+            : 'in_sample';
           return assertExploratoryQualification({
             processCode: pc,
             targetName: String(res.target_name || ds.targetName),
             method,
             methodLabel: getMethodLabel(method),
-            evaluationScope: 'in_sample' as const,
-            evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+            evaluationScope,
+            evaluationScopeLabel: getEvaluationScopeLabel(evaluationScope),
             totalRowCount: ds.totalRowCount,
             droppedCount: ds.droppedCount,
             includedNullProcess: ds.includedNullProcess,

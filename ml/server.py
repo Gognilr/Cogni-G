@@ -1045,6 +1045,7 @@ class MLHandler(BaseHTTPRequestHandler):
                     payload.get('target_name') or '',
                     ridge_alpha=payload.get('ridge_alpha', 0.1),
                     dataset_fingerprint=payload.get('dataset_fingerprint'),
+                    batch_ids=payload.get('batch_ids'),
                 )
             elif self.path == '/exploratory/shap':
                 result = exploratory_engine.explain_shap(_pc)
