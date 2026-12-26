@@ -127,8 +127,17 @@ const metadataOf = (record: Omit<LabRecord, 'fieldCode'>): Record<string, unknow
   analyst: record.analyst,
   batchNo: record.batchNo,
   sourceRow: record.sourceRow,
+  ...(record.sourceCol !== undefined ? { sourceCol: record.sourceCol } : {}),
+  ...(record.sourceFormat !== undefined ? { sourceFormat: record.sourceFormat } : {}),
+  ...(record.degradedMetadata ? { degradedMetadata: true } : {}),
+  ...(record.missingMetadata?.length ? { missingMetadata: record.missingMetadata } : {}),
   value: record.rawValue,
 });
+
+const sourceLocatorOf = (fileName: string, record: Pick<LabRecord, 'sourceRow' | 'sourceCol' | 'sourceFormat'>): string =>
+  record.sourceFormat === 'lims-wide' && typeof record.sourceCol === 'number'
+    ? `${fileName}#R${record.sourceRow}C${record.sourceCol}`
+    : `${fileName}#${record.sourceRow}`;
 
 export class LimsImportService {
   async preview(
@@ -327,18 +336,22 @@ export class LimsImportService {
         dataClass: 'LAB_RESULT', entityType: HISTORIAN_READING_ENTITY_TYPE, entityId: row.readingKey, fieldCode: row.record.fieldCode,
         valueKind: 'OBSERVED', acquisitionSource: 'FILE', verificationStatus: row.record.reviewState,
         qualityGrade: 'B', sourceSystem: 'LIMS_FILE_EXPORT', sourceRecordId: row.record.sampleNo,
-        sourceFileSha256: preview.fileSha256, sourceLocator: `${preview.fileName}#${row.record.sourceRow}`,
+        sourceFileSha256: preview.fileSha256, sourceLocator: sourceLocatorOf(preview.fileName, row.record),
         importBatchId: batchId, sourceDeclaredBy: declaration.declaredBy, sourceDeclaredAt: declaration.declaredAt,
         timestamp: row.record.sampledAt, value: row.record.value, originalValue: original, unit: row.record.unit,
       }, db);
       lineageRecorded++;
     }
 
-    for (const record of preview.ignoredRecords.filter(record => record.testedAt && record.reviewStatus && record.methodNo)) {
-      recordOrigin({ dataClass: 'LAB_RESULT', entityType: 'lims_raw_record', entityId: `${batchId}:${record.sourceRow}`,
+    for (const record of preview.ignoredRecords.filter(record =>
+      record.sourceFormat === 'lims-wide' || (record.testedAt && record.reviewStatus && record.methodNo))) {
+      const entityKey = record.sourceFormat === 'lims-wide' && typeof record.sourceCol === 'number'
+        ? `${batchId}:${record.sourceRow}:${record.sourceCol}`
+        : `${batchId}:${record.sourceRow}`;
+      recordOrigin({ dataClass: 'LAB_RESULT', entityType: 'lims_raw_record', entityId: entityKey,
         valueKind: 'OBSERVED', acquisitionSource: 'FILE', verificationStatus: record.reviewState, qualityGrade: 'B',
         sourceSystem: 'LIMS_FILE_EXPORT', sourceRecordId: record.sampleNo, sourceFileSha256: preview.fileSha256,
-        sourceLocator: `${preview.fileName}#${record.sourceRow}`, importBatchId: batchId,
+        sourceLocator: sourceLocatorOf(preview.fileName, record), importBatchId: batchId,
         sourceDeclaredBy: declaration.declaredBy, sourceDeclaredAt: declaration.declaredAt,
         timestamp: record.sampledAt, value: record.rawValue, originalValue: metadataOf(record), unit: record.unit }, db);
       lineageRecorded++;

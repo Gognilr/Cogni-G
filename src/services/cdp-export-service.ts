@@ -398,8 +398,8 @@ export class CdpExportService {
     analysisProof?: AnalysisWireProof,
   ): Promise<void> {
     const policy = { taskType, activeStrategyTemplateId };
-    const policyVersion = outboundPolicyVersion(policy);
-    const coverage = inspectAuthorizedOutboundBody(taskId, body, 'cdp');
+    let policyVersion = outboundPolicyVersion(policy);
+    let coverage = inspectAuthorizedOutboundBody(taskId, body, 'cdp');
     if (!scanForTask(taskId, body).clean && getCanaryMode() === 'block') {
       throw new Error('CANARY_BLOCKED：离线导出命中敏感内容，已阻断');
     }
@@ -418,6 +418,21 @@ export class CdpExportService {
       identity_mappings: identityMappings, field_mappings: fieldMappings,
       new_identity_mapping_indexes: [], new_field_mapping_indexes: [], binding_reason: 'initial',
       previously_confirmed: false, can_send: coverage.length === 0, coverage_issues: coverage,
+    }, {
+      onRefresh: () => {
+        policyVersion = outboundPolicyVersion(policy);
+        coverage = inspectAuthorizedOutboundBody(taskId, body, 'cdp');
+        const canSend = coverage.length === 0;
+        const balanceEv = balancePreviewForWire(balanceProof, body, 'cdp', canSend);
+        const analysisEv = analysisPreviewForWire(analysisProof, body, 'cdp', canSend);
+        return {
+          policy_version: policyVersion,
+          can_send: canSend,
+          coverage_issues: coverage,
+          ...(balanceEv ? { material_balance_evidence: balanceEv } : {}),
+          ...(analysisEv ? { analysis_evidence: analysisEv } : {}),
+        };
+      },
     });
     if (!matchesOutboundRequestApproval(requestHash, approved)) {
       throw new Error(coverage.length ? 'OUTBOUND_POLICY_COVERAGE_BLOCKED：离线导出缺少有效脱敏策略'

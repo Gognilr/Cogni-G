@@ -34,6 +34,7 @@ const ADMIN_ONLY_CAPABILITY_OPS = new Set([
   'license.revoke',
   'audit:manageStrategyTemplate',
   'audit:upsertRuleForField',
+  'field:quickClassifyOutboundB',
   'settings.control.admin', 'settings.securityProfile.switch',
   'backup:create', 'backup:createWithStored', 'backup:setPassword', 'backup:restore',
   'rule.expression.edit', 'rule:deleteConstraintRule', 'rule:confirmDraftRule',

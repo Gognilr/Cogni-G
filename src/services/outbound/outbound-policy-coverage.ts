@@ -1,11 +1,39 @@
 import { getDatabase } from '../../main/database';
+import { auditRepository } from '../../repositories/audit-repository';
+import { configurationChangeSetService } from '../configuration-change-set-service';
 import { listOutboundIdentityMappings } from './outbound-identity-projection';
+
+export type OutboundPolicyCoverageIssueKind =
+  | 'UNCLASSIFIED'
+  | 'DISABLED'
+  | 'NO_PERMISSION'
+  | 'NO_STRATEGY'
+  | 'BLOCK_MISMATCH'
+  | 'RAW_VALUE_LEAK'
+  | 'RAW_BOUND_LEAK'
+  | 'UNSERIALIZABLE';
 
 export interface OutboundPolicyCoverageIssue {
   field_code: string;
   field_name: string;
   reason: string;
   required_role: string;
+  /** 结构化阻断原因类别：仅 UNCLASSIFIED 允许在预览窗内就地一键批量设为 B 类脱敏外发。 */
+  issue_kind?: OutboundPolicyCoverageIssueKind;
+}
+
+export interface QuickClassifyToBInput {
+  task_id?: number | null;
+  field_codes: string[];
+  operator_name: string;
+  note?: string;
+}
+
+export interface QuickClassifyToBResult {
+  updated_count: number;
+  updated_field_codes: string[];
+  skipped_field_codes: string[];
+  audit_id: number;
 }
 
 const SUPPORTED_FIELD_STRATEGIES = new Set([
@@ -19,7 +47,13 @@ export function inspectOutboundPolicyCoverage(taskId: number, outboundPayload: u
   const db = getDatabase();
   const serialized = typeof outboundPayload === 'string' ? outboundPayload : JSON.stringify(outboundPayload);
   if (typeof serialized !== 'string') {
-    return [{ field_code: '(请求体)', field_name: '完整请求体', reason: '请求体无法序列化，策略覆盖无法核验', required_role: REQUIRED_ROLE }];
+    return [{
+      field_code: '(请求体)',
+      field_name: '完整请求体',
+      reason: '请求体无法序列化，策略覆盖无法核验',
+      required_role: REQUIRED_ROLE,
+      issue_kind: 'UNSERIALIZABLE',
+    }];
   }
 
   const codesByAlias = new Map<string, { fieldCode: string; fieldName: string }>();
@@ -52,20 +86,26 @@ export function inspectOutboundPolicyCoverage(taskId: number, outboundPayload: u
         classification: string; external_send_allowed: number; enabled: number;
       } | undefined;
     let reason: string | null = null;
+    let issueKind: OutboundPolicyCoverageIssueKind | undefined;
     if (!classification || !['A', 'B', 'C'].includes(String(classification.classification).toUpperCase())) {
-      reason = '字段尚未登记有效的 A/B/C 分级';
+      reason = '字段尚未登记有效的 A/B/C 分级（默认本机草稿 · 待分类，禁止直接外发）';
+      issueKind = 'UNCLASSIFIED';
     } else if (Number(classification.enabled ?? 1) !== 1) {
       reason = '字段分级已停用';
+      issueKind = 'DISABLED';
     } else if (![0, 1].includes(Number(classification.external_send_allowed))) {
       reason = '字段缺少明确的外发许可结论';
+      issueKind = 'NO_PERMISSION';
     } else {
       const applied = db.prepare(`SELECT strategy_type FROM task_field_mappings
         WHERE task_id=? AND original_field_code=? AND strategy_type != 'FIELD_ALIAS'
         ORDER BY id DESC LIMIT 1`).get(taskId, candidate.fieldCode) as { strategy_type: string } | undefined;
       if (!applied || !SUPPORTED_FIELD_STRATEGIES.has(applied.strategy_type)) {
         reason = '本次任务没有已应用且受支持的脱敏策略映射';
+        issueKind = 'NO_STRATEGY';
       } else if (Number(classification.external_send_allowed) === 0 && applied.strategy_type !== 'P0_BLOCK') {
         reason = '字段禁止外发，但本次缺少屏蔽策略映射';
+        issueKind = 'BLOCK_MISMATCH';
       }
     }
     if (reason) {
@@ -74,6 +114,7 @@ export function inspectOutboundPolicyCoverage(taskId: number, outboundPayload: u
         field_name: candidate.fieldName,
         reason,
         required_role: REQUIRED_ROLE,
+        ...(issueKind ? { issue_kind: issueKind } : {}),
       });
     }
   }
@@ -188,6 +229,7 @@ function inspectRawValueEgress(
         field_code: code, field_name: entry.name,
         reason: `正文含该字段的原始数值「${hit}」（未经脱敏）`,
         required_role: REQUIRED_ROLE,
+        issue_kind: 'RAW_VALUE_LEAK',
       });
     }
   }
@@ -217,8 +259,134 @@ function inspectRawValueEgress(
         field_code: bound.code, field_name: values.get(bound.code)!.name,
         reason: `正文含该字段的原始区间「[${bound.lo}, ${bound.hi}]」（未按字段策略变换）`,
         required_role: REQUIRED_ROLE,
+        issue_kind: 'RAW_BOUND_LEAK',
       });
     }
   }
   return issues;
+}
+
+/**
+ * OPT-12：从策略覆盖阻断项中筛出可就地一键批量设为 B 类脱敏外发的未分级字段。
+ * 绝不包含原值泄漏、区间泄漏或 C 类未屏蔽等其他阻断项。
+ */
+export function listQuickClassifiableUnclassifiedIssues(
+  issues: readonly OutboundPolicyCoverageIssue[],
+): OutboundPolicyCoverageIssue[] {
+  const unique = new Map<string, OutboundPolicyCoverageIssue>();
+  for (const issue of issues) {
+    if (!issue || !issue.field_code) continue;
+    const isUnclassified = issue.issue_kind === 'UNCLASSIFIED'
+      || (!issue.issue_kind && /尚未登记有效的\s*A\/B\/C\s*分级/.test(String(issue.reason || '')));
+    if (isUnclassified && !unique.has(issue.field_code)) {
+      unique.set(issue.field_code, issue);
+    }
+  }
+  return [...unique.values()];
+}
+
+/**
+ * OPT-12：经服务端鉴权与二次验密后，将指定未分级字段批量设为 B 类脱敏外发并写入变更集与链式审计日志。
+ * - 安全边界：若包含已登记为 C 类（禁止外发）的字段，直接拒绝报错，绝不允许借本接口将 C 类降级放行；
+ * - 已有有效 A/B 分级的字段保持不动并记入 skipped_field_codes；
+ * - 仅对真正未登记有效 A/B/C 分级的字段写入 B 类（restore_whitelist=0, external_send_allowed=1, enabled=1）。
+ */
+export function quickClassifyUnclassifiedFieldsToB(input: QuickClassifyToBInput): QuickClassifyToBResult {
+  const db = getDatabase();
+  const uniqueCodes = [...new Set(
+    (Array.isArray(input.field_codes) ? input.field_codes : [])
+      .map(code => String(code ?? '').trim())
+      .filter(Boolean),
+  )];
+  if (uniqueCodes.length === 0) {
+    throw new Error('field_codes 不能为空');
+  }
+  const operatorName = String(input.operator_name || '').trim() || '系统管理员';
+  const note = String(input.note || '').trim() || '外发预览二次验密就地批量设为 B 类脱敏外发';
+  const taskId = typeof input.task_id === 'number' && Number.isInteger(input.task_id) && input.task_id > 0
+    ? input.task_id
+    : null;
+
+  return db.transaction((): QuickClassifyToBResult => {
+    const getCls = db.prepare(`SELECT field_code, field_category, classification, restore_whitelist,
+      external_send_allowed, notes, enabled FROM field_classification WHERE field_code = ?`);
+    const hasDict = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='field_dictionary'").get();
+    const getDictCategory = hasDict
+      ? db.prepare('SELECT field_category FROM field_dictionary WHERE field_code = ?')
+      : null;
+
+    const toUpdate: Array<{ field_code: string; field_category: string; classification: 'B'; notes: string }> = [];
+    const beforeMap = new Map<string, unknown>();
+    const skippedCodes: string[] = [];
+
+    for (const code of uniqueCodes) {
+      const existing = getCls.get(code) as {
+        field_code: string;
+        field_category: string;
+        classification: string;
+        restore_whitelist: number;
+        external_send_allowed: number;
+        notes: string | null;
+        enabled: number;
+      } | undefined;
+      const clsUpper = existing ? String(existing.classification || '').toUpperCase() : '';
+      if (existing && (clsUpper === 'C' || Number(existing.external_send_allowed) === 0)) {
+        throw new Error(`字段 ${code} 已登记为禁止外发（C 类），禁止通过一键批量设 B 类降级放行`);
+      }
+      if (existing && (clsUpper === 'A' || clsUpper === 'B') && Number(existing.enabled ?? 1) === 1) {
+        skippedCodes.push(code);
+        continue;
+      }
+      const dictRow = getDictCategory ? (getDictCategory.get(code) as { field_category?: string | null } | undefined) : undefined;
+      const category = (existing?.field_category && existing.field_category.trim())
+        || (dictRow?.field_category && dictRow.field_category.trim())
+        || 'process';
+      beforeMap.set(code, existing ?? null);
+      toUpdate.push({
+        field_code: code,
+        field_category: category,
+        classification: 'B',
+        notes: note,
+      });
+    }
+
+    if (toUpdate.length > 0) {
+      auditRepository.batchUpsertFieldClassifications(toUpdate);
+      for (const item of toUpdate) {
+        const after = getCls.get(item.field_code) ?? null;
+        configurationChangeSetService.registerAutoApplied(
+          'FIELD_CLASSIFICATION',
+          item.field_code,
+          beforeMap.get(item.field_code) ?? null,
+          after,
+          operatorName,
+        );
+      }
+    }
+
+    const updatedCodes = toUpdate.map(item => item.field_code);
+    const auditLog = auditRepository.writeAuditLog({
+      action_code: 'FIELD_CLASSIFICATION_QUICK_SET_B',
+      action_target_type: taskId ? 'analysis_task' : 'field_classification',
+      action_target_id: taskId ?? 0,
+      operator_name: operatorName,
+      detail_json: JSON.stringify({
+        task_id: taskId,
+        classification: 'B',
+        external_send_allowed: 1,
+        restore_whitelist: 0,
+        updated_count: updatedCodes.length,
+        field_codes: updatedCodes,
+        skipped_field_codes: skippedCodes,
+        note,
+      }),
+    });
+
+    return {
+      updated_count: updatedCodes.length,
+      updated_field_codes: updatedCodes,
+      skipped_field_codes: skippedCodes,
+      audit_id: auditLog.id,
+    };
+  })();
 }

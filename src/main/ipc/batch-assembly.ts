@@ -49,7 +49,7 @@ const DraftFacts = z.object({
   startTime: TimestampWithOffset.nullable().optional(),
   endTime: TimestampWithOffset.nullable().optional(),
   processWindowId: Id,
-  materialLots: z.array(MaterialLink).min(1).max(200),
+  materialLots: z.array(MaterialLink).max(200),
   labLineageIds: z.array(Id).max(500).optional(),
   productBatchId: Id.nullable().optional(),
   confidence: z.number().finite().min(0).max(1),
@@ -75,7 +75,7 @@ const UpdateDraft = z.object({
 const ConfirmAssembly = z.object({
   batchId: Id,
   processWindowId: Id,
-  materialLotIds: z.array(Id).min(1).max(200),
+  materialLotIds: z.array(Id).max(200),
   labLineageIds: z.array(Id).max(500).optional(),
   productBatchId: Id.nullable().optional(),
   confidence: z.number().finite().min(0).max(1),

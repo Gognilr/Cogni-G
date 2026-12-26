@@ -52,6 +52,14 @@ export interface OutboundPreviewRequest {
   max_expires_at: string;
 }
 
+export interface OutboundPreviewRefreshSnapshot {
+  policy_version: string;
+  can_send: boolean;
+  coverage_issues: OutboundPolicyCoverageIssue[];
+  material_balance_evidence?: BalancePreviewEvidence;
+  analysis_evidence?: import('../services/outbound/analysis-preview-evidence').AnalysisPreviewEvidence;
+}
+
 type PendingPreview = {
   taskId: number;
   canSend: boolean;
@@ -59,6 +67,7 @@ type PendingPreview = {
   timer: ReturnType<typeof setTimeout>;
   createdAtMs: number;
   expiresAtMs: number;
+  onRefresh?: () => OutboundPreviewRefreshSnapshot;
 };
 
 /** 初始确认窗口 10 分钟；可由主窗口每次延长 10 分钟，从创建起累计不超过 60 分钟。 */
@@ -93,7 +102,10 @@ export function setOutboundPreviewWindowProvider(provider: () => BrowserWindow |
 }
 
 /** Ask the renderer to display the exact serialized request. Resolves only with its matching hash. */
-export function requestOutboundPreviewApproval(input: Omit<OutboundPreviewRequest, 'preview_id' | 'created_at' | 'expires_at' | 'max_expires_at'>): Promise<string | null> {
+export function requestOutboundPreviewApproval(
+  input: Omit<OutboundPreviewRequest, 'preview_id' | 'created_at' | 'expires_at' | 'max_expires_at'>,
+  hooks?: { onRefresh?: () => OutboundPreviewRefreshSnapshot },
+): Promise<string | null> {
   const win = getWindow?.();
   if (!win || win.isDestroyed() || win.webContents.isDestroyed()) {
     return Promise.reject(new OutboundPreviewRejectedError('完整外发预览窗口不可用，已阻断发送'));
@@ -111,7 +123,15 @@ export function requestOutboundPreviewApproval(input: Omit<OutboundPreviewReques
   return new Promise(resolve => {
     // 超时 = 未确认：解析为 null，调用方按「操作员未确认、零发送」处理（安全语义不因倒计时/延长改变）。
     const timer = armExpiry(previewId, expiresAtMs, resolve);
-    pending.set(previewId, { taskId: input.task_id, canSend: input.can_send, resolve, timer, createdAtMs, expiresAtMs });
+    pending.set(previewId, {
+      taskId: input.task_id,
+      canSend: input.can_send,
+      resolve,
+      timer,
+      createdAtMs,
+      expiresAtMs,
+      onRefresh: hooks?.onRefresh,
+    });
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
@@ -120,10 +140,12 @@ export function requestOutboundPreviewApproval(input: Omit<OutboundPreviewReques
 }
 
 function armExpiry(previewId: string, expiresAtMs: number, resolve: (hash: string | null) => void): ReturnType<typeof setTimeout> {
-  return setTimeout(() => {
+  const timer = setTimeout(() => {
     pending.delete(previewId);
     resolve(null);
   }, Math.max(0, expiresAtMs - Date.now()));
+  if (typeof timer.unref === 'function') timer.unref();
+  return timer;
 }
 
 export type ExtendOutboundPreviewResult =
@@ -163,6 +185,18 @@ export function resolveOutboundPreviewApproval(previewId: string, taskId: number
   clearTimeout(item.timer);
   item.resolve(approvedHash);
   return true;
+}
+
+/**
+ * OPT-12：在当前挂起的外发预览弹窗内经二次验密批量设为 B 类后，
+ * 立即重新执行服务端覆盖率检查与策略版本快照同步，更新挂起预览的 canSend 门禁。
+ */
+export function refreshOutboundPreviewApproval(previewId: string, taskId: number): OutboundPreviewRefreshSnapshot | null {
+  const item = pending.get(previewId);
+  if (!item || item.taskId !== taskId || typeof item.onRefresh !== 'function') return null;
+  const snapshot = item.onRefresh();
+  item.canSend = snapshot.can_send === true && snapshot.coverage_issues.length === 0;
+  return snapshot;
 }
 
 export function pendingOutboundPreviewTask(previewId: string): number | null {

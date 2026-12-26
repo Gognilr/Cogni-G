@@ -511,9 +511,25 @@ async function runV52S1FirstInstallChecks(win) {
     for (const pageId of pageIds) {
       try {
         if (typeof switchPage === 'function') switchPage(pageId);
-        await new Promise((resolve) => setTimeout(resolve, 120));
-        out.pages[pageId] = document.querySelector('.page.active')?.id === pageId &&
-          ((document.querySelector('.page.active')?.textContent || '').trim().length > 0);
+        // page-ml-monitor 等低频页走 _pageRuntimeScripts 懒加载 + 异步状态恢复/字典读取，
+        // 切页初期仅有无文本的骨架屏占位，固定 120ms 会与脚本加载竞态；按上限轮询等待真实渲染落地，
+        // 同时显式拒绝「页面加载失败」兜底错误态（不削弱断言）。
+        const deadline = Date.now() + 4000;
+        let ready = false;
+        let lastText = '';
+        while (Date.now() < deadline) {
+          const active = document.querySelector('.page.active');
+          lastText = (active && active.textContent || '').trim();
+          if (active && active.id === pageId && lastText.length > 0) {
+            ready = lastText.indexOf('页面加载失败') < 0 && lastText.indexOf('Failed to load page') < 0;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 60));
+        }
+        out.pages[pageId] = ready;
+        if (!ready && lastText) {
+          out.errors.push('page:' + pageId + ':load-error:' + lastText.slice(0, 120));
+        }
       } catch (e) {
         out.pages[pageId] = false;
         out.errors.push('page:' + pageId + ':' + e.message);

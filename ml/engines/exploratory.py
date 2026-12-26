@@ -9,6 +9,7 @@ Batch 2（P1）：探索轨 ML 独立引擎（物理隔离目录 models_explorat
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -107,6 +108,41 @@ def _solve_linear_system(a: List[List[float]], b: List[float]) -> List[float]:
     return [mat[i][n] for i in range(n)]
 
 
+def _canonical_num(val: float) -> str:
+    if val == 0.0:
+        return "0"
+    return format(val, ".10g")
+
+
+def compute_dataset_fingerprint(
+    process_code: str,
+    target_name: str,
+    feature_names: List[str],
+    parsed_rows: List[Tuple[List[float], float]],
+) -> str:
+    """计算探索轨训练集内容指纹（纳入工艺码、目标列、排序特征集与全部规范化样本值）。"""
+    sorted_idx = sorted(range(len(feature_names)), key=lambda i: feature_names[i])
+    sorted_features = [feature_names[i] for i in sorted_idx]
+    canonical_rows = sorted(
+        [_canonical_num(y)] + [_canonical_num(xs[i]) for i in sorted_idx]
+        for xs, y in parsed_rows
+    )
+    payload = json.dumps(
+        {
+            "v": 1,
+            "process_code": process_code,
+            "target_name": target_name,
+            "feature_names": sorted_features,
+            "sample_count": len(parsed_rows),
+            "rows": canonical_rows,
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def train_exploratory(
     process_code: Optional[str],
     rows: List[Dict[str, Any]],
@@ -114,12 +150,14 @@ def train_exploratory(
     target_name: str,
     ridge_alpha: float = 0.1,
     base_dir: Optional[Path] = None,
+    dataset_fingerprint: Optional[str] = None,
 ) -> Dict[str, Any]:
     pc = validate_process_code(process_code)
     clean_features = [f for f in feature_names if f and f != target_name]
     if not clean_features or not target_name:
         return _stamp({"ok": False, "error": "缺少有效特征列或目标列"})
 
+    total_rows = len(rows or [])
     parsed_rows: List[Tuple[List[float], float]] = []
     for row in rows or []:
         if not isinstance(row, dict):
@@ -133,8 +171,15 @@ def train_exploratory(
             continue
         parsed_rows.append((xs, y))
 
+    dropped_count = max(0, total_rows - len(parsed_rows))
     if len(parsed_rows) < 3:
-        return _stamp({"ok": False, "error": f"有效样本不足（当前 {len(parsed_rows)} 条，至少需要 3 条）"})
+        return _stamp({
+            "ok": False,
+            "error": f"有效样本不足（当前 {len(parsed_rows)} 条，已剔除 {dropped_count} 条，至少需要 3 条）",
+            "total_rows": total_rows,
+            "dropped_count": dropped_count,
+            "sample_count": len(parsed_rows),
+        })
 
     n = len(parsed_rows)
     p = len(clean_features)
@@ -199,11 +244,24 @@ def train_exploratory(
         reverse=True,
     )
 
+    content_hash = compute_dataset_fingerprint(pc, target_name, clean_features, parsed_rows)
+    effective_fingerprint = (
+        str(dataset_fingerprint).strip()
+        if dataset_fingerprint and str(dataset_fingerprint).strip()
+        else content_hash
+    )
+
     artifact = _stamp({
         "process_code": pc,
         "target_name": target_name,
         "feature_names": clean_features,
         "sample_count": n,
+        "total_rows": total_rows,
+        "dropped_count": dropped_count,
+        "method": "ridge_standardized_coef",
+        "evaluation_scope": "in_sample",
+        "content_hash": content_hash,
+        "dataset_fingerprint": effective_fingerprint,
         "r2": round(r2, 4),
         "intercept": intercept,
         "coefs": coefs,
@@ -228,8 +286,16 @@ def train_exploratory(
     return _stamp({
         "ok": True,
         "process_code": pc,
+        "target_name": target_name,
+        "feature_names": clean_features,
         "model_path": str(mf),
         "sample_count": n,
+        "total_rows": total_rows,
+        "dropped_count": dropped_count,
+        "method": "ridge_standardized_coef",
+        "evaluation_scope": "in_sample",
+        "content_hash": content_hash,
+        "dataset_fingerprint": effective_fingerprint,
         "r2": artifact["r2"],
         "shap_ranking": shap_ranking,
     })
@@ -267,6 +333,12 @@ def exploratory_status(process_code: Optional[str], base_dir: Optional[Path] = N
         "target_name": art.get("target_name"),
         "feature_names": art.get("feature_names", []),
         "sample_count": art.get("sample_count", 0),
+        "total_rows": art.get("total_rows", art.get("sample_count", 0)),
+        "dropped_count": art.get("dropped_count", 0),
+        "method": art.get("method", "ridge_standardized_coef"),
+        "evaluation_scope": art.get("evaluation_scope", "in_sample"),
+        "content_hash": art.get("content_hash"),
+        "dataset_fingerprint": art.get("dataset_fingerprint"),
         "r2": art.get("r2"),
         "shap_ranking": art.get("shap_ranking", []),
     })
@@ -280,7 +352,14 @@ def explain_shap(process_code: Optional[str], base_dir: Optional[Path] = None) -
         "ok": True,
         "process_code": art["process_code"],
         "target_name": art["target_name"],
+        "feature_names": art.get("feature_names", []),
         "sample_count": art["sample_count"],
+        "total_rows": art.get("total_rows", art["sample_count"]),
+        "dropped_count": art.get("dropped_count", 0),
+        "method": art.get("method", "ridge_standardized_coef"),
+        "evaluation_scope": art.get("evaluation_scope", "in_sample"),
+        "content_hash": art.get("content_hash"),
+        "dataset_fingerprint": art.get("dataset_fingerprint"),
         "r2": art["r2"],
         "shap_ranking": art["shap_ranking"],
     })
@@ -342,6 +421,8 @@ def whatif_simulate(
         "ok": True,
         "process_code": art["process_code"],
         "target_name": art["target_name"],
+        "method": art.get("method", "ridge_standardized_coef"),
+        "evaluation_scope": art.get("evaluation_scope", "in_sample"),
         "predicted": round(pred, 4),
         "contributions": sorted(contributions, key=lambda c: abs(c["effect"]), reverse=True),
         "reverse_hint": reverse_hint,
@@ -388,5 +469,7 @@ def find_similar_batches(
         "ok": True,
         "process_code": art["process_code"],
         "target_name": art["target_name"],
+        "method": art.get("method", "ridge_standardized_coef"),
+        "evaluation_scope": art.get("evaluation_scope", "in_sample"),
         "matches": matches,
     })

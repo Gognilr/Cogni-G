@@ -141,6 +141,157 @@ async function run({
         assert(!/[^/*]\bJSON\.stringify\(/.test(ttdSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')),
           '三层披露组件正文不得出现 JSON.stringify（六格须结构化展示）');
       });
+
+      await t('SG5C-14 B1-6 前后端状态表同源一致性与 NO_LIMIT_DEFINED 安全红线', () => {
+        const humanLabels = require(path.join(R, 'src/renderer/human-labels.js'));
+        const sharedStatus = require(path.join(R, 'dist/shared/status-labels'));
+        const domains = Object.keys(sharedStatus.STATUS_ENUM_LABELS);
+        assertGt(domains.length, 8, '共用状态表应覆盖全部决策与报告枚举域');
+        for (const domain of domains) {
+          const table = sharedStatus.STATUS_ENUM_LABELS[domain];
+          for (const [code, pair] of Object.entries(table)) {
+            assertEq(
+              humanLabels.enumLabel(domain, code),
+              pair.zh,
+              `前后端状态表不一致：${domain}.${code}`
+            );
+            assertEq(
+              sharedStatus.translateStatusEnum(domain, code, 'zh'),
+              pair.zh,
+              `后端中文转译不一致：${domain}.${code}`
+            );
+            assertEq(
+              sharedStatus.translateStatusEnum(domain, code, 'en'),
+              pair.en,
+              `后端英文转译不一致：${domain}.${code}`
+            );
+          }
+        }
+        assertEq(humanLabels.audit('TASK_STATUS_CHANGED'), '任务状态变更', '前端 AUDIT 应登记 TASK_STATUS_CHANGED');
+        assertEq(sharedStatus.translateAuditAction('TASK_STATUS_CHANGED', 'zh'), '任务状态变更', '后端审计转译应支持 TASK_STATUS_CHANGED');
+
+        // 红线硬约束：NO_LIMIT_DEFINED 必须明确译为「未配置安全限值」，严禁译为误导性的“安全”或“安全通过”
+        const noLimitZh = humanLabels.enumLabel('safetyStatus', 'NO_LIMIT_DEFINED');
+        assertEq(noLimitZh, '未配置安全限值', 'NO_LIMIT_DEFINED 必须译为「未配置安全限值」');
+        assert(!/^安全$|安全通过|安全合规|安全正常/.test(noLimitZh), 'NO_LIMIT_DEFINED 严禁译为误导性“安全/安全通过”');
+      });
+
+      await t('SG5C-15 B1-6 决策页 L2 六格证据卡运行期转译：不裸露英文内部码且原码保留于 L3', () => {
+        const vm = require('vm');
+        const humanLabelsSrc = fs.readFileSync(path.join(R, 'src/renderer/human-labels.js'), 'utf8');
+        const decSrc = fs.readFileSync(path.join(R, 'src/renderer/pages/page-decision-center.js'), 'utf8');
+        const sandbox = {
+          window: {},
+          t: (s) => s,
+          escapeHtml: (s) => String(s == null ? '' : s),
+          icon: () => '',
+          gwAction: () => '',
+          gwRegisterActions: () => {},
+          console,
+          Math,
+          Date,
+          JSON,
+          Set,
+          Map,
+          Array,
+          Object,
+          String,
+          Number,
+          RegExp,
+          Error,
+        };
+        sandbox.window = sandbox;
+        sandbox.globalThis = sandbox;
+        vm.createContext(sandbox);
+        vm.runInContext(humanLabelsSrc, sandbox);
+        vm.runInContext(ttdSrc, sandbox);
+        // 提取并运行决策页中 _n2Tone / _n2ModelStatusLabel / _n2EnumLabel / _buildN2Disclosure 完整定义
+        const n2Start = decSrc.indexOf('function _n2Tone(');
+        const n2End = decSrc.indexOf('window._buildN2Disclosure = _buildN2Disclosure;');
+        assert(n2Start > 0 && n2End > n2Start, '应能定位决策页 N2 披露装配实现');
+        vm.runInContext(decSrc.slice(n2Start, n2End + 'window._buildN2Disclosure = _buildN2Disclosure;'.length), sandbox);
+
+        const buildN2 = sandbox.window._buildN2Disclosure;
+        assert(typeof buildN2 === 'function', '应暴露 _buildN2Disclosure');
+
+        const cases = [
+          {
+            label: '全绿域内+佐证+限值内',
+            gate: {
+              status: 'QUALIFIED', scope: 'RECOMMENDATION', recommendation_id: 101,
+              reasons: [], conditions: [], experimental: [],
+              data: { task_id: 7, grade: 'A' },
+              model: { status: 'QUALIFIED' },
+              ood: { status: 'IN_DOMAIN' },
+              rules: { status: 'corroborated' },
+              safety: { status: 'WITHIN' },
+              mv: { status: 'MV_ACTIONABLE', target_field_code: 'TEMP_01' },
+              economic: { status: 'ACTUAL_COMPLETE' },
+            },
+            expectRisk: '安全限值内',
+            expectRiskTone: 'success',
+          },
+          {
+            label: '边界+幅度存疑+未配置安全限值',
+            gate: {
+              status: 'CONDITIONAL', scope: 'RECOMMENDATION', recommendation_id: 102,
+              reasons: [], conditions: ['SAFETY_LIMIT_UNDEFINED'], experimental: [],
+              data: { task_id: 7, grade: 'B' },
+              model: { status: 'NOT_USED' },
+              ood: { status: 'NEAR_BOUNDARY' },
+              rules: { status: 'magnitude_doubt' },
+              safety: { status: 'NO_LIMIT_DEFINED' },
+              mv: { status: 'MV_ACTIONABLE', target_field_code: 'TEMP_01' },
+              economic: { status: 'DECLARED_MISSING' },
+            },
+            expectRisk: '未配置安全限值',
+            expectRiskTone: 'warning',
+          },
+          {
+            label: '域外+冲突+超限阻断',
+            gate: {
+              status: 'BLOCKED', scope: 'RECOMMENDATION', recommendation_id: 103,
+              reasons: [{ code: 'OOD_OUT' }, { code: 'SAFETY_EXCEEDED' }],
+              conditions: [], experimental: [],
+              data: { task_id: 7, grade: 'D' },
+              model: { status: 'DEVELOPMENT' },
+              ood: { status: 'OUT_OF_DOMAIN' },
+              rules: { status: 'contradicted' },
+              safety: { status: 'EXCEEDED' },
+              mv: { status: 'MV_ACTIONABLE', target_field_code: 'TEMP_01' },
+              economic: { status: 'ESTIMATED' },
+            },
+            expectRisk: '超出安全限值',
+            expectRiskTone: 'danger',
+          },
+        ];
+
+        const forbiddenL2Codes = [
+          'IN_DOMAIN', 'NEAR_BOUNDARY', 'OUT_OF_DOMAIN',
+          'corroborated', 'magnitude_doubt', 'contradicted', 'unverifiable',
+          'WITHIN', 'EXCEEDED', 'NO_LIMIT_DEFINED',
+          'QUALIFIED', 'VALIDATED', 'DEVELOPMENT', 'NOT_USED',
+        ];
+
+        for (const item of cases) {
+          const rec = { id: item.gate.recommendation_id, task_id: 7, action_target_code: 'TEMP_01', suggested_range_min: 10, suggested_range_max: 20 };
+          const model = buildN2({ id: 'snap-' + item.gate.recommendation_id, batch: false, gate: item.gate }, rec, 7);
+          assertNotNull(model, item.label + '：应返回披露模型');
+          const html = sandbox.window.ThreeTierDisclosure.render(model);
+          const l2Text = model.cells.map((c) => String(c.value || '')).join(' | ');
+          for (const rawCode of forbiddenL2Codes) {
+            assert(!l2Text.includes(rawCode), `${item.label}：L2 六格不得裸露内部码 ${rawCode}，实际为 ${l2Text}`);
+            assert(!html.includes(rawCode), `${item.label}：渲染后的 L1/L2 HTML 不得裸露内部码 ${rawCode}`);
+          }
+          const riskCell = model.cells.find((c) => c.key === 'risk');
+          assertEq(riskCell.value, item.expectRisk, `${item.label}：风险格译文不符`);
+          assertEq(riskCell.tone, item.expectRiskTone, `${item.label}：风险格 tone 不符`);
+          // 原始内部码完整保留在 L3 技术详情字段中
+          assertEq(model.technicalEvidence.dims.ood, item.gate.ood.status, 'L3 technicalEvidence 应保留原始 ood 内部码');
+          assertEq(model.technicalEvidence.dims.ruleVerdict, item.gate.rules.status, 'L3 technicalEvidence 应保留原始 ruleVerdict 内部码');
+          assertEq(model.technicalEvidence.dims.safety, item.gate.safety.status, 'L3 technicalEvidence 应保留原始 safety 内部码');
+        }
+      });
     }
   }
 

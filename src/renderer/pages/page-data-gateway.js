@@ -9,7 +9,8 @@ var _dgActiveTab = 'pipeline';
 var _dgRenderSerial = 0;
 var _dgReviewChosen = false;
 var _dgCachedToken = null;
-var _dgSmartDropExpanded = true; // 默认在「导入流水线」展开大拖拽区
+var _dgSmartDropExpanded = true; // 默认在「导入流水线」展开单一醒目主入口
+var _dgPendingHandoff = null;    // B1-4：从一拖即喂直通 GwOperatorImport 的授权文件上下文（返回/改选不丢路径）
 // ── 基础 / 高级 分层（降低门槛）：基础=导入/映射/浏览；高级=稳态/越限/化验/时滞 ──
 var _dgAdvancedMode = false;
 var DG_BASIC_TABS = ['pipeline', 'exceptions', 'mapping-proposals', 'workbook-review'];
@@ -255,14 +256,26 @@ window.dgToggleSmartDrop = function (forceOpen) {
   if (show) {
     window.SmartDropImport.mount(host, {
       processCode: _dgProcess || undefined,
+      preserveState: true,
       onClose: function () {
         _dgSmartDropExpanded = false;
         host.style.display = 'none';
       },
-      onGoPipeline: function () {
+      onGoPipeline: function (handoff) {
         _dgSmartDropExpanded = false;
         host.style.display = 'none';
-        window.dgSwitchTab('pipeline');
+        if (handoff && handoff.filePath) {
+          _dgPendingHandoff = {
+            filePath: handoff.filePath,
+            fileName: handoff.fileName || '',
+            category: handoff.category || '',
+            processCode: handoff.processCode || _dgProcess || '',
+            fromSmartDrop: true,
+          };
+        }
+        _dgActiveTab = 'pipeline';
+        _dgPipelineView = 'operator';
+        renderDataGateway();
       },
     });
   }
@@ -387,7 +400,25 @@ async function _dgRenderPipelineTab() {
       : '<div id="dgPipelineShellHost"></div>');
   if (_dgPipelineView === 'operator') {
     if (window.GwOperatorImport) {
-      window.GwOperatorImport.render(document.getElementById('dgOperatorImportHost'), { processCode: _dgProcess || undefined });
+      var handoff = _dgPendingHandoff;
+      _dgPendingHandoff = null;
+      window.GwOperatorImport.render(document.getElementById('dgOperatorImportHost'), {
+        processCode: (handoff && handoff.processCode) || _dgProcess || undefined,
+        handoff: handoff || undefined,
+        onBackToSmartDrop: function (info) {
+          if (info && info.filePath) {
+            _dgPendingHandoff = {
+              filePath: info.filePath,
+              fileName: info.fileName || '',
+              category: info.category || '',
+              processCode: _dgProcess || '',
+              fromSmartDrop: true,
+            };
+          }
+          _dgSmartDropExpanded = true;
+          window.dgToggleSmartDrop(true);
+        },
+      });
     }
     return;
   }
@@ -428,13 +459,14 @@ function _dgPipelineViewSwitchHtml() {
       gwAction('dg.pipelineSwitchView', key) + ' title="' + escapeHtml(desc) + '"' +
       (active ? ' aria-current="true"' : '') + '>' + escapeHtml(label) + '</button>';
   };
-  // U6：两个主导入操作提升到视图切换同一行、用主按钮样式，替代此前藏在上方独立工具行的弱样式按钮。
+  // B1-4（OPT-01）：上方「一拖即喂」为单一醒目主入口；此处保留手工导入作为次入口，不抢主视觉焦点。
   return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">' +
     tab('operator', t('三步导入'), t('选文件、看系统识别摘要、只处理少数例外后确认。')) +
     tab('pipeline', t('流水线状态'), t('按导入回执查看六步事实推进与批次组装。')) +
     '<span style="flex:1"></span>' +
-    '<button class="gw-btn primary" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button>' +
-    '<button class="gw-btn primary" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>' +
+    '<span style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + escapeHtml(t('手工导入（次入口）：')) + '</span>' +
+    '<button class="gw-btn" ' + gwAction('dg.pipelineStartImport') + '>' + escapeHtml(t('导入时序文件')) + '</button>' +
+    '<button class="gw-btn" ' + gwAction('dg.pipelinePickLims') + '>' + escapeHtml(t('导入 LIMS 化验文件')) + '</button>' +
   '</div>';
 }
 

@@ -138,6 +138,39 @@ async function run({
         assert(!('unknown_fields' in (out.provenance_summary || {})), 'provenance_summary.unknown_fields 禁出');
         assert(!JSON.stringify(out).includes('SENTINEL_'), '脱敏产物全文不得含 SENTINEL_ 探针');
       });
+
+      await t('SO1B-10（OPT-12）未分级新字段默认被覆盖率门拦截，经就地批量设 B 类后放行且拒绝降级 C 类', () => {
+        const covMod = require(path.join(R, 'dist/services/outbound/outbound-policy-coverage'));
+        const newCode = 'O1B_DRAFT_UNCLS';
+        graphRepo.upsertField({ field_code: newCode, field_name: '未分级草稿温', unit: '℃', field_category: 'process' });
+        db.prepare('DELETE FROM field_classification WHERE field_code = ?').run(newCode);
+        const alias = 'F_O1BDRAFT000000000001';
+        db.prepare(`INSERT INTO task_field_mappings (task_id, target_field_category, original_field_code, original_field_name, original_value, desensitized_value, strategy_type)
+          VALUES (?, 'metric', ?, '未分级草稿温', '120', ?, 'FIELD_ALIAS'),
+                 (?, 'metric', ?, '未分级草稿温', '120', '0.45', 'P2_AFFINE')`).run(o1bTid, newCode, alias, o1bTid, newCode);
+
+        const before = covMod.inspectOutboundPolicyCoverage(o1bTid, JSON.stringify({ metrics: [{ field_code: alias, value: 0.45 }] }));
+        assert(before.some(i => i.field_code === newCode && i.issue_kind === 'UNCLASSIFIED'), '新建未分级字段默认应被拦截');
+
+        // 企图将 C 类字段一并设 B 类必须拒绝
+        let cBlocked = false;
+        try {
+          covMod.quickClassifyUnclassifiedFieldsToB({ task_id: o1bTid, field_codes: [newCode, 'O1B_BLOCKED'], operator_name: 'O1bAdmin' });
+        } catch (err) {
+          cBlocked = /C 类|禁止外发/.test(String(err && err.message || ''));
+        }
+        assert(cBlocked, 'C 类字段绝不允许借一键设 B 类降级放行');
+
+        // 仅对未分级字段批量设 B 类 → 通过覆盖率门且不进还原白名单
+        const res = covMod.quickClassifyUnclassifiedFieldsToB({ task_id: o1bTid, field_codes: [newCode], operator_name: 'O1bAdmin' });
+        assertEq(res.updated_count, 1);
+        const cls = db.prepare('SELECT classification, restore_whitelist, external_send_allowed FROM field_classification WHERE field_code = ?').get(newCode);
+        assertEq(cls.classification, 'B');
+        assertEq(cls.restore_whitelist, 0);
+        assertEq(cls.external_send_allowed, 1);
+        const after = covMod.inspectOutboundPolicyCoverage(o1bTid, JSON.stringify({ metrics: [{ field_code: alias, value: 0.45 }] }));
+        assertEq(after.length, 0, '设为 B 类后应通过覆盖率检查');
+      });
     }
   }
 

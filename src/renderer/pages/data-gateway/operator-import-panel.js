@@ -42,6 +42,8 @@
   var _mode = null;           // null | 'TIMESERIES' | 'FACTS' | 'UNSUPPORTED'
   var _classifying = false;
   var _classifyError = '';
+  var _handoffMeta = null;    // B1-4：{ filePath, fileName, category, fromSmartDrop }
+  var _onBackToSmartDrop = null;
 
   // TIMESERIES 分支
   var _tsPreview = null;      // historian.previewFile() 返回的 PreviewResult
@@ -120,18 +122,56 @@
     _container = container;
     if (!container) return;
     opts = opts || {};
+    _onBackToSmartDrop = typeof opts.onBackToSmartDrop === 'function' ? opts.onBackToSmartDrop : null;
     var nextProcess = opts.processCode || (typeof window !== 'undefined' && window._dgProcess) || '';
-    // V6.8 B3 补：数据接入页切换标签会重新调用 render()。此前这里无条件 _resetFile()，
-    // 跳到「高级数据工具」再回来，已选文件、预览和逐列选择全部丢失。只有工艺范围变了、
-    // 或本来就没有进行中的文件时才重置。
-    var keepInProgress = !!_filePath && nextProcess === _process && (!_limsOwner || _currentLims(_limsOwner));
+    var handoff = opts.handoff && opts.handoff.filePath ? opts.handoff : null;
+    // V6.8 B3 补：数据接入页切换标签会重新调用 render()。只有工艺范围变了、
+    // 或本来就没有进行中的文件时才重置；若携带分诊 handoff，则以新直通文件为准。
+    var keepInProgress = !handoff && !!_filePath && nextProcess === _process && (!_limsOwner || _currentLims(_limsOwner));
     _process = nextProcess;
     _processOptions = null;
-    if (!keepInProgress) _resetFile();
+    if (handoff) {
+      _clearReceiptRecovery();
+      _resetFile();
+      _handoffMeta = {
+        filePath: String(handoff.filePath),
+        fileName: handoff.fileName ? String(handoff.fileName) : String(handoff.filePath).split(/[\\/]/).pop(),
+        category: handoff.category ? String(handoff.category) : '',
+        fromSmartDrop: !!handoff.fromSmartDrop,
+      };
+      _filePath = _handoffMeta.filePath;
+      _fileName = _handoffMeta.fileName;
+    } else if (!keepInProgress) {
+      _resetFile();
+    }
     container.innerHTML = '<div class="loading"><div class="spinner"></div><p>' + escapeHtml(t('正在准备导入面板…')) + '</p></div>';
     await _ensureProcesses();
-    await _restoreReceiptDraft();
+    if (!_process && _processOptions && _processOptions.length === 1 && _processOptions[0].process_code) {
+      _process = _processOptions[0].process_code;
+    }
+    if (handoff && _filePath && _process) {
+      _classifying = true;
+      _paint();
+      await _startHandoffPreview();
+      _classifying = false;
+      _paint();
+      return;
+    }
+    if (!handoff) await _restoreReceiptDraft();
     _paint();
+  }
+
+  async function _startHandoffPreview() {
+    if (!_filePath || !_process) return;
+    _classifyError = '';
+    var category = _handoffMeta && _handoffMeta.category;
+    if (category === 'lab_report') {
+      var actor = _limsActor();
+      var owner = _limsOwner = { actor: actor, id: actor && actor.id, process: _process };
+      await _runLimsPreview(owner);
+      return;
+    }
+    await _classifyFile();
   }
 
   function _emptyTaskHandoff() {
@@ -250,6 +290,7 @@
     _mode = null;
     _classifying = false;
     _classifyError = '';
+    _handoffMeta = null;
     _tsPreview = null;
     _tsTimezone = 'Asia/Shanghai';
     _tsDateOrder = null;
@@ -345,6 +386,14 @@
     if (_fileName) {
       body += ' <span class="mono" style="margin-left:8px;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
         escapeHtml(_fileName) + '</span>';
+    }
+    if (_handoffMeta && _handoffMeta.fromSmartDrop) {
+      body += '<div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:calc(12px*var(--font-scale));color:var(--text-secondary)">' +
+        '<span>' + escapeHtml(t('已从「一拖即喂」携带文件直达预览（不会自动写库）。')) + '</span>' +
+        (_onBackToSmartDrop
+          ? '<button type="button" class="gw-btn" ' + gwAction('op.backToSmartDrop') + '>' + escapeHtml(t('返回一拖即喂 / 改选文件')) + '</button>'
+          : '') +
+      '</div>';
     }
     if (_classifying) {
       body += '<div style="margin-top:8px;font-size:calc(12px*var(--font-scale));color:var(--text-muted)">' +
@@ -1238,11 +1287,33 @@
   gwRegisterActions({
     'op.focusHandoffTask': function () { var el = document.getElementById('opHandoffTask'); if (el) { if (el.scrollIntoView) el.scrollIntoView({ block: 'center' }); el.focus(); } },
     'op.refreshHandoffPreview': function () { return _loadHandoffPreview(); },
-    'op.setProcess': function (el) {
+    'op.setProcess': async function (el) {
+      var prevHandoff = (_handoffMeta && _filePath) ? {
+        filePath: _filePath,
+        fileName: _fileName,
+        category: _handoffMeta.category,
+        fromSmartDrop: _handoffMeta.fromSmartDrop,
+      } : null;
       _process = (el && el.value) ? el.value : '';
       _clearReceiptRecovery();
       _resetFile();
+      if (prevHandoff) {
+        // B1-4：从一拖即喂携带文件进入时，切换/选择工艺不丢失已选文件路径，选定后自动拉起预览。
+        _handoffMeta = prevHandoff;
+        _filePath = prevHandoff.filePath;
+        _fileName = prevHandoff.fileName;
+        if (_process) {
+          _classifying = true;
+          _paint();
+          await _startHandoffPreview();
+          _classifying = false;
+        }
+      }
       _paint();
+    },
+    'op.backToSmartDrop': function () {
+      var meta = _handoffMeta ? { filePath: _filePath, fileName: _fileName, category: _handoffMeta.category } : { filePath: _filePath, fileName: _fileName, category: '' };
+      if (_onBackToSmartDrop) _onBackToSmartDrop(meta);
     },
 
     'op.setLimsTimezone': function (el) {
@@ -1903,5 +1974,16 @@
     isEmbedded: isEmbedded,
     // kind === 'lims' → 化验文件分支（S3-5）；缺省 = 时序 / 受控事实文件
     pickFile: function (kind) { return kind === 'lims' ? _pickLimsFile() : _pickFile(); },
+    // B1-4：只读状态快照，供测试核实分诊直通未丢失文件路径。
+    getHandoffState: function () {
+      return {
+        filePath: _filePath,
+        fileName: _fileName,
+        processCode: _process,
+        mode: _mode,
+        fromSmartDrop: !!(_handoffMeta && _handoffMeta.fromSmartDrop),
+        category: (_handoffMeta && _handoffMeta.category) || '',
+      };
+    },
   };
 })();

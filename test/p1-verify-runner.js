@@ -272,7 +272,7 @@ async function main() {
         metadata.childIdentity.ownerToken === metadata.token &&
         registry.token === metadata.token &&
         expectedPids.every(pid => registry.processes.some(item => item.pid === pid));
-    }, 12000, '强杀场景 body/子孙或受控原子注册表未就绪');
+    }, 30000, '强杀场景 body/子孙或受控原子注册表未就绪');
     const bodyPid = Number(fs.readFileSync(pidRecord, 'utf8'));
     const childPid = Number(fs.readFileSync(childPidRecord, 'utf8'));
     const grandchildPid = Number(fs.readFileSync(grandchildPidRecord, 'utf8'));

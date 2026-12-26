@@ -292,6 +292,39 @@ export interface UpsertFieldParams {
   confirm_unit_change?: boolean;
 }
 
+/** B1-1：字典宽表批量原子保存入参。 */
+export interface BatchUpsertFieldItem {
+  field_code: string;
+  field_name: string;
+  process_code?: string | null;
+  unit?: string | null;
+  safe_range_min?: number | null;
+  safe_range_max?: number | null;
+  repeatability_r?: number | null;
+  test_method?: string | null;
+  description?: string | null;
+}
+
+export interface BatchUpsertFieldsParams {
+  process_code?: string | null;
+  items: BatchUpsertFieldItem[];
+}
+
+export interface BatchUpsertRename {
+  rawCode: string;
+  savedCode: string;
+  processCode: string;
+  existingProcessCode: string;
+}
+
+export interface BatchUpsertFieldsResult {
+  savedCount: number;
+  savedFieldCodes: string[];
+  renamedCodes: BatchUpsertRename[];
+  invalidatedSnapshots: number;
+  invalidationReasons: string[];
+}
+
 /**
  * Q-088：字段字典区间校验（产品入口 dict:upsertField 调用）。
  * - 安全区间要么两端都填、要么都不填（约束编译器对单边区间一律判 FIELD_SAFE_RANGE_INVALID 并阻断），且下界必须小于上界；
@@ -965,6 +998,147 @@ export class GraphRepository {
     return db.transaction(() => this.upsertFieldAtomic(params))();
   }
 
+  /**
+   * B1-1：字典宽表批量原子保存 + 工艺作用域保护 + 生产证据快照精准失效。
+   * - 新建字段显式写入目标 process_code；
+   * - 跨工艺撞码保留原工艺字段并自动命名空间化为 `${process_code}__${raw}`；
+   * - 旧全局字段（process_code IS NULL）绝不被批量保存劫持为某个具体工艺；
+   * - 未指定目标工艺时不清空既有非空 process_code；
+   * - 仅精准失效受本次实际变更字段与依赖工艺影响的 ACTIVE / VALID 生产证据快照，
+   *   无法精确判定时保守失效并记录原因。
+   */
+  batchUpsertFields(params: BatchUpsertFieldsParams): BatchUpsertFieldsResult {
+    const db = getDatabase();
+    const batchProcessCode = typeof params.process_code === 'string' && params.process_code.trim()
+      ? params.process_code.trim()
+      : null;
+
+    type ChangedEntry = {
+      fieldCode: string;
+      oldProcessCode: string | null;
+      newProcessCode: string | null;
+    };
+
+    const normalizeVal = (v: unknown): unknown => (v === undefined ? null : v);
+    const snapshotFieldCols = (row: Record<string, unknown> | undefined) => ({
+      field_name: normalizeVal(row?.field_name),
+      unit: normalizeVal(row?.unit),
+      safe_range_min: normalizeVal(row?.safe_range_min),
+      safe_range_max: normalizeVal(row?.safe_range_max),
+      repeatability_r: normalizeVal(row?.repeatability_r),
+      test_method: normalizeVal(row?.test_method),
+      description: normalizeVal(row?.description),
+      process_code: normalizeVal(row?.process_code),
+    });
+    const isFieldChanged = (
+      before: Record<string, unknown> | undefined,
+      after: Record<string, unknown>,
+    ): boolean => {
+      if (!before) return true;
+      const b = snapshotFieldCols(before);
+      const a = snapshotFieldCols(after);
+      return (Object.keys(a) as Array<keyof typeof a>).some(k => !Object.is(b[k], a[k]));
+    };
+
+    return db.transaction((): BatchUpsertFieldsResult => {
+      let savedCount = 0;
+      const savedFieldCodes: string[] = [];
+      const renamedCodes: BatchUpsertRename[] = [];
+      const changedEntries: ChangedEntry[] = [];
+
+      const selectField = db.prepare('SELECT * FROM field_dictionary WHERE field_code = ?');
+
+      for (const item of params.items) {
+        if (item.safe_range_min != null && item.safe_range_max != null && item.safe_range_min > item.safe_range_max) {
+          throw new Error(`字段 ${item.field_code} 区间不合法：下限不能大于上限`);
+        }
+        const itemProcessCode = typeof item.process_code === 'string' && item.process_code.trim()
+          ? item.process_code.trim()
+          : null;
+        if (itemProcessCode && batchProcessCode && itemProcessCode !== batchProcessCode) {
+          throw new Error(`字段 ${item.field_code} 工艺归属（${itemProcessCode}）与当前目标工艺（${batchProcessCode}）不一致`);
+        }
+        const targetProcessCode = itemProcessCode ?? batchProcessCode;
+
+        const existing = selectField.get(item.field_code) as Record<string, unknown> | undefined;
+        const existingProcessCode = existing && typeof existing.process_code === 'string' && existing.process_code.trim()
+          ? existing.process_code.trim()
+          : null;
+
+        // 确定实际写入的编码与变更前快照（跨工艺撞码时比较对象必须是命名空间行，避免误把原工艺纳入失效范围）。
+        let intendedCode = item.field_code;
+        let processCodeArg: string | null | undefined;
+        if (!existing) {
+          processCodeArg = targetProcessCode;
+        } else if (existingProcessCode === null) {
+          // 旧全局字段：保留 process_code 为 NULL，绝不被当前工艺劫持。
+          processCodeArg = undefined;
+        } else if (targetProcessCode === null) {
+          // 未指定目标工艺：保留既有非空工艺归属，绝不清零。
+          processCodeArg = undefined;
+        } else if (targetProcessCode === existingProcessCode) {
+          processCodeArg = targetProcessCode;
+        } else {
+          // 跨工艺撞码：交由 upsertFieldAtomic 自动命名空间化为 `${targetProcessCode}__${raw}`。
+          intendedCode = `${targetProcessCode}__${item.field_code}`;
+          processCodeArg = targetProcessCode;
+        }
+
+        const beforeRow = (intendedCode === item.field_code
+          ? existing
+          : selectField.get(intendedCode) as Record<string, unknown> | undefined);
+        const beforeProcessCode = beforeRow && typeof beforeRow.process_code === 'string' && beforeRow.process_code.trim()
+          ? beforeRow.process_code.trim()
+          : null;
+
+        const upsertInput: UpsertFieldParams = {
+          field_code: item.field_code,
+          field_name: item.field_name,
+          unit: item.unit,
+          safe_range_min: item.safe_range_min,
+          safe_range_max: item.safe_range_max,
+          repeatability_r: item.repeatability_r,
+          test_method: item.test_method,
+          description: item.description,
+          ...(processCodeArg !== undefined ? { process_code: processCodeArg } : {}),
+        };
+        const saved = this.upsertFieldAtomic(upsertInput);
+        savedFieldCodes.push(saved.field_code);
+        savedCount++;
+
+        if (saved.field_code !== item.field_code && targetProcessCode && existingProcessCode) {
+          renamedCodes.push({
+            rawCode: item.field_code,
+            savedCode: saved.field_code,
+            processCode: targetProcessCode,
+            existingProcessCode,
+          });
+        }
+
+        const afterRow = saved as unknown as Record<string, unknown>;
+        if (isFieldChanged(beforeRow, afterRow)) {
+          const afterProcessCode = typeof afterRow.process_code === 'string' && afterRow.process_code.trim()
+            ? afterRow.process_code.trim()
+            : null;
+          changedEntries.push({
+            fieldCode: saved.field_code,
+            oldProcessCode: beforeRow ? beforeProcessCode : afterProcessCode,
+            newProcessCode: afterProcessCode,
+          });
+        }
+      }
+
+      const invalidation = invalidateEvidenceSnapshotsForFieldBatch(db, changedEntries);
+      return {
+        savedCount,
+        savedFieldCodes,
+        renamedCodes,
+        invalidatedSnapshots: invalidation.invalidatedSnapshots,
+        invalidationReasons: invalidation.invalidationReasons,
+      };
+    })();
+  }
+
   private upsertFieldAtomic(params: UpsertFieldParams): FieldDictionaryEntry {
     const db = getDatabase();
     const now = new Date().toISOString();
@@ -1415,3 +1589,279 @@ export class GraphRepository {
 }
 
 export const graphRepository = new GraphRepository();
+
+interface ChangedDictEntry {
+  fieldCode: string;
+  oldProcessCode: string | null;
+  newProcessCode: string | null;
+}
+
+function tableExistsInDb(db: ReturnType<typeof getDatabase>, name: string): boolean {
+  try {
+    return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1").get(name));
+  } catch {
+    return false;
+  }
+}
+
+function tableColumnsInDb(db: ReturnType<typeof getDatabase>, name: string): Set<string> {
+  if (!tableExistsInDb(db, name)) return new Set();
+  try {
+    const rows = db.prepare(`PRAGMA table_info(${name})`).all() as Array<{ name: string }>;
+    return new Set(rows.map(r => r.name));
+  } catch {
+    return new Set();
+  }
+}
+
+function extractFieldCodesFromEvidenceJson(raw: unknown): Set<string> | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const codes = new Set<string>();
+  const KEY_NAMES = new Set(['field_code', 'result_code', 'target_field_code', 'param_code']);
+  const LIST_KEYS = new Set(['field_codes', 'fields', 'feature_codes', 'target_codes']);
+  const visit = (node: unknown): void => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const el of node) visit(el);
+      return;
+    }
+    const obj = node as Record<string, unknown>;
+    for (const [k, v] of Object.entries(obj)) {
+      if (KEY_NAMES.has(k) && typeof v === 'string' && v.trim()) {
+        codes.add(v.trim());
+      } else if (LIST_KEYS.has(k) && Array.isArray(v)) {
+        for (const el of v) {
+          if (typeof el === 'string' && el.trim()) codes.add(el.trim());
+          else visit(el);
+        }
+      } else if (v && typeof v === 'object') {
+        visit(v);
+      }
+    }
+  };
+  visit(parsed);
+  return codes.size > 0 ? codes : null;
+}
+
+function formatFieldSummary(codes: Iterable<string>, limit = 5): string {
+  const list = [...codes];
+  if (list.length <= limit) return list.join('、');
+  return `${list.slice(0, limit).join('、')} 等 ${list.length} 项`;
+}
+
+/**
+ * B1-1：按本次实际变更的字段与依赖工艺精准失效 ACTIVE / VALID 生产证据快照。
+ * - 无实质变更时不失效任何快照；
+ * - 明确归属工艺的字段变更仅失效依赖该工艺或直接引用变更字段的快照，绝不误伤无关工艺；
+ * - 涉及全局字段（process_code IS NULL）或无法精确判定依赖关系时，保守失效并写明原因。
+ */
+export function invalidateEvidenceSnapshotsForFieldBatch(
+  db: ReturnType<typeof getDatabase>,
+  changedEntries: ChangedDictEntry[],
+): { invalidatedSnapshots: number; invalidationReasons: string[] } {
+  if (!changedEntries.length) return { invalidatedSnapshots: 0, invalidationReasons: [] };
+  const pesCols = tableColumnsInDb(db, 'production_evidence_snapshots');
+  if (!pesCols.has('snapshot_status') || !pesCols.has('invalidated_at')) {
+    return { invalidatedSnapshots: 0, invalidationReasons: [] };
+  }
+
+  const changedFieldCodes = new Set<string>();
+  const changedGlobalFieldCodes = new Set<string>();
+  const affectedProcessCodes = new Set<string>();
+  for (const entry of changedEntries) {
+    changedFieldCodes.add(entry.fieldCode);
+    if (entry.oldProcessCode) affectedProcessCodes.add(entry.oldProcessCode);
+    if (entry.newProcessCode) affectedProcessCodes.add(entry.newProcessCode);
+    if (entry.oldProcessCode === null || entry.newProcessCode === null) {
+      changedGlobalFieldCodes.add(entry.fieldCode);
+    }
+  }
+
+  // 若变更字段已绑定到活跃图谱节点，将对应节点的工艺也纳入依赖范围。
+  if (tableExistsInDb(db, 'cp_graph_node_metrics') && tableExistsInDb(db, 'cp_graph_nodes') && changedFieldCodes.size > 0) {
+    const placeholders = [...changedFieldCodes].map(() => '?').join(',');
+    try {
+      const boundRows = db.prepare(`
+        SELECT DISTINCT n.process_code
+        FROM cp_graph_node_metrics m
+        JOIN cp_graph_nodes n ON n.node_id = m.node_id
+        WHERE n.is_active = 1
+          AND n.process_code IS NOT NULL
+          AND TRIM(n.process_code) <> ''
+          AND m.field_code IN (${placeholders})
+      `).all(...changedFieldCodes) as Array<{ process_code: string }>;
+      for (const r of boundRows) affectedProcessCodes.add(r.process_code.trim());
+    } catch {
+      // 精简库缺列时忽略节点反查
+    }
+  }
+
+  const hasId = pesCols.has('id');
+  const keyCol = hasId ? 'id' : 'rowid';
+  const selectCols = [keyCol + ' AS __row_key'];
+  if (pesCols.has('task_id')) selectCols.push('task_id');
+  if (pesCols.has('process_code')) selectCols.push('process_code');
+  if (pesCols.has('evidence_json')) selectCols.push('evidence_json');
+  if (pesCols.has('artifact_uid')) selectCols.push('artifact_uid');
+
+  const activeRows = db.prepare(`
+    SELECT ${selectCols.join(', ')}
+    FROM production_evidence_snapshots
+    WHERE snapshot_status IN ('ACTIVE', 'VALID')
+  `).all() as Array<Record<string, unknown>>;
+
+  if (!activeRows.length) return { invalidatedSnapshots: 0, invalidationReasons: [] };
+
+  const taskCols = tableColumnsInDb(db, 'analysis_tasks');
+  const readTaskProcess = (taskCols.has('id') && taskCols.has('process_code'))
+    ? db.prepare('SELECT process_code FROM analysis_tasks WHERE id = ? LIMIT 1')
+    : null;
+
+  const hasDepGraph = tableExistsInDb(db, 'artifact_dependency_edges') && tableExistsInDb(db, 'artifact_versions');
+  const readArtifactScopes = hasDepGraph
+    ? db.prepare(`
+        SELECT DISTINCT v.scope_key
+        FROM artifact_dependency_edges e
+        JOIN artifact_versions v ON v.artifact_uid = e.upstream_uid
+        WHERE e.downstream_uid = ?
+          AND v.kind IN ('FIELD_SEMANTIC_SET', 'CONSTRAINT_SET', 'GRAPH_REVISION')
+          AND v.scope_key IS NOT NULL
+          AND TRIM(v.scope_key) <> ''
+      `)
+    : null;
+
+  const valueTableLookups: Array<{ table: string; col: string }> = [
+    { table: 'task_process_metric_values', col: 'field_code' },
+    { table: 'task_raw_material_metric_values', col: 'field_code' },
+    { table: 'task_product_result_values', col: 'field_code' },
+    { table: 'task_stage_result_values', col: 'result_code' },
+  ].filter(spec => {
+    const cols = tableColumnsInDb(db, spec.table);
+    return cols.has('task_id') && cols.has(spec.col);
+  });
+
+  const taskFieldCache = new Map<number, Set<string> | null>();
+  const readTaskReferencedFields = (taskId: number): Set<string> | null => {
+    if (taskFieldCache.has(taskId)) return taskFieldCache.get(taskId) ?? null;
+    if (!valueTableLookups.length) {
+      taskFieldCache.set(taskId, null);
+      return null;
+    }
+    const found = new Set<string>();
+    for (const spec of valueTableLookups) {
+      try {
+        const rows = db.prepare(`SELECT DISTINCT ${spec.col} AS fc FROM ${spec.table} WHERE task_id = ? AND ${spec.col} IS NOT NULL`)
+          .all(taskId) as Array<{ fc: string }>;
+        for (const r of rows) {
+          if (typeof r.fc === 'string' && r.fc.trim()) found.add(r.fc.trim());
+        }
+      } catch {
+        // 单表查询异常继续
+      }
+    }
+    const result = found.size > 0 ? found : null;
+    taskFieldCache.set(taskId, result);
+    return result;
+  };
+
+  const hasReasonCol = pesCols.has('invalidation_reason');
+  const updateSql = hasReasonCol
+    ? `UPDATE production_evidence_snapshots
+       SET snapshot_status = 'STALE', invalidated_at = ?, invalidation_reason = ?
+       WHERE ${keyCol} = ? AND snapshot_status IN ('ACTIVE', 'VALID')`
+    : `UPDATE production_evidence_snapshots
+       SET snapshot_status = 'STALE', invalidated_at = ?
+       WHERE ${keyCol} = ? AND snapshot_status IN ('ACTIVE', 'VALID')`;
+  const updateStmt = db.prepare(updateSql);
+
+  const now = new Date().toISOString();
+  const hasGlobalChange = changedGlobalFieldCodes.size > 0;
+  let invalidatedSnapshots = 0;
+  const reasonSet = new Set<string>();
+
+  for (const snap of activeRows) {
+    const scopeCodes = new Set<string>();
+    if (typeof snap.process_code === 'string' && snap.process_code.trim()) {
+      scopeCodes.add(snap.process_code.trim());
+    }
+    const taskId = typeof snap.task_id === 'number' && Number.isFinite(snap.task_id) ? snap.task_id : null;
+    if (taskId !== null && readTaskProcess) {
+      const taskRow = readTaskProcess.get(taskId) as { process_code?: string | null } | undefined;
+      if (typeof taskRow?.process_code === 'string' && taskRow.process_code.trim()) {
+        scopeCodes.add(taskRow.process_code.trim());
+      }
+    }
+    if (typeof snap.artifact_uid === 'string' && snap.artifact_uid.trim() && readArtifactScopes) {
+      try {
+        const depRows = readArtifactScopes.all(snap.artifact_uid.trim()) as Array<{ scope_key: string }>;
+        for (const r of depRows) scopeCodes.add(r.scope_key.trim());
+      } catch {
+        // 依赖表异常不阻断保存
+      }
+    }
+
+    const evidenceFields = extractFieldCodesFromEvidenceJson(snap.evidence_json);
+    const taskFields = taskId !== null ? readTaskReferencedFields(taskId) : null;
+    let referencedFields: Set<string> | null = null;
+    if (evidenceFields || taskFields) {
+      referencedFields = new Set<string>();
+      if (evidenceFields) for (const c of evidenceFields) referencedFields.add(c);
+      if (taskFields) for (const c of taskFields) referencedFields.add(c);
+    }
+
+    let reason: string | null = null;
+    if (hasGlobalChange) {
+      if (referencedFields !== null) {
+        const hitGlobal = [...changedGlobalFieldCodes].filter(c => referencedFields!.has(c));
+        const hitAny = [...changedFieldCodes].filter(c => referencedFields!.has(c));
+        if (hitGlobal.length > 0) {
+          reason = `批量更新参数字典（依赖全局字段：${formatFieldSummary(hitGlobal)}）`;
+        } else if (hitAny.length > 0) {
+          reason = `批量更新参数字典（关联字段：${formatFieldSummary(hitAny)}）`;
+        } else {
+          const hitScopes = [...scopeCodes].filter(sc => affectedProcessCodes.has(sc));
+          if (hitScopes.length > 0 && changedEntries.some(e => e.oldProcessCode !== null && e.newProcessCode !== null && (hitScopes.includes(e.oldProcessCode) || hitScopes.includes(e.newProcessCode)))) {
+            const scopedFields = changedEntries
+              .filter(e => (e.oldProcessCode && hitScopes.includes(e.oldProcessCode)) || (e.newProcessCode && hitScopes.includes(e.newProcessCode)))
+              .map(e => e.fieldCode);
+            reason = `批量更新参数字典（工艺 ${hitScopes.join('/')}：${formatFieldSummary(scopedFields)}）`;
+          }
+        }
+      } else {
+        reason = `批量更新参数字典：含全局字段（${formatFieldSummary(changedGlobalFieldCodes)}），无法精确判定快照字段依赖，保守失效`;
+      }
+    } else {
+      const hitScopes = [...scopeCodes].filter(sc => affectedProcessCodes.has(sc));
+      if (hitScopes.length > 0) {
+        const scopedFields = changedEntries
+          .filter(e => (e.oldProcessCode && hitScopes.includes(e.oldProcessCode)) || (e.newProcessCode && hitScopes.includes(e.newProcessCode)))
+          .map(e => e.fieldCode);
+        reason = `批量更新参数字典（工艺 ${hitScopes.join('/')}：${formatFieldSummary(scopedFields.length ? scopedFields : changedFieldCodes)}）`;
+      } else if (referencedFields !== null) {
+        const hitFields = [...changedFieldCodes].filter(c => referencedFields!.has(c));
+        if (hitFields.length > 0) {
+          reason = `批量更新参数字典（关联字段：${formatFieldSummary(hitFields)}）`;
+        }
+      } else if (scopeCodes.size === 0) {
+        reason = `批量更新参数字典：无法精确判定快照所属工艺与字段依赖，保守失效（${formatFieldSummary(changedFieldCodes)}）`;
+      }
+    }
+
+    if (!reason) continue;
+    const info = hasReasonCol
+      ? updateStmt.run(now, reason, snap.__row_key)
+      : updateStmt.run(now, snap.__row_key);
+    if (info.changes > 0) {
+      invalidatedSnapshots += info.changes;
+      reasonSet.add(reason);
+    }
+  }
+
+  return { invalidatedSnapshots, invalidationReasons: [...reasonSet] };
+}

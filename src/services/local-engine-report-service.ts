@@ -10,8 +10,18 @@ import type Database from 'better-sqlite3';
 import type {
   LocalEngineReport,
   LocalEngineReportChapter,
+  LocalEngineReportChart,
+  LocalEngineReportSkippedChart,
   LocalEngineReportStatus,
 } from '../shared/types/local-engine-report';
+import {
+  buildSafetyRangeBulletSvg,
+  buildTargetVsActualSvg,
+  formatQuantityByPrecisionAbs,
+  parseStrictFiniteNumber,
+  type SafetyBulletChartItem,
+  type TargetVsActualChartItem,
+} from './report-svg-charts';
 
 const ENGINE_VERSION = 'local-engine-v1.0';
 
@@ -122,6 +132,192 @@ export function generateLocalEngineReport(
       : 'SELECT id, task_code, task_name, task_status FROM analysis_tasks WHERE id != ? ORDER BY id DESC LIMIT 5',
     processCode ? [taskId, processCode] : [taskId],
   );
+
+  // B2-6（OPT-18）：基于本地可信结构化数据生成受限纯静态 SVG 图表（目标 vs 实测对照图、安全区间子弹图）；
+  // 缺数据时显式跳过并记录原因，绝不伪造安全区间、置信带或 SHAP 瀑布图。
+  const fieldMetaMap = new Map<string, {
+    field_name?: string | null;
+    precision_abs: number | null;
+    safe_range_min: number | null;
+    safe_range_max: number | null;
+  }>();
+  const dictRows = safeQuery<{
+    field_code?: string | null;
+    field_name?: string | null;
+    process_code?: string | null;
+    precision_abs?: unknown;
+    safe_range_min?: unknown;
+    safe_range_max?: unknown;
+  }>(
+    db,
+    'field_dictionary',
+    processCode
+      ? 'SELECT field_code, field_name, process_code, precision_abs, safe_range_min, safe_range_max FROM field_dictionary WHERE process_code = ? OR process_code IS NULL ORDER BY process_code IS NULL'
+      : 'SELECT field_code, field_name, process_code, precision_abs, safe_range_min, safe_range_max FROM field_dictionary',
+    processCode ? [processCode] : [],
+  );
+  for (const d of dictRows) {
+    if (typeof d.field_code !== 'string' || !d.field_code || fieldMetaMap.has(d.field_code)) continue;
+    fieldMetaMap.set(d.field_code, {
+      field_name: d.field_name ?? null,
+      precision_abs: parseStrictFiniteNumber(d.precision_abs),
+      safe_range_min: parseStrictFiniteNumber(d.safe_range_min),
+      safe_range_max: parseStrictFiniteNumber(d.safe_range_max),
+    });
+  }
+  const formatLocalQuantity = (code: unknown, value: number): string => {
+    const prec = typeof code === 'string' ? fieldMetaMap.get(code)?.precision_abs : null;
+    return formatQuantityByPrecisionAbs(value, prec);
+  };
+  const resolveFieldName = (code: unknown, fallback: unknown): string => {
+    const dictName = typeof code === 'string' ? fieldMetaMap.get(code)?.field_name : null;
+    return String(dictName || fallback || code || '');
+  };
+
+  const processMetricRows = safeQuery<{
+    field_code?: string | null;
+    field_name?: string | null;
+    setpoint_value?: unknown;
+    actual_value?: unknown;
+    unit?: string | null;
+  }>(
+    db,
+    'task_process_metric_values',
+    'SELECT field_code, field_name, setpoint_value, actual_value, unit FROM task_process_metric_values WHERE task_id = ? ORDER BY id',
+    [taskId],
+  );
+  const productResultRows = safeQuery<{
+    field_code?: string | null;
+    field_name?: string | null;
+    current_value_number?: unknown;
+    target_value_number?: unknown;
+    actual_value_number?: unknown;
+    unit?: string | null;
+  }>(
+    db,
+    'task_product_result_values',
+    'SELECT field_code, field_name, current_value_number, target_value_number, actual_value_number, unit FROM task_product_result_values WHERE task_id = ? ORDER BY id',
+    [taskId],
+  );
+  const stageResultRows = safeQuery<{
+    result_code?: string | null;
+    result_name?: string | null;
+    current_value_number?: unknown;
+    target_value_number?: unknown;
+    unit?: string | null;
+  }>(
+    db,
+    'task_stage_result_values',
+    'SELECT result_code, result_name, current_value_number, target_value_number, unit FROM task_stage_result_values WHERE task_id = ? ORDER BY id',
+    [taskId],
+  );
+
+  const safetyBulletItems: SafetyBulletChartItem[] = [];
+  for (const row of processMetricRows) {
+    if (typeof row.field_code !== 'string' || !row.field_code) continue;
+    const meta = fieldMetaMap.get(row.field_code);
+    if (!meta || meta.safe_range_min == null || meta.safe_range_max == null || meta.safe_range_min >= meta.safe_range_max) {
+      continue;
+    }
+    const actualVal = parseStrictFiniteNumber(row.actual_value);
+    const setpointVal = parseStrictFiniteNumber(row.setpoint_value);
+    if (actualVal == null && setpointVal == null) continue;
+    safetyBulletItems.push({
+      label: resolveFieldName(row.field_code, row.field_name),
+      safeMin: meta.safe_range_min,
+      safeMax: meta.safe_range_max,
+      safeMinDisplay: formatLocalQuantity(row.field_code, meta.safe_range_min),
+      safeMaxDisplay: formatLocalQuantity(row.field_code, meta.safe_range_max),
+      actual: actualVal,
+      actualDisplay: actualVal != null ? formatLocalQuantity(row.field_code, actualVal) : null,
+      setpoint: setpointVal,
+      setpointDisplay: setpointVal != null ? formatLocalQuantity(row.field_code, setpointVal) : null,
+      unit: typeof row.unit === 'string' ? row.unit : null,
+    });
+  }
+
+  const targetActualItems: TargetVsActualChartItem[] = [];
+  for (const row of productResultRows) {
+    const targetVal = parseStrictFiniteNumber(row.target_value_number);
+    const actualNum = parseStrictFiniteNumber(row.actual_value_number);
+    const currentNum = parseStrictFiniteNumber(row.current_value_number);
+    const measuredVal = actualNum != null ? actualNum : currentNum;
+    if (targetVal == null || measuredVal == null) continue;
+    targetActualItems.push({
+      label: resolveFieldName(row.field_code, row.field_name),
+      target: targetVal,
+      actual: measuredVal,
+      targetDisplay: formatLocalQuantity(row.field_code, targetVal),
+      actualDisplay: formatLocalQuantity(row.field_code, measuredVal),
+      actualKind: actualNum != null ? 'actual' : 'current',
+      unit: typeof row.unit === 'string' ? row.unit : null,
+    });
+  }
+  for (const row of stageResultRows) {
+    const targetVal = parseStrictFiniteNumber(row.target_value_number);
+    const currentNum = parseStrictFiniteNumber(row.current_value_number);
+    if (targetVal == null || currentNum == null) continue;
+    targetActualItems.push({
+      label: resolveFieldName(row.result_code, row.result_name),
+      target: targetVal,
+      actual: currentNum,
+      targetDisplay: formatLocalQuantity(row.result_code, targetVal),
+      actualDisplay: formatLocalQuantity(row.result_code, currentNum),
+      actualKind: 'current',
+      unit: typeof row.unit === 'string' ? row.unit : null,
+    });
+  }
+
+  const charts: LocalEngineReportChart[] = [];
+  const skippedCharts: LocalEngineReportSkippedChart[] = [];
+
+  const targetActualSvg = buildTargetVsActualSvg(targetActualItems, lang);
+  if (targetActualSvg) {
+    charts.push({
+      kind: 'target_vs_actual',
+      title: lang === 'en' ? 'Target vs. Actual Comparison' : '目标值与实测值对照图',
+      svg: targetActualSvg,
+      itemCount: Math.min(targetActualItems.length, 12),
+    });
+  } else {
+    skippedCharts.push({
+      kind: 'target_vs_actual',
+      reason: lang === 'en'
+        ? 'Skipped: no product or stage results contain both finite target and actual/current values.'
+        : '已跳过：暂无同时具备有限目标值与实测/当前值的产品或阶段结果。',
+    });
+  }
+
+  const safetyBulletSvg = buildSafetyRangeBulletSvg(safetyBulletItems, lang);
+  if (safetyBulletSvg) {
+    charts.push({
+      kind: 'safety_range_bullet',
+      title: lang === 'en' ? 'Process Parameters vs. Safety Range' : '工艺参数安全区间子弹图',
+      svg: safetyBulletSvg,
+      itemCount: Math.min(safetyBulletItems.length, 12),
+    });
+  } else {
+    skippedCharts.push({
+      kind: 'safety_range_bullet',
+      reason: lang === 'en'
+        ? 'Skipped: no process parameters have valid finite safety limits (safe_range_min < safe_range_max) paired with actual or setpoint values.'
+        : '已跳过：暂无同时配置有效安全上下限（safe_range_min < safe_range_max）及实测/设定值的工艺参数。',
+    });
+  }
+
+  // 诚实降级声明：本地确定性引擎无逐样本可正可负贡献分解及基准值时不画 SHAP 瀑布图，无校准区间模型时不造置信带
+  skippedCharts.push({
+    kind: 'shap_waterfall',
+    reason: lang === 'en'
+      ? 'Skipped: per-sample signed contribution decomposition and baseline value are unavailable.'
+      : '已跳过：缺少逐样本可正可负贡献分解与基准值，不绘制 SHAP 瀑布图。',
+  });
+  skippedCharts.push({
+    kind: 'confidence_band',
+    reason: lang === 'en'
+      ? 'Skipped: no calibrated interval model is available to construct a confidence band.'
+      : '已跳过：缺少经校准的区间模型，不伪造置信带。',
+  });
 
   // 1. 任务概况
   const ch1: LocalEngineReportChapter = lang === 'en'
@@ -396,6 +592,8 @@ export function generateLocalEngineReport(
     headline,
     overallStatus,
     chapters,
+    charts,
+    skippedCharts,
     disclaimer,
   };
 }

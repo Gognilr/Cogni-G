@@ -97,15 +97,17 @@ async function csvSource(): Promise<{ metadata: Metadata; rows: AsyncIterable<In
   // V6.9 I1：读法判定与预览同一函数、同一开头窗口（编码、表头块、时间写法）。
   const head = readHeadText(realPath, IMPORT_BUDGET.previewHeadBytes);
   if (head.lossy) fail('IMPORT_ENCODING_UNRESOLVED', '无法识别这份文件的文字编码（既不是 UTF-8 也不是 GBK），请在 Excel 里另存为「CSV UTF-8」后重试');
-  const headRows = parseCsvText(head.text, IMPORT_BUDGET.recipeHeadRows).rows;
+  const parsedHead = parseCsvText(head.text, IMPORT_BUDGET.recipeHeadRows);
+  const headRows = parsedHead.rows;
+  const delimiter = parsedHead.delimiter;
   const headerRowIndex = locateHeaderRow(headRows);
-  const recipe = sniffTimeSeriesRecipe(headRows, headerRowIndex, { dateOrder: input.dateOrder ?? null });
+  const recipe = sniffTimeSeriesRecipe(headRows, headerRowIndex, { dateOrder: input.dateOrder ?? null, delimiter });
   const problem = recipeProblem(recipe);
   if (problem) fail(problem.code, problem.message);
   let header: string[] | null = null;
   let rowCount = 0;
   let rowIndex = 0;
-  for await (const row of csvRows(realPath, head.encoding)) {
+  for await (const row of csvRows(realPath, head.encoding, delimiter)) {
     if (rowIndex === headerRowIndex) header = row.map(cellText);
     else if (rowIndex >= recipe.dataStartIndex) {
       rowCount++;
@@ -124,7 +126,7 @@ async function csvSource(): Promise<{ metadata: Metadata; rows: AsyncIterable<In
   }
   const rows = (async function* (): AsyncGenerator<IndexedRow> {
     let index = 0;
-    for await (const row of csvRows(realPath, head.encoding)) {
+    for await (const row of csvRows(realPath, head.encoding, delimiter)) {
       if (index >= recipe.dataStartIndex) yield { rowIndex: index, row };
       index++;
     }

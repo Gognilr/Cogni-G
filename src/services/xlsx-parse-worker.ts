@@ -2,6 +2,7 @@
 import { parentPort, workerData } from 'worker_threads';
 import * as XLSX from 'xlsx';
 import type { CellValue } from './file-adapters/types';
+import { normalizeTimestamp, parseStrictFiniteNumber } from './file-adapters/shared';
 import type { SafeXlsxSheet, WorkerReply } from './safe-xlsx-ingestion-service';
 import { REVIEW_BUDGET } from './workbook-review-limits';
 
@@ -85,6 +86,122 @@ function rangeHint(sheet: XLSX.WorkSheet): { rows: number; columns: number; rang
     throw new WorkerBudgetError('XLSX_RANGE_INVALID', 'Excel 工作表范围声明无效');
   }
   return { rows, columns, range };
+}
+
+function isEmptyRawCell(value: unknown): boolean {
+  return value == null || (typeof value === 'string' && value.trim() === '');
+}
+
+function isDataLikeRawCell(value: unknown): boolean {
+  if (isEmptyRawCell(value)) return false;
+  if (value instanceof Date) return true;
+  if (typeof value === 'number') return Number.isFinite(value);
+  return parseStrictFiniteNumber(value) !== null || normalizeTimestamp(value) !== null;
+}
+
+/**
+ * 仅在普通读取路径的表头区展开 `!merges` 并保留原列号：
+ * - 绝不触及数据区（一旦遇到数据行即划定 headerEndRelR，只展开完全落在 e.r < headerEndRelR 内的合并）；
+ * - 跳过整行宽度的单行大标题横幅合并（避免标题行被铺满后误抢表头）；
+ * - 严格遵守 maxColumns / maxTotalStringChars 安全预算；
+ * - 独立严格核对路径 readDetail 不调用此函数，继续硬拒合并单元格。
+ */
+function expandHeaderMerges(
+  raw: unknown[][],
+  merges: readonly XLSX.Range[] | undefined,
+  firstRow: number,
+  firstCol: number,
+  totalColsHint: number,
+  limits: Input['limits'],
+  budget: { strings: number },
+): number {
+  if (!Array.isArray(merges) || merges.length === 0 || raw.length === 0) return 0;
+
+  let firstNonEmpty = -1;
+  for (let r = 0; r < raw.length; r++) {
+    const row = Array.isArray(raw[r]) ? raw[r] : [];
+    if (row.some(v => !isEmptyRawCell(v))) {
+      firstNonEmpty = r;
+      break;
+    }
+  }
+  if (firstNonEmpty < 0) return 0;
+
+  // 仅在小窗口内定位表头区终点（遇到数据行立即截断，最大不超过 10 行）
+  const maxHeaderScan = Math.min(raw.length, firstNonEmpty + 10);
+  let headerEndRelR = maxHeaderScan;
+  let sawTextHeader = false;
+  for (let r = firstNonEmpty; r < maxHeaderScan; r++) {
+    const row = Array.isArray(raw[r]) ? raw[r] : [];
+    let nonEmpty = 0;
+    let dataCount = 0;
+    let numericCount = 0;
+    for (const v of row) {
+      if (isEmptyRawCell(v)) continue;
+      nonEmpty++;
+      if (isDataLikeRawCell(v)) {
+        dataCount++;
+        if (typeof v === 'number' || parseStrictFiniteNumber(v) !== null) numericCount++;
+      }
+    }
+    if (nonEmpty === 0) continue;
+    const isStrongDataRow = nonEmpty >= 2 && (
+      dataCount >= 2
+      || (isDataLikeRawCell(row[0]) && dataCount >= 1)
+      || (sawTextHeader && numericCount >= 1)
+    );
+    if (isStrongDataRow) {
+      headerEndRelR = r;
+      break;
+    }
+    if (nonEmpty >= 2 && dataCount === 0) sawTextHeader = true;
+  }
+  if (headerEndRelR <= firstNonEmpty) return 0;
+
+  const widthThreshold = Math.max(3, totalColsHint);
+  let expandedCount = 0;
+  for (const m of merges) {
+    if (!m || !m.s || !m.e) continue;
+    const rs = m.s.r - firstRow;
+    const re = m.e.r - firstRow;
+    const cs = m.s.c - firstCol;
+    const ce = m.e.c - firstCol;
+    if (rs < 0 || cs < 0 || re < rs || ce < cs) continue;
+    // 严格保护数据区：合并区域若触及或越过 headerEndRelR，整块跳过不展开
+    if (re >= headerEndRelR) continue;
+    if (ce >= limits.maxColumns) {
+      throw new WorkerBudgetError('XLSX_COLUMN_BUDGET_EXCEEDED', `Excel 合并表头列数超过 ${limits.maxColumns}`);
+    }
+    // 跳过整行宽度的标题横幅合并（如 A1:E1 "生产报表"）
+    const colSpan = ce - cs + 1;
+    if (rs === re && cs === 0 && colSpan >= widthThreshold) continue;
+
+    const originRow = raw[rs];
+    if (!Array.isArray(originRow)) continue;
+    const originVal = originRow[cs];
+    if (isEmptyRawCell(originVal)) continue;
+
+    for (let r = rs; r <= re; r++) {
+      if (!Array.isArray(raw[r])) raw[r] = [];
+      const targetRow = raw[r] as unknown[];
+      for (let c = cs; c <= ce; c++) {
+        if (r === rs && c === cs) continue;
+        if (!isEmptyRawCell(targetRow[c])) continue;
+        if (typeof originVal === 'string') {
+          if (originVal.length > limits.maxCellChars) {
+            throw new WorkerBudgetError('XLSX_CELL_STRING_TOO_LARGE', 'Excel 单元格文本超过安全上限');
+          }
+          budget.strings += originVal.length;
+          if (budget.strings > limits.maxTotalStringChars) {
+            throw new WorkerBudgetError('XLSX_STRING_BUDGET_EXCEEDED', 'Excel 文本总量超过安全上限');
+          }
+        }
+        targetRow[c] = originVal;
+        expandedCount++;
+      }
+    }
+  }
+  return expandedCount;
 }
 
 /** 明细表只读核对，不执行公式、不丢弃错误值、不隐式改变参与计算的区域。 */
@@ -225,9 +342,13 @@ async function run(input: Input): Promise<SafeXlsxSheet[]> {
       blankrows: true,
       raw: true,
     });
+    const firstRow = hint.range?.s.r ?? 0;
+    const firstCol = hint.range?.s.c ?? 0;
+    const totalColsForMerge = hint.columns || Math.max(0, ...raw.map(r => (Array.isArray(r) ? r.length : 0)));
+    expandHeaderMerges(raw, sheet['!merges'], firstRow, firstCol, totalColsForMerge, input.limits, budget);
     const rows: CellValue[][] = [];
     const rowNumbers: number[] = [];
-    const firstPhysicalRow = (hint.range?.s.r ?? 0) + 1;
+    const firstPhysicalRow = firstRow + 1;
     raw.forEach((rawRow, index) => {
       const row = Array.isArray(rawRow) ? rawRow : [];
       if (row.length > input.limits.maxColumns) {

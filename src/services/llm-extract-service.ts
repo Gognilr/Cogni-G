@@ -17,8 +17,14 @@ import { routingPolicyRepository } from '../repositories/routing-policy-reposito
 import { modelConfigService, normalizeProviderEndpoint } from './model-config-service';
 import { buildProviderHeaders, buildProviderRequestBody, normalizeProviderResponseText } from './outbound/provider-protocol';
 import {
-  evidenceForExtractedText, loadTaskRecognitionScope, markConflictingReadings,
-  parseExplicitRecognitionReading, type ExplicitReading, type RecognitionReceipt,
+  evidenceForExtractedText,
+  evidenceForReading,
+  extractContextualReadingsFromText,
+  loadTaskRecognitionScope,
+  markConflictingReadings,
+  parseExplicitRecognitionReading,
+  type ExplicitReading,
+  type RecognitionReceipt,
 } from './task-recognition-evidence';
 
 // ─── 内置提取 Prompt ─────────────────────────────────────────────────────────
@@ -345,6 +351,7 @@ export function buildLocalTextRecognitionPreview(
   const scope = loadTaskRecognitionScope(taskId);
   const original = originalText.normalize('NFC');
   const explicitReadings = original.split(/\r?\n/).map(parseExplicitRecognitionReading).filter((reading): reading is ExplicitReading => !!reading);
+  const contextualReadings = extractContextualReadingsFromText(originalText, scope);
   const nodes = loadNodeEntries(scope.processCode);
 
   const sourceLines = original.split(/\r?\n/).map(line => line.trim()).filter(line => line && line.length <= 1000);
@@ -366,20 +373,29 @@ export function buildLocalTextRecognitionPreview(
 
   // Flag contradictions even if the model omitted a conflicting original reading.
   const values = parsed.values.map((value): ValueCandidate => {
-    const evidence = evidenceForExtractedText(value, explicitReadings, scope);
+    const evidence = evidenceForExtractedText(value, explicitReadings, scope, contextualReadings);
     return {
       raw_field_name: value.field_name, value: value.value, unit: value.unit, sampled_at: value.sampled_at,
       field_match: null, evidence,
     };
   });
-  const relatedSourceReceipts = explicitReadings.map(reading => evidenceForExtractedText({
-    field_name: reading.label, value: reading.value, unit: reading.unit || undefined,
-  }, [reading], scope));
+  const relatedSourceReceipts = contextualReadings
+    .filter(reading => reading.context_flags.length === 0 && reading.value !== null)
+    .map(reading => evidenceForReading(scope, {
+      label: reading.label,
+      value: reading.value as number,
+      unit: reading.unit,
+      text: reading.text,
+      highlight_anchor: reading.highlight_anchor,
+      context_flags: [],
+    }));
   markConflictingReadings([...values.map(value => value.evidence), ...relatedSourceReceipts]);
   for (const value of values) {
     const target = value.evidence.target;
     if (target && !value.evidence.block_reason) {
       value.field_match = { field_code: target.field_code, field_name: target.field_name, score: 1 };
+    } else {
+      value.field_match = null;
     }
   }
   return { events, values, parse_ok: true };

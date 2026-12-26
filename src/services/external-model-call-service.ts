@@ -170,8 +170,8 @@ async function executeGuardedOutboundAttempt(
     }
     const contentHash = outboundBodySha256(body);
     const requestHash = outboundRequestSha256(args[0], args[1], body);
-    const policyVersion = outboundPolicyVersion(previewSession);
-    const coverageIssues = inspectAuthorizedOutboundBody(taskId, body, 'direct');
+    let policyVersion = outboundPolicyVersion(previewSession);
+    let coverageIssues = inspectAuthorizedOutboundBody(taskId, body, 'direct');
     const identityMappings = listOutboundIdentityMappings(taskId);
     const fieldMappings = outboundFieldMappings(taskId);
     const candidate: OutboundPreviewBindingCandidate = {
@@ -234,6 +234,22 @@ async function executeGuardedOutboundAttempt(
         can_send: coverageIssues.length === 0,
         coverage_issues: coverageIssues,
         excluded_unscoped_experience_count: require('../repositories/rule-repository').ruleRepository.countUnscopedManualExperiences({ enabled: true }),
+      }, {
+        onRefresh: () => {
+          policyVersion = outboundPolicyVersion(previewSession);
+          candidate.policy_version = policyVersion;
+          coverageIssues = inspectAuthorizedOutboundBody(taskId, body, 'direct');
+          const canSend = coverageIssues.length === 0;
+          const balanceEv = balancePreviewForWire(previewSession.balanceProof, body, 'direct', canSend);
+          const analysisEv = analysisPreviewForWire(previewSession.analysisProof, body, 'direct', canSend);
+          return {
+            policy_version: policyVersion,
+            can_send: canSend,
+            coverage_issues: coverageIssues,
+            ...(balanceEv ? { material_balance_evidence: balanceEv } : {}),
+            ...(analysisEv ? { analysis_evidence: analysisEv } : {}),
+          };
+        },
       });
       signal?.throwIfAborted();
       if (!matchesOutboundRequestApproval(requestHash, preview)) {

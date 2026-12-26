@@ -28,11 +28,12 @@ export function registerGraphCatalogHandlers(
   registerGraphBatchDictHandlers(ctx, requireGraphEdit);
 }
 
-/** Batch 3（P2）：类 Excel 字典宽表行内批量原子保存。 */
+/** Batch 3（P2）+ B1-1：类 Excel 字典宽表行内批量原子保存（携带工艺作用域 + 精准失效快照）。 */
 function registerGraphBatchDictHandlers(ctx: IpcContext, requireGraphEdit: RequireGraphEdit): void {
   const ItemSchema = z.object({
     field_code: z.string().trim().min(1).max(128),
     field_name: z.string().trim().min(1).max(256),
+    process_code: z.string().trim().min(1).max(128).nullable().optional(),
     unit: z.string().max(64).nullable().optional(),
     safe_range_min: z.number().finite().nullable().optional(),
     safe_range_max: z.number().finite().nullable().optional(),
@@ -41,6 +42,7 @@ function registerGraphBatchDictHandlers(ctx: IpcContext, requireGraphEdit: Requi
     description: z.string().max(500).nullable().optional(),
   }).strict();
   const BatchSchema = z.object({
+    process_code: z.string().trim().min(1).max(128).nullable().optional(),
     items: z.array(ItemSchema).min(1).max(500),
   }).strict();
 
@@ -49,42 +51,50 @@ function registerGraphBatchDictHandlers(ctx: IpcContext, requireGraphEdit: Requi
     if (authErr) return authErr;
     const parsed = parseIpcInput(BatchSchema, input);
     if (!parsed.ok) return parsed.result;
+    const batchProcessCode = parsed.data.process_code ?? null;
+    if (batchProcessCode !== null) {
+      const denied = catalogScopeDenied(ctx, batchProcessCode);
+      if (denied) return denied;
+    }
     const db = getDatabase();
+    const lookupOwner = db.prepare('SELECT process_code FROM field_dictionary WHERE field_code = ?');
+    for (const item of parsed.data.items) {
+      if (item.process_code !== undefined && item.process_code !== null && batchProcessCode !== null && item.process_code !== batchProcessCode) {
+        return ipcErr('GRAPH_CATALOG_SCOPE_MISMATCH', `字段 ${item.field_code} 工艺归属与当前目标工艺不一致`);
+      }
+      const targetProcessCode = item.process_code ?? batchProcessCode;
+      const existing = lookupOwner.get(item.field_code) as CatalogScopeRow | undefined;
+      if (targetProcessCode === null) {
+        const denied = catalogScopeDenied(ctx, existing?.process_code ?? null);
+        if (denied) return denied;
+      } else {
+        const denied = catalogScopeDenied(ctx, targetProcessCode);
+        if (denied) return denied;
+        if (existing && existing.process_code === null) {
+          // 既有未归属全局字段仅管理员可维护，避免借工艺宽表越权修改共享字段。
+          const globalDenied = catalogScopeDenied(ctx, null);
+          if (globalDenied) return globalDenied;
+        }
+      }
+    }
     try {
-      const tx = db.transaction(() => {
-        let savedCount = 0;
-        const fieldCodes: string[] = [];
-        for (const item of parsed.data.items) {
-          if (item.safe_range_min != null && item.safe_range_max != null && item.safe_range_min > item.safe_range_max) {
-            throw new Error(`字段 ${item.field_code} 区间不合法：下限不能大于上限`);
-          }
-          graphRepository.upsertField(item);
-          fieldCodes.push(item.field_code);
-          savedCount++;
-        }
-        const now = new Date().toISOString();
-        const hasPes = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='production_evidence_snapshots' LIMIT 1").get());
-        if (hasPes) {
-          db.prepare(`
-            UPDATE production_evidence_snapshots
-            SET snapshot_status = 'STALE',
-                invalidated_at = ?,
-                invalidation_reason = ?
-            WHERE snapshot_status = 'ACTIVE'
-          `).run(now, `批量更新参数字典（${savedCount} 项）`);
-        }
-        const actor = (() => { try { const u = ctx.currentUser(); return u.display_name || u.username; } catch { return '系统'; } })();
-        auditRepository.writeAuditLog({
-          action_code: 'DICT_BATCH_UPDATED',
-          action_target_type: 'field_dictionary',
-          operator_name: actor,
-          detail_json: JSON.stringify({ saved_count: savedCount, field_codes: fieldCodes.slice(0, 50) }),
-        });
-        return savedCount;
+      const result = graphRepository.batchUpsertFields(parsed.data);
+      const actor = (() => { try { const u = ctx.currentUser(); return u.display_name || u.username; } catch { return '系统'; } })();
+      auditRepository.writeAuditLog({
+        action_code: 'DICT_BATCH_UPDATED',
+        action_target_type: 'field_dictionary',
+        operator_name: actor,
+        detail_json: JSON.stringify({
+          process_code: batchProcessCode,
+          saved_count: result.savedCount,
+          field_codes: result.savedFieldCodes.slice(0, 50),
+          renamed_codes: result.renamedCodes.slice(0, 20),
+          invalidated_snapshots: result.invalidatedSnapshots,
+          invalidation_reasons: result.invalidationReasons.slice(0, 20),
+        }),
       });
-      const savedCount = tx();
       industrialQuantityService.clearCache();
-      return ipcOk({ savedCount });
+      return ipcOk(result);
     } catch (e) {
       return ipcErr('BATCH_DICT_SAVE_FAILED', (e as Error).message);
     }

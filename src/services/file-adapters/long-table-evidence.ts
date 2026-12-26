@@ -12,7 +12,7 @@ export async function collectLongTableEvidence(parsed:ParsedFile,recipe:TimeSeri
 }> {
   const tags=new Map<string,Array<string|number|null>>();
   const rows:AsyncIterable<CellValue[]>=parsed.kind==='csv'
-    ? csvRows(parsed.filePath,parsed.encoding ?? 'utf8')
+    ? csvRows(parsed.filePath,parsed.encoding ?? 'utf8',recipe.delimiter ?? parsed.delimiter)
     : (async function*(){if(parsed.truncated)fail('IMPORT_ROW_LIMIT','长表超过读取上限，无法完整识别行内位号');yield* parsed.rows;})();
   const started=Date.now();let rowIndex=0,dataRows=0;
   for await(const row of rows){

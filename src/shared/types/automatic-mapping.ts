@@ -96,6 +96,16 @@ export interface AutomaticMappingCandidate {
   suggested_source_unit?: string | null;
   /** V6.8 B3 补：按工艺字段排序的候选分值（越大越靠前），仅 PROCESS_FIELD_RANKED 使用。 */
   rank_score?: number;
+  /** V1.1 OPT-07：从单行复合表头拆解提取出的原始单位（保留原表头文本，仅作候选与建议单位）。 */
+  extracted_unit?: string | null;
+  /** V1.1 OPT-07：从单行复合表头拆解剥离出的纯名称。 */
+  decomposed_name?: string | null;
+  /** V1.1 OPT-03：候选字段未绑定当前工艺图谱节点，作为无拓扑约束的普通工艺参数参与单机分析。 */
+  graph_unbound?: boolean;
+  /** V1.1 OPT-03：显式标注未入图字段跳过拓扑与物料衡算校核。 */
+  topology_check_skipped?: boolean;
+  /** V1.1 OPT-03：未入图跳过拓扑/物料衡算校核的说明。 */
+  topology_check_note?: string;
 }
 
 export interface AutomaticAppliedMapping {

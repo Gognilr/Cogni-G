@@ -469,6 +469,7 @@ export function registerGraphHandlers(ctx: IpcContext): void {
           x: node.x,
           y: node.y,
           z: node.z,
+          node_code: node.node_code ?? null,
         })),
         edges: result.edges.map(edge => ({
           from_temp_id: edge.from_node_temp_id,
@@ -482,8 +483,20 @@ export function registerGraphHandlers(ctx: IpcContext): void {
           `DXF 候选超出安全边界：${candidateBoundary.error.issues.map(issue => issue.path.join('.')).join('、')}`,
         );
       }
+      // 预览节点附加只读元数据（block_name / label_source / attributes / suggested_texts）供人工核对，
+      // 确认入库时仍严格走 dxfImportCommitPayloadSchema 的 strict DTO 边界。
+      const previewNodes = candidateBoundary.data.nodes.map((node, idx) => {
+        const raw = result.nodes[idx];
+        return {
+          ...node,
+          block_name: raw?.block_name ?? node.display_name,
+          label_source: raw?.label_source ?? 'block_name',
+          attributes: raw?.attributes ?? {},
+          suggested_texts: raw?.suggested_texts ?? [],
+        };
+      });
       return ipcOk({
-        nodes: candidateBoundary.data.nodes,
+        nodes: previewNodes,
         edges: candidateBoundary.data.edges.map(edge => ({
           from_node_temp_id: edge.from_temp_id,
           to_node_temp_id: edge.to_temp_id,

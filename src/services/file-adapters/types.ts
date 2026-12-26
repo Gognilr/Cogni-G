@@ -53,6 +53,8 @@ export interface ParsedFile {
   encoding?: 'utf8' | 'gbk';
   /** J15：两种编码都解不干净——调用方应提示用户另存为 UTF-8。 */
   encodingLossy?: boolean;
+  /** B1-2：文本类文件嗅探到的统一分隔符（预览与流式解析共用）。 */
+  delimiter?: ',' | ';' | '\t';
   /** V6.9 F6：Excel 工作簿里全部工作表名（只有一张或非 Excel 时可缺省）。 */
   sheetNames?: string[];
   /** V6.9 I1：第一行数据的下标（表头下方有描述 / 单位行时大于 headerRowIndex + 1）；缺省为 headerRowIndex + 1。 */
@@ -104,6 +106,69 @@ export interface UnmappedSampleRow {
   value: number;
 }
 
+/** 工业特殊值与半定量原值细分语义状态（OPT-08 / B2-3）。 */
+export type IndustrialValueStatus =
+  | 'exact'
+  | 'below_lod'
+  | 'not_detected'
+  | 'sensor_fault'
+  | 'out_of_range'
+  | 'uncertain_reading'
+  | 'percent'
+  | 'empty'
+  | 'ambiguous_decimal_comma'
+  | 'invalid_comma_grouping'
+  | 'non_numeric';
+
+/** 工业五类特殊值及基础大类（用于下游按类汇总与训练隔离门禁）。 */
+export type IndustrialValueCategory =
+  | 'exact'
+  | 'below_lod'
+  | 'sensor_fault'
+  | 'out_of_range'
+  | 'uncertain_reading'
+  | 'percent'
+  | 'empty'
+  | 'ambiguous'
+  | 'non_numeric';
+
+export type ComparisonOperator = '<' | '<=' | '>' | '>=';
+export type RangeBoundDirection = 'over' | 'under';
+
+/** 工业原值统一状态建模对象：保留原值、符号、单位、上下限与语义状态，并显式标明是否可进入精确数值训练。 */
+export interface IndustrialValueState {
+  raw: string;
+  status: IndustrialValueStatus;
+  category: IndustrialValueCategory;
+  /** 仅 status === 'exact' 且为有限数值时非空；ND/检出限/坏点/超量程/带不确定度/百分比一律为 null。 */
+  value: number | null;
+  /** 训练门卫：仅明确无歧义的精确有限读数为 true，其余一律为 false。 */
+  trainable_numeric: boolean;
+  operator: ComparisonOperator | null;
+  /** 检出限数值（仅当原文明确给出如 <0.01、≤5 时非空；未知检出限绝不无依据补造，恒为 null）。 */
+  detectionLimit: number | null;
+  lowerBound: number | null;
+  upperBound: number | null;
+  boundDirection: RangeBoundDirection | null;
+  /** 带不确定度读数的主读数或百分比的参考数值（绝不等同于可训练精确 value）。 */
+  nominalValue: number | null;
+  /** 带不确定度读数的不确定度幅度（如 12.4±0.2 中的 0.2）。 */
+  uncertainty: number | null;
+  /** 量纲/单位提示（如 '%'、'ppm'、'mg/L'；绝不静默剥离）。 */
+  unitHint: string | null;
+  label: string;
+}
+
+/** 时序适配器保留的工业特殊值观测记录（不进入精确数值样本，不静默转 0）。 */
+export interface SpecialValueObservation {
+  tag: string;
+  fieldCode: string | null;
+  sampledAt: string;
+  sourceRow: number;
+  sourceCol?: number;
+  state: IndustrialValueState;
+}
+
 export interface MappedResult {
   samples: MappedSample[];
   unmapped: UnmappedSampleRow[];
@@ -111,6 +176,10 @@ export interface MappedResult {
   badRows: number;
   badRowExamples: string[];
   dataRowCount: number;
+  /** B2-3：保留的工业特殊值与半定量原值记录（全部 trainable_numeric: false，绝不冒充精确样本）。 */
+  specialValues?: SpecialValueObservation[];
+  /** B2-3：按工业特殊值大类统计的计数。 */
+  specialValueCounts?: Partial<Record<IndustrialValueCategory, number>>;
 }
 
 export interface TimeRange {

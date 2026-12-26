@@ -1,23 +1,13 @@
 /**
  * dxf-parser.ts
- * Phase 10-T1（V3.0）：CAD/P&ID DXF 图纸解析服务
+ * Phase 10-T1（V3.0）+ v1.1 B2-5（OPT-14）：CAD/P&ID DXF 图纸解析服务
  *
  * 职责：
- *   1. 读取 .dxf 文件，用 dxf-parser npm 包解析
- *   2. 提取 INSERT 实体（图块插入点）→ 生成 cp_graph_nodes 候选
- *   3. 提取 LINE/LWPOLYLINE 线段 → 通过 Bounding Box 碰撞检测生成 cp_graph_edges 候选
- *   4. 返回 {nodes, edges, unmatchedLines}；本机路径不离开主进程
- *
- * 算法：
- *   - Bounding Box（AABB）：以插入点为中心，优先从 BLOCKS 段读取块图元计算实际包围盒；
- *     若 BLOCKS 段缺失则用默认半径 DEFAULT_HALF_SIZE = 50 单位
- *   - 节点类型推断：从 block name 中检测关键字（R-/REACT/PUMP/TANK/HEAT/VALVE/SENSOR...）
- *   - Y 轴翻转：DXF 坐标系 Y 向上，AntV X6 画布 Y 向下，解析时对 Y 取负并平移偏置
- *
- * 依赖：
- *   - dxf-parser@1.1.2（npm install dxf-parser，已安装）
- *   - uuid（已存在于 dependencies）
- *   - fs（Node.js built-in）
+ *   1. 读取 .dxf 文件，用 dxf-parser npm 包解析几何图元，并直接扫描 ENTITIES 段提取 INSERT 附带的 ATTRIB 属性
+ *   2. 提取 INSERT 实体（图块插入点）→ 生成 cp_graph_nodes 候选；优先使用块内 ATTRIB 作为名称/位号，保留原始 block_name
+ *   3. 提取独立自由 TEXT / MTEXT → 过滤标题栏/图框噪声与远距文本后，仅作为显式「待人工确认建议」suggested_texts，绝不静默覆写 display_name / node_code
+ *   4. 提取 LINE/LWPOLYLINE 线段 → 通过 Bounding Box 碰撞检测生成 cp_graph_edges 候选
+ *   5. 返回 {nodes, edges, unmatched_lines, layers}；本机路径不离开主进程
  *
  * 纯函数设计：不写数据库，返回候选数据供人工确认后批量写库。
  */
@@ -35,13 +25,31 @@ export interface DxfBoundingBox {
   max_y: number;
 }
 
+/** 邻近自由文本建议（仅作人工确认参考，绝不静默覆写节点名称/位号） */
+export interface DxfSuggestedText {
+  text: string;
+  distance: number;
+  layer: string;
+  entity_type: 'TEXT' | 'MTEXT';
+}
+
 /** 从 DXF 解析出的节点候选（INSERT 实体） */
 export interface DxfCandidateNode {
   /** 临时 UUID（供边引用，不写库） */
   temp_id: string;
-  /** 块名称（如 "R-101"、"PUMP_A"）→ 作为默认 display_name */
+  /** 候选显示名称：优先取块内 ATTRIB，缺失时回退原始块名 */
   display_name: string;
-  /** 建议的节点类型（由块名关键字推断） */
+  /** 原始图块名称（始终保留供人工核对） */
+  block_name: string;
+  /** 从块内 ATTRIB 提取的设备物理位号（未命中时为 null） */
+  node_code: string | null;
+  /** 名称来源：'attrib'（块内 ATTRIB 属性）| 'block_name'（原始块名） */
+  label_source: 'attrib' | 'block_name';
+  /** 块内附带的规范化 ATTRIB 键值对 */
+  attributes: Record<string, string>;
+  /** 邻近独立 TEXT/MTEXT 建议列表（仅作人工参考，不静默串标） */
+  suggested_texts: DxfSuggestedText[];
+  /** 建议的节点类型（由位号/名称与块名关键字推断） */
   node_type: string;
   /** 画布坐标（已做 Y 轴翻转）*/
   x: number;
@@ -83,6 +91,247 @@ const DEFAULT_HALF_SIZE = 50;
 /** 画布 Y 偏置（防止负数坐标） */
 const CANVAS_Y_OFFSET = 2000;
 
+/** 邻近自由文本建议的最大默认搜索距离（画布单位） */
+const DEFAULT_SUGGEST_RADIUS = 180;
+
+/** 每个节点最多附带的邻近自由文本建议条数 */
+const MAX_SUGGESTED_TEXTS = 3;
+
+/** 块内 ATTRIB 位号标签优先级（大写匹配） */
+const TAG_ATTRIB_KEYS = [
+  'TAG', 'EQUIP_TAG', 'EQUIPMENT_TAG', 'ITEM_TAG', 'TAG_NO', 'TAGNO',
+  'ITEM_NO', 'ITEM', 'EQ_NO', 'EQUIP_NO', 'CODE', 'NO', 'ID',
+  '位号', '设备位号', '编号',
+];
+
+/** 块内 ATTRIB 名称/描述标签优先级（大写匹配） */
+const NAME_ATTRIB_KEYS = [
+  'NAME', 'EQUIP_NAME', 'EQUIPMENT_NAME', 'TITLE', 'DESC', 'DESCRIPTION', 'LABEL',
+  '名称', '设备名称', '描述',
+];
+
+/** 标题栏/图框图层关键字（该类图层上的自由文本不进入设备建议） */
+const TITLE_BLOCK_LAYER_RE = /TITLE|BORDER|FRAME|TB_|TBLOCK|SHEET|STAMP|LEGEND|NOTE_BOX|图框|标题栏|签字栏|图签/i;
+
+/** 明显的标题栏元数据文案（过滤掉，避免串标） */
+const TITLE_BLOCK_TEXT_RE = /^(?:(?:图号|图名|比例|日期|审核|校对|设计|制图|审定|版本|项目名称)(?:$|[\s:：=（(])|共\s*\d+\s*页|第\s*\d+\s*页|(?:DWG\s*NO\.?|SCALE|DATE|REV\.?|CHECKED|APPROVED|DRAWN)\b)/i;
+
+// ─── 数值与文本清理工具 ───────────────────────────────────────────────────────
+
+function parseFiniteFloat(raw: unknown, fallback = 0): number {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : fallback;
+  if (typeof raw === 'string') {
+    const n = parseFloat(raw.trim());
+    return Number.isFinite(n) ? n : fallback;
+  }
+  return fallback;
+}
+
+/** 清理 DXF TEXT/MTEXT 中的格式化控制符，输出干净单行文本 */
+export function cleanDxfText(raw: string): string {
+  if (!raw) return '';
+  let s = String(raw);
+  // 还原换行控制符 \P 与非断行空格 \~
+  s = s.replace(/\\P/g, ' ').replace(/\\~/g, ' ');
+  // 去掉 MTEXT 格式控制序列：\f...; \H...; \W...; \C...; \A...; \Q...; \T...; \S...^...;
+  s = s.replace(/\\[fFHWCQATp][^;]*;/g, '');
+  s = s.replace(/\\[LlOoKk]/g, '');
+  // 去掉用于分组的花括号
+  s = s.replace(/[{}]/g, '');
+  // 合并空白并截断过长文本
+  s = s.replace(/\s+/g, ' ').trim();
+  if (s.length > 180) s = s.slice(0, 180).trim();
+  return s;
+}
+
+// ─── 原始 DXF ENTITIES 段 INSERT + ATTRIB 扫描器 ──────────────────────────────
+
+interface RawInsertAttribRecord {
+  blockName: string;
+  handle: string;
+  x: number;
+  y: number;
+  attributes: Record<string, string>;
+  orderedValues: string[];
+}
+
+/**
+ * dxf-parser@1.1.2 会丢弃 INSERT 之后紧跟的 ATTRIB / SEQEND 实体。
+ * 本扫描器严格按 DXF ASCII 组码（code/value 成对行）遍历 ENTITIES 段，
+ * 将每个 INSERT 实体附带的 ATTRIB（直到 SEQEND 或下一个非 ATTRIB 实体）提取出来。
+ */
+function extractInsertAttribsFromDxfText(fileText: string): RawInsertAttribRecord[] {
+  const lines = fileText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  const records: RawInsertAttribRecord[] = [];
+
+  let inSection = false;
+  let inEntities = false;
+  let currentEntity = '';
+  let activeInsert: RawInsertAttribRecord | null = null;
+  let expectingAttribs = false;
+  let curAttribTag = '';
+  let curAttribPrefix = '';
+  let curAttribText = '';
+
+  const flushAttrib = (): void => {
+    if (!activeInsert) return;
+    const tag = curAttribTag.trim().toUpperCase();
+    const val = cleanDxfText(curAttribPrefix + curAttribText);
+    if (val) {
+      if (tag && !(tag in activeInsert.attributes)) {
+        activeInsert.attributes[tag] = val;
+      }
+      activeInsert.orderedValues.push(val);
+    }
+    curAttribTag = '';
+    curAttribPrefix = '';
+    curAttribText = '';
+  };
+
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const code = parseInt(lines[i].trim(), 10);
+    if (!Number.isFinite(code)) continue;
+    const value = lines[i + 1].trim();
+
+    if (code === 0) {
+      if (currentEntity === 'ATTRIB') {
+        flushAttrib();
+      }
+      const upperVal = value.toUpperCase();
+      if (upperVal === 'SECTION') {
+        inSection = true;
+        inEntities = false;
+        currentEntity = '';
+        activeInsert = null;
+        expectingAttribs = false;
+        continue;
+      }
+      if (upperVal === 'ENDSEC') {
+        inSection = false;
+        inEntities = false;
+        currentEntity = '';
+        activeInsert = null;
+        expectingAttribs = false;
+        continue;
+      }
+      if (!inEntities) continue;
+
+      if (upperVal === 'INSERT') {
+        activeInsert = {
+          blockName: '',
+          handle: '',
+          x: 0,
+          y: 0,
+          attributes: {},
+          orderedValues: [],
+        };
+        records.push(activeInsert);
+        currentEntity = 'INSERT';
+        expectingAttribs = false;
+      } else if (upperVal === 'ATTRIB' && activeInsert) {
+        currentEntity = 'ATTRIB';
+        expectingAttribs = true;
+        curAttribTag = '';
+        curAttribPrefix = '';
+        curAttribText = '';
+      } else if (upperVal === 'SEQEND') {
+        currentEntity = 'SEQEND';
+        activeInsert = null;
+        expectingAttribs = false;
+      } else {
+        currentEntity = upperVal;
+        if (!expectingAttribs) activeInsert = null;
+        else {
+          activeInsert = null;
+          expectingAttribs = false;
+        }
+      }
+      continue;
+    }
+
+    if (inSection && !inEntities && code === 2 && value.toUpperCase() === 'ENTITIES') {
+      inEntities = true;
+      continue;
+    }
+    if (!inEntities) continue;
+
+    if (currentEntity === 'INSERT' && activeInsert) {
+      if (code === 2) activeInsert.blockName = value;
+      else if (code === 5) activeInsert.handle = value;
+      else if (code === 10) activeInsert.x = parseFiniteFloat(value, 0);
+      else if (code === 20) activeInsert.y = parseFiniteFloat(value, 0);
+      else if (code === 66) expectingAttribs = parseInt(value, 10) === 1;
+    } else if (currentEntity === 'ATTRIB' && activeInsert) {
+      if (code === 2) curAttribTag = value;
+      else if (code === 3) curAttribPrefix += value;
+      else if (code === 1) curAttribText += value;
+    }
+  }
+
+  if (currentEntity === 'ATTRIB') {
+    flushAttrib();
+  }
+  return records;
+}
+
+function resolveNodeIdentityFromAttribs(
+  blockName: string,
+  attribRec: RawInsertAttribRecord | undefined,
+): {
+  displayName: string;
+  nodeCode: string | null;
+  labelSource: 'attrib' | 'block_name';
+  attributes: Record<string, string>;
+} {
+  const attrs = attribRec ? { ...attribRec.attributes } : {};
+  const ordered = attribRec ? attribRec.orderedValues : [];
+
+  if (Object.keys(attrs).length === 0 && ordered.length === 0) {
+    return {
+      displayName: blockName,
+      nodeCode: null,
+      labelSource: 'block_name',
+      attributes: {},
+    };
+  }
+
+  let matchedTag: string | null = null;
+  for (const k of TAG_ATTRIB_KEYS) {
+    if (attrs[k]) {
+      matchedTag = attrs[k];
+      break;
+    }
+  }
+
+  let matchedName: string | null = null;
+  for (const k of NAME_ATTRIB_KEYS) {
+    if (attrs[k] && attrs[k] !== matchedTag) {
+      matchedName = attrs[k];
+      break;
+    }
+  }
+
+  let displayName = blockName;
+  if (matchedTag && matchedName) {
+    displayName = `${matchedTag} ${matchedName}`;
+  } else if (matchedTag) {
+    displayName = matchedTag;
+  } else if (matchedName) {
+    displayName = matchedName;
+  } else if (ordered.length > 0) {
+    displayName = ordered[0];
+  }
+
+  if (displayName.length > 180) displayName = displayName.slice(0, 180).trim();
+
+  return {
+    displayName,
+    nodeCode: matchedTag,
+    labelSource: 'attrib',
+    attributes: attrs,
+  };
+}
+
 // ─── 节点类型推断 ─────────────────────────────────────────────────────────────
 
 const NODE_TYPE_RULES: Array<[RegExp, string]> = [
@@ -94,9 +343,14 @@ const NODE_TYPE_RULES: Array<[RegExp, string]> = [
   [/(FT-|PT-|TT-|LT-|AT-|SENSOR|METER|XMIT)/i, 'sensor'],
 ];
 
-function guessNodeType(blockName: string): string {
+function guessNodeType(primaryLabel: string, fallbackBlockName?: string): string {
   for (const [pattern, type] of NODE_TYPE_RULES) {
-    if (pattern.test(blockName)) return type;
+    if (pattern.test(primaryLabel)) return type;
+  }
+  if (fallbackBlockName && fallbackBlockName !== primaryLabel) {
+    for (const [pattern, type] of NODE_TYPE_RULES) {
+      if (pattern.test(fallbackBlockName)) return type;
+    }
   }
   return 'unit';
 }
@@ -109,7 +363,7 @@ function guessEdgeType(layer: string): 'material' | 'energy' | 'signal' {
   return 'material'; // 默认物料管道
 }
 
-// ─── 包围盒计算 ──────────────────────────────────────────────────────────────
+// ─── 包围盒计算与距离工具 ─────────────────────────────────────────────────────
 
 /**
  * 从 dxf-parser 解析的 BLOCKS 段中，计算指定块的本地包围盒（相对于块基准点），
@@ -137,12 +391,12 @@ function computeBlockBoundingBox(
       const verts = entity.vertices;
       if (!Array.isArray(verts)) continue;
       for (const v of verts) {
-        if (typeof v.x === 'number') { minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x); }
-        if (typeof v.y === 'number') { minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y); }
+        if (typeof v.x === 'number' && Number.isFinite(v.x)) { minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x); }
+        if (typeof v.y === 'number' && Number.isFinite(v.y)) { minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y); }
       }
     }
 
-    if (!isFinite(minX)) throw new Error('no valid vertices');
+    if (!Number.isFinite(minX) || !Number.isFinite(minY)) throw new Error('no valid vertices');
 
     // 扩展 10% padding 防止线端点刚好在边上
     const padX = Math.max((maxX - minX) * 0.1, 5);
@@ -176,6 +430,77 @@ function pointInBoundingBox(
   return px >= bb.min_x && px <= bb.max_x && py >= bb.min_y && py <= bb.max_y;
 }
 
+/** 点到包围盒边缘的最短欧氏距离（点在盒内返回 0） */
+function distancePointToBoundingBox(px: number, py: number, bb: DxfBoundingBox): number {
+  const dx = px < bb.min_x ? bb.min_x - px : (px > bb.max_x ? px - bb.max_x : 0);
+  const dy = py < bb.min_y ? bb.min_y - py : (py > bb.max_y ? py - bb.max_y : 0);
+  return Math.hypot(dx, dy);
+}
+
+interface FreeTextEntity {
+  text: string;
+  x: number;
+  y: number;
+  layer: string;
+  entityType: 'TEXT' | 'MTEXT';
+}
+
+function collectFreeTextEntities(entities: Array<Record<string, unknown>>): FreeTextEntity[] {
+  const list: FreeTextEntity[] = [];
+  for (const ent of entities) {
+    const t = ent['type'];
+    if (t !== 'TEXT' && t !== 'MTEXT') continue;
+    const layer = String(ent['layer'] ?? '0');
+    if (TITLE_BLOCK_LAYER_RE.test(layer)) continue;
+
+    const cleaned = cleanDxfText(String(ent['text'] ?? ''));
+    if (!cleaned || TITLE_BLOCK_TEXT_RE.test(cleaned)) continue;
+
+    const pt = (t === 'TEXT' ? (ent['startPoint'] ?? ent['position']) : (ent['position'] ?? ent['startPoint'])) as
+      { x?: unknown; y?: unknown } | undefined;
+    if (!pt) continue;
+    const rawX = parseFiniteFloat(pt.x, NaN);
+    const rawY = parseFiniteFloat(pt.y, NaN);
+    if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) continue;
+
+    list.push({
+      text: cleaned,
+      x: rawX,
+      y: -rawY + CANVAS_Y_OFFSET,
+      layer,
+      entityType: t,
+    });
+  }
+  return list;
+}
+
+function attachSuggestedTexts(nodes: DxfCandidateNode[], freeTexts: FreeTextEntity[]): void {
+  if (nodes.length === 0 || freeTexts.length === 0) return;
+  for (const node of nodes) {
+    const bbW = Math.max(0, node.bounding_box.max_x - node.bounding_box.min_x);
+    const bbH = Math.max(0, node.bounding_box.max_y - node.bounding_box.min_y);
+    const maxRadius = Math.max(Math.max(bbW, bbH) * 1.5, DEFAULT_SUGGEST_RADIUS);
+    const seen = new Set<string>();
+    const matches: DxfSuggestedText[] = [];
+
+    for (const ft of freeTexts) {
+      const dist = distancePointToBoundingBox(ft.x, ft.y, node.bounding_box);
+      if (dist > maxRadius) continue;
+      if (seen.has(ft.text)) continue;
+      seen.add(ft.text);
+      matches.push({
+        text: ft.text,
+        distance: parseFloat(dist.toFixed(1)),
+        layer: ft.layer,
+        entity_type: ft.entityType,
+      });
+    }
+
+    matches.sort((a, b) => a.distance - b.distance);
+    node.suggested_texts = matches.slice(0, MAX_SUGGESTED_TEXTS);
+  }
+}
+
 // ─── 主函数 ───────────────────────────────────────────────────────────────────
 
 /**
@@ -200,7 +525,6 @@ export function parseDxf(filePath: string): DxfParseResult {
   }
 
   // 2. 解析 DXF
-  // 使用 require（避免 ESM/CJS 混用问题）
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const DxfParser = require('dxf-parser');
   const parser = new DxfParser();
@@ -216,19 +540,21 @@ export function parseDxf(filePath: string): DxfParseResult {
 
   const entities = dxfData.entities ?? [];
   const blocks   = dxfData.blocks   ?? {};
+  const rawInsertAttribs = extractInsertAttribsFromDxfText(fileText);
 
-  // 3. 提取 INSERT 实体 → 节点候选
+  // 3. 提取 INSERT 实体 → 节点候选（优先读取块内 ATTRIB，绝不静默套用邻近自由文本）
   const candidateNodes: DxfCandidateNode[] = [];
   const layerSet = new Set<string>();
+  let insertOrdinal = 0;
 
   for (const ent of entities) {
     if (ent['type'] !== 'INSERT') continue;
 
     const blockName = String(ent['name'] ?? '未命名块');
-    const pos = ent['position'] as { x?: number; y?: number; z?: number } ?? {};
-    const rawX = typeof pos.x === 'number' ? pos.x : 0;
-    const rawY = typeof pos.y === 'number' ? pos.y : 0;
-    const rawZ = typeof pos.z === 'number' ? pos.z : 0;
+    const pos = ent['position'] as { x?: unknown; y?: unknown; z?: unknown } ?? {};
+    const rawX = parseFiniteFloat(pos.x, 0);
+    const rawY = parseFiniteFloat(pos.y, 0);
+    const rawZ = parseFiniteFloat(pos.z, 0);
 
     // DXF → 画布坐标：Y 轴翻转
     const canvasX = rawX;
@@ -237,19 +563,40 @@ export function parseDxf(filePath: string): DxfParseResult {
     const layer = String(ent['layer'] ?? '0');
     layerSet.add(layer);
 
-    const bb = computeBlockBoundingBox(blockName, canvasX, canvasY, blocks);
+    const bb = computeBlockBoundingBox(blockName, rawX, rawY, blocks);
+
+    // 按顺序对齐原始 INSERT 的 ATTRIB 记录（额外校验块名一致或坐标接近）
+    let attribRec = rawInsertAttribs[insertOrdinal];
+    if (attribRec && attribRec.blockName && attribRec.blockName !== blockName) {
+      const matched = rawInsertAttribs.find(
+        r => r.blockName === blockName && Math.abs(r.x - rawX) < 1e-3 && Math.abs(r.y - rawY) < 1e-3,
+      );
+      attribRec = matched ?? attribRec;
+    }
+    insertOrdinal += 1;
+
+    const identity = resolveNodeIdentityFromAttribs(blockName, attribRec);
 
     candidateNodes.push({
-      temp_id:      uuidv4(),
-      display_name: blockName,
-      node_type:    guessNodeType(blockName),
-      x:            Math.round(canvasX),
-      y:            Math.round(canvasY),
-      z:            parseFloat(rawZ.toFixed(2)),
-      bounding_box: bb,
+      temp_id:         uuidv4(),
+      display_name:    identity.displayName,
+      block_name:      blockName,
+      node_code:       identity.nodeCode,
+      label_source:    identity.labelSource,
+      attributes:      identity.attributes,
+      suggested_texts: [],
+      node_type:       guessNodeType(identity.nodeCode || identity.displayName, blockName),
+      x:               Math.round(canvasX),
+      y:               Math.round(canvasY),
+      z:               parseFloat(rawZ.toFixed(2)),
+      bounding_box:    bb,
       layer,
     });
   }
+
+  // 3.5 收集独立自由 TEXT / MTEXT，仅作为显式建议列表附着（不覆写 display_name / node_code）
+  const freeTexts = collectFreeTextEntities(entities);
+  attachSuggestedTexts(candidateNodes, freeTexts);
 
   // 4. 提取 LINE/LWPOLYLINE → 线段候选，做碰撞检测
   const candidateEdges: DxfCandidateEdge[] = [];
@@ -263,25 +610,29 @@ export function parseDxf(filePath: string): DxfParseResult {
     const layer = String(ent['layer'] ?? '0');
     layerSet.add(layer);
 
-    // 提取端点列表（LINE 有 vertices[0] 和 vertices[1]；LWPOLYLINE/POLYLINE 可能有多段）
-    const vertices = ent['vertices'] as Array<{ x: number; y: number }> ?? [];
+    const vertices = ent['vertices'] as Array<{ x: unknown; y: unknown }> ?? [];
     if (vertices.length < 2) continue;
 
-    // 对相邻顶点对进行碰撞检测（支持多段线的每一段）
     for (let i = 0; i < vertices.length - 1; i++) {
       const v0 = vertices[i];
       const v1 = vertices[i + 1];
 
-      const p0x = v0.x, p0y = -v0.y + CANVAS_Y_OFFSET;
-      const p1x = v1.x, p1y = -v1.y + CANVAS_Y_OFFSET;
+      const v0x = parseFiniteFloat(v0.x, NaN);
+      const v0y = parseFiniteFloat(v0.y, NaN);
+      const v1x = parseFiniteFloat(v1.x, NaN);
+      const v1y = parseFiniteFloat(v1.y, NaN);
+      if (!Number.isFinite(v0x) || !Number.isFinite(v0y) || !Number.isFinite(v1x) || !Number.isFinite(v1y)) {
+        unmatchedLines++;
+        continue;
+      }
 
-      // 找包含 p0 的节点
+      const p0x = v0x, p0y = -v0y + CANVAS_Y_OFFSET;
+      const p1x = v1x, p1y = -v1y + CANVAS_Y_OFFSET;
+
       const fromNode = candidateNodes.find(n => pointInBoundingBox(p0x, p0y, n.bounding_box));
-      // 找包含 p1 的节点
       const toNode   = candidateNodes.find(n => pointInBoundingBox(p1x, p1y, n.bounding_box));
 
       if (fromNode && toNode && fromNode.temp_id !== toNode.temp_id) {
-        // 避免同一对节点重复添加边
         const alreadyExists = candidateEdges.some(
           e => (e.from_node_temp_id === fromNode.temp_id && e.to_node_temp_id === toNode.temp_id) ||
                (e.from_node_temp_id === toNode.temp_id   && e.to_node_temp_id === fromNode.temp_id)

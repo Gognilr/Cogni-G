@@ -20,6 +20,7 @@ import * as path from 'path';
 import { FileAdapterError, type CellValue } from './types';
 import {
   IMPORT_BUDGET,
+  analyzeHeaderRow,
   classifyTimestamp,
   decodeTextBuffer,
   detectHeaderRow,
@@ -27,8 +28,12 @@ import {
   isTimeOnlyValue,
   normalizeTimestamp,
   parseStrictFiniteNumber,
+  type CsvDelimiter,
   type DateOrder,
+  type HeaderDetectionResult,
 } from './shared';
+
+export { analyzeHeaderRow, type HeaderDetectionResult };
 
 export interface HeadText {
   text: string;
@@ -134,6 +139,10 @@ export interface TimeSeriesRecipe {
   timeColumns: number[];
   tagStartColumn: number;
   time: TimeSeriesRecipeTime;
+  /** 文本类文件嗅探到的分隔符（预览与流式导入共用）。 */
+  delimiter?: CsvDelimiter;
+  /** 表头行检测详情（低置信时附带候选行与源行号供人工确认）。 */
+  headerDetection?: HeaderDetectionResult;
   /** 位号列及其描述 / 单位（来自表头块），交给 I2 位号表识别使用。 */
   columns: Array<{ col: number; rawTag: string; description: string | null; unit: string | null }>;
 }
@@ -141,6 +150,8 @@ export interface TimeSeriesRecipe {
 export interface SniffOptions {
   /** 操作员选择或来源档案记住的日月顺序；只在数据本身无法判定时使用。 */
   dateOrder?: DateOrder | null;
+  /** 文本类文件嗅探到的分隔符（与预览/流式解析保持一致）。 */
+  delimiter?: CsvDelimiter;
 }
 
 const EXCEL_SERIAL_RE = /^\d{5}(?:\.\d+)?$/;
@@ -257,6 +268,7 @@ export function sniffTimeSeriesRecipe(allRows: CellValue[][], headerRowIndex: nu
   const time: TimeSeriesRecipeTime = {
     dateOrder, dateOrderSource, ambiguous, excelSerial, unrecognizedExample, firstTimestamp: null,
   };
+  const headerDetection = analyzeHeaderRow(rows);
   const recipe: TimeSeriesRecipe = {
     headerRowIndex,
     descriptionRowIndex,
@@ -265,6 +277,8 @@ export function sniffTimeSeriesRecipe(allRows: CellValue[][], headerRowIndex: nu
     timeColumns,
     tagStartColumn,
     time,
+    ...(options.delimiter ? { delimiter: options.delimiter } : {}),
+    headerDetection,
     columns: header.slice(tagStartColumn).map((tag, index) => {
       const col = index + tagStartColumn;
       return {

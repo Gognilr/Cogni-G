@@ -261,6 +261,113 @@ export function normalizeMappingCandidateToken(value: string): string {
   return value.normalize('NFKC').trim().toUpperCase().replace(/[\s\-_.:/\\]+/gu, '');
 }
 
+/** V1.1 OPT-07：单行复合表头拆解结果（保留原表头文本，仅用于候选生成与单位提取，绝不越权自动应用）。 */
+export interface DecomposedCompositeHeader {
+  original: string;
+  tag_prefix: string | null;
+  name: string;
+  extracted_unit: string | null;
+  decomposed: boolean;
+}
+
+const KNOWN_UNIT_TOKENS = new Set([
+  '%', 'wt%', 'vol%', 'mol%', 'ppm', 'ppb',
+  '℃', '℉', '°c', '°f', 'c', 'f', 'k',
+  'pa', 'kpa', 'mpa', 'gpa', 'bar', 'mbar', 'atm', 'mmhg', 'psi',
+  't/h', 'kg/h', 'kg/s', 'g/s', 'g/h', 't/d', 'kg/d',
+  'm3/h', 'm³/h', 'nm3/h', 'nm³/h', 'l/h', 'l/min', 'ml/min', 'm3/min', 'm³/min',
+  'mg/l', 'mg/kg', 'ug/g', 'μg/g', 'g/l', 'g/cm3', 'g/cm³', 'kg/m3', 'kg/m³',
+  'kw', 'mw', 'kwh', 'mwh', 'w', 'v', 'kv', 'a', 'ma', 'hz', 'khz',
+  'rpm', 'r/min', 'mm', 'cm', 'm', 's', 'min', 'h', 'hr', 'd',
+  't', 'kg', 'g', 'mg', 'm3', 'm³', 'nm3', 'nm³', 'l', 'ml',
+  'ph', 'cp', 'cst', 'mpa·s', 'mpa*s', 'mm2/s', 'mm²/s', 'kj/kg', 'mj/kg', 'kj/h', 'mj/h',
+]);
+
+const SINGLE_LETTER_NON_UNITS = new Set(['a', 'b', 'c', 'd', 'e', 'i', 'n', 'o', 'p', 'q', 'r', 'x', 'y', 'z']);
+
+function looksLikeEngineeringUnit(rawInner: string, isRegisteredUnit?: (unit: string) => boolean): boolean {
+  const inner = rawInner.trim();
+  if (!inner || inner.length > 24) return false;
+  // 排除含中文的括号说明（如“反应温度(上段)”、“催化剂(甲)”）
+  if (/[\u4e00-\u9fff]/u.test(inner)) return false;
+  const lower = inner.normalize('NFKC').toLowerCase();
+  if (isRegisteredUnit && isRegisteredUnit(inner)) {
+    // 即使单字母在 DB 注册，也避免把“催化剂(A)”这类单字母编号误当安培，仅当不是常见编号字母或带符号时认作单位
+    if (/^[A-Za-z]$/.test(inner) && SINGLE_LETTER_NON_UNITS.has(lower)) return false;
+    return true;
+  }
+  if (KNOWN_UNIT_TOKENS.has(lower)) {
+    if (/^[A-Za-z]$/.test(inner) && SINGLE_LETTER_NON_UNITS.has(lower)) return false;
+    return true;
+  }
+  // 复合工程单位表达式（含斜杠/乘号/上标/百分号/温度符号，且不含中文）
+  if (/^[℃℉°%]$/u.test(inner)) return true;
+  if (/^[A-Za-zμµΩ%°℃℉][A-Za-z0-9²³/%·.*^_-]{1,20}$/u.test(inner) && /[/%·.*²³°℃℉]/u.test(inner)) {
+    return true;
+  }
+  return false;
+}
+
+const TRAILING_BRACKET_UNIT_RE = /^(.*?)\s*(?:\(([^()]{1,24})\)|（([^（）]{1,24})）|\[([^\[\]]{1,24})\]|【([^【】]{1,24})】)\s*$/u;
+const LEADING_TAG_WITH_NAME_RE = /^((?:[0-9]{1,4}[-_])?[A-Za-z]{1,6}[-_.]?\d{1,6}[A-Za-z0-9.-]*)\s*(?:[_:：\-/|]+|\s+)\s*(.+)$/u;
+const PURE_TAG_RE = /^(?:[0-9]{1,4}[-_])?[A-Za-z]{1,6}[-_.]?\d{1,6}[A-Za-z0-9.-]*$/u;
+
+/**
+ * V1.1 OPT-07：拆解单行复合表头（如 `加热炉出口温度(℃)`、`TI-1001_塔顶压力(MPa)`、`反应压力 [kPa]`）。
+ * 保留原始表头文本，剥离尾部括号单位与前导可信位号前缀；对纯位号或中文说明括号不做误拆。
+ */
+export function decomposeCompositeHeader(
+  rawTag: string,
+  isRegisteredUnit?: (unit: string) => boolean,
+): DecomposedCompositeHeader {
+  const original = String(rawTag ?? '');
+  const trimmed = original.trim();
+  if (!trimmed) {
+    return { original, tag_prefix: null, name: '', extracted_unit: null, decomposed: false };
+  }
+
+  let body = trimmed;
+  let extractedUnit: string | null = null;
+  const bracketMatch = TRAILING_BRACKET_UNIT_RE.exec(trimmed);
+  if (bracketMatch) {
+    const candidateBody = (bracketMatch[1] ?? '').trim();
+    const inner = (bracketMatch[2] ?? bracketMatch[3] ?? bracketMatch[4] ?? bracketMatch[5] ?? '').trim();
+    if (candidateBody && looksLikeEngineeringUnit(inner, isRegisteredUnit)) {
+      body = candidateBody;
+      extractedUnit = inner;
+    }
+  }
+
+  let tagPrefix: string | null = null;
+  let name = body;
+  const leadingMatch = LEADING_TAG_WITH_NAME_RE.exec(body);
+  if (leadingMatch) {
+    const prefix = leadingMatch[1].trim();
+    const rest = leadingMatch[2].trim();
+    // 仅当后缀含中文或至少 2 个字母（排除 TI-1001-A 等纯位号后缀）时才拆离前导位号
+    const restLooksLikeName = /[\u4e00-\u9fff]/u.test(rest) || /[A-Za-z]{2,}/.test(rest);
+    if (prefix && restLooksLikeName) {
+      tagPrefix = prefix;
+      name = rest;
+    }
+  } else if (extractedUnit && PURE_TAG_RE.test(body)) {
+    // 例如 `TI-1001(℃)`：保留可信位号前缀用于优先精确匹配，同时带出提取到的单位
+    tagPrefix = body;
+    name = body;
+  }
+
+  const decomposed = extractedUnit !== null || tagPrefix !== null;
+  return {
+    original,
+    tag_prefix: tagPrefix,
+    name,
+    extracted_unit: extractedUnit,
+    decomposed,
+  };
+}
+
+const UNBOUND_TOPOLOGY_NOTE = '未入图、跳过拓扑/物料衡算校核';
+
 /**
  * 强指纹保留列顺序和重复列；仅执行 NFKC/trim，避免旧的排序签名把列重排视为同一模板。
  */
@@ -644,6 +751,7 @@ export class AutomaticMappingDecisionService {
       context.graphNodesByField,
       context.operatorConfirmation,
     );
+    const decomposed = this.decomposeHeader(column.raw_tag);
     if (!selectedProfile) {
       if (context.operatorConfirmation && context.duplicate) {
         return this.blockedDecision(column, suggestions, 'DUPLICATE_RAW_TAG', [
@@ -667,6 +775,16 @@ export class AutomaticMappingDecisionService {
             disposition: 'NEEDS_CONFIRMATION',
             applied_mapping: null,
           };
+        }
+        // OPT-03 安全边界：表头精确命中跨工艺字段且本工艺无安全同名候选时，严格阻断 PROCESS_CONFLICT，绝不跨工艺串字段
+        if (suggestions.length > 0 && suggestions.every(candidate => candidate.conflicts.some(c => c.code === 'PROCESS_CONFLICT'))) {
+          return this.blockedDecision(
+            column,
+            suggestions,
+            'PROCESS_CONFLICT',
+            suggestions.flatMap(candidate => candidate.evidence),
+            suggestions[0].method,
+          );
         }
         // V6.8 B3 补：真实 DCS 表头是位号（TI-1001），与字段名/别名对不上是常态。此前这里直接落回
         // 「未匹配来源档案」阻断，操作员被引去登记来源——R3「首次点选确认」对真实报表不可达。
@@ -807,25 +925,73 @@ export class AutomaticMappingDecisionService {
       if (context.operatorConfirmation) {
         return this.rankedOrNoCandidate(column, input.process_code, fields, context.graphNodesByField);
       }
+      // OPT-07：有已审批来源档案且新表头是单行复合表头时，拆解名称与单位产出 Top-3 候选（仅 NEEDS_CONFIRMATION，不越权自动应用）
+      if (decomposed.decomposed) {
+        const rankedDecision = this.rankedOrNoCandidate(column, input.process_code, fields, context.graphNodesByField);
+        if (rankedDecision.disposition === 'NEEDS_CONFIRMATION') {
+          const strongCandidates = rankedDecision.candidates.filter(candidate => (candidate.rank_score ?? 0) > 0);
+          if (strongCandidates.length > 0) {
+            return {
+              ...rankedDecision,
+              candidates: strongCandidates.slice(0, 3),
+              disposition: 'NEEDS_CONFIRMATION',
+              applied_mapping: null,
+            };
+          }
+        }
+      }
       return this.blockedDecision(column, [], 'UNMAPPED_TAG', [
         evidence('RAW_TAG', '规范化位号、字段名称和别名均未命中', column.raw_tag),
       ]);
     }
     if (suggestions.length > 1) {
-      if (context.operatorConfirmation) {
-        const safeCandidates = suggestions.filter(candidate => candidate.conflicts.length === 0);
-        if (safeCandidates.length > 0) {
-          return {
-            raw_tag: column.raw_tag,
-            source_unit: column.source_unit ?? null,
-            method: safeCandidates[0].method,
-            reason: { code: 'NAME_OR_ALIAS_CANDIDATE', message: reasonMessage('NAME_OR_ALIAS_CANDIDATE') },
-            evidence: safeCandidates.flatMap(candidate => candidate.evidence),
-            candidates: safeCandidates,
-            disposition: 'NEEDS_CONFIRMATION',
-            applied_mapping: null,
-          };
-        }
+      const safeCandidates = suggestions.filter(candidate => candidate.conflicts.length === 0);
+      if (context.operatorConfirmation && safeCandidates.length > 0) {
+        return {
+          raw_tag: column.raw_tag,
+          source_unit: column.source_unit ?? null,
+          method: safeCandidates[0].method,
+          reason: { code: 'NAME_OR_ALIAS_CANDIDATE', message: reasonMessage('NAME_OR_ALIAS_CANDIDATE') },
+          evidence: safeCandidates.flatMap(candidate => candidate.evidence),
+          candidates: safeCandidates,
+          disposition: 'NEEDS_CONFIRMATION',
+          applied_mapping: null,
+        };
+      }
+      // 跨工艺字段冲突导致唯一同工艺候选被伴随冲突项包围时，若仅剩 1 个本工艺无冲突候选则允许人工确认，其余保持 AMBIGUOUS_MATCH
+      if (safeCandidates.length === 1) {
+        const onlySafe = safeCandidates[0];
+        return {
+          raw_tag: column.raw_tag,
+          source_unit: column.source_unit ?? null,
+          method: onlySafe.method,
+          reason: { code: 'NAME_OR_ALIAS_CANDIDATE', message: reasonMessage('NAME_OR_ALIAS_CANDIDATE') },
+          evidence: onlySafe.evidence,
+          candidates: [onlySafe],
+          disposition: 'NEEDS_CONFIRMATION',
+          applied_mapping: null,
+        };
+      }
+      if (decomposed.decomposed && safeCandidates.length > 1) {
+        return {
+          raw_tag: column.raw_tag,
+          source_unit: column.source_unit ?? null,
+          method: safeCandidates[0].method,
+          reason: { code: 'NAME_OR_ALIAS_CANDIDATE', message: reasonMessage('NAME_OR_ALIAS_CANDIDATE') },
+          evidence: safeCandidates.flatMap(candidate => candidate.evidence),
+          candidates: safeCandidates.slice(0, 3),
+          disposition: 'NEEDS_CONFIRMATION',
+          applied_mapping: null,
+        };
+      }
+      if (safeCandidates.length === 0 && suggestions.every(candidate => candidate.conflicts.some(c => c.code === 'PROCESS_CONFLICT'))) {
+        return this.blockedDecision(
+          column,
+          suggestions,
+          'PROCESS_CONFLICT',
+          suggestions.flatMap(candidate => candidate.evidence),
+          suggestions[0].method,
+        );
       }
       return this.blockedDecision(column, suggestions, 'AMBIGUOUS_MATCH', [
         evidence('RAW_TAG', '一个来源列命中多个字段候选', column.raw_tag),
@@ -885,6 +1051,10 @@ export class AutomaticMappingDecisionService {
       && normalizeUnitCode(a.target_unit) === normalizeUnitCode(b.target_unit);
   }
 
+  private decomposeHeader(rawTag: string): DecomposedCompositeHeader {
+    return decomposeCompositeHeader(rawTag, unit => this.unitMetadata(unit).registered);
+  }
+
   private candidateFields(
     column: AutomaticMappingPreview['columns'][number],
     processCode: string,
@@ -902,6 +1072,51 @@ export class AutomaticMappingDecisionService {
         return entries.map(entry => this.buildCandidate(
           entry.field, entry.method, column.description as string, column, processCode, graphNodesByField, undefined, operatorConfirmation,
         )).sort((a, b) => a.field_code.localeCompare(b.field_code));
+      }
+    }
+    // V1.1 OPT-07：可信位号精确匹配与双行描述均未命中时，拆解单行复合名称与括号单位（保留原表头，永不自动应用）
+    if (entries.length === 0) {
+      const decomposed = this.decomposeHeader(column.raw_tag);
+      if (decomposed.decomposed) {
+        const byField = new Map<string, { candidate: AutomaticMappingCandidate; priority: number }>();
+        const collect = (list: CandidateIndexEntry[], matchedText: string, basePriority: number) => {
+          for (const entry of list) {
+            const candidate = this.buildCandidate(
+              entry.field,
+              entry.method,
+              matchedText,
+              column,
+              processCode,
+              graphNodesByField,
+              undefined,
+              operatorConfirmation,
+              decomposed,
+            );
+            const unitBonus = decomposed.extracted_unit && candidate.field_unit
+              ? (this.checkUnitCompatibility(decomposed.extracted_unit, candidate.field_unit, entry.field.standard_field_type, entry.field.field_code) === null ? 20 : -20)
+              : 0;
+            const unboundPenalty = candidate.graph_unbound ? -1 : 0;
+            const priority = basePriority + unitBonus + unboundPenalty;
+            const prev = byField.get(candidate.field_code);
+            if (!prev || priority > prev.priority) {
+              byField.set(candidate.field_code, { candidate, priority });
+            }
+          }
+        };
+        // 可信位号前缀优先查精确位号，但若提取单位与该字段量纲冲突则让位于名称+单位兼容候选
+        if (decomposed.tag_prefix) {
+          const tagEntries = index.get(normalizeMappingCandidateToken(decomposed.tag_prefix)) ?? [];
+          collect(tagEntries, decomposed.tag_prefix, 100);
+        }
+        if (decomposed.name) {
+          const nameEntries = index.get(normalizeMappingCandidateToken(decomposed.name)) ?? [];
+          collect(nameEntries, decomposed.name, 90);
+        }
+        if (byField.size > 0) {
+          return [...byField.values()]
+            .sort((a, b) => b.priority - a.priority || a.candidate.field_code.localeCompare(b.candidate.field_code))
+            .map(item => item.candidate);
+        }
       }
     }
     const matched = entries.map(entry =>
@@ -984,24 +1199,33 @@ export class AutomaticMappingDecisionService {
     graphNodesByField: Map<string, GraphNodeRow[]>,
     rule?: DeterministicRule,
     operatorConfirmation = false,
+    decomposed?: DecomposedCompositeHeader,
   ): AutomaticMappingCandidate {
     const graphNodes = graphNodesByField.get(field.field_code) ?? [];
     const conflicts: AutomaticMappingConflict[] = [];
     const dimensionless = isDimensionlessField(field);
+    const currentProcessNodes = graphNodes.filter(node => node.process_code === processCode);
+    const otherProcessNodes = graphNodes.filter(node => node.process_code !== null && node.process_code !== processCode);
+    let hasProcessConflict = false;
     if (field.process_code !== null && field.process_code !== processCode) {
+      hasProcessConflict = true;
       conflicts.push({
         code: 'PROCESS_CONFLICT',
         message: `字段 ${field.field_code} 属于工艺 ${field.process_code}，当前工艺为 ${processCode}`,
       });
-    }
-    const currentProcessNodes = graphNodes.filter(node => node.process_code === processCode);
-    if (currentProcessNodes.length === 0) {
+    } else if (field.process_code === null && currentProcessNodes.length === 0 && otherProcessNodes.length > 0) {
+      hasProcessConflict = true;
       conflicts.push({
-        code: 'UNBOUND_FIELD',
-        message: `字段 ${field.field_code} 尚未绑定当前工艺图谱`,
+        code: 'PROCESS_CONFLICT',
+        message: `字段 ${field.field_code} 已绑定其他工艺图谱（${otherProcessNodes[0].process_code}），不能跨工艺映射到 ${processCode}`,
       });
     }
+    // V1.1 OPT-03：同工艺下未绑图字段作为「无拓扑约束的普通工艺参数」放行候选，不再推入 UNBOUND_FIELD 阻断；
+    // 显式标注未入图并跳过拓扑/物料衡算校核，绝不伪造 graph_nodes。
+    const graphUnbound = currentProcessNodes.length === 0 && !hasProcessConflict;
+    const extractedUnit = decomposed?.extracted_unit ?? null;
     const sourceUnit = column.source_unit ?? rule?.source_unit ?? null;
+    const unitForCheck = sourceUnit ?? (!operatorConfirmation ? extractedUnit : null);
     const targetUnit = rule?.target_unit ?? field.unit;
     if (rule?.source_unit && column.source_unit
       && normalizeUnitCode(rule.source_unit) !== normalizeUnitCode(column.source_unit)) {
@@ -1010,26 +1234,35 @@ export class AutomaticMappingDecisionService {
         message: `来源列单位 ${column.source_unit} 与已审批规则单位 ${rule.source_unit} 不一致`,
       });
     } else {
-      const unitConflict = sourceUnit === null && operatorConfirmation
+      const unitConflict = unitForCheck === null && operatorConfirmation
         ? null
-        : this.checkUnitCompatibility(sourceUnit, targetUnit, field.standard_field_type, field.field_code);
+        : this.checkUnitCompatibility(unitForCheck, targetUnit, field.standard_field_type, field.field_code);
       if (unitConflict) conflicts.push(unitConflict);
     }
     const evidenceList: AutomaticMappingEvidence[] = [
       evidence('RAW_TAG', `来源列以 ${method} 命中`, column.raw_tag),
+      ...(decomposed?.decomposed ? [
+        evidence('RAW_TAG', '单行复合表头拆解名称', decomposed.name),
+        ...(decomposed.tag_prefix ? [evidence('RAW_TAG', '单行复合表头前导位号', decomposed.tag_prefix)] : []),
+        ...(extractedUnit ? [evidence('UNIT', '从单行复合表头提取到单位', extractedUnit)] : []),
+      ] : []),
       evidence('FIELD_CODE', '候选字段编码', field.field_code),
       evidence('FIELD_NAME', '候选字段名称', field.field_name),
       evidence('PROCESS', '当前工艺与字段工艺', `${processCode} / ${field.process_code ?? 'shared'}`),
       evidence(
         'GRAPH_BINDING',
-        currentProcessNodes.length > 0 ? '已绑定当前工艺图谱' : '未绑定当前工艺图谱',
+        currentProcessNodes.length > 0
+          ? '已绑定当前工艺图谱'
+          : (graphUnbound
+            ? `${UNBOUND_TOPOLOGY_NOTE}（作为无拓扑约束的普通工艺参数参与单机分析）`
+            : '未绑定当前工艺图谱'),
         currentProcessNodes.length,
       ),
     ];
     if (dimensionless) {
       evidenceList.push(evidence('UNIT', '字段无规范单位且未声明物理量类别，按无量纲恒等映射', null));
-    } else if (sourceUnit || targetUnit) {
-      evidenceList.push(evidence('UNIT', '来源单位与目标单位', `${sourceUnit ?? '未提供'} → ${targetUnit ?? '未登记'}`));
+    } else if (sourceUnit || extractedUnit || targetUnit) {
+      evidenceList.push(evidence('UNIT', '来源单位与目标单位', `${sourceUnit ?? extractedUnit ?? '未提供'} → ${targetUnit ?? '未登记'}`));
     }
     for (const value of column.sample_values) {
       evidenceList.push(evidence('SAMPLE_VALUE', '来源样例值', value));
@@ -1046,20 +1279,39 @@ export class AutomaticMappingDecisionService {
     if (identityOnly) {
       evidenceList.push(evidence('UNIT', '该单位未登记换算关系，只能按字段规范单位原样导入', targetUnit));
     }
-    // 预选只在「样本值在规范单位下落在安全范围内」或「只有这一个已登记单位（本就不构成选择）」时给出。
+    // 预选只在「样本值在规范单位下落在安全范围内」「只有这一个已登记单位」或「单行复合表头显式拆出兼容单位」时给出。
     const rangeCheck = sampleWithinSafeRange(field, numericMedian(column.sample_values));
     const canonicalOption = targetUnit
       ? unitOptions.find(option => normalizeUnitCode(option.unit_code) === normalizeUnitCode(targetUnit))
       : undefined;
-    const suggestedSourceUnit = canonicalOption && (rangeCheck === true || (rangeCheck === null && unitOptions.length === 1))
+    let suggestedSourceUnit = canonicalOption && (rangeCheck === true || (rangeCheck === null && unitOptions.length === 1))
       ? canonicalOption.unit_code
       : null;
+    if (extractedUnit && targetUnit) {
+      const extractedCompat = this.checkUnitCompatibility(extractedUnit, targetUnit, field.standard_field_type, field.field_code);
+      if (extractedCompat === null) {
+        const matchedOption = unitOptions.find(option => normalizeUnitCode(option.unit_code) === normalizeUnitCode(extractedUnit));
+        suggestedSourceUnit = matchedOption?.unit_code
+          ?? (normalizeUnitCode(extractedUnit) === normalizeUnitCode(targetUnit) ? targetUnit : extractedUnit);
+      }
+    }
     if (needsSourceUnit && unitOptions.length === 0) {
       conflicts.push({
         code: 'UNIT_CONFLICT',
         message: `字段 ${field.field_code} 没有可选的已登记来源单位`,
       });
     }
+    const baseReason = decomposed?.decomposed
+      ? `单行复合表头拆解为「${decomposed.name}」${extractedUnit ? `（提取单位 ${extractedUnit}）` : ''}命中字段，仅为候选，需人工确认`
+      : method === 'APPROVED_PROFILE_EXACT'
+        ? '已审批来源档案精确映射'
+        : method === 'APPROVED_TEMPLATE_EXACT'
+          ? '已审批受控模板精确映射'
+          : method === 'NORMALIZED_TAG'
+            ? '规范化位号与字段编码一致，仅作为候选'
+            : method === 'FIELD_NAME'
+              ? '来源名称与字段名称一致，仅作为候选'
+              : '来源名称与字段别名一致，仅作为候选';
     return {
       field_code: field.field_code,
       field_name: field.field_name,
@@ -1069,22 +1321,25 @@ export class AutomaticMappingDecisionService {
       matched_value: matchedValue,
       graph_nodes: graphNodes,
       sample_values: [...column.sample_values],
-      recommended_reason: method === 'APPROVED_PROFILE_EXACT'
-        ? '已审批来源档案精确映射'
-        : method === 'APPROVED_TEMPLATE_EXACT'
-          ? '已审批受控模板精确映射'
-          : method === 'NORMALIZED_TAG'
-            ? '规范化位号与字段编码一致，仅作为候选'
-            : method === 'FIELD_NAME'
-              ? '来源名称与字段名称一致，仅作为候选'
-              : '来源名称与字段别名一致，仅作为候选',
+      recommended_reason: graphUnbound ? `${baseReason}；${UNBOUND_TOPOLOGY_NOTE}` : baseReason,
       conflicts,
       evidence: evidenceList,
+      ...(decomposed?.decomposed ? {
+        decomposed_name: decomposed.name,
+        ...(extractedUnit ? { extracted_unit: extractedUnit } : {}),
+      } : {}),
+      ...(graphUnbound ? {
+        graph_unbound: true,
+        topology_check_skipped: true,
+        topology_check_note: UNBOUND_TOPOLOGY_NOTE,
+      } : {}),
       ...(needsSourceUnit ? {
         requires_source_unit_confirmation: true,
         unit_options: unitOptions,
         suggested_source_unit: suggestedSourceUnit,
-      } : {}),
+      } : (extractedUnit && suggestedSourceUnit ? {
+        suggested_source_unit: suggestedSourceUnit,
+      } : {})),
     };
   }
 
@@ -1304,8 +1559,10 @@ export class AutomaticMappingDecisionService {
   }
 
   /**
-   * V6.8 B3 补：表头与字段名/别名无直接对应时，给出本工艺全部无冲突字段作为候选，
-   * 按「位号前缀物理量一致」「样本中位数落在安全范围」打分排序。排在第一也只是候选，必须人工确认。
+   * V6.8 B3 补 + V1.1 OPT-07/OPT-03：表头与字段名/别名无直接对应时，给出本工艺全部无冲突字段作为候选
+   * （含同工艺未绑图普通工艺参数，严守跨工艺隔离），按「单行复合表头拆解名/双行描述相似度」
+   * 「提取或声明单位兼容」「位号前缀物理量一致」「样本中位数参考」打分排序（不以分布区间 IoU 作门槛）。
+   * 排在第一也只是候选，必须人工确认，绝不越权自动应用。
    */
   private rankedOrNoCandidate(
     column: AutomaticMappingPreview['columns'][number],
@@ -1313,13 +1570,23 @@ export class AutomaticMappingDecisionService {
     fields: FieldRow[],
     graphNodesByField: Map<string, GraphNodeRow[]>,
   ): AutomaticMappingDecision {
-    const hint = tagQuantityHint(column.raw_tag);
+    const decomposed = this.decomposeHeader(column.raw_tag);
+    const effectiveDesc = column.description || (decomposed.decomposed ? decomposed.name : (/[\u4e00-\u9fff]/u.test(column.raw_tag) ? column.raw_tag.trim() : null));
+    const effectiveDeclaredUnit = column.declared_unit || decomposed.extracted_unit;
+    const rawHint = tagQuantityHint(column.raw_tag);
+    // 若复合表头已拆解出明确的中文描述名或工程单位，且与位号首字母可能矛盾（如 TI-1001_塔顶压力(MPa)），
+    // 不让前缀量纲把真正匹配名称和单位的候选排挤掉。
+    const hasExplicitCompositeSemantics = decomposed.decomposed && (Boolean(decomposed.extracted_unit) || /[\u4e00-\u9fff]/u.test(decomposed.name));
+    const hint = hasExplicitCompositeSemantics ? null : rawHint;
     const median = numericMedian(column.sample_values);
+    const tagPrefixToken = decomposed.tag_prefix ? normalizeMappingCandidateToken(decomposed.tag_prefix) : '';
+
     const ranked = fields
       .filter(field => field.process_code === processCode)
       .map(field => {
         const candidate = this.buildCandidate(
-          field, 'PROCESS_FIELD_RANKED', column.raw_tag, column, processCode, graphNodesByField, undefined, true,
+          field, 'PROCESS_FIELD_RANKED', decomposed.decomposed ? decomposed.name : column.raw_tag,
+          column, processCode, graphNodesByField, undefined, true, decomposed,
         );
         if (candidate.conflicts.length > 0) return null;
         let score = 0;
@@ -1333,28 +1600,53 @@ export class AutomaticMappingDecisionService {
         } else if (hint && kind) {
           score -= 1;
         }
+        // 样本中位数落在安全范围仅作轻量参考线索，不以分布区间 IoU 作门槛
         const inRange = sampleWithinSafeRange(field, median);
         if (inRange === true) {
           score += 3;
           reasons.push(`样本中位数 ${median} 落在该字段安全范围 [${field.safe_range_min}, ${field.safe_range_max}]`);
         } else if (inRange === false) {
-          score -= 2;
+          score -= 1;
         }
-        // V6.9 I2：描述行 / 单位行（读法读出）参与排序：描述越接近字段名分越高，单位量纲不一致扣分
-        if (column.description) {
-          const similarity = Math.max(descriptionSimilarity(column.description, field.field_name),
-            ...aliasesOf(field).map(alias => descriptionSimilarity(column.description as string, alias)), 0);
-          if (similarity >= 0.999) { score += 8; reasons.push(`表头描述「${column.description}」与字段名一致`); }
-          else if (similarity >= 0.75) { score += 5; reasons.push(`表头描述「${column.description}」与字段名相近`); }
-          else if (similarity >= 0.5) { score += 2; reasons.push(`表头描述「${column.description}」与字段名部分相似`); }
+        // V6.9 I2 + V1.1 OPT-07：双行描述或单行复合表头拆解名参与打分
+        let descSimilarity = 0;
+        if (effectiveDesc) {
+          descSimilarity = Math.max(
+            descriptionSimilarity(effectiveDesc, field.field_name),
+            ...aliasesOf(field).map(alias => descriptionSimilarity(effectiveDesc, alias)),
+            0,
+          );
+          const descLabel = column.description ? `表头描述「${effectiveDesc}」` : `复合表头拆解名「${effectiveDesc}」`;
+          if (descSimilarity >= 0.999) { score += 8; reasons.push(`${descLabel}与字段名一致`); }
+          else if (descSimilarity >= 0.75) { score += 5; reasons.push(`${descLabel}与字段名相近`); }
+          else if (descSimilarity >= 0.5) { score += 2; reasons.push(`${descLabel}与字段名部分相似`); }
+          else if (descSimilarity >= 0.3) { score += 1; reasons.push(`${descLabel}与字段名弱相似`); }
         }
         let declaredUnitOption: string | null = null;
-        if (column.declared_unit && field.unit) {
-          const unitConflict = this.checkUnitCompatibility(column.declared_unit, field.unit, field.standard_field_type, field.field_code);
-          if (!unitConflict) { score += 2; reasons.push(`表头单位 ${column.declared_unit} 与该字段单位兼容`); }
-          else if (unitConflict.code === 'DIMENSION_CONFLICT') score -= 3;
-          declaredUnitOption = (candidate.unit_options ?? [])
-            .find(option => normalizeUnitCode(option.unit_code) === normalizeUnitCode(column.declared_unit))?.unit_code ?? null;
+        let declaredUnitDimensionConflict = false;
+        if (effectiveDeclaredUnit && field.unit) {
+          const unitConflict = this.checkUnitCompatibility(effectiveDeclaredUnit, field.unit, field.standard_field_type, field.field_code);
+          if (!unitConflict) {
+            score += 2;
+            reasons.push(`${column.declared_unit ? '表头单位' : '复合表头提取单位'} ${effectiveDeclaredUnit} 与该字段单位兼容`);
+            declaredUnitOption = (candidate.unit_options ?? [])
+              .find(option => normalizeUnitCode(option.unit_code) === normalizeUnitCode(effectiveDeclaredUnit))?.unit_code
+              ?? (normalizeUnitCode(effectiveDeclaredUnit) === normalizeUnitCode(field.unit) ? field.unit : effectiveDeclaredUnit);
+          } else if (unitConflict.code === 'DIMENSION_CONFLICT') {
+            declaredUnitDimensionConflict = true;
+            score -= 4;
+          }
+        }
+        // 可信位号前缀精确匹配（仅当提取单位与该字段无量纲冲突时生效）
+        if (tagPrefixToken && !declaredUnitDimensionConflict) {
+          const fieldTokens = [field.field_code, ...aliasesOf(field)].map(normalizeMappingCandidateToken);
+          if (fieldTokens.includes(tagPrefixToken)) {
+            score += 10;
+            reasons.unshift(`前导位号「${decomposed.tag_prefix}」精确命中该字段`);
+          }
+        }
+        if (candidate.graph_unbound) {
+          reasons.push(UNBOUND_TOPOLOGY_NOTE);
         }
         const prefixMatch = hint ? hintMatchesField(hint, kind) && !(kind === 'unknown_dimensionless' && hint !== 'ratio') : undefined;
         return {
@@ -1366,7 +1658,9 @@ export class AutomaticMappingDecisionService {
         } as AutomaticMappingCandidate;
       })
       .filter((candidate): candidate is AutomaticMappingCandidate => candidate !== null)
-      .sort((a, b) => (b.rank_score ?? 0) - (a.rank_score ?? 0) || a.field_code.localeCompare(b.field_code));
+      .sort((a, b) => (b.rank_score ?? 0) - (a.rank_score ?? 0)
+        || Number(Boolean(a.graph_unbound)) - Number(Boolean(b.graph_unbound))
+        || a.field_code.localeCompare(b.field_code));
     if (ranked.length === 0) {
       return this.blockedDecision(column, [], 'NO_CANDIDATE_FIELD', [
         evidence('PROCESS', '本工艺没有无冲突的候选字段', processCode),
@@ -1377,7 +1671,13 @@ export class AutomaticMappingDecisionService {
       source_unit: column.source_unit ?? null,
       method: 'PROCESS_FIELD_RANKED',
       reason: { code: 'PROCESS_FIELD_RANKED_CANDIDATE', message: reasonMessage('PROCESS_FIELD_RANKED_CANDIDATE') },
-      evidence: [evidence('RAW_TAG', '表头与字段名称、别名均无直接对应', column.raw_tag)],
+      evidence: [
+        evidence('RAW_TAG', '表头与字段名称、别名均无直接对应', column.raw_tag),
+        ...(decomposed.decomposed ? [
+          evidence('RAW_TAG', '单行复合表头拆解名称', decomposed.name),
+          ...(decomposed.extracted_unit ? [evidence('UNIT', '从单行复合表头提取到单位', decomposed.extracted_unit)] : []),
+        ] : []),
+      ],
       candidates: ranked,
       disposition: 'NEEDS_CONFIRMATION',
       applied_mapping: null,

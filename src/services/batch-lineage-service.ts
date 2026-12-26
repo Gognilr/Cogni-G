@@ -1,6 +1,7 @@
 /** V6.0 F2：已实体化生产批次的确认与可追溯批次卡。 */
 import { getDatabase } from '../main/database';
 import { computeBatchQualitySummary, persistableGrade } from './batch-quality-summary';
+import { securityProfileForAuthorization } from '../main/ipc-capabilities';
 import { resolveQualityEvents } from './data-quality-event-service';
 import { taskBatchAlignmentService } from './task-batch-alignment-service';
 
@@ -8,6 +9,8 @@ export interface ConfirmBatchInput {
   batch_id: string;
   process_window_id: string;
   material_lot_ids: string[];
+  /** B1-5：仅 single_user 单机专家档允许无原料批轻量成批（同时显式标注 material_lineage_missing）。 */
+  allow_missing_material_lots?: boolean;
   /** data_lineage_records.id；化验专表在 V6 首批明确 Deferred。 */
   lab_lineage_ids?: string[];
   product_batch_id?: string | null;
@@ -74,6 +77,8 @@ class BatchLineageService {
       lab_evidence: labs,
       /** J45：挂在本批次、但不是逐值化验血缘的记录数（受控事实导入写的批次级血缘）。 */
       controlled_fact_lineage_count: controlledFactLineageCount,
+      material_lineage_missing: materials.length === 0,
+      lineage_flags: materials.length === 0 ? ['material_lineage_missing'] : [],
       quality, quality_events: events,
     };
   }
@@ -81,7 +86,8 @@ class BatchLineageService {
   confirm(raw: ConfirmBatchInput, operator: string): Record<string, unknown> {
     const batchId = id(raw.batch_id, 'batch_id'); const windowId = id(raw.process_window_id, 'process_window_id');
     const lots = [...new Set((raw.material_lot_ids || []).map(x => id(x, 'material_lot_id')))];
-    if (!lots.length) throw new Error('确认批次至少需要一条原料批次');
+    const allowLightweight = raw.allow_missing_material_lots === true && securityProfileForAuthorization() === 'single_user';
+    if (!lots.length && !allowLightweight) throw new Error('确认批次至少需要一条原料批次');
     if (!Number.isFinite(raw.confidence) || raw.confidence < 0 || raw.confidence > 1) throw new Error('confidence 必须在 0 到 1 之间');
     const labIds = [...new Set((raw.lab_lineage_ids || []).map(x => id(x, 'lab_lineage_id')))];
     const productId = raw.product_batch_id == null ? null : id(raw.product_batch_id, 'product_batch_id');

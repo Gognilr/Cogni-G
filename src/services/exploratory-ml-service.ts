@@ -6,9 +6,24 @@
  * - 探索轨数据/模型与生产正式模型物理隔离（models_exploratory/<pc>/ vs models/<pc>/）；
  * - 离线无侧车时自动基于本地已导入 summary_table_import_rows 做确定性探索计算。
  */
+import crypto from 'crypto';
 import type Database from 'better-sqlite3';
 
 export const EXPLORATORY_QUALIFICATION = 'EXPLORATORY_ONLY' as const;
+
+export type ExploratoryMethod = 'ridge_standardized_coef' | 'univariate_pearson_approx';
+export type ExploratoryEvaluationScope = 'in_sample';
+
+export interface ExploratoryProcessOption {
+  code: string;
+  name: string;
+  sampleCount: number;
+}
+
+export interface ExploratoryDropReasons {
+  missingTarget: number;
+  missingFeature: number;
+}
 
 export interface ExploratoryStamp {
   track: 'exploratory';
@@ -51,6 +66,18 @@ export interface ExploratoryOverview extends ExploratoryStamp {
   processCode: string;
   targetName: string | null;
   sampleCount: number;
+  totalRowCount: number;
+  droppedCount: number;
+  dropReasons: ExploratoryDropReasons;
+  nullProcessRowCount: number;
+  includedNullProcess: boolean;
+  availableProcesses: ExploratoryProcessOption[];
+  availableTargets: string[];
+  method: ExploratoryMethod;
+  methodLabel: string;
+  evaluationScope: ExploratoryEvaluationScope;
+  evaluationScopeLabel: string;
+  datasetFingerprint: string | null;
   r2: number | null;
   featureNames: string[];
   shapRanking: ShapFeatureItem[];
@@ -61,6 +88,13 @@ export interface ExploratoryOverview extends ExploratoryStamp {
 export interface ExploratoryWhatIfResult extends ExploratoryStamp {
   processCode: string;
   targetName: string | null;
+  method: ExploratoryMethod;
+  methodLabel: string;
+  evaluationScope: ExploratoryEvaluationScope;
+  evaluationScopeLabel: string;
+  totalRowCount: number;
+  droppedCount: number;
+  includedNullProcess: boolean;
   predicted: number | null;
   contributions: Array<{ feature: string; value: number; baseline: number; effect: number }>;
   reverseHint: {
@@ -76,6 +110,13 @@ export interface ExploratoryWhatIfResult extends ExploratoryStamp {
 export interface ExploratorySimilarResult extends ExploratoryStamp {
   processCode: string;
   targetName: string | null;
+  method: ExploratoryMethod;
+  methodLabel: string;
+  evaluationScope: ExploratoryEvaluationScope;
+  evaluationScopeLabel: string;
+  totalRowCount: number;
+  droppedCount: number;
+  includedNullProcess: boolean;
   matches: Array<{
     rank: number;
     sampleIndex: number;
@@ -95,7 +136,19 @@ export type ExploratorySidecarCaller = (
 export interface ExploratoryServiceDeps {
   db?: Database.Database;
   sidecarCall?: ExploratorySidecarCaller | null;
+  /** 用户显式选择的目标列名；未传时取首个可用数值目标列 */
+  targetName?: string;
+  /** 是否显式合并 process_code IS NULL 样本（默认 false，严格隔离） */
+  includeNullProcess?: boolean;
 }
+
+export function getMethodLabel(method: ExploratoryMethod): string {
+  return method === 'ridge_standardized_coef'
+    ? '线性模型权重（侧车）'
+    : '单变量相关性排名（离线近似）';
+}
+
+export const EVALUATION_SCOPE_LABEL = '样本内拟合（非外部验证）';
 
 function resolveSidecarCaller(deps?: ExploratoryServiceDeps): ExploratorySidecarCaller | null {
   if (deps && 'sidecarCall' in deps) return deps.sidecarCall ?? null;
@@ -268,62 +321,259 @@ export function saveRepeatabilityR(
 
 interface LocalSampleSet {
   targetName: string | null;
+  availableTargets: string[];
   featureNames: string[];
   samples: Array<{ x: Record<string, number>; y: number }>;
+  totalRowCount: number;
+  droppedCount: number;
+  dropReasons: ExploratoryDropReasons;
+  nullProcessRowCount: number;
+  includedNullProcess: boolean;
+  datasetFingerprint: string | null;
 }
 
-function loadLocalSummarySamples(db: Database.Database, processCode: string): LocalSampleSet {
+function canonicalNum(val: number): string {
+  if (val === 0) return '0';
+  return Number(val.toPrecision(10)).toString();
+}
+
+/** 计算探索轨训练集内容指纹（纳入工艺码、目标列名、排序特征集与全部规范化样本值）。 */
+export function computeDatasetFingerprint(
+  processCode: string,
+  targetName: string,
+  featureNames: string[],
+  samples: Array<{ x: Record<string, number>; y: number }>,
+): string {
+  const sortedFeatures = [...featureNames].sort();
+  const canonicalRows = samples
+    .map(s => [canonicalNum(s.y), ...sortedFeatures.map(f => canonicalNum(s.x[f]))])
+    .sort((a, b) => {
+      const sa = a.join('\u0001');
+      const sb = b.join('\u0001');
+      return sa < sb ? -1 : sa > sb ? 1 : 0;
+    });
+  const payload = JSON.stringify({
+    v: 1,
+    process_code: processCode,
+    target_name: targetName,
+    feature_names: sortedFeatures,
+    sample_count: samples.length,
+    rows: canonicalRows,
+  });
+  return crypto.createHash('sha256').update(payload, 'utf8').digest('hex');
+}
+
+function countNullProcessRows(db: Database.Database): number {
   if (!tableExists(db, 'summary_table_import_rows') || !tableExists(db, 'summary_table_imports')) {
-    return { targetName: null, featureNames: [], samples: [] };
+    return 0;
   }
   try {
+    const row = db.prepare(`
+      SELECT COUNT(*) AS cnt
+      FROM summary_table_import_rows r
+      JOIN summary_table_imports b ON b.id = r.batch_id
+      WHERE b.process_code IS NULL OR TRIM(b.process_code) = ''
+    `).get() as { cnt?: number } | undefined;
+    return Number.isFinite(row?.cnt) ? Number(row!.cnt) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function listAvailableExploratoryProcesses(
+  db: Database.Database,
+  activeProcessCode?: string,
+): ExploratoryProcessOption[] {
+  const map = new Map<string, ExploratoryProcessOption>();
+  const ensure = (code: string, name?: string) => {
+    const c = String(code || '').trim();
+    if (!c) return;
+    const prev = map.get(c);
+    if (!prev) {
+      map.set(c, { code: c, name: (name && name.trim()) || c, sampleCount: 0 });
+    } else if (name && name.trim() && prev.name === prev.code) {
+      prev.name = name.trim();
+    }
+  };
+
+  if (tableExists(db, 'process_defs')) {
+    try {
+      const defs = db.prepare(`
+        SELECT process_code, process_name FROM process_defs
+        WHERE process_code IS NOT NULL AND TRIM(process_code) != ''
+        ORDER BY process_code ASC
+      `).all() as Array<{ process_code: string; process_name?: string | null }>;
+      for (const d of defs) ensure(d.process_code, d.process_name || undefined);
+    } catch {
+      // 旧库缺列时忽略
+    }
+  }
+
+  if (tableExists(db, 'summary_table_imports') && tableExists(db, 'summary_table_import_rows')) {
+    try {
+      const counts = db.prepare(`
+        SELECT b.process_code, COUNT(r.id) AS cnt
+        FROM summary_table_imports b
+        LEFT JOIN summary_table_import_rows r ON r.batch_id = b.id
+        WHERE b.process_code IS NOT NULL AND TRIM(b.process_code) != ''
+        GROUP BY b.process_code
+        ORDER BY b.process_code ASC
+      `).all() as Array<{ process_code: string; cnt: number }>;
+      for (const c of counts) {
+        ensure(c.process_code);
+        const item = map.get(c.process_code.trim());
+        if (item) item.sampleCount = Number(c.cnt || 0);
+      }
+    } catch {
+      // 忽略异常
+    }
+  }
+
+  if (tableExists(db, 'field_dictionary')) {
+    try {
+      const pcs = db.prepare(`
+        SELECT DISTINCT process_code FROM field_dictionary
+        WHERE process_code IS NOT NULL AND TRIM(process_code) != ''
+        ORDER BY process_code ASC
+      `).all() as Array<{ process_code: string }>;
+      for (const row of pcs) ensure(row.process_code);
+    } catch {
+      // 忽略异常
+    }
+  }
+
+  if (activeProcessCode && activeProcessCode.trim()) {
+    ensure(activeProcessCode.trim(), activeProcessCode.trim() === 'default' ? '默认工艺' : undefined);
+  }
+  if (!map.size) {
+    ensure('default', '默认工艺');
+  }
+  return Array.from(map.values()).sort((a, b) => {
+    if (b.sampleCount !== a.sampleCount) return b.sampleCount - a.sampleCount;
+    return a.code.localeCompare(b.code);
+  });
+}
+
+function loadLocalSummarySamples(
+  db: Database.Database,
+  processCode: string,
+  options?: { targetName?: string; includeNullProcess?: boolean },
+): LocalSampleSet {
+  const includeNullProcess = options?.includeNullProcess === true;
+  const nullProcessRowCount = countNullProcessRows(db);
+  const empty: LocalSampleSet = {
+    targetName: null,
+    availableTargets: [],
+    featureNames: [],
+    samples: [],
+    totalRowCount: 0,
+    droppedCount: 0,
+    dropReasons: { missingTarget: 0, missingFeature: 0 },
+    nullProcessRowCount,
+    includedNullProcess: includeNullProcess,
+    datasetFingerprint: null,
+  };
+  if (!tableExists(db, 'summary_table_import_rows') || !tableExists(db, 'summary_table_imports')) {
+    return empty;
+  }
+  try {
+    // 工艺隔离铁律：默认绝不混入 process_code IS NULL 样本，仅在用户显式勾选 includeNullProcess 时合并
+    const whereSql = includeNullProcess
+      ? "(b.process_code = ? OR b.process_code IS NULL OR TRIM(b.process_code) = '')"
+      : 'b.process_code = ?';
     const rows = db.prepare(`
       SELECT r.inputs_json, r.outcomes_json
       FROM summary_table_import_rows r
       JOIN summary_table_imports b ON b.id = r.batch_id
-      WHERE b.process_code = ? OR b.process_code IS NULL OR ? = 'default'
+      WHERE ${whereSql}
       ORDER BY r.id DESC
       LIMIT 300
-    `).all(processCode, processCode) as Array<{ inputs_json: string; outcomes_json: string }>;
-    if (!rows.length) return { targetName: null, featureNames: [], samples: [] };
+    `).all(processCode) as Array<{ inputs_json: string; outcomes_json: string }>;
+    if (!rows.length) return empty;
 
     const featureSet = new Set<string>();
-    let targetName: string | null = null;
+    const targetSet = new Set<string>();
     const rawParsed: Array<{ inp: Record<string, unknown>; out: Record<string, unknown> }> = [];
     for (const row of rows) {
-      const inp = JSON.parse(row.inputs_json || '{}') as Record<string, unknown>;
-      const out = JSON.parse(row.outcomes_json || '{}') as Record<string, unknown>;
+      let inp: Record<string, unknown> = {};
+      let out: Record<string, unknown> = {};
+      try { inp = JSON.parse(row.inputs_json || '{}') as Record<string, unknown>; } catch { inp = {}; }
+      try { out = JSON.parse(row.outcomes_json || '{}') as Record<string, unknown>; } catch { out = {}; }
       for (const [k, v] of Object.entries(inp)) {
         if (typeof v === 'number' && Number.isFinite(v)) featureSet.add(k);
       }
-      if (!targetName) {
-        for (const [k, v] of Object.entries(out)) {
-          if (typeof v === 'number' && Number.isFinite(v)) {
-            targetName = k;
-            break;
-          }
-        }
+      for (const [k, v] of Object.entries(out)) {
+        if (typeof v === 'number' && Number.isFinite(v)) targetSet.add(k);
       }
       rawParsed.push({ inp, out });
     }
-    const featureNames = Array.from(featureSet);
-    if (!targetName || !featureNames.length) return { targetName: null, featureNames: [], samples: [] };
+    const availableTargets = Array.from(targetSet).sort();
+    const featureNames = Array.from(featureSet).sort();
+    const requestedTarget = typeof options?.targetName === 'string' ? options.targetName.trim() : '';
+    const targetName = (requestedTarget && availableTargets.includes(requestedTarget))
+      ? requestedTarget
+      : (availableTargets[0] ?? null);
+
+    if (!targetName || !featureNames.length) {
+      return {
+        ...empty,
+        targetName,
+        availableTargets,
+        featureNames,
+        totalRowCount: rawParsed.length,
+        droppedCount: rawParsed.length,
+        dropReasons: {
+          missingTarget: !targetName ? rawParsed.length : 0,
+          missingFeature: targetName && !featureNames.length ? rawParsed.length : 0,
+        },
+      };
+    }
+
     const samples: Array<{ x: Record<string, number>; y: number }> = [];
+    let missingTarget = 0;
+    let missingFeature = 0;
     for (const item of rawParsed) {
       const y = item.out[targetName];
-      if (typeof y !== 'number' || !Number.isFinite(y)) continue;
+      if (typeof y !== 'number' || !Number.isFinite(y)) {
+        missingTarget += 1;
+        continue;
+      }
       const x: Record<string, number> = {};
       let ok = true;
       for (const f of featureNames) {
         const v = item.inp[f];
-        if (typeof v !== 'number' || !Number.isFinite(v)) { ok = false; break; }
+        if (typeof v !== 'number' || !Number.isFinite(v)) {
+          ok = false;
+          break;
+        }
         x[f] = v;
       }
-      if (ok) samples.push({ x, y });
+      if (!ok) {
+        missingFeature += 1;
+        continue;
+      }
+      samples.push({ x, y });
     }
-    return { targetName, featureNames, samples };
+    const totalRowCount = rawParsed.length;
+    const droppedCount = totalRowCount - samples.length;
+    const datasetFingerprint = samples.length > 0
+      ? computeDatasetFingerprint(processCode, targetName, featureNames, samples)
+      : null;
+
+    return {
+      targetName,
+      availableTargets,
+      featureNames,
+      samples,
+      totalRowCount,
+      droppedCount,
+      dropReasons: { missingTarget, missingFeature },
+      nullProcessRowCount,
+      includedNullProcess: includeNullProcess,
+      datasetFingerprint,
+    };
   } catch {
-    return { targetName: null, featureNames: [], samples: [] };
+    return empty;
   }
 }
 
@@ -393,10 +643,12 @@ function buildPromotionLadder(
   sampleCount: number,
   fitted: boolean,
   rRecords: RepeatabilityRecord[],
+  method: ExploratoryMethod = 'univariate_pearson_approx',
 ): PromotionGateStep[] {
   const ruleCount = safeCount(db, 'constraint_rules', 'enabled = 1', []);
   const limitCount = safeCount(db, 'industrial_limits', 'enabled = 1', []);
   const hasRules = ruleCount + limitCount > 0;
+  const methodDesc = getMethodLabel(method);
   return [
     {
       step: 1,
@@ -411,7 +663,7 @@ function buildPromotionLadder(
       key: 'exploratory_fit',
       title: '探索轨模型初探',
       status: fitted ? 'done' : 'pending',
-      detail: fitted ? '已完成特征贡献排行（仅探索轨，隔离目录）' : '样本满 3 条后自动启用本地探索排行',
+      detail: fitted ? `已完成${methodDesc}（样本内拟合，隔离目录）` : '样本满 3 条后自动启用探索轨拟合',
       metric: fitted ? '已就绪' : '待样本',
     },
     {
@@ -449,14 +701,30 @@ export function getExploratoryOverview(
 ): ExploratoryOverview {
   const pc = String(processCode || 'default').trim() || 'default';
   const db = resolveDb(deps);
-  const ds = loadLocalSummarySamples(db, pc);
+  const ds = loadLocalSummarySamples(db, pc, {
+    targetName: deps?.targetName,
+    includeNullProcess: deps?.includeNullProcess,
+  });
   const fit = fitLocalShap(ds);
   const rRecords = listRepeatabilityRecords(db, pc);
-  const ladder = buildPromotionLadder(db, pc, ds.samples.length, fit.shapRanking.length > 0, rRecords);
+  const method: ExploratoryMethod = 'univariate_pearson_approx';
+  const ladder = buildPromotionLadder(db, pc, ds.samples.length, fit.shapRanking.length > 0, rRecords, method);
   return assertExploratoryQualification({
     processCode: pc,
     targetName: ds.targetName,
     sampleCount: ds.samples.length,
+    totalRowCount: ds.totalRowCount,
+    droppedCount: ds.droppedCount,
+    dropReasons: ds.dropReasons,
+    nullProcessRowCount: ds.nullProcessRowCount,
+    includedNullProcess: ds.includedNullProcess,
+    availableProcesses: listAvailableExploratoryProcesses(db, pc),
+    availableTargets: ds.availableTargets,
+    method,
+    methodLabel: getMethodLabel(method),
+    evaluationScope: 'in_sample' as const,
+    evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+    datasetFingerprint: ds.datasetFingerprint,
     r2: fit.r2,
     featureNames: ds.featureNames,
     shapRanking: fit.shapRanking,
@@ -474,12 +742,23 @@ export function runExploratoryWhatIf(
 ): ExploratoryWhatIfResult {
   const pc = String(processCode || 'default').trim() || 'default';
   const db = resolveDb(deps);
-  const ds = loadLocalSummarySamples(db, pc);
+  const ds = loadLocalSummarySamples(db, pc, {
+    targetName: deps?.targetName,
+    includeNullProcess: deps?.includeNullProcess,
+  });
   const fit = fitLocalShap(ds);
+  const method: ExploratoryMethod = 'univariate_pearson_approx';
   if (!fit.shapRanking.length) {
     return assertExploratoryQualification({
       processCode: pc,
       targetName: ds.targetName,
+      method,
+      methodLabel: getMethodLabel(method),
+      evaluationScope: 'in_sample' as const,
+      evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+      totalRowCount: ds.totalRowCount,
+      droppedCount: ds.droppedCount,
+      includedNullProcess: ds.includedNullProcess,
       predicted: null,
       contributions: [],
       reverseHint: null,
@@ -521,6 +800,13 @@ export function runExploratoryWhatIf(
   return assertExploratoryQualification({
     processCode: pc,
     targetName: ds.targetName,
+    method,
+    methodLabel: getMethodLabel(method),
+    evaluationScope: 'in_sample' as const,
+    evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+    totalRowCount: ds.totalRowCount,
+    droppedCount: ds.droppedCount,
+    includedNullProcess: ds.includedNullProcess,
     predicted,
     contributions: contributions.sort((a, b) => Math.abs(b.effect) - Math.abs(a.effect)),
     reverseHint,
@@ -536,11 +822,22 @@ export function findSimilarExploratoryBatches(
 ): ExploratorySimilarResult {
   const pc = String(processCode || 'default').trim() || 'default';
   const db = resolveDb(deps);
-  const ds = loadLocalSummarySamples(db, pc);
+  const ds = loadLocalSummarySamples(db, pc, {
+    targetName: deps?.targetName,
+    includeNullProcess: deps?.includeNullProcess,
+  });
+  const method: ExploratoryMethod = 'univariate_pearson_approx';
   if (!ds.samples.length || !ds.featureNames.length) {
     return assertExploratoryQualification({
       processCode: pc,
       targetName: ds.targetName,
+      method,
+      methodLabel: getMethodLabel(method),
+      evaluationScope: 'in_sample' as const,
+      evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+      totalRowCount: ds.totalRowCount,
+      droppedCount: ds.droppedCount,
+      includedNullProcess: ds.includedNullProcess,
       matches: [],
       message: '暂无可用于相似检索的历史汇总样本',
       source: 'local_ts_fallback' as const,
@@ -577,6 +874,13 @@ export function findSimilarExploratoryBatches(
   return assertExploratoryQualification({
     processCode: pc,
     targetName: ds.targetName,
+    method,
+    methodLabel: getMethodLabel(method),
+    evaluationScope: 'in_sample' as const,
+    evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+    totalRowCount: ds.totalRowCount,
+    droppedCount: ds.droppedCount,
+    includedNullProcess: ds.includedNullProcess,
     matches,
     source: 'local_ts_fallback' as const,
   });
@@ -604,14 +908,31 @@ async function ensureSidecarTrained(
 ): Promise<Record<string, unknown> | null> {
   const status = await caller('status', { process_code: pc });
   assertSidecarExploratoryStamp(status);
+  const expectedFingerprint = ds.datasetFingerprint || '';
+  const statusFingerprint = typeof status.dataset_fingerprint === 'string' ? status.dataset_fingerprint : '';
+  const statusTarget = typeof status.target_name === 'string' ? status.target_name : '';
+  const statusFeatures = Array.isArray(status.feature_names)
+    ? [...status.feature_names].map(String).sort()
+    : [];
+  const expectedFeatures = [...ds.featureNames].sort();
+  const sameFeatures = JSON.stringify(statusFeatures) === JSON.stringify(expectedFeatures);
   const trainedCount = Number(status.sample_count || 0);
-  const needTrain = ds.samples.length >= 3 && (!status.trained || trainedCount !== ds.samples.length);
+  // 重训判定纳入：工艺码(status)、样本数、目标列名、特征集与样本规范化内容指纹
+  const needTrain = ds.samples.length >= 3 && (
+    !status.trained ||
+    trainedCount !== ds.samples.length ||
+    statusTarget !== (ds.targetName || '') ||
+    !sameFeatures ||
+    !statusFingerprint ||
+    statusFingerprint !== expectedFingerprint
+  );
   if (needTrain && ds.targetName) {
     const trained = await caller('train', {
       process_code: pc,
       rows: buildSidecarTrainRows(ds),
       feature_names: ds.featureNames,
       target_name: ds.targetName,
+      dataset_fingerprint: expectedFingerprint,
     });
     assertSidecarExploratoryStamp(trained);
     if (trained.ok === true) return trained;
@@ -642,7 +963,10 @@ export async function getExploratoryOverviewAsync(
 ): Promise<ExploratoryOverview> {
   const pc = String(processCode || 'default').trim() || 'default';
   const db = resolveDb(deps);
-  const ds = loadLocalSummarySamples(db, pc);
+  const ds = loadLocalSummarySamples(db, pc, {
+    targetName: deps?.targetName,
+    includeNullProcess: deps?.includeNullProcess,
+  });
   const rRecords = listRepeatabilityRecords(db, pc);
   const caller = resolveSidecarCaller(deps);
   if (caller && ds.samples.length >= 3 && ds.targetName) {
@@ -654,11 +978,24 @@ export async function getExploratoryOverviewAsync(
         if (shapRes.ok === true) {
           const shapRanking = mapSidecarShap(shapRes.shap_ranking);
           const sampleCount = Number(shapRes.sample_count || ds.samples.length);
-          const ladder = buildPromotionLadder(db, pc, sampleCount, shapRanking.length > 0, rRecords);
+          const method: ExploratoryMethod = 'ridge_standardized_coef';
+          const ladder = buildPromotionLadder(db, pc, sampleCount, shapRanking.length > 0, rRecords, method);
           return assertExploratoryQualification({
             processCode: pc,
             targetName: String(shapRes.target_name || ds.targetName),
             sampleCount,
+            totalRowCount: ds.totalRowCount,
+            droppedCount: ds.droppedCount,
+            dropReasons: ds.dropReasons,
+            nullProcessRowCount: ds.nullProcessRowCount,
+            includedNullProcess: ds.includedNullProcess,
+            availableProcesses: listAvailableExploratoryProcesses(db, pc),
+            availableTargets: ds.availableTargets,
+            method,
+            methodLabel: getMethodLabel(method),
+            evaluationScope: 'in_sample' as const,
+            evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+            datasetFingerprint: typeof shapRes.dataset_fingerprint === 'string' ? shapRes.dataset_fingerprint : ds.datasetFingerprint,
             r2: typeof shapRes.r2 === 'number' && Number.isFinite(shapRes.r2) ? shapRes.r2 : null,
             featureNames: ds.featureNames,
             shapRanking,
@@ -686,7 +1023,10 @@ export async function runExploratoryWhatIfAsync(
 ): Promise<ExploratoryWhatIfResult> {
   const pc = String(processCode || 'default').trim() || 'default';
   const db = resolveDb(deps);
-  const ds = loadLocalSummarySamples(db, pc);
+  const ds = loadLocalSummarySamples(db, pc, {
+    targetName: deps?.targetName,
+    includeNullProcess: deps?.includeNullProcess,
+  });
   const caller = resolveSidecarCaller(deps);
   if (caller && ds.samples.length >= 3 && ds.targetName) {
     try {
@@ -700,9 +1040,17 @@ export async function runExploratoryWhatIfAsync(
         assertSidecarExploratoryStamp(res);
         if (res.ok === true && typeof res.predicted === 'number' && Number.isFinite(res.predicted)) {
           const rh = res.reverse_hint && typeof res.reverse_hint === 'object' ? (res.reverse_hint as Record<string, unknown>) : null;
+          const method: ExploratoryMethod = 'ridge_standardized_coef';
           return assertExploratoryQualification({
             processCode: pc,
             targetName: String(res.target_name || ds.targetName),
+            method,
+            methodLabel: getMethodLabel(method),
+            evaluationScope: 'in_sample' as const,
+            evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+            totalRowCount: ds.totalRowCount,
+            droppedCount: ds.droppedCount,
+            includedNullProcess: ds.includedNullProcess,
             predicted: res.predicted,
             contributions: Array.isArray(res.contributions) ? (res.contributions as ExploratoryWhatIfResult['contributions']) : [],
             reverseHint: rh ? {
@@ -734,7 +1082,10 @@ export async function findSimilarExploratoryBatchesAsync(
 ): Promise<ExploratorySimilarResult> {
   const pc = String(processCode || 'default').trim() || 'default';
   const db = resolveDb(deps);
-  const ds = loadLocalSummarySamples(db, pc);
+  const ds = loadLocalSummarySamples(db, pc, {
+    targetName: deps?.targetName,
+    includeNullProcess: deps?.includeNullProcess,
+  });
   const caller = resolveSidecarCaller(deps);
   if (caller && ds.samples.length >= 3 && ds.targetName) {
     try {
@@ -755,9 +1106,17 @@ export async function findSimilarExploratoryBatchesAsync(
             outcome: Number(m.outcome || 0),
             inputs: (m.inputs && typeof m.inputs === 'object' ? m.inputs : {}) as Record<string, number>,
           }));
+          const method: ExploratoryMethod = 'ridge_standardized_coef';
           return assertExploratoryQualification({
             processCode: pc,
             targetName: String(res.target_name || ds.targetName),
+            method,
+            methodLabel: getMethodLabel(method),
+            evaluationScope: 'in_sample' as const,
+            evaluationScopeLabel: EVALUATION_SCOPE_LABEL,
+            totalRowCount: ds.totalRowCount,
+            droppedCount: ds.droppedCount,
+            includedNullProcess: ds.includedNullProcess,
             matches,
             source: 'python_sidecar' as const,
           });

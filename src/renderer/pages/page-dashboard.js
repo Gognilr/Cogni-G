@@ -166,7 +166,7 @@ async function _loadDashboard() {
     '</button>' +
     '<button type="button" class="cg-quick-card" ' + gwAction('dash.switchPage', 'page-insights') + '>' +
       '<div class="cg-quick-card-title">' + icon('activity', { size: 15 }) + '<span>' + escapeHtml(t('探索数据洞察')) + '</span></div>' +
-      '<div class="cg-quick-card-desc">' + escapeHtml(t('SHAP 影响排行 · What-if 反推 · 相似批次')) + '</div>' +
+      '<div class="cg-quick-card-desc">' + escapeHtml(t('线性权重排行 · What-if 反推 · 相似批次')) + '</div>' +
     '</button>' +
     '<button type="button" class="cg-quick-card" ' + gwAction('dash.switchPage', 'page-process-graph') + '>' +
       '<div class="cg-quick-card-title">' + icon('link', { size: 15 }) + '<span>' + escapeHtml(t('建图与字典宽表')) + '</span></div>' +

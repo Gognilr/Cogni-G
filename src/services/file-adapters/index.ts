@@ -15,16 +15,28 @@ import { jsonFileAdapter } from './json-adapter';
 export * from './types';
 export {
   normalizeTimestamp,
+  parseIndustrialValue,
+  isIndustrialSpecialValue,
   parseStrictFiniteNumber,
+  parseNumericDetail,
+  detectCsvDelimiter,
   parseCsvLine,
   parseCsvText,
+  sniffXlsBufferKind,
+  describeXlsMagicIssue,
   readFileWithSha,
+  analyzeHeaderRow,
   detectHeaderRow,
   inferLayout,
   validateTableSchema,
   mapTableFields,
   extractTimeRangeOf,
   computeImportedQuality,
+  type CsvDelimiter,
+  type NumericParseDetail,
+  type HeaderCandidate,
+  type HeaderDetectionResult,
+  type XlsMagicKind,
 } from './shared';
 export { CsvFileAdapter, csvFileAdapter } from './csv-adapter';
 export { ExcelFileAdapter, excelFileAdapter } from './excel-adapter';
@@ -38,7 +50,9 @@ export {
 export {
   LimsFileAdapter, limsFileAdapter, LIMS_ADAPTER_SIGNATURES, LIMS_HEADER_ALIASES,
   LIMS_REQUIRED_KEYS, LIMS_VALUE_KEYS, normalizeReviewStatus, CN_LABEL as LIMS_CN_LABEL,
-  type LimsColumnKey, type LimsReviewState, type LabRecord, type LabItemMapping,
+  type LimsColumnKey, type LimsReviewState, type LimsTableFormat,
+  type LimsMissingMarkerKind, type LimsMissingMarker, type LimsWideMetricColumn,
+  type LabRecord, type LabItemMapping,
   type LimsMappedResult, type LimsSchemaValidation, type LimsImportedQuality,
 } from './lims-adapter';
 

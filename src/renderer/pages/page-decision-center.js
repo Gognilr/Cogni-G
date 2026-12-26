@@ -23,8 +23,20 @@ function _n2Tone(value) {
 }
 
 function _n2ModelStatusLabel(value) {
-  if (String(value || '').toUpperCase() === 'NOT_USED') return t('本次无本厂历史数据支撑');
-  return value || t('未知');
+  if (value == null || value === '') return t('未知');
+  if (String(value).toUpperCase() === 'NOT_USED') return t('本次无本厂历史数据支撑');
+  if (window.HumanLabels && typeof window.HumanLabels.enumLabel === 'function') {
+    return window.HumanLabels.enumLabel('modelStatus', value);
+  }
+  return String(value);
+}
+
+function _n2EnumLabel(domain, value) {
+  if (value == null || value === '') return t('未知');
+  if (window.HumanLabels && typeof window.HumanLabels.enumLabel === 'function') {
+    return window.HumanLabels.enumLabel(domain, value);
+  }
+  return String(value);
 }
 
 // N2 仅解释原列表首条；不是重新验签、查找其他链或重算准入。
@@ -118,18 +130,24 @@ function _buildN2Disclosure(snapshot, rec, taskId) {
   if (modelStatus === 'NOT_USED') conclusion += ' · ' + t('本次无本厂历史数据支撑');
   var dims = { dataGrade: gate.data.grade, modelStatus: modelStatus, ood: gate.ood.status,
     ruleVerdict: gate.rules.status, safety: gate.safety.status, mv: gate.mv.status, economic: gate.economic.status };
-  function cell(value) { return { value: value || t('未知'), tone: _n2Tone(value) }; }
+  function cell(domain, value) {
+    return { value: _n2EnumLabel(domain, value), tone: _n2Tone(value) };
+  }
   return view.buildDisclosureModel({
-    conclusion: conclusion, dataGrade: cell(dims.dataGrade),
+    conclusion: conclusion,
+    dataGrade: cell('dataGrade', dims.dataGrade),
     modelQualification: { value: _n2ModelStatusLabel(modelStatus), tone: _n2Tone(modelStatus) },
-    ood: cell(dims.ood), rules: cell(dims.ruleVerdict), risk: cell(dims.safety),
+    ood: cell('oodStatus', dims.ood),
+    rules: cell('ruleVerdict', dims.ruleVerdict),
+    risk: cell('safetyStatus', dims.safety),
     interval: rec && (rec.suggested_range_min != null || rec.suggested_range_max != null)
       ? { value: t('区间未单独核验'), tone: 'unknown', detail: t('具体设定值仅向工艺操作角色展示') } : null,
-    // 只投影本次的状态和代码；管理摘要无技术文本，不带原始值、工艺行或自由文本。
+    // 只投影本次的状态和代码；原始内部码保留在 L3 技术详情中，不裸露于 L2 业务卡片。
     technicalEvidence: rec ? { snapshotId: snapshot.id, status: gate.status, scope: gate.scope,
       dims: dims, reasons: messages, conditions: gate.conditions, experimental: gate.experimental } : null,
   });
 }
+window._buildN2Disclosure = _buildN2Disclosure;
 
 // Records, not independent batches. Error and interval denominators are different.
 function _n2TaskSummary(reply) {

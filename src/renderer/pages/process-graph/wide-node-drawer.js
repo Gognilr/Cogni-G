@@ -1,6 +1,7 @@
 /**
- * Batch 3（P2）：工艺图谱宽屏 4-Tab 节点编辑抽屉（替代 280px 窄框编辑）。
- * 暴露：window.PgWideNodeDrawer = { open(node, opts), close() }
+ * Batch 3（P2）+ v1.1 B2-5（OPT-14）：工艺图谱宽屏 4-Tab 节点编辑抽屉。
+ * 复用旧检查器已有的区域/工段级联下拉、设备类目下拉以及测点绑定/解绑动作（严守 field_code 全局唯一）。
+ * 暴露：window.PgWideNodeDrawer = { open(node, opts), close(), refreshMetrics(nodeId) }
  */
 (function () {
   'use strict';
@@ -18,9 +19,12 @@
     tab: 'basic', // basic | metrics | safety | edges
     name: '',
     nodeCode: '',
+    areaCode: '',
     stageCode: '',
     equipClass: '',
-    note: '',
+    areas: [],
+    stages: [],
+    equipClasses: [],
     constraints: { max_temp: '', max_pressure: '', capacity: '' },
     metrics: [],
     metricDirty: {},
@@ -41,6 +45,9 @@
   }
 
   async function _getGraphToken(reason) {
+    if (_state.opts && typeof _state.opts.getEditToken === 'function') {
+      return _state.opts.getEditToken(reason);
+    }
     if (_state.opts && _state.opts.capabilityToken) return _state.opts.capabilityToken;
     if (typeof window.acquireCapabilityToken === 'function') {
       return window.acquireCapabilityToken('graph.edit', reason);
@@ -64,6 +71,62 @@
     };
   }
 
+  function _scopedAreas() {
+    var proc = (_state.opts && _state.opts.processCode) || (_state.node && _state.node.process_code) || '';
+    var list = Array.isArray(_state.areas) ? _state.areas : [];
+    if (!proc) return list;
+    return list.filter(function (a) { return !a.process_code || a.process_code === proc; });
+  }
+
+  function _scopedStages() {
+    var proc = (_state.opts && _state.opts.processCode) || (_state.node && _state.node.process_code) || '';
+    var list = Array.isArray(_state.stages) ? _state.stages : [];
+    return list.filter(function (s) {
+      if (proc && s.process_code && s.process_code !== proc) return false;
+      if (_state.areaCode && s.area_code && s.area_code !== _state.areaCode) return false;
+      return true;
+    });
+  }
+
+  function _renderAreaOptions() {
+    var areas = _scopedAreas();
+    var opts = '<option value="">' + _esc(_t('— 未指定 —')) + '</option>';
+    areas.forEach(function (a) {
+      opts += '<option value="' + _esc(a.area_code) + '"' + (a.area_code === _state.areaCode ? ' selected' : '') + '>' +
+        _esc(a.area_name || a.area_code) + ' (' + _esc(a.area_code) + ')</option>';
+    });
+    if (_state.areaCode && !areas.some(function (a) { return a.area_code === _state.areaCode; })) {
+      opts += '<option value="' + _esc(_state.areaCode) + '" selected>' + _esc(_state.areaCode) + ' ' + _esc(_t('(手填)')) + '</option>';
+    }
+    return opts;
+  }
+
+  function _renderStageOptions() {
+    var stages = _scopedStages();
+    var opts = '<option value="">' + _esc(_t('— 未指定 —')) + '</option>';
+    stages.forEach(function (s) {
+      opts += '<option value="' + _esc(s.stage_code) + '"' + (s.stage_code === _state.stageCode ? ' selected' : '') + '>' +
+        _esc(s.stage_name || s.stage_code) + ' (' + _esc(s.stage_code) + ')</option>';
+    });
+    if (_state.stageCode && !stages.some(function (s) { return s.stage_code === _state.stageCode; })) {
+      opts += '<option value="' + _esc(_state.stageCode) + '" selected>' + _esc(_state.stageCode) + ' ' + _esc(_t('(手填)')) + '</option>';
+    }
+    return opts;
+  }
+
+  function _renderEquipClassOptions() {
+    var classes = Array.isArray(_state.equipClasses) ? _state.equipClasses : [];
+    var opts = '<option value="">' + _esc(_t('— 未分类 —')) + '</option>';
+    classes.forEach(function (c) {
+      opts += '<option value="' + _esc(c.class_code) + '"' + (c.class_code === _state.equipClass ? ' selected' : '') + '>' +
+        _esc(_t(c.class_name || c.class_code)) + ' (' + _esc(c.class_code) + ')</option>';
+    });
+    if (_state.equipClass && !classes.some(function (c) { return c.class_code === _state.equipClass; })) {
+      opts += '<option value="' + _esc(_state.equipClass) + '" selected>' + _esc(_t('已停用的设备类目')) + ' (' + _esc(_state.equipClass) + ')</option>';
+    }
+    return opts;
+  }
+
   async function _loadMetrics() {
     if (!_state.node || !_state.node.node_id) { _state.metrics = []; _state.metricDirty = {}; return; }
     try {
@@ -84,17 +147,34 @@
     _render();
     try {
       var token = await _getGraphToken(_t('保存工艺节点信息'));
+      if (!token) {
+        _state.error = _t('需要二次验证才能保存节点信息');
+        return;
+      }
+      var nextName = String(_state.name || '').trim() || _state.node.display_name || _state.node.node_name || _state.node.node_id;
+      var nextCode = String(_state.nodeCode || '').trim() || null;
+      var nextArea = String(_state.areaCode || '').trim() || null;
+      var nextStage = String(_state.stageCode || '').trim() || null;
+      var nextEquip = String(_state.equipClass || '').trim() || null;
       var payload = {
-        display_name: String(_state.name || '').trim() || _state.node.display_name || _state.node.node_name || _state.node.node_id,
-        node_code: String(_state.nodeCode || '').trim() || undefined,
-        parent_stage_code: String(_state.stageCode || '').trim() || undefined,
-        equipment_class: String(_state.equipClass || '').trim() || undefined,
-        description: String(_state.note || '').trim() || undefined,
+        displayName: nextName,
+        nodeCode: nextCode,
+        parentAreaCode: nextArea,
+        parentStageCode: nextStage,
+        equipmentClass: nextEquip,
       };
       var res = await window.api.graph.updateNode(_state.node.node_id, payload, token);
       if (!res || res.ok === false) {
         _state.error = (res && (res.errorMsg || res.error)) || _t('保存节点信息失败');
       } else {
+        _state.node = Object.assign({}, _state.node, {
+          display_name: nextName,
+          node_code: nextCode,
+          parent_area_code: nextArea,
+          parent_stage_code: nextStage,
+          equipment_class: nextEquip,
+        });
+        _state.name = nextName;
         _state.notice = _t('节点基本信息已保存');
         if (_state.opts && typeof _state.opts.onSaved === 'function') _state.opts.onSaved(payload);
       }
@@ -129,18 +209,68 @@
     _render();
     try {
       var token = await _getGraphToken(_t('批量保存节点测点配置'));
-      var res = await window.api.graph.batchUpsertFields({ items: items }, token);
+      if (!token) {
+        _state.error = _t('需要二次验证才能保存测点修改');
+        return;
+      }
+      var processCode = (_state.opts && _state.opts.processCode) || (_state.node && _state.node.process_code) || undefined;
+      var payload = processCode ? { process_code: processCode, items: items } : { items: items };
+      var res = await window.api.graph.batchUpsertFields(payload, token);
       if (!res || res.ok === false) {
         _state.error = (res && (res.errorMsg || res.error)) || _t('批量保存失败');
       } else {
         _state.notice = _t('批量保存完成') + ' (' + ((res.data && res.data.savedCount) || items.length) + ')';
         await _loadMetrics();
+        if (_state.opts && typeof _state.opts.onMetricsChanged === 'function') {
+          _state.opts.onMetricsChanged(_state.node.node_id);
+        }
       }
     } catch (e) {
       _state.error = (e && e.message) || _t('批量保存失败');
     } finally {
       _state.busy = false;
       _render();
+    }
+  }
+
+  async function _unbindMetric(fieldCode) {
+    if (!_state.node || !_state.node.node_id || !fieldCode) return;
+    _state.busy = true;
+    _state.error = '';
+    _state.notice = '';
+    _render();
+    try {
+      var token = await _getGraphToken(_t('解绑节点测点'));
+      if (!token) {
+        _state.error = _t('需要二次验证才能解绑测点');
+        return;
+      }
+      var res = await window.api.graph.unbindMetric(_state.node.node_id, fieldCode, token);
+      if (!res || res.ok === false) {
+        _state.error = (res && (res.errorMsg || res.error)) || _t('解绑测点失败');
+      } else {
+        _state.notice = _t('已解绑 ') + fieldCode;
+        await _loadMetrics();
+        if (_state.opts && typeof _state.opts.onMetricsChanged === 'function') {
+          _state.opts.onMetricsChanged(_state.node.node_id);
+        }
+      }
+    } catch (e) {
+      _state.error = (e && e.message) || _t('解绑测点失败');
+    } finally {
+      _state.busy = false;
+      _render();
+    }
+  }
+
+  function _openBindMetricPicker() {
+    if (!_state.node || !_state.node.node_id) return;
+    if (_state.opts && typeof _state.opts.onOpenMetricPicker === 'function') {
+      _state.opts.onOpenMetricPicker(_state.node.node_id);
+      return;
+    }
+    if (typeof window.pgInspectorOpenMetricPicker === 'function') {
+      window.pgInspectorOpenMetricPicker(_state.node.node_id);
     }
   }
 
@@ -152,16 +282,22 @@
     _render();
     try {
       var token = await _getGraphToken(_t('保存设备物理约束'));
+      if (!token) {
+        _state.error = _t('需要二次验证才能保存物理约束');
+        return;
+      }
       var obj = {};
       if (String(_state.constraints.max_temp || '').trim()) obj.max_temp = String(_state.constraints.max_temp).trim();
       if (String(_state.constraints.max_pressure || '').trim()) obj.max_pressure = String(_state.constraints.max_pressure).trim();
       if (String(_state.constraints.capacity || '').trim()) obj.capacity = String(_state.constraints.capacity).trim();
+      var jsonStr = JSON.stringify(obj);
       var res = await window.api.graph.updateNode(_state.node.node_id, {
-        physical_constraints_json: JSON.stringify(obj),
+        physicalConstraintsJson: jsonStr,
       }, token);
       if (!res || res.ok === false) {
         _state.error = (res && (res.errorMsg || res.error)) || _t('保存物理约束失败');
       } else {
+        _state.node = Object.assign({}, _state.node, { physical_constraints_json: jsonStr });
         _state.notice = _t('设备物理约束已保存');
         if (_state.opts && typeof _state.opts.onSaved === 'function') _state.opts.onSaved();
       }
@@ -180,6 +316,8 @@
     return m[key];
   }
 
+  var _SELECT_STYLE = 'width:100%;box-sizing:border-box;margin-top:4px;padding:6px 10px;border:1px solid var(--border);border-radius:6px;background-color:var(--bg-card,#1C1F2A);color:var(--text-primary,#DDE3EC)';
+
   function _renderTabBody() {
     if (_state.tab === 'basic') {
       return (
@@ -193,15 +331,15 @@
             '</label>' +
           '</div>' +
           '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">' +
-            '<label style="font-size:12px">' + _esc(_t('工段编码')) +
-              '<input type="text" data-wnd-stage="1" value="' + _esc(_state.stageCode) + '" style="width:100%;box-sizing:border-box;margin-top:4px;padding:6px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg-card);color:var(--text-primary)" />' +
+            '<label style="font-size:12px">' + _esc(_t('所属区域')) +
+              '<select class="form-select" data-wnd-area="1" style="' + _SELECT_STYLE + '">' + _renderAreaOptions() + '</select>' +
             '</label>' +
-            '<label style="font-size:12px">' + _esc(_t('设备类目')) +
-              '<input type="text" data-wnd-equip="1" value="' + _esc(_state.equipClass) + '" style="width:100%;box-sizing:border-box;margin-top:4px;padding:6px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg-card);color:var(--text-primary)" />' +
+            '<label style="font-size:12px">' + _esc(_t('所属工段')) +
+              '<select class="form-select" data-wnd-stage="1" style="' + _SELECT_STYLE + '">' + _renderStageOptions() + '</select>' +
             '</label>' +
           '</div>' +
-          '<label style="font-size:12px">' + _esc(_t('工艺说明')) +
-            '<textarea data-wnd-note="1" rows="3" style="width:100%;box-sizing:border-box;margin-top:4px;padding:6px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg-card);color:var(--text-primary)">' + _esc(_state.note) + '</textarea>' +
+          '<label style="font-size:12px">' + _esc(_t('设备类目')) +
+            '<select class="form-select" data-wnd-equip="1" style="' + _SELECT_STYLE + '">' + _renderEquipClassOptions() + '</select>' +
           '</label>' +
           '<div><button type="button" class="gw-btn primary" data-wnd-action="save-basic"' + (_state.busy ? ' disabled' : '') + '>' + _esc(_t('保存基本信息')) + '</button></div>' +
         '</div>'
@@ -213,13 +351,14 @@
         '<div>' +
           '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">' +
             '<span style="font-size:12px;color:var(--text-secondary)">' + _esc(_t('已绑定测点')) + ' (' + _state.metrics.length + ')</span>' +
-            '<div style="display:flex;gap:8px">' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+              '<button type="button" class="gw-btn-outline" data-wnd-action="bind-metric"' + (_state.busy ? ' disabled' : '') + '>' + _esc(_t('+ 绑定测点')) + '</button>' +
               '<button type="button" class="gw-btn primary" data-wnd-action="save-metrics"' + (_state.busy ? ' disabled' : '') + '>' + _esc(_t('保存测点修改')) + (dirtyCount ? ' (' + dirtyCount + ')' : '') + '</button>' +
               '<button type="button" class="gw-btn-outline" data-wnd-action="open-dict">' + _esc(_t('打开字典宽表')) + '</button>' +
             '</div>' +
           '</div>' +
           (_state.metrics.length
-            ? '<table class="gw-table" style="width:100%;font-size:12px"><thead><tr><th>' + _esc(_t('字段编码')) + '</th><th>' + _esc(_t('名称')) + '</th><th>' + _esc(_t('单位')) + '</th><th>' + _esc(_t('安全下限')) + '</th><th>' + _esc(_t('安全上限')) + '</th></tr></thead><tbody>' +
+            ? '<table class="gw-table" style="width:100%;font-size:12px"><thead><tr><th>' + _esc(_t('字段编码')) + '</th><th>' + _esc(_t('名称')) + '</th><th>' + _esc(_t('单位')) + '</th><th>' + _esc(_t('安全下限')) + '</th><th>' + _esc(_t('安全上限')) + '</th><th>' + _esc(_t('操作')) + '</th></tr></thead><tbody>' +
                 _state.metrics.map(function (m) {
                   var code = m.field_code || m.tag || '';
                   var u = _metricVal(m, 'unit');
@@ -231,10 +370,11 @@
                     '<td><input type="text" data-wnd-mcell="unit" data-wnd-mcode="' + _esc(code) + '" value="' + _esc(u == null ? '' : u) + '" style="width:68px;padding:2px 6px;border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--text-primary)" /></td>' +
                     '<td><input type="number" step="any" data-wnd-mcell="safe_range_min" data-wnd-mcode="' + _esc(code) + '" value="' + _esc(lo == null ? '' : lo) + '" style="width:76px;padding:2px 6px;border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--text-primary)" /></td>' +
                     '<td><input type="number" step="any" data-wnd-mcell="safe_range_max" data-wnd-mcode="' + _esc(code) + '" value="' + _esc(hi == null ? '' : hi) + '" style="width:76px;padding:2px 6px;border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--text-primary)" /></td>' +
+                    '<td><button type="button" class="gw-btn-outline" data-wnd-action="unbind-metric" data-wnd-mcode="' + _esc(code) + '"' + (_state.busy ? ' disabled' : '') + ' style="padding:2px 8px;font-size:11px;color:var(--danger,#dc2626);border-color:var(--danger,#dc2626)">' + _esc(_t('解绑')) + '</button></td>' +
                   '</tr>';
                 }).join('') +
               '</tbody></table>'
-            : '<div style="padding:14px;border:1px dashed var(--border);border-radius:8px;font-size:12px;color:var(--text-secondary)">' + _esc(_t('该节点尚未绑定测点，可在字典宽表中批量维护参数元数据')) + '</div>') +
+            : '<div style="padding:14px;border:1px dashed var(--border);border-radius:8px;font-size:12px;color:var(--text-secondary)">' + _esc(_t('该节点尚未绑定测点，可点击上方「+ 绑定测点」绑定字典字段，或在字典宽表中批量维护')) + '</div>') +
         '</div>'
       );
     }
@@ -323,9 +463,17 @@
     });
     var n = root.querySelector('[data-wnd-name]'); if (n) n.addEventListener('input', function () { _state.name = n.value; });
     var cd = root.querySelector('[data-wnd-code]'); if (cd) cd.addEventListener('input', function () { _state.nodeCode = cd.value; });
-    var st = root.querySelector('[data-wnd-stage]'); if (st) st.addEventListener('input', function () { _state.stageCode = st.value; });
-    var eq = root.querySelector('[data-wnd-equip]'); if (eq) eq.addEventListener('input', function () { _state.equipClass = eq.value; });
-    var nt = root.querySelector('[data-wnd-note]'); if (nt) nt.addEventListener('input', function () { _state.note = nt.value; });
+    var ar = root.querySelector('[data-wnd-area]');
+    if (ar) ar.addEventListener('change', function () {
+      _state.areaCode = ar.value;
+      // 区域切换时若原工段不属于新区域，清空工段并刷新级联下拉
+      if (_state.stageCode && !_scopedStages().some(function (s) { return s.stage_code === _state.stageCode; })) {
+        _state.stageCode = '';
+      }
+      _render();
+    });
+    var st = root.querySelector('[data-wnd-stage]'); if (st) st.addEventListener('change', function () { _state.stageCode = st.value; });
+    var eq = root.querySelector('[data-wnd-equip]'); if (eq) eq.addEventListener('change', function () { _state.equipClass = eq.value; });
     var ct = root.querySelector('[data-wnd-ctemp]'); if (ct) ct.addEventListener('input', function () { _state.constraints.max_temp = ct.value; });
     var cp = root.querySelector('[data-wnd-cpress]'); if (cp) cp.addEventListener('input', function () { _state.constraints.max_pressure = cp.value; });
     var cc = root.querySelector('[data-wnd-ccap]'); if (cc) cc.addEventListener('input', function () { _state.constraints.capacity = cc.value; });
@@ -339,7 +487,8 @@
         if (key === 'unit') _state.metricDirty[code][key] = String(inp.value || '').trim() || null;
         else {
           var s = String(inp.value || '').trim();
-          _state.metricDirty[code][key] = s === '' ? null : Number(s);
+          var parsed = s === '' ? null : parseFloat(s);
+          _state.metricDirty[code][key] = (parsed !== null && Number.isFinite(parsed)) ? parsed : null;
         }
       });
     });
@@ -350,6 +499,8 @@
         if (act === 'close') window.PgWideNodeDrawer.close();
         else if (act === 'save-basic') _saveBasic();
         else if (act === 'save-metrics') _saveMetricEdits();
+        else if (act === 'bind-metric') _openBindMetricPicker();
+        else if (act === 'unbind-metric') _unbindMetric(btn.getAttribute('data-wnd-mcode') || '');
         else if (act === 'save-constraints') _saveConstraints();
         else if (act === 'open-dict') {
           window.PgWideNodeDrawer.close();
@@ -369,13 +520,22 @@
       _state.tab = 'basic';
       _state.name = (node && (node.display_name || node.node_name || node.name)) || '';
       _state.nodeCode = (node && node.node_code) || '';
+      _state.areaCode = (node && (node.parent_area_code || node.area_code)) || '';
       _state.stageCode = (node && (node.parent_stage_code || node.stage_code)) || '';
       _state.equipClass = (node && node.equipment_class) || '';
-      _state.note = (node && (node.description || node.note)) || '';
+      _state.areas = Array.isArray(_state.opts.areas) ? _state.opts.areas : [];
+      _state.stages = Array.isArray(_state.opts.stages) ? _state.opts.stages : [];
+      _state.equipClasses = Array.isArray(_state.opts.equipClasses) ? _state.opts.equipClasses : [];
       _state.constraints = _parseConstraints(node && node.physical_constraints_json);
       _state.edges = Array.isArray(_state.opts.edges) ? _state.opts.edges : [];
       _state.error = '';
       _state.notice = '';
+      await _loadMetrics();
+      _render();
+    },
+    refreshMetrics: async function (nodeId) {
+      if (!_state.node || !_state.node.node_id) return;
+      if (nodeId && _state.node.node_id !== nodeId) return;
       await _loadMetrics();
       _render();
     },

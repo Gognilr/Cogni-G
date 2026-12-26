@@ -914,10 +914,10 @@ export class SourceProfileService {
       //
       // 只合并"同一类、可并列列出"的问题；后面涉及 legacy 归属的校验仍逐条抛，
       // 因为那几类各自的修法不同，混在一句里反而看不懂。
+      const unboundFieldCodes = new Set<string>();
       {
         const missing: string[] = [];
         const wrongProcess: string[] = [];
-        const unbound: string[] = [];
         for (const mapping of normalized) {
           const field = this.database.prepare(
             'SELECT field_code, process_code FROM field_dictionary WHERE field_code=?',
@@ -929,8 +929,21 @@ export class SourceProfileService {
           }
           const bound = this.database.prepare(`SELECT 1 FROM cp_graph_node_metrics nm
             JOIN cp_graph_nodes n ON n.node_id=nm.node_id
-            WHERE nm.field_code=? AND n.process_code=? LIMIT 1`).get(mapping.field_code, input.process_code);
-          if (!bound) unbound.push(mapping.field_code);
+            WHERE nm.field_code=? AND n.process_code=? AND n.is_active=1 LIMIT 1`).get(mapping.field_code, input.process_code);
+          if (!bound) {
+            if (field.process_code === null) {
+              const otherBound = this.database.prepare(`SELECT n.process_code FROM cp_graph_node_metrics nm
+                JOIN cp_graph_nodes n ON n.node_id=nm.node_id
+                WHERE nm.field_code=? AND n.process_code IS NOT NULL AND n.process_code<>? AND n.is_active=1 LIMIT 1`)
+                .get(mapping.field_code, input.process_code) as { process_code: string } | undefined;
+              if (otherBound) {
+                wrongProcess.push(`${mapping.field_code}（已绑定工艺 ${otherBound.process_code}）`);
+                continue;
+              }
+            }
+            // V1.1 OPT-03：同工艺未绑图字段允许作为无拓扑约束普通工艺参数发布映射（跳过拓扑/物料衡算校核，绝不伪造图谱绑定）
+            unboundFieldCodes.add(mapping.field_code);
+          }
         }
         if (missing.length) {
           throw new SourceProfileError(
@@ -942,12 +955,6 @@ export class SourceProfileService {
           throw new SourceProfileError(
             'SOURCE_MAPPING_FIELD_PROCESS_CONFLICT',
             `以下字段属于其他工艺（共 ${wrongProcess.length} 个）：${wrongProcess.join('、')}`,
-          );
-        }
-        if (unbound.length) {
-          throw new SourceProfileError(
-            'SOURCE_MAPPING_FIELD_UNBOUND',
-            `以下字段尚未绑定当前工艺图谱，需先在工艺组态里把它们挂到对应节点上（共 ${unbound.length} 个）：${unbound.join('、')}`,
           );
         }
       }
@@ -968,10 +975,20 @@ export class SourceProfileService {
         }
         const bound = this.database.prepare(`SELECT 1 FROM cp_graph_node_metrics nm
           JOIN cp_graph_nodes n ON n.node_id=nm.node_id
-          WHERE nm.field_code=? AND n.process_code=? LIMIT 1`).get(mapping.field_code, input.process_code);
-        if (!bound) {
-          throw new SourceProfileError('SOURCE_MAPPING_FIELD_UNBOUND', `字段尚未绑定当前工艺图谱：${mapping.field_code}`);
+          WHERE nm.field_code=? AND n.process_code=? AND n.is_active=1 LIMIT 1`).get(mapping.field_code, input.process_code);
+        if (!bound && field.process_code === null) {
+          const otherBound = this.database.prepare(`SELECT n.process_code FROM cp_graph_node_metrics nm
+            JOIN cp_graph_nodes n ON n.node_id=nm.node_id
+            WHERE nm.field_code=? AND n.process_code IS NOT NULL AND n.process_code<>? AND n.is_active=1 LIMIT 1`)
+            .get(mapping.field_code, input.process_code) as { process_code: string } | undefined;
+          if (otherBound) {
+            throw new SourceProfileError(
+              'SOURCE_MAPPING_FIELD_PROCESS_CONFLICT',
+              `字段 ${mapping.field_code} 已绑定其他工艺：${otherBound.process_code}`,
+            );
+          }
         }
+        if (!bound) unboundFieldCodes.add(mapping.field_code);
         if (mapping.legacy_mapping_id !== null) {
           const legacy = this.database.prepare(`SELECT id, tag_name, field_code, scale_factor, offset_value, enabled
             FROM historian_tag_mappings WHERE id=?`).get(mapping.legacy_mapping_id) as {
@@ -1118,6 +1135,10 @@ export class SourceProfileService {
         targetId: `${input.profile_id}@${input.profile_version}#${nextRevision}`,
         actor,
         detail: {
+          ...(unboundFieldCodes.size > 0 ? {
+            unbound_fields: [...unboundFieldCodes].sort(),
+            topology_check_skipped: true,
+          } : {}),
           profile_id: input.profile_id,
           profile_version: input.profile_version,
           mapping_revision: nextRevision,

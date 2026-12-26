@@ -15,6 +15,7 @@
  */
 import crypto from 'crypto';
 import { getDatabase } from '../main/database';
+import { securityProfileForAuthorization } from '../main/ipc-capabilities';
 import { auditRepository } from '../repositories/audit-repository';
 import { batchLineageService } from './batch-lineage-service';
 import { computeBatchQualitySummary, isBlockingGrade, UNASSESSED } from './batch-quality-summary';
@@ -111,9 +112,16 @@ const confidenceOf = (value: unknown): number => {
   }
   return value;
 };
-const normalizeMaterialLinks = (value: unknown): BatchAssemblyMaterialLink[] => {
+const MATERIAL_LINEAGE_MISSING_FLAG = 'material_lineage_missing';
+
+const isSingleUserProfile = (): boolean => securityProfileForAuthorization() === 'single_user';
+
+const normalizeMaterialLinks = (value: unknown, allowEmpty = false): BatchAssemblyMaterialLink[] => {
   if (!Array.isArray(value)) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', 'materialLots 必须是数组');
-  if (value.length === 0) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '至少提供一条候选原料批');
+  if (value.length === 0) {
+    if (allowEmpty) return [];
+    throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '至少提供一条候选原料批');
+  }
   if (value.length > 200) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '候选原料批不能超过 200 条');
   const seen = new Set<string>();
   return value.map(raw => {
@@ -139,7 +147,10 @@ const uniqueIds = (value: unknown, name: string, max: number): string[] => {
   return [...new Set(value.map(v => id(v, name)))];
 };
 
-function validateFacts(raw: BatchAssemblyDraftFacts): Required<Pick<BatchAssemblyDraftFacts,
+function validateFacts(
+  raw: BatchAssemblyDraftFacts,
+  options?: { allowEmptyMaterialLots?: boolean },
+): Required<Pick<BatchAssemblyDraftFacts,
   'processCode' | 'batchNo' | 'processWindowId' | 'confidence' | 'alignmentMethod'>> & BatchAssemblyDraftFacts {
   if (!raw || typeof raw !== 'object') throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '草稿事实不能为空');
   return {
@@ -152,7 +163,7 @@ function validateFacts(raw: BatchAssemblyDraftFacts): Required<Pick<BatchAssembl
     startTime: isoOrNull(raw.startTime, 'startTime'),
     endTime: isoOrNull(raw.endTime, 'endTime'),
     processWindowId: id(raw.processWindowId, 'processWindowId'),
-    materialLots: normalizeMaterialLinks(raw.materialLots),
+    materialLots: normalizeMaterialLinks(raw.materialLots, options?.allowEmptyMaterialLots === true),
     labLineageIds: uniqueIds(raw.labLineageIds, 'labLineageIds', 500),
     productBatchId: optionalId(raw.productBatchId, 'productBatchId'),
     confidence: confidenceOf(raw.confidence),
@@ -297,18 +308,29 @@ function bindProductBatch(db: Db, batch: BatchRow, productBatchId: string | null
 interface MissingComputation {
   batch: BatchRow;
   missing: ConfirmMissingItem[];
+  warnings: string[];
+  lineageFlags: string[];
+  materialLineageMissing: boolean;
 }
 
 /** PLAN 6.3 确认前必要事实清单；结果仅供只读判断，绝不在此处产生副作用写入。 */
 function computeMissing(db: Db, batchId: string): MissingComputation {
   const batch = getBatch(db, batchId);
   const missing: ConfirmMissingItem[] = [];
+  const warnings: string[] = [];
+  const lineageFlags: string[] = [];
   if (!batch.batch_no || !batch.process_code) {
     missing.push({ field: 'batch_identity', reason: '缺少生产批号或工艺', action: '返回步骤1补全批次基本信息' });
   }
   const materialCount = (db.prepare('SELECT COUNT(*) n FROM batch_material_links WHERE batch_id=?').get(batchId) as { n: number }).n;
-  if (materialCount === 0) {
-    missing.push({ field: 'material_lot', reason: '缺少至少一条原料批关联', action: '返回步骤2关联原料批' });
+  const materialLineageMissing = materialCount === 0;
+  if (materialLineageMissing) {
+    lineageFlags.push(MATERIAL_LINEAGE_MISSING_FLAG);
+    if (isSingleUserProfile()) {
+      warnings.push('单机专家档轻量成批：当前批次未关联原料批（material_lineage_missing），将不建立原料血缘追踪');
+    } else {
+      missing.push({ field: 'material_lot', reason: '缺少至少一条原料批关联', action: '返回步骤2关联原料批' });
+    }
   }
   const windows = db.prepare(`SELECT * FROM batch_process_windows WHERE batch_id=? AND process_code=? ORDER BY window_start,id`)
     .all(batchId, batch.process_code) as WindowRow[];
@@ -345,7 +367,7 @@ function computeMissing(db: Db, batchId: string): MissingComputation {
   if (summary.unresolvedCriticalEvents > 0 && !missing.some(m => m.field === 'quality_exceptions')) {
     missing.push({ field: 'quality_exceptions', reason: '存在未处理的阻断级质量例外', action: '返回步骤4处理阻断级例外' });
   }
-  return { batch, missing };
+  return { batch, missing, warnings, lineageFlags, materialLineageMissing };
 }
 
 function wallSeconds(value: string): string | null {
@@ -374,7 +396,8 @@ class BatchAssemblyService {
   createDraft(raw: CreateDraftInput, operator: string, actorUserId: number | null = null): CreateDraftResult {
     if (!raw || typeof raw !== 'object') throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '入参不能为空');
     const idemKey = id(raw.idempotencyKey, 'idempotencyKey');
-    const facts = validateFacts(raw.suggestion);
+    const singleUser = isSingleUserProfile();
+    const facts = validateFacts(raw.suggestion, { allowEmptyMaterialLots: singleUser });
     const db = getDatabase();
     return db.transaction(() => {
       let batch = db.prepare('SELECT * FROM production_batches WHERE batch_no=?').get(facts.batchNo) as BatchRow | undefined;
@@ -406,10 +429,13 @@ class BatchAssemblyService {
       assertWindowBelongs(db, batch, facts.processWindowId);
       db.prepare('UPDATE batch_process_windows SET confidence=?,alignment_method=? WHERE id=?')
         .run(facts.confidence, facts.alignmentMethod, facts.processWindowId);
-      const materialLinksAdded = bindMaterialLots(db, batch, facts.materialLots);
+      const materialLinksAdded = facts.materialLots.length > 0 ? bindMaterialLots(db, batch, facts.materialLots) : 0;
       const labLineageBound = bindLabLineage(db, batch, facts.labLineageIds ?? []);
       const productBound = bindProductBatch(db, batch, facts.productBatchId ?? null);
       const status = refreshStatus(db, batch.id);
+      const materialCount = (db.prepare('SELECT COUNT(*) n FROM batch_material_links WHERE batch_id=?').get(batch.id) as { n: number }).n;
+      const materialLineageMissing = materialCount === 0;
+      const lineageFlags = materialLineageMissing ? [MATERIAL_LINEAGE_MISSING_FLAG] : [];
       auditRepository.writeAuditLog({
         action_code: created ? 'PRODUCTION_BATCH_DRAFT_CREATED' : 'PRODUCTION_BATCH_DRAFT_UPDATED',
         action_target_type: 'production_batch',
@@ -427,9 +453,20 @@ class BatchAssemblyService {
           alignment_method: facts.alignmentMethod,
           note: facts.note ?? null,
           created,
+          material_lineage_missing: materialLineageMissing,
+          lineage_flags: lineageFlags,
+          security_profile: singleUser ? 'single_user' : 'controlled',
         }),
       });
-      return { batchId: batch.id, created, status, materialLinksAdded, labLineageBound, productBound };
+      return {
+        batchId: batch.id,
+        created,
+        status,
+        materialLinksAdded,
+        labLineageBound,
+        productBound,
+        ...(materialLineageMissing ? { materialLineageMissing: true, lineageFlags } : {}),
+      };
     })();
   }
 
@@ -499,8 +536,15 @@ class BatchAssemblyService {
   preflightConfirm(batchId: string): PreflightResult {
     const target = id(batchId, 'batchId');
     const db = getDatabase();
-    const { missing } = computeMissing(db, target);
-    return { batchId: target, ok: missing.length === 0, missing };
+    const { missing, warnings, lineageFlags, materialLineageMissing } = computeMissing(db, target);
+    return {
+      batchId: target,
+      ok: missing.length === 0,
+      missing,
+      ...(warnings.length > 0 ? { warnings } : {}),
+      ...(lineageFlags.length > 0 ? { lineageFlags } : {}),
+      ...(materialLineageMissing ? { materialLineageMissing: true } : {}),
+    };
   }
 
   /**
@@ -616,8 +660,11 @@ class BatchAssemblyService {
     if (!raw || typeof raw !== 'object') throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '入参不能为空');
     const batchId = id(raw.batchId, 'batchId');
     const processWindowId = id(raw.processWindowId, 'processWindowId');
+    const singleUser = isSingleUserProfile();
     const materialLotIds = uniqueIds(raw.materialLotIds, 'materialLotIds', 200);
-    if (!materialLotIds.length) throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '确认批次至少需要一条原料批次');
+    if (!materialLotIds.length && !singleUser) {
+      throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '确认批次至少需要一条原料批次');
+    }
     const labLineageIds = uniqueIds(raw.labLineageIds, 'labLineageIds', 500);
     const productBatchId = optionalId(raw.productBatchId, 'productBatchId');
     const confidence = confidenceOf(raw.confidence);
@@ -629,12 +676,17 @@ class BatchAssemblyService {
         throw new BatchAssemblyError('BATCH_ALREADY_CONFIRMED', `生产批次 ${batch.batch_no} 已确认锁定，不能重复确认`);
       }
       assertWindowBelongs(db, batch, processWindowId);
-      const { missing } = computeMissing(db, batchId);
+      const { missing, lineageFlags, materialLineageMissing } = computeMissing(db, batchId);
       if (missing.length > 0) throw new BatchAssemblyBlockedError(missing);
+      if (materialLotIds.length === 0 && !materialLineageMissing) {
+        throw new BatchAssemblyError('BATCH_ASSEMBLY_INPUT_INVALID', '该批次已关联原料批，确认时必须提交已关联的原料批清单');
+      }
+      const lightweightBatch = singleUser && materialLotIds.length === 0 && materialLineageMissing;
       const card = batchLineageService.confirm({
         batch_id: batchId,
         process_window_id: processWindowId,
         material_lot_ids: materialLotIds,
+        allow_missing_material_lots: lightweightBatch,
         lab_lineage_ids: labLineageIds,
         product_batch_id: productBatchId,
         confidence,
@@ -652,9 +704,18 @@ class BatchAssemblyService {
           product_batch_id: productBatchId,
           confidence,
           note,
+          material_lineage_missing: materialLineageMissing,
+          lineage_flags: lineageFlags,
+          lightweight_batch: lightweightBatch,
+          security_profile: singleUser ? 'single_user' : 'controlled',
         }),
       });
-      return card;
+      return {
+        ...card,
+        material_lineage_missing: materialLineageMissing,
+        lineage_flags: lineageFlags,
+        ...(lightweightBatch ? { lightweight_batch: true } : {}),
+      };
     })();
   }
 }

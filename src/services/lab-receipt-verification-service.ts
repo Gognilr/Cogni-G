@@ -1,14 +1,16 @@
 /** 专用的独立实绩核验。这里没有通用导入、任务输入写入或预测回填能力。 */
 import type Database from 'better-sqlite3';
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { existsSync } from 'fs';
-import { getDatabase, getArchiveDatabasePath } from '../main/database';
+import { computeAuditEntryHash, getDatabase, getArchiveDatabasePath } from '../main/database';
+import { securityProfileForAuthorization } from '../main/ipc-capabilities';
 import { getCurrentUser, getIsAuthenticated, getSessionEndSignal, type CurrentUser } from '../main/ipc-context';
 import { assertEntityAccess, canProjectTaskName } from '../main/entity-access-guard';
 import { auditRepository } from '../repositories/audit-repository';
 import { MappingRevisionRepository, mappingSha256, normalizeMappingRawTag } from '../repositories/mapping-revision-repository';
 import { canonicalJson, semanticSha256Hex } from '../shared/contracts/canonical-hash';
 import type { AutomaticMappingPlan } from '../shared/types/automatic-mapping';
+import type { AuditLog } from '../shared/types/audit';
 import { assertTaskInputsWritable } from '../shared/task-input-lifecycle';
 import { isEngineAdmittedOrigin } from './ml-engine-contract';
 import { historianReadingKey } from './historian-reading-identity';
@@ -19,6 +21,13 @@ import { assertLabVerifierScope } from './lab-verifier-grant-service';
 
 type Db = Database.Database;
 type Row = Record<string, unknown>;
+
+/** B1-5：单机专家档同人自核专用标识（绝不伪称为独立异人核验的 UUID 授权编号）。 */
+export const SINGLE_USER_SELF_VERIFY_GRANT_ID = 'single_user:self-verified';
+export const LAB_RECEIPT_SELF_VERIFIED_ACTION = 'LAB_RECEIPT_SELF_VERIFIED';
+
+export type LabReceiptVerificationStatus = 'INDEPENDENT_VERIFIED' | 'SELF_VERIFIED';
+
 export interface RegisteredLabReceiptRef {
   taskId: number; observationId: string; receiptId: number;
   fieldCode: string; readingKey: string; upstreamId: string;
@@ -26,11 +35,47 @@ export interface RegisteredLabReceiptRef {
 export interface ResolvedLabReceipt extends RegisteredLabReceiptRef {
   batchId: string; batchNo: string; processCode: string; sourceUserId: number; sourceRow: number;
   value: number; unit: string; observedAt: string; userId: number; grantId: string;
+  verificationStatus: LabReceiptVerificationStatus;
+  selfVerified: boolean;
   alignment: ReturnType<typeof alignmentSnapshot>;
 }
 export interface RegisteredLabReceiptItem {
   receiptId: number; batchNo: string; fieldCode: string; value: number; unit: string;
   sampledAtUtc: string; sourceRow: number; ticket: string;
+  verificationStatus: LabReceiptVerificationStatus;
+}
+export interface LabReceiptVerifyResult {
+  verified: true;
+  verificationStatus: LabReceiptVerificationStatus;
+  selfVerified: boolean;
+  independentVerification: boolean;
+  sourceVersion?: string;
+  auditId?: number;
+}
+export interface SelfVerifiedLabReceiptRecord {
+  auditId: number;
+  sourceVersion: string;
+  fingerprint: string;
+  verificationStatus: 'SELF_VERIFIED';
+  independentVerification: false;
+  securityProfile: 'single_user';
+  taskId: number;
+  batchId: string;
+  batchNo: string;
+  processCode: string;
+  fieldCode: string;
+  observationId: string;
+  upstreamId: string;
+  receiptId: number;
+  sourceRow: number;
+  readingKey: string;
+  value: number;
+  unit: string;
+  observedAt: string;
+  verifiedAt: string;
+  verifierUserId: number;
+  sourceUserId: number;
+  grantId: string;
 }
 type Writer = (db: Db, ref: RegisteredLabReceiptRef) => { verified: true };
 
@@ -238,7 +283,13 @@ function openPrediction(db: Db, w: Window, fieldCode: string) {
   return { o,observationId:o.id,unit:o.unit };
 }
 
-function findReceipt(db: Db, w: Window, fieldCode: string, signedVersion?: string) {
+function findReceipt(
+  db: Db,
+  w: Window,
+  fieldCode: string,
+  signedVersion?: string,
+  options?: { allowSingleUserSelfVerify?: boolean },
+) {
   const { taskId,batchId,batchNo,processCode,user } = w;
   const { o,observationId,unit } = openPrediction(db,w,fieldCode);
   // 先查指针和数字申报者。不给页面枚举入口，不允许用第二个文件、另一行或同值顶替。
@@ -252,8 +303,23 @@ function findReceipt(db: Db, w: Window, fieldCode: string, signedVersion?: strin
   const ptr = pointers[0];
   check(pointers.length === 1 && text(ptr.id) && positive(ptr.import_batch_id) && positive(ptr.source_user));
   const sourceUserId = ptr.source_user, receiptId = ptr.import_batch_id, upstreamId = ptr.id;
-  const auth = assertLabVerifierScope({taskId,batchId,processCode,sourceUserId});
-  check(auth.userId === user.id && user.id !== sourceUserId && text(auth.grantId));
+  const selfVerify = !signedVersion
+    && options?.allowSingleUserSelfVerify === true
+    && user.id === sourceUserId
+    && securityProfileForAuthorization() === 'single_user';
+  let auth: { userId: number; grantId: string };
+  if (selfVerify) {
+    // 单机专家档单人自核：仅允许当前活跃人类账号在具备任务/批次读权限的前提下进行诚实自核，
+    // 绝不绕过原件完整性核查，也绝不伪称为独立异人核验。
+    check(db.prepare(`SELECT 1 FROM users WHERE id=? AND account_kind='human' AND is_active=1
+      AND username=? AND role=?`).get(user.id, user.username, user.role));
+    assertEntityAccess(user, 'task', taskId, 'read');
+    assertEntityAccess(user, 'production_batch', batchId, 'read');
+    auth = { userId: user.id, grantId: SINGLE_USER_SELF_VERIFY_GRANT_ID };
+  } else {
+    auth = assertLabVerifierScope({taskId,batchId,processCode,sourceUserId});
+    check(auth.userId === user.id && user.id !== sourceUserId && text(auth.grantId));
+  }
   const reader = createAuthorizedHistorianReader(db,{actorUserId:user.id,processCode,purpose:'task'});
   check(reader.allowedBatchIds.includes(receiptId));
   const receipt = db.prepare(`SELECT r.* FROM historian_import_batches r
@@ -281,14 +347,22 @@ function findReceipt(db: Db, w: Window, fieldCode: string, signedVersion?: strin
     (raw.reviewState === 'VERIFIED' && /^(已审核|审核通过|已复核|合格|通过|reviewed|verified|passed)$/i.test(raw.reviewStatus)));
   const value = raw.value, sourceRow = raw.sourceRow, proof = raw.labEvidenceV1;
   const readingKey = historianReadingKey(fieldCode,l.timestamp);
-  check(sourceRow >= 2 && l.source_locator === receipt.file_name+'#'+sourceRow && l.entity_id === readingKey &&
+  const expectedLocator = raw.sourceFormat === 'lims-wide' && positive(raw.sourceCol)
+    ? `${receipt.file_name}#R${sourceRow}C${raw.sourceCol}`
+    : `${receipt.file_name}#${sourceRow}`;
+  check(sourceRow >= 2 && l.source_locator === expectedLocator && l.entity_id === readingKey &&
     object(proof) && Object.keys(proof).length === 13 && proof.sourceRow === sourceRow && proof.sourceUserId === sourceUserId &&
     proof.processCode === processCode && proof.importBatchId === receiptId && proof.fileSha256 === receipt.file_sha256 &&
     proof.fieldCode === fieldCode && proof.readingKey === readingKey && proof.wallSampledAt === l.timestamp);
+  const duplicateRowFilter = raw.sourceFormat === 'lims-wide' && positive(raw.sourceCol)
+    ? '(source_locator=? OR entity_id=?)'
+    : `(source_locator=? OR entity_id=? OR CASE WHEN json_valid(original_value_json)
+      THEN json_extract(original_value_json,'$.originalValue.sourceRow') END=?)`;
+  const duplicateRowArgs = raw.sourceFormat === 'lims-wide' && positive(raw.sourceCol)
+    ? [receiptId,upstreamId,l.source_locator,readingKey]
+    : [receiptId,upstreamId,l.source_locator,readingKey,sourceRow];
   check(!db.prepare(`SELECT 1 FROM data_lineage_records WHERE import_batch_id=? AND id<>? AND source_system='LIMS_FILE_EXPORT'
-    AND (source_locator=? OR entity_id=? OR CASE WHEN json_valid(original_value_json)
-      THEN json_extract(original_value_json,'$.originalValue.sourceRow') END=?)`)
-    .get(receiptId,upstreamId,l.source_locator,readingKey,sourceRow));
+    AND ${duplicateRowFilter}`).get(...duplicateRowArgs));
   const instant = resolveLabEvidenceInstant(proof.rawSampledAt, proof.sourceTimezone ?? undefined);
   const predicted = resolveLabEvidenceInstant(o.created_at), declared = resolveLabEvidenceInstant(l.source_declared_at);
   const written = resolveLabEvidenceInstant(l.created_at);
@@ -324,9 +398,20 @@ function findReceipt(db: Db, w: Window, fieldCode: string, signedVersion?: strin
     UNION ALL SELECT 1 FROM data_transformations WHERE input_lineage_id=@upstreamId OR output_lineage_id=@upstreamId
     UNION ALL SELECT 1 FROM prediction_observations WHERE actual_lineage_id=@upstreamId LIMIT 1`)
     .get({taskId,fieldCode,receiptId,sourceRow,upstreamId,observationId,signedVersion:signedVersion ?? null}));
+  // 防止同一观测或同一回执来源行重复执行单机自核
+  if (!signedVersion) {
+    check(!db.prepare(`SELECT 1 FROM audit_logs
+      WHERE action_code=? AND json_valid(detail_json)
+        AND (json_extract(detail_json,'$.observation_id')=?
+          OR (json_extract(detail_json,'$.task_id')=? AND json_extract(detail_json,'$.field_code')=?)
+          OR (json_extract(detail_json,'$.receipt_id')=? AND json_extract(detail_json,'$.source_row')=? AND json_extract(detail_json,'$.field_code')=?))
+      LIMIT 1`).get(LAB_RECEIPT_SELF_VERIFIED_ACTION, observationId, taskId, fieldCode, receiptId, sourceRow, fieldCode));
+  }
   const ref: RegisteredLabReceiptRef = {taskId,observationId,receiptId,fieldCode,readingKey,upstreamId};
+  const verificationStatus: LabReceiptVerificationStatus = selfVerify ? 'SELF_VERIFIED' : 'INDEPENDENT_VERIFIED';
   const fact: ResolvedLabReceipt = {...ref,batchId,batchNo,processCode,sourceUserId,sourceRow,value,unit,
     observedAt:instant.observedAt,userId:auth.userId,grantId:auth.grantId,
+    verificationStatus,selfVerified:selfVerify,
     alignment:alignmentSnapshot(w,o,instant,l.timestamp,frozenOffset,lag,mapping,l,receipt)};
   const fingerprint = semanticSha256Hex('lab.receipt-review.v2',{fact,task:w.t});
   return { ref,fact,fingerprint };
@@ -334,9 +419,10 @@ function findReceipt(db: Db, w: Window, fieldCode: string, signedVersion?: strin
 
 export function resolveRegisteredLabReceipt(db: Db, ref: RegisteredLabReceiptRef): ResolvedLabReceipt {
   check(db.inTransaction && ref && text(ref.fieldCode));
-  const { fact } = findReceipt(db,taskWindow(db,ref.taskId),ref.fieldCode);
+  const { fact } = findReceipt(db,taskWindow(db,ref.taskId),ref.fieldCode,undefined,{allowSingleUserSelfVerify:false});
   check(fact.observationId === ref.observationId && fact.receiptId === ref.receiptId &&
-    fact.readingKey === ref.readingKey && fact.upstreamId === ref.upstreamId);
+    fact.readingKey === ref.readingKey && fact.upstreamId === ref.upstreamId &&
+    fact.verificationStatus === 'INDEPENDENT_VERIFIED');
   return fact;
 }
 
@@ -360,8 +446,9 @@ export function recheckSignedLabReceiptInputs(db: Db, sourceVersion: string): Re
   check(signed && positive(signed.task_id) && text(signed.field_code) && canProjectTaskName(user,signed.task_id));
   const w = taskWindow(db,signed.task_id,'recheck');
   check(w.batchId === signed.batch_id && w.processCode === signed.process_code);
-  const { fact } = findReceipt(db,w,signed.field_code,sourceVersion);
-  check(fact.observationId === signed.observation_id && fact.grantId === signed.grant_id && actor(db) === user);
+  const { fact } = findReceipt(db,w,signed.field_code,sourceVersion,{allowSingleUserSelfVerify:false});
+  check(fact.observationId === signed.observation_id && fact.grantId === signed.grant_id &&
+    fact.verificationStatus === 'INDEPENDENT_VERIFIED' && actor(db) === user);
   return fact;
 }
 
@@ -370,6 +457,7 @@ export function recheckSignedLabReceiptInputs(db: Db, sourceVersion: string): Re
 interface Ticket {
   db: Db; user: CurrentUser; expires: number; revision: string;
   ref: RegisteredLabReceiptRef; fingerprint: string;
+  verificationStatus: LabReceiptVerificationStatus;
 }
 const sessions = new WeakMap<AbortSignal,Map<string,Ticket>>();
 function revision(db: Db): string {
@@ -387,7 +475,7 @@ export function listRegisteredLabReceipts(db: Db, input: { taskId: number }): Re
       const approved: ReturnType<typeof findReceipt>[] = [];
       for (const {target_field_code:field} of fields) {
         if (!text(field)) continue;
-        try { approved.push(findReceipt(db,w,field)); }
+        try { approved.push(findReceipt(db,w,field,undefined,{allowSingleUserSelfVerify:true})); }
         catch (err) {
           if (!(err instanceof Unavailable) && (err as {errorCode?:string}).errorCode !== 'UNAUTHORIZED') throw err;
         }
@@ -401,9 +489,10 @@ export function listRegisteredLabReceipts(db: Db, input: { taskId: number }): Re
       return approved.map(({ref,fact,fingerprint}) => {
         const ticket = randomBytes(32).toString('hex');
         check(!tickets.has(ticket));
-        tickets.set(ticket,{ref,fingerprint,db,user:w.user,revision:stamp,expires:now+300_000});
+        tickets.set(ticket,{ref,fingerprint,db,user:w.user,revision:stamp,expires:now+300_000,verificationStatus:fact.verificationStatus});
         return {receiptId:fact.receiptId,batchNo:fact.batchNo,fieldCode:fact.fieldCode,value:fact.value,
-          unit:fact.unit,sampledAtUtc:fact.observedAt,sourceRow:fact.sourceRow,ticket};
+          unit:fact.unit,sampledAtUtc:fact.observedAt,sourceRow:fact.sourceRow,ticket,
+          verificationStatus:fact.verificationStatus};
       });
     })();
   } catch (err) {
@@ -412,15 +501,97 @@ export function listRegisteredLabReceipts(db: Db, input: { taskId: number }): Re
   }
 }
 
-export function verifyRegisteredLabReceipt(db: Db, input: { taskId: number; ticket: string }, write: Writer): {verified:true} {
+export function verifyRegisteredLabReceipt(db: Db, input: { taskId: number; ticket: string }, write: Writer): LabReceiptVerifyResult {
   check(!db.inTransaction && object(input) && Object.keys(input).length === 2 && positive(input.taskId) && hex(input.ticket));
   const signal = getSessionEndSignal(), tickets = sessions.get(signal), t = tickets?.get(input.ticket);
   check(tickets && t && t.db === db && t.user === actor(db) && t.ref.taskId === input.taskId && t.expires > Date.now());
   tickets.delete(input.ticket);
   return db.transaction(() => {
     check(t.revision === revision(db));
-    const {ref,fact,fingerprint} = findReceipt(db,taskWindow(db,input.taskId),t.ref.fieldCode);
-    check(t.fingerprint === fingerprint && t.user === actor(db) && !signal.aborted);
+    const {ref,fact,fingerprint} = findReceipt(db,taskWindow(db,input.taskId),t.ref.fieldCode,undefined,{allowSingleUserSelfVerify:true});
+    check(t.fingerprint === fingerprint && t.verificationStatus === fact.verificationStatus &&
+      t.user === actor(db) && !signal.aborted);
+
+    if (fact.verificationStatus === 'SELF_VERIFIED') {
+      // B1-5 单机专家档单人自核：严守与受控档异人核验的物理和语义隔离。
+      // 只记录带哈希链的 LAB_RECEIPT_SELF_VERIFIED 审计，绝不写入 lab_measured_cells / lab_cell_reviews 冒充独立核验。
+      check(securityProfileForAuthorization() === 'single_user'
+        && fact.userId === fact.sourceUserId
+        && fact.grantId === SINGLE_USER_SELF_VERIFY_GRANT_ID);
+      const verifiedAt = new Date().toISOString();
+      check(fact.observedAt <= verifiedAt);
+      const sourceVersion = randomUUID();
+      const selfVerifyFingerprint = semanticSha256Hex('lab.receipt-self-verify.v1', {
+        sourceVersion,
+        verifiedAt,
+        fact,
+      });
+      const detail = {
+        verification_status: 'SELF_VERIFIED',
+        independent_verification: false,
+        security_profile: 'single_user',
+        version: sourceVersion,
+        fingerprint: selfVerifyFingerprint,
+        grant_id: SINGLE_USER_SELF_VERIFY_GRANT_ID,
+        verifier_user_id: fact.userId,
+        source_user_id: fact.sourceUserId,
+        task_id: fact.taskId,
+        batch_id: fact.batchId,
+        batch_no: fact.batchNo,
+        process_code: fact.processCode,
+        field_code: fact.fieldCode,
+        observation_id: fact.observationId,
+        lineage_id: fact.upstreamId,
+        receipt_id: fact.receiptId,
+        source_row: fact.sourceRow,
+        reading_key: fact.readingKey,
+        actual_value: fact.value,
+        unit: fact.unit,
+        observed_at: fact.observedAt,
+        alignment_hash: fact.alignment.inputHash,
+      };
+      const audit = auditRepository.writeAuditLog({
+        action_code: LAB_RECEIPT_SELF_VERIFIED_ACTION,
+        action_target_type: 'analysis_task',
+        action_target_id: fact.taskId,
+        operator_name: 'user:' + fact.userId,
+        created_at: verifiedAt,
+        detail_json: JSON.stringify(detail),
+      }, db);
+      check(positive(audit?.id) && audit.action_code === LAB_RECEIPT_SELF_VERIFIED_ACTION && hex(audit.entry_hash));
+      assertRegisteredLabReceiptWindow(db, input.taskId);
+      // 原子回读确认：自核审计已落盘、原观测仍未回填、且未向独立异人核验表写入任何伪记录。
+      check(db.prepare(`SELECT 1 FROM audit_logs a
+        JOIN prediction_observations o ON o.id=@observationId AND o.actual_value IS NULL AND o.actual_lineage_id IS NULL
+        WHERE a.id=@auditId AND a.action_code=@actionCode AND a.action_target_type='analysis_task'
+          AND a.action_target_id=@taskId AND length(a.entry_hash)=64
+          AND json_valid(a.detail_json)
+          AND json_extract(a.detail_json,'$.verification_status')='SELF_VERIFIED'
+          AND json_extract(a.detail_json,'$.independent_verification')=0
+          AND json_extract(a.detail_json,'$.version')=@sourceVersion
+          AND json_extract(a.detail_json,'$.verifier_user_id')=@userId
+          AND json_extract(a.detail_json,'$.source_user_id')=@sourceUserId
+          AND NOT EXISTS (SELECT 1 FROM lab_measured_cells WHERE observation_id=@observationId)
+          AND NOT EXISTS (SELECT 1 FROM lab_cell_reviews WHERE observation_id=@observationId)`)
+        .get({
+          auditId: audit.id,
+          actionCode: LAB_RECEIPT_SELF_VERIFIED_ACTION,
+          taskId: fact.taskId,
+          observationId: fact.observationId,
+          sourceVersion,
+          userId: fact.userId,
+          sourceUserId: fact.sourceUserId,
+        }));
+      return {
+        verified: true as const,
+        verificationStatus: 'SELF_VERIFIED' as const,
+        selfVerified: true as const,
+        independentVerification: false as const,
+        sourceVersion,
+        auditId: audit.id,
+      };
+    }
+
     const result = write(db,ref);
     check(result?.verified === true && !signal.aborted && t.user === actor(db));
     assertRegisteredLabReceiptWindow(db,input.taskId);
@@ -443,6 +614,64 @@ export function verifyRegisteredLabReceipt(db: Db, input: { taskId: number; tick
             THEN json_extract(a.detail_json,'$.version') END=c.source_version)`).get({...ref,batchId:fact.batchId,processCode:fact.processCode,
             sourceRow:fact.sourceRow,value:fact.value,unit:fact.unit,observedAt:fact.observedAt,
             sourceUserId:fact.sourceUserId,userId:fact.userId,grantId:fact.grantId,alignmentJson:canonicalJson(fact.alignment)}));
-    return {verified:true as const};
+    return {
+      verified: true as const,
+      verificationStatus: 'INDEPENDENT_VERIFIED' as const,
+      selfVerified: false as const,
+      independentVerification: true as const,
+    };
   }).immediate();
+}
+
+/** 只读回查某任务在单机档下已记录的单人自核（SELF_VERIFIED）审计凭证；绝不与独立异人核验混同。 */
+export function listSelfVerifiedLabReceipts(db: Db, taskId: number): SelfVerifiedLabReceiptRecord[] {
+  check(positive(taskId) && db === getDatabase());
+  const rows = db.prepare(`SELECT * FROM audit_logs
+    WHERE action_code=? AND action_target_type='analysis_task' AND action_target_id=?
+    ORDER BY id ASC`).all(LAB_RECEIPT_SELF_VERIFIED_ACTION, taskId) as AuditLog[];
+  const out: SelfVerifiedLabReceiptRecord[] = [];
+  for (const row of rows) {
+    if (!row.detail_json || !positive(row.id) || !hex(row.prev_hash) || !hex(row.entry_hash)) continue;
+    const expectedHash = computeAuditEntryHash(
+      row.prev_hash, row.id, row.action_code, row.action_target_type, row.action_target_id,
+      row.action_target_uuid, row.operator_name, row.detail_json, row.created_at,
+    );
+    if (expectedHash !== row.entry_hash) continue;
+    let d: Row;
+    try { d = json(row.detail_json); } catch { continue; }
+    if (d.verification_status !== 'SELF_VERIFIED' || d.independent_verification !== false ||
+        d.security_profile !== 'single_user' || !text(d.version) || !hex(d.fingerprint) ||
+        !positive(d.verifier_user_id) || !positive(d.source_user_id) ||
+        d.verifier_user_id !== d.source_user_id || d.grant_id !== SINGLE_USER_SELF_VERIFY_GRANT_ID ||
+        !positive(d.receipt_id) || !positive(d.source_row) || !text(d.batch_id) || !text(d.batch_no) ||
+        !text(d.process_code) || !text(d.field_code) || !text(d.observation_id) || !text(d.lineage_id) ||
+        !text(d.reading_key) || typeof d.actual_value !== 'number' || !Number.isFinite(d.actual_value) ||
+        !text(d.unit) || !text(d.observed_at)) continue;
+    out.push({
+      auditId: row.id,
+      sourceVersion: d.version,
+      fingerprint: d.fingerprint,
+      verificationStatus: 'SELF_VERIFIED',
+      independentVerification: false,
+      securityProfile: 'single_user',
+      taskId,
+      batchId: d.batch_id,
+      batchNo: d.batch_no,
+      processCode: d.process_code,
+      fieldCode: d.field_code,
+      observationId: d.observation_id,
+      upstreamId: d.lineage_id,
+      receiptId: d.receipt_id,
+      sourceRow: d.source_row,
+      readingKey: d.reading_key,
+      value: d.actual_value,
+      unit: d.unit,
+      observedAt: d.observed_at,
+      verifiedAt: row.created_at,
+      verifierUserId: d.verifier_user_id,
+      sourceUserId: d.source_user_id,
+      grantId: d.grant_id,
+    });
+  }
+  return out;
 }

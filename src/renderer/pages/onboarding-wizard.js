@@ -110,6 +110,7 @@
 
   gwRegisterActions({
     'onboarding.selectPack': function (el) { window._owSelectPack(el && el.value); },
+    'onboarding.openDraftFromTagList': function () { window._owOpenTagListDraft(); },
   });
 
   async function _owRefreshStatus() {
@@ -271,14 +272,23 @@
       : '';
     return _owLead('package', '载入所选标准工艺模板',
       '载入所选工艺包中的规范化拓扑与字段字典；它不是现场数据，载入后请由现场工艺工程师按真实产线调整。') +
-      selection + emptyNotice + selectedStatus;
+      selection + emptyNotice + selectedStatus +
+      '<div style="margin-top:12px;padding:10px 12px;border:1px dashed var(--border);border-radius:8px;background:var(--bg-secondary);font-size:calc(12px * var(--font-scale));line-height:1.6">' +
+        '<div style="font-weight:600;margin-bottom:4px">' + escapeHtml(t('没有匹配的预制工艺包？')) + '</div>' +
+        '<div style="color:var(--text-secondary);margin-bottom:8px">' +
+          escapeHtml(t('可以直接从工厂 DCS 点表建立字典草稿（默认标记「本机草稿 · 待分类」，不自动生成有向边，外发前再经二次验密分级）。')) +
+        '</div>' +
+        '<button type="button" class="gw-btn" ' + gwAction('onboarding.openDraftFromTagList') + '>' +
+          escapeHtml(t('从点表建立字典草稿')) +
+        '</button>' +
+      '</div>';
   }
 
-  // ── ③ 工厂位号表（V6.9 I2 / R30，可跳过）──
+  // ── ③ 工厂位号表（V6.9 I2 / R30 + OPT-13 从点表建立字典草稿，可跳过）──
   function _owTagListBody() {
     var done = _ow.tagListDone;
     return _owLead('list', '导入工厂位号表',
-      '位号表就是工厂的 DCS 点表或仪表索引（有「位号」「描述」「单位」三列最好）。导入一次后，报表里的位号会自动对应到参数和单位，第一份数据就不用逐列去选了。没有点表也可以先跳过，导入数据时再逐列确认。') +
+      '位号表就是工厂的 DCS 点表或仪表索引（有「位号」「描述」「单位」三列最好）。导入一次后，报表里的位号会自动对应到参数和单位，第一份数据就不用逐列去选了。若目标工艺尚无字段字典，可直接从点表预览并建立字典草稿（默认本机草稿 · 待分类，绝不自动生成有向边）。') +
       (done ? '<div style="display:flex;align-items:center;gap:6px;color:var(--success)">' + window.icon('check', { size: 14 }) + escapeHtml(t('位号表已导入')) + '</div>' : '');
   }
 
@@ -321,6 +331,7 @@
       body = _owStepperHtml() + _owTagListBody();
       footer = gwButton({ label: _ow.tagListDone ? '下一步' : '导入位号表', variant: 'primary',
         onclick: _ow.tagListDone ? '_owGoStep(4)' : '_owOpenTagList()' }) +
+        (_ow.tagListDone ? '' : '<button type="button" class="gw-btn" ' + gwAction('onboarding.openDraftFromTagList') + '>' + escapeHtml(t('从点表建立字典草稿')) + '</button>') +
         (_ow.tagListDone ? '' : gwButton({ label: '没有点表，先跳过', variant: 'outline', onclick: '_owGoStep(4)' })) +
         gwButton({ label: '上一步', variant: 'outline', onclick: '_owGoStep(2)' });
     } else {
@@ -439,12 +450,41 @@
     _owRender();
   };
 
-  // ── ③ 打开位号表导入；完成后回到向导第 ④ 步，取消则回到本步 ──
+  // ── ③ 打开位号表导入；目标工艺无字典时可在弹窗内转入「从点表建立字典草稿」 ──
   window._owOpenTagList = function () {
     if (!window.GwTagListImport) { showToast(t('位号表导入不可用'), 'error'); return; }
     window.GwTagListImport.open({
       processCode: _ow.processCode,
-      onDone: function () { _ow.tagListDone = true; _ow.step = 4; _owRender(); },
+      processName: _ow.packName,
+      allowDraftBootstrap: true,
+      onDone: function (res) {
+        if (res && res.process_code) _ow.processCode = res.process_code;
+        if (res && res.process_name) _ow.packName = res.process_name;
+        _ow.packImported = true;
+        _ow.tagListDone = true;
+        _ow.step = 4;
+        _owRender();
+      },
+      onCancel: function () { _owRender(); },
+    });
+  };
+
+  // ── OPT-13：直接打开「从点表建立字典草稿」分支（空工艺或自建工艺均可用）──
+  window._owOpenTagListDraft = function () {
+    if (!window.GwTagListImport) { showToast(t('位号表导入不可用'), 'error'); return; }
+    window.GwTagListImport.open({
+      processCode: _ow.processCode,
+      processName: _ow.packName,
+      initialMode: 'draft',
+      allowDraftBootstrap: true,
+      onDone: function (res) {
+        if (res && res.process_code) _ow.processCode = res.process_code;
+        if (res && res.process_name) _ow.packName = res.process_name;
+        _ow.packImported = true;
+        _ow.tagListDone = true;
+        _ow.step = 4;
+        _owRender();
+      },
       onCancel: function () { _owRender(); },
     });
   };

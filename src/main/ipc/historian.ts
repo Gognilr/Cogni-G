@@ -31,7 +31,8 @@ import { ipcOk, ipcErr, type IpcResult } from '../ipc-result';
 import { capabilityManager } from '../ipc-capabilities';
 import { getDatabase } from '../database';
 import { productionBatchAccessService } from '../../services/production-batch-access-service';
-import { triageDroppedFile, profileSummaryTable, importSummaryTable } from '../../services/summary-table-profiler';
+import { triageDroppedFile, profileSummaryTable, importSummaryTable, createDraftTaskFromSummaryRow } from '../../services/summary-table-profiler';
+import { grantSelectedFile, isFileSessionCurrent } from '../selected-file-access';
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function registerHistorianHandlers(_ctx: IpcContext): void {
@@ -617,12 +618,23 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
     filePath: z.string().trim().min(1).max(1024),
     processCode: z.string().trim().max(64).optional(),
   }).strict();
-  ipcMain.handle('historian:triageDroppedFile', async (_event, input: unknown) => {
+  ipcMain.handle('historian:triageDroppedFile', async (event, input: unknown) => {
     const parsed = parseIpcInput(TriageDropInput, input);
     if (!parsed.ok) return parsed.result;
+    const session = getSessionEndSignal();
     try {
       _ctx.requireAuth();
-      return ipcOk(await triageDroppedFile(parsed.data));
+      const tri = await triageDroppedFile(parsed.data);
+      // B1-4（OPT-01）：分诊识别出时序或化验文件后，在当前有效会话内按本机选择器同源机制授权该文件路径，
+      // 便于直通 GwOperatorImport 预览（含严格校验 assertSelectedFileAccess 的 LIMS 分支），不自动写库。
+      if (tri.filePath && (tri.category === 'timeseries_historian' || tri.category === 'lab_report') && isFileSessionCurrent(session)) {
+        try {
+          grantSelectedFile(event.sender.id, tri.filePath, session);
+        } catch {
+          // 若路径不满足安全文件白名单（如符号链接/设备路径），不授予文件权限，仍保留分诊结果。
+        }
+      }
+      return ipcOk(tri);
     } catch (e) {
       const code = (e as { errorCode?: string })?.errorCode || 'TRIAGE_FAILED';
       return ipcErr(code, (e as Error).message);
@@ -672,6 +684,55 @@ export function registerHistorianHandlers(_ctx: IpcContext): void {
       return ipcOk(result);
     } catch (e) {
       const code = (e as { errorCode?: string })?.errorCode || 'SUMMARY_IMPORT_FAILED';
+      return ipcErr(code, (e as Error).message);
+    }
+  });
+
+  const SummaryDraftColumnSchema = z.object({
+    index: z.number().int().min(0).max(1000),
+    header: z.string().trim().min(1).max(256),
+    zone: z.enum(['input', 'outcome']),
+    unit: z.string().trim().min(1).max(64),
+    fieldCode: z.string().trim().max(128).nullable().optional(),
+  }).strict();
+  const CreateDraftFromSummaryRowInput = z.object({
+    filePath: z.string().trim().min(1).max(1024),
+    sheetName: z.string().trim().max(128).optional(),
+    headerRowIndex: z.number().int().min(0).max(200).optional(),
+    selectedRowNumber: z.number().int().positive(),
+    processCode: z.string().trim().min(1).max(64),
+    sampleTime: z.string().trim().min(1).max(64),
+    sourceLabel: z.string().trim().min(1).max(128),
+    taskName: z.string().trim().max(180).optional(),
+    objective: z.string().trim().max(1000).optional(),
+    selectedColumns: z.array(SummaryDraftColumnSchema).min(1).max(200),
+  }).strict();
+  ipcMain.handle('historian:createDraftTaskFromSummaryRow', async (_event, input: unknown) => {
+    const parsed = parseIpcInput(CreateDraftFromSummaryRowInput, input);
+    if (!parsed.ok) return parsed.result;
+    try {
+      _ctx.requireAuth();
+      const actor = _ctx.currentUser();
+      productionBatchAccessService.assertProcessScope(actor, parsed.data.processCode);
+      const result = await createDraftTaskFromSummaryRow(parsed.data, { id: actor.id, username: actor.display_name || actor.username });
+      auditRepository.writeAuditLog({
+        action_code: 'SUMMARY_ROW_DRAFT_CREATED',
+        action_target_type: 'analysis_task',
+        action_target_id: result.taskId,
+        action_target_uuid: result.taskCode,
+        operator_name: actor.display_name || actor.username,
+        detail_json: JSON.stringify({
+          source_row_number: result.selectedRowNumber,
+          process_code: result.processCode,
+          sample_time: result.sampleTime,
+          source_label: result.sourceLabel,
+          input_count: result.inputCount,
+          outcome_count: result.outcomeCount,
+        }),
+      });
+      return ipcOk(result);
+    } catch (e) {
+      const code = (e as { errorCode?: string })?.errorCode || 'SUMMARY_DRAFT_CREATE_FAILED';
       return ipcErr(code, (e as Error).message);
     }
   });

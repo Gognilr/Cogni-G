@@ -53,6 +53,10 @@ export interface CreateDraftResult {
   materialLinksAdded: number;
   labLineageBound: number;
   productBound: boolean;
+  /** B1-5：单机档无原料批轻量成批标记，明确提示原料血缘缺失。 */
+  materialLineageMissing?: boolean;
+  /** B1-5：诚实血缘状态标签（如 ['material_lineage_missing']）。 */
+  lineageFlags?: string[];
 }
 
 export interface UpdateDraftPatch {
@@ -92,6 +96,12 @@ export interface PreflightResult {
   batchId: string;
   ok: boolean;
   missing: ConfirmMissingItem[];
+  /** B1-5：非阻断提示（如单机档轻量成批未关联原料批）。 */
+  warnings?: string[];
+  /** B1-5：诚实血缘状态标签（如 ['material_lineage_missing']）。 */
+  lineageFlags?: string[];
+  /** B1-5：当前批次是否缺失原料批血缘关联。 */
+  materialLineageMissing?: boolean;
 }
 
 export interface ConfirmBatchAssemblyInput {

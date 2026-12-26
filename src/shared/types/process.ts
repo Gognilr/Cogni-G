@@ -311,4 +311,11 @@ export interface TaskContextPackage {
   shap_explanation?: unknown[];
   rule_check_first_pass?: RuleCheckResult;
   desensitization_note?: string;
+  /** V1.1 OPT-03：未绑图同工艺字段参与单机分析时的显式标记（跳过拓扑/物料衡算校核，绝不伪造图谱关系）。 */
+  topology_check_summary?: {
+    has_unbound_fields: boolean;
+    unbound_field_codes: string[];
+    skipped_checks: Array<'topology' | 'material_balance'>;
+    note: string;
+  };
 }

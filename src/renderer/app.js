@@ -59,7 +59,7 @@ const pageSubtitles = {
   'page-task-data-editor': '工况录入 · 原料 · 过程 · 产品指标',
   'page-license-center':   '许可证激活 · 机器码 · 功能权限',
   'page-data-gateway':     '历史数据导入 · 位号映射 · 稳态样本',
-  'page-insights':         t('探索轨 SHAP · What-if 反推 · 相似批次 · 上岗阶梯'),
+  'page-insights':         t('探索轨线性权重 · What-if 反推 · 相似批次 · 上岗阶梯'),
   'page-recycle-bin':      '软归档任务 · 随时恢复 · 彻底删除',
   'page-attention-center': '物理拦截 · 验证存疑 · 待决策 · 严重度排序',
   'page-design-gallery':   '公共组件全状态 · 设计基准（管理工具）',

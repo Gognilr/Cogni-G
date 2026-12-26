@@ -24,6 +24,8 @@ import type { MappingRevisionService } from './mapping-revision-service';
 import type { SourceMappingView, SourceProfileActor, SourceProfileService, SourceProfileView } from './source-profile-service';
 import { TAG_LIST_FILE_REGEX, TAG_LIST_SOURCE_CODE, descriptionSimilarity, normDesc, normalizeTagKey, sameTagConversion } from './tag-list-registry';
 import { retainedHandoverExampleRow } from './handover-template-service';
+import { DEFAULT_LOCAL_DRAFT_OUTBOUND_LABEL, DEFAULT_LOCAL_DRAFT_OUTBOUND_STATUS, UNGROUPED_AREA_LABEL } from './graph-auto-layout-service';
+import { auditRepository } from '../repositories/audit-repository';
 
 export { TAG_LIST_FILE_REGEX, TAG_LIST_SOURCE_CODE, descriptionSimilarity, normalizeTagKey, readTagListMappings, type TagListEntry } from './tag-list-registry';
 
@@ -74,6 +76,64 @@ export interface TagListPreview {
 
 export interface TagListChoice { row: number; field_code?: string; skip?: boolean }
 
+export type TagListDraftRowStatus = 'READY' | 'DUPLICATE_IN_FILE' | 'EXISTING_IN_PROCESS' | 'CONFLICT_GLOBAL';
+
+export interface TagListDraftRow {
+  row: number;
+  tag: string;
+  raw_field_code: string;
+  proposed_field_code: string;
+  field_name: string;
+  unit: string | null;
+  outbound_status: typeof DEFAULT_LOCAL_DRAFT_OUTBOUND_STATUS;
+  outbound_status_label: typeof DEFAULT_LOCAL_DRAFT_OUTBOUND_LABEL;
+  area_label: typeof UNGROUPED_AREA_LABEL;
+  namespaced: boolean;
+  status: TagListDraftRowStatus;
+  note: string | null;
+}
+
+export interface TagListDraftPreview {
+  mode: 'BOOTSTRAP_DICT_DRAFT';
+  file_name: string;
+  process_code: string;
+  existing_field_count: number;
+  columns: { header_row: number; tag: string; description: string | null; unit: string | null; field_code: string | null };
+  rows: TagListDraftRow[];
+  summary: {
+    total: number;
+    ready: number;
+    namespaced: number;
+    duplicate_in_file: number;
+    existing_in_process: number;
+    conflict_global: number;
+  };
+  /** OPT-13：无流程拓扑关系时绝不自动生成有向边。 */
+  will_create_directed_edges: false;
+  default_outbound_status: typeof DEFAULT_LOCAL_DRAFT_OUTBOUND_STATUS;
+  default_outbound_label: typeof DEFAULT_LOCAL_DRAFT_OUTBOUND_LABEL;
+}
+
+export interface TagListDraftCommitInput {
+  file_path: string;
+  process_code: string;
+  process_name?: string | null;
+  selected_rows?: number[];
+  publish_tag_mappings?: boolean;
+}
+
+export interface TagListDraftCommitResult {
+  process_code: string;
+  process_name: string;
+  created_fields: number;
+  created_field_codes: string[];
+  skipped_rows: number;
+  created_edges: 0;
+  default_outbound_status: typeof DEFAULT_LOCAL_DRAFT_OUTBOUND_STATUS;
+  default_outbound_label: typeof DEFAULT_LOCAL_DRAFT_OUTBOUND_LABEL;
+  mapping_revision: number | null;
+}
+
 const TAG_HEADERS = ['位号', '位号名', '位号名称', 'tag', 'tagname', 'tag_name', 'tag名', '点名', '点号', '测点', '测点名', 'point', 'pointname', 'point_name', 'name'];
 const DESC_HEADERS = ['描述', '说明', '中文名', '中文描述', '名称', '测点描述', '位号描述', 'description', 'desc', 'descriptor', 'comment'];
 const UNIT_HEADERS = ['单位', '工程单位', '量纲', 'eu', 'unit', 'units', 'engunits', 'eng_units', 'engineeringunit', 'engineeringunits'];
@@ -112,6 +172,266 @@ export class TagListService {
   private fields(processCode: string): FieldRow[] {
     return this.database.prepare(`SELECT field_code, field_name, unit, standard_field_type, aliases_json
       FROM field_dictionary WHERE process_code=? ORDER BY field_code`).all(processCode) as FieldRow[];
+  }
+
+  private sanitizeDraftFieldCode(raw: string): string {
+    return String(raw ?? '')
+      .normalize('NFKC')
+      .trim()
+      .replace(/[\u0000-\u001f\u007f]+/g, '')
+      .replace(/[\s/\\,:;，；()（）[\]【】]+/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 96);
+  }
+
+  /**
+   * OPT-13：从点表生成字典草稿结构化预览（不写库）。
+   * 当目标工艺尚无字段字典时提供受控草稿分支：
+   * - 展示待建字段名、编码、单位、默认「本机草稿 · 待分类」状态与「未分组」分区；
+   * - 严守 field_code 全局唯一与当前工艺作用域（跨工艺/全局撞码自动命名空间化，仍冲突则阻断该行）；
+   * - 不按单位强推控制/观测角色，无流程拓扑关系时绝不生成任何有向边。
+   */
+  async previewDictionaryDraft(filePath: string, processCode: string): Promise<TagListDraftPreview> {
+    const code = String(processCode ?? '').trim();
+    if (!code) throw new TagListError('TAG_LIST_PROCESS_REQUIRED', '请先选择或填写目标工艺编码');
+    const adapter = resolveAdapter(filePath);
+    const parsed = await adapter.parseLocalFile(filePath, { maxRows: 20_000 });
+    if (parsed.encodingLossy) throw new TagListError('TAG_LIST_ENCODING_UNRESOLVED', '无法识别位号表的文字编码，请另存为 UTF-8 或 Excel 后重试');
+    const headerRow = parsed.headerRowIndex;
+    const header = parsed.rows[headerRow] ?? [];
+    const tagCol = findColumn(header, TAG_HEADERS);
+    if (tagCol === null) throw new TagListError('TAG_LIST_NO_TAG_COLUMN', '没有找到位号列：请确认点表有一列标题是「位号」或「Tag」');
+    const descCol = findColumn(header, DESC_HEADERS.filter(name => headerKey(header[tagCol]) !== name));
+    const unitCol = findColumn(header, UNIT_HEADERS);
+    const fieldCol = findColumn(header, FIELD_HEADERS);
+
+    const existingFieldCount = this.fields(code).length;
+    const allExisting = this.database.prepare('SELECT field_code, process_code FROM field_dictionary').all() as Array<{
+      field_code: string;
+      process_code: string | null;
+    }>;
+    const existingByExact = new Map<string, string | null>();
+    const existingByLower = new Map<string, { field_code: string; process_code: string | null }>();
+    for (const item of allExisting) {
+      existingByExact.set(item.field_code, item.process_code ?? null);
+      existingByLower.set(item.field_code.toLowerCase(), { field_code: item.field_code, process_code: item.process_code ?? null });
+    }
+
+    const seenInFile = new Set<string>();
+    const rows: TagListDraftRow[] = [];
+    const exampleRow = retainedHandoverExampleRow(parsed, ['tag-register']);
+
+    for (let r = headerRow + 1; r < parsed.rows.length; r++) {
+      if (r === exampleRow) continue;
+      const cells = parsed.rows[r];
+      const tag = text(cells[tagCol]);
+      if (!tag) continue;
+      const description = descCol === null ? null : (text(cells[descCol]) || null);
+      const unit = unitCol === null ? null : (text(cells[unitCol]) || null);
+      const explicitCode = fieldCol === null ? '' : text(cells[fieldCol]);
+      const rawCode = this.sanitizeDraftFieldCode(explicitCode || tag);
+      if (!rawCode) continue;
+
+      const fieldName = description || tag;
+      let proposedCode = rawCode;
+      let namespaced = false;
+      let status: TagListDraftRowStatus = 'READY';
+      let note: string | null = '新建后标记为「本机草稿 · 待分类」，默认不可直接外发';
+
+      const exactOwner = existingByExact.has(rawCode)
+        ? { field_code: rawCode, process_code: existingByExact.get(rawCode) ?? null }
+        : existingByLower.get(rawCode.toLowerCase());
+
+      if (exactOwner) {
+        if (exactOwner.process_code === code) {
+          proposedCode = exactOwner.field_code;
+          status = 'EXISTING_IN_PROCESS';
+          note = '本工艺字典已存在该字段编码，跳过重复新建';
+        } else {
+          // 严守 field_code 全局唯一与当前工艺作用域：绝不覆盖其他工艺或共享全局字段
+          const scopedCode = `${code}__${rawCode}`.slice(0, 128);
+          const scopedOwner = existingByExact.has(scopedCode)
+            ? { field_code: scopedCode, process_code: existingByExact.get(scopedCode) ?? null }
+            : existingByLower.get(scopedCode.toLowerCase());
+          if (!scopedOwner) {
+            proposedCode = scopedCode;
+            namespaced = true;
+            note = exactOwner.process_code
+              ? `编码 ${rawCode} 已被工艺 ${exactOwner.process_code} 占用，已自动命名空间化为 ${scopedCode}`
+              : `编码 ${rawCode} 已被全局共享字典占用，已自动命名空间化为 ${scopedCode}`;
+          } else if (scopedOwner.process_code === code) {
+            proposedCode = scopedOwner.field_code;
+            namespaced = true;
+            status = 'EXISTING_IN_PROCESS';
+            note = `本工艺已存在命名空间字段 ${scopedOwner.field_code}，跳过重复新建`;
+          } else {
+            proposedCode = scopedCode;
+            namespaced = true;
+            status = 'CONFLICT_GLOBAL';
+            note = `字段编码 ${rawCode} 及命名空间编码 ${scopedCode} 均被占用，请调整点表编码后重试`;
+          }
+        }
+      }
+
+      const fileKey = proposedCode.toLowerCase();
+      if (status === 'READY' && seenInFile.has(fileKey)) {
+        status = 'DUPLICATE_IN_FILE';
+        note = `点表内存在重复字段编码 ${proposedCode}，仅保留首次出现行`;
+      } else if (status === 'READY') {
+        seenInFile.add(fileKey);
+      }
+
+      rows.push({
+        row: r + 1,
+        tag,
+        raw_field_code: rawCode,
+        proposed_field_code: proposedCode,
+        field_name: fieldName,
+        unit,
+        outbound_status: DEFAULT_LOCAL_DRAFT_OUTBOUND_STATUS,
+        outbound_status_label: DEFAULT_LOCAL_DRAFT_OUTBOUND_LABEL,
+        area_label: UNGROUPED_AREA_LABEL,
+        namespaced,
+        status,
+        note,
+      });
+    }
+
+    return {
+      mode: 'BOOTSTRAP_DICT_DRAFT',
+      file_name: path.basename(filePath),
+      process_code: code,
+      existing_field_count: existingFieldCount,
+      columns: {
+        header_row: headerRow + 1,
+        tag: text(header[tagCol]),
+        description: descCol === null ? null : text(header[descCol]),
+        unit: unitCol === null ? null : text(header[unitCol]),
+        field_code: fieldCol === null ? null : text(header[fieldCol]),
+      },
+      rows,
+      summary: {
+        total: rows.length,
+        ready: rows.filter(r => r.status === 'READY').length,
+        namespaced: rows.filter(r => r.status === 'READY' && r.namespaced).length,
+        duplicate_in_file: rows.filter(r => r.status === 'DUPLICATE_IN_FILE').length,
+        existing_in_process: rows.filter(r => r.status === 'EXISTING_IN_PROCESS').length,
+        conflict_global: rows.filter(r => r.status === 'CONFLICT_GLOBAL').length,
+      },
+      will_create_directed_edges: false,
+      default_outbound_status: DEFAULT_LOCAL_DRAFT_OUTBOUND_STATUS,
+      default_outbound_label: DEFAULT_LOCAL_DRAFT_OUTBOUND_LABEL,
+    };
+  }
+
+  /**
+   * OPT-13：人工确认预览后，将点表草稿落库至目标工艺字典。
+   * - 新建字段默认标记「本机草稿 · 待分类」，绝不写入允许外发的 field_classification；
+   * - 不按单位强推 variable_role / is_manipulable；
+   * - 绝不生成任何 cp_graph_edges 有向边；
+   * - 可选顺带将位号对应发布至本工艺 PLANT_TAG_LIST 档案，供后续报表自动匹配。
+   */
+  async commitDictionaryDraft(
+    input: TagListDraftCommitInput,
+    actor: SourceProfileActor,
+  ): Promise<TagListDraftCommitResult> {
+    const code = String(input.process_code ?? '').trim();
+    if (!code) throw new TagListError('TAG_LIST_PROCESS_REQUIRED', '请先选择或填写目标工艺编码');
+    const processName = String(input.process_name || '').trim() || code;
+    const preview = await this.previewDictionaryDraft(input.file_path, code);
+    const selectedSet = Array.isArray(input.selected_rows) && input.selected_rows.length > 0
+      ? new Set(input.selected_rows)
+      : null;
+    const targetRows = preview.rows.filter(row => row.status === 'READY' && (!selectedSet || selectedSet.has(row.row)));
+    if (targetRows.length === 0) {
+      throw new TagListError('TAG_LIST_DRAFT_EMPTY', '没有可建立字典草稿的有效测点行');
+    }
+
+    const now = new Date().toISOString();
+    const createdCodes: string[] = [];
+
+    this.database.transaction(() => {
+      // 1. 确保目标工艺存在于 process_defs
+      this.database.prepare(`
+        INSERT OR IGNORE INTO process_defs
+          (process_code, process_name, industry, is_builtin, sort_order)
+        VALUES (?, ?, 'custom', 0, 50)
+      `).run(code, processName);
+
+      // 2. 逐条写入 field_dictionary（严守全局唯一与当前工艺作用域，绝不写 field_classification，绝不建有向边）
+      const checkExists = this.database.prepare('SELECT field_code, process_code FROM field_dictionary WHERE field_code = ?');
+      const insertField = this.database.prepare(`
+        INSERT INTO field_dictionary
+          (field_code, field_name, unit, data_type, field_category, standard_field_type,
+           sensitivity_level, masking_required, constraint_type, description, aliases_json,
+           process_code, created_at, updated_at)
+        VALUES (?, ?, ?, 'number', 'process', NULL, 'medium', 0, 'soft', ?, ?, ?, ?, ?)
+      `);
+
+      for (const row of targetRows) {
+        const collision = checkExists.get(row.proposed_field_code) as { field_code: string; process_code: string | null } | undefined;
+        if (collision) {
+          throw new TagListError(
+            'TAG_LIST_FIELD_CODE_CONFLICT',
+            `字段编码 ${row.proposed_field_code} 已存在（归属工艺：${collision.process_code ?? '全局共享'}），已阻断写入`,
+          );
+        }
+        const aliases = row.tag !== row.proposed_field_code ? JSON.stringify([row.tag]) : null;
+        insertField.run(
+          row.proposed_field_code,
+          row.field_name,
+          row.unit,
+          `由点表建立（${DEFAULT_LOCAL_DRAFT_OUTBOUND_LABEL}）`,
+          aliases,
+          code,
+          now,
+          now,
+        );
+        createdCodes.push(row.proposed_field_code);
+      }
+
+      auditRepository.writeAuditLog({
+        action_code: 'TAG_LIST_DICT_DRAFT_CREATED',
+        action_target_type: 'process',
+        action_target_uuid: code,
+        operator_name: actor.operatorName || '系统',
+        detail_json: JSON.stringify({
+          process_code: code,
+          process_name: processName,
+          file_name: preview.file_name,
+          created_fields: createdCodes.length,
+          created_field_codes: createdCodes.slice(0, 100),
+          created_edges: 0,
+          default_outbound_status: DEFAULT_LOCAL_DRAFT_OUTBOUND_STATUS,
+        }),
+      });
+    })();
+
+    industrialQuantityService.clearCache();
+
+    // 若来源档案服务已就绪且未显式关闭，顺带发布位号映射，后续报表导入直接自动命中
+    let mappingRevision: number | null = null;
+    if (input.publish_tag_mappings !== false && this.sourceProfiles && this.mappingRevisions) {
+      try {
+        const pub = await this.publish({ file_path: input.file_path, process_code: code, choices: [] }, actor);
+        mappingRevision = pub.mapping_revision;
+      } catch {
+        // 位号映射发布失败不影响字典草稿本身已原子落库
+      }
+    }
+
+    return {
+      process_code: code,
+      process_name: processName,
+      created_fields: createdCodes.length,
+      created_field_codes: createdCodes,
+      skipped_rows: preview.rows.length - createdCodes.length,
+      created_edges: 0,
+      default_outbound_status: DEFAULT_LOCAL_DRAFT_OUTBOUND_STATUS,
+      default_outbound_label: DEFAULT_LOCAL_DRAFT_OUTBOUND_LABEL,
+      mapping_revision: mappingRevision,
+    };
   }
 
   currentProfile(processCode: string): SourceProfileView | null {

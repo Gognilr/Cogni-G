@@ -89,6 +89,7 @@ export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
   'historian:triageDroppedFile': { auth: 'login', entity: 'system' },
   'historian:profileSummaryTable': { auth: 'login', entity: 'system' },
   'historian:importSummaryTable': { auth: 'login', entity: 'system', audit: 'SUMMARY_TABLE_IMPORTED' },
+  'historian:createDraftTaskFromSummaryRow': { auth: 'login', entity: 'system', audit: 'SUMMARY_ROW_DRAFT_CREATED' },
   'task:autoRouteCdpr': { auth: 'login', entity: 'task', audit: 'CDPR_AUTO_ROUTED' },
   'task:generateLocalEngineReport': { auth: 'login', entity: 'task' },
   // Batch 2（P1）：探索轨 ML（EXPLORATORY_ONLY）与就地补填 r
@@ -100,6 +101,8 @@ export const IPC_POLICIES: Readonly<Record<string, IpcPolicy>> = Object.freeze({
   'graph:batchUpsertFields': { auth: 'login', stepUp: 'session', capabilityOp: 'graph.edit', entity: 'system', audit: 'DICT_BATCH_UPDATED' },
   'rule:applyInlineBoundaryUpdate': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'rule.expression.edit', entity: 'system', audit: 'BOUNDARY_INLINE_UPDATED' },
   'rule:dryRunBoundaryOnRecentTasks': { auth: 'login', entity: 'system' },
+  // B2-2（OPT-12）：外发预览就地一键批量将未分级字段设为 B 类脱敏外发（强制二次验密）
+  'field:quickClassifyOutboundB': { auth: 'admin', stepUp: 'single_use', capabilityOp: 'field:quickClassifyOutboundB', entity: 'system', audit: 'FIELD_CLASSIFICATION_QUICK_SET_B' },
 });
 
 /**
@@ -173,6 +176,7 @@ export const HIGH_RISK_OPS = new Set([
   'audit:deleteDesensitizationRule', // 问题#14①：删除脱敏规则（影响数据外发脱敏，需二次确认）
   'audit:manageStrategyTemplate',
   'audit:upsertRuleForField',
+  'field:quickClassifyOutboundB',    // B2-2（OPT-12）：外发预览就地一键批量设为 B 类脱敏外发（一次性二次验密）
   'lab.verifier.manage',
   'workbook.review.manage', // 独立于导入、生产职责与普通设置
   'mapping.change.approve', // R59 approval is not an import grant; single-use token.
@@ -280,6 +284,7 @@ export const ALWAYS_STEP_UP_OPS: ReadonlySet<string> = new Set([
   'audit:deleteDesensitizationRule', // 删脱敏规则＝此后外发不再脱敏
   'audit:manageStrategyTemplate',    // 修改或删除外发脱敏策略模板
   'audit:upsertRuleForField',
+  'field:quickClassifyOutboundB',    // 外发预览就地批量将未分级字段设为 B 类脱敏外发（任何档位均须二次验密）
 
   // ③ 改变全局安全/证据边界
   'settings.securityProfile.switch',

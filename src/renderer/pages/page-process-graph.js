@@ -11,7 +11,12 @@ var _pgGraph = null;          // 当前 X6 Graph 实例（重新渲染时先 dis
 var _pgSelectedNodeId = window.GwFeatureModules.processGraphState.get('selectedNodeId'); // 当前选中的节点 ID
 // V6.2 W5：Shift+点击形成子图选择；最终创建仍由主进程按快照/ACL 重算。
 var _pgEditMode = window.GwFeatureModules.processGraphState.get('editMode');      // 是否处于编辑模式（Phase 5.3）
-var _pgUndoStack = [];        // 撤销栈，每项 { type, data }，最多 20 步
+var _pgUndoStack = [];        // 撤销栈，每项 { type, nodeId, ... }，最多 20 步
+var _pgRedoStack = [];        // 重做栈，每项 { type, nodeId, ... }，最多 20 步
+var _pgSearchMatches = [];    // 画布搜索命中的节点 ID 列表
+var _pgSearchIndex = -1;      // 当前定位的命中索引
+var _pgSearchHighlightTimer = null;
+var _pgSearchHighlightPrev = null; // { nodeId, stroke, strokeWidth }
 var _pgPendingChanges = {};   // 待保存变更 Map { nodeId: { x, y, display_name, ... } }
 var _pgCtxMenu = null;        // 右键菜单 DOM 元素（只保留一个）
 // 阶段 A：当前选中的工艺过滤（''=全量）
@@ -162,6 +167,10 @@ window['leave_page-process-graph'] = function () {
   _pgSelectedNodeId = null;
   _pgEditMode = false;
   _pgUndoStack = [];
+  _pgRedoStack = [];
+  _pgClearSearchHighlight();
+  _pgSearchMatches = [];
+  _pgSearchIndex = -1;
   _pgPendingChanges = {};
   // 离开工艺组态中心 → 清除会话级编辑 token（用户要求：停留期间验证一次即可，
   // 离开后重入需重新验证）。函数定义在下方，这里通过 window 引用调用以规避声明顺序。
@@ -287,6 +296,10 @@ async function renderProcessGraph() {
   // 与离页钩子同口径复位（旧的待保存变更指向已销毁的单元，本就无法再保存）。
   _pgEditMode = false;
   _pgUndoStack = [];
+  _pgRedoStack = [];
+  _pgClearSearchHighlight();
+  _pgSearchMatches = [];
+  _pgSearchIndex = -1;
   _pgPendingChanges = {};
   document.removeEventListener('keydown', _pgKeyHandler);
   _pgOverlaySnapshotId = null;
@@ -340,6 +353,15 @@ async function renderProcessGraph() {
           'style="font-size:calc(11px * var(--font-scale));padding:2px 8px;margin-left:4px">' + t('设为默认') + '</button>' +
         '<button class="btn btn-outline btn-sm cg-btn-spotlight" ' + gwAction('pg.toggleDictWorkbench') + ' style="font-size:calc(11px * var(--font-scale));padding:2px 10px;margin-left:4px">' + t('字典宽表 / 导表生图') + '</button>' +
         '<button class="btn btn-outline btn-sm cg-btn-spotlight" ' + gwAction('pg.openWideNodeDrawer') + ' style="font-size:calc(11px * var(--font-scale));padding:2px 10px;margin-left:4px">' + t('宽屏 4-Tab 详情') + '</button>' +
+        // B2-5（OPT-14）：画布节点/位号搜索定位控件
+        '<span data-pg-view-modes="run,config" data-pg-view-display="inline-flex" style="display:inline-flex;align-items:center;gap:4px;margin-left:6px;white-space:nowrap">' +
+          '<input id="pgCanvasSearchInput" type="search" class="form-input" placeholder="' + t('搜索节点名或位号…') + '" aria-label="' + t('搜索节点名或位号') + '" ' +
+            gwAction.on('input', 'pg.canvasSearchInput') + ' ' +
+            'style="width:160px;font-size:calc(11px * var(--font-scale));padding:2px 8px;height:26px;box-sizing:border-box">' +
+          '<button class="btn btn-outline btn-sm" id="pgCanvasSearchBtn" ' + gwAction('pg.canvasSearch') + ' title="' + t('定位匹配节点') + '" style="font-size:calc(11px * var(--font-scale));padding:2px 8px">' + t('定位') + '</button>' +
+          '<button class="btn btn-outline btn-sm" id="pgCanvasSearchNextBtn" ' + gwAction('pg.canvasSearchNext') + ' title="' + t('切换下一个匹配节点') + '" style="font-size:calc(11px * var(--font-scale));padding:2px 6px">' + t('下一个') + '</button>' +
+          '<span id="pgCanvasSearchCount" role="status" aria-live="polite" style="font-size:calc(10px * var(--font-scale));color:var(--color-text-muted,#5C6A7F);min-width:28px"></span>' +
+        '</span>' +
         '<div style="flex:1"></div>' +
         // 只读模式工具
         '<div id="pgReadTools" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;row-gap:6px">' +
@@ -383,6 +405,7 @@ async function renderProcessGraph() {
         // 编辑模式工具（默认隐藏）
         '<div id="pgEditTools" data-pg-view-modes="config" data-pg-edit-only="true" style="display:none;gap:6px;align-items:center;flex-wrap:wrap;row-gap:6px">' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.undo') + ' title="' + t('撤销 (Ctrl+Z)') + '" id="pgUndoBtn">' + t('↩ 撤销') + '</button>' +
+          '<button class="btn btn-outline btn-sm" ' + gwAction('pg.redo') + ' title="' + t('重做 (Ctrl+Y)') + '" id="pgRedoBtn">' + t('↪ 重做') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.toggleStencil') + ' title="' + t('显示/隐藏组件坞') + '" id="pgStencilToggleBtn">' + t('组件坞') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.addNodeDialog') + ' title="' + t('手动添加节点（对话框）') + '">' + t('＋ 节点') + '</button>' +
           '<button class="btn btn-outline btn-sm" ' + gwAction('pg.openCodeRuleEditor') + ' title="' + t('配置位号自动生成规则') + '" style="display:inline-flex;align-items:center;gap:6px">' + icon('settings',{size:12}) + ' ' + t('编号规则') + '</button>' +
@@ -519,6 +542,15 @@ async function renderProcessGraph() {
     _pgCanvasWrap.addEventListener('dragover', pgCanvasDragOver);
     _pgCanvasWrap.addEventListener('drop', pgCanvasDrop);
     _pgCanvasWrap.addEventListener('dragleave', pgCanvasDragLeave);
+  }
+  var _pgSearchInputEl = document.getElementById('pgCanvasSearchInput');
+  if (_pgSearchInputEl) {
+    _pgSearchInputEl.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        window.pgCanvasSearch(ev.shiftKey ? -1 : 1);
+      }
+    });
   }
 
   // 等 DOM 稳定后初始化 X6
@@ -1710,6 +1742,28 @@ async function _pgSelectNode(nodeId) {
   // Z1 按钮普查：DXF 预览里的候选节点还没入库（没有 node_id），不能给它渲染属性保存、测点绑定、
   // 开始周期等写操作——点下去只会得到「node_id 不能为空」。只提示先确认入库。
   if (_pgDxfCandidateNodes.some(function (c) { return c.temp_id === nodeId; })) {
+    var candObj = _pgDxfCandidateNodes.find(function (c) { return c.temp_id === nodeId; }) || nd;
+    var blockNameText = candObj.block_name || nd.block_name || '';
+    var labelSource = candObj.label_source || nd.label_source || 'block_name';
+    var nodeCodeText = candObj.node_code || nd.node_code || '';
+    var suggestedTexts = Array.isArray(candObj.suggested_texts) ? candObj.suggested_texts : [];
+    var suggestedHtml = suggestedTexts.length
+      ? '<div style="margin-top:12px;padding:8px;border:1px dashed var(--color-border-base,rgba(255,255,255,0.14));border-radius:6px">' +
+          '<div style="font-size:calc(11px * var(--font-scale));font-weight:600;color:var(--warning,#F59E0B);margin-bottom:4px">' +
+            t('邻近自由文本建议（仅作人工参考，未自动应用）') + '</div>' +
+          suggestedTexts.map(function (st, idx) {
+            return '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 0;border-top:1px solid rgba(255,255,255,0.06)">' +
+              '<div style="min-width:0;flex:1">' +
+                '<div style="font-size:calc(11px * var(--font-scale));color:var(--color-text-primary,#DDE3EC);word-break:break-all">' + escapeHtml(st.text || '') + '</div>' +
+                '<div style="font-size:calc(10px * var(--font-scale));color:var(--text-muted)">' +
+                  escapeHtml(st.entity_type || 'TEXT') + ' · ' + escapeHtml(st.layer || '0') + ' · ' + t('距离') + ' ' + escapeHtml(String(st.distance != null ? st.distance : '—')) +
+                '</div>' +
+              '</div>' +
+              '<button class="btn btn-outline btn-xs" ' + gwAction('pg.dxfApplySuggestedText', nodeId, idx) + '>' + t('采用') + '</button>' +
+            '</div>';
+          }).join('') +
+        '</div>'
+      : '';
     inner.innerHTML =
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">' +
         '<span style="font-size:calc(13px * var(--font-scale));font-weight:600;color:var(--color-text-primary,#DDE3EC)">' +
@@ -1719,6 +1773,11 @@ async function _pgSelectNode(nodeId) {
       '<div style="font-size:calc(12px * var(--font-scale));line-height:1.7;color:var(--color-text-regular,#94A1B5)">' +
         t('该节点来自 DXF 图纸预览，尚未写入图谱。请先点击上方「确认入库」，入库后才能编辑属性、绑定测点或开始操作周期。') +
       '</div>' +
+      '<div style="margin-top:8px;font-size:calc(11px * var(--font-scale));color:var(--text-muted);display:flex;flex-direction:column;gap:2px">' +
+        '<div>' + t('命名来源：') + escapeHtml(labelSource === 'attrib' ? t('块内 ATTRIB 属性') : t('图块名称')) + '</div>' +
+        (blockNameText ? '<div>' + t('原始块名：') + escapeHtml(blockNameText) + '</div>' : '') +
+        (nodeCodeText ? '<div>' + t('识别位号：') + escapeHtml(nodeCodeText) + '</div>' : '') +
+      '</div>' +
       '<div style="margin-top:12px">' +
         '<label style="display:block;font-size:calc(10px * var(--font-scale));color:var(--text-muted);margin-bottom:2px">' + t('候选节点名称') + '</label>' +
         '<input class="form-input" id="pgDxfCandName" maxlength="80" value="' + escapeHtml(nd.display_name || '') + '">' +
@@ -1726,7 +1785,8 @@ async function _pgSelectNode(nodeId) {
           '<button class="btn btn-outline btn-xs" ' + gwAction('pg.dxfRenameCandidate', nodeId) + '>' + t('改名') + '</button>' +
           '<button class="btn btn-outline btn-xs" style="color:var(--danger,#E11D48);border-color:var(--danger,#E11D48)" ' + gwAction('pg.dxfRemoveCandidate', nodeId) + '>' + t('剔除此候选') + '</button>' +
         '</div>' +
-      '</div>';
+      '</div>' +
+      suggestedHtml;
     var candPanel = document.getElementById('pgDetailPanel');
     if (candPanel) candPanel.style.width = '300px';
     return;
@@ -2187,7 +2247,9 @@ window.pgEnterEditMode = async function () {
 
   _pgEditMode = true;
   _pgUndoStack = [];
+  _pgRedoStack = [];
   _pgPendingChanges = {};
+  _pgUpdateUndoRedoButtons();
 
   // 切换 X6 交互模式：允许拖动节点（X6 v2 用 options.interacting，兼容 v1 setInteracting）
   _pgSetInteracting({
@@ -2212,9 +2274,11 @@ window.pgEnterEditMode = async function () {
     var prevX = nd.x != null ? nd.x : pos.x;
     var prevY = nd.y != null ? nd.y : pos.y;
 
-    // 推入撤销栈
-    _pgUndoStack.push({ type: 'move', nodeId: node.id, prevX: prevX, prevY: prevY });
+    // 推入撤销栈（新编辑操作清空重做栈）
+    _pgUndoStack.push({ type: 'move', nodeId: node.id, prevX: prevX, prevY: prevY, nextX: pos.x, nextY: pos.y });
     if (_pgUndoStack.length > 20) _pgUndoStack.shift();
+    _pgRedoStack = [];
+    _pgUpdateUndoRedoButtons();
 
     // 更新节点 data 记录新坐标
     node.setData(Object.assign({}, nd, { x: pos.x, y: pos.y }));
@@ -2284,7 +2348,9 @@ window.pgExitEditMode = function () {
 function _pgLeaveEditMode() {
   _pgEditMode = false;
   _pgUndoStack = [];
+  _pgRedoStack = [];
   _pgPendingChanges = {};
+  _pgUpdateUndoRedoButtons();
   // 注：不在此清除 token 缓存。用户要求"停留在工艺组态中心期间验证一次即可"，
   // 切换画布只读/编辑模式不应让会话 token 失效；token 仅在「离开本页面」时清除
   // （见 app.js navigateTo 中对 _pgClearEditTokenCache 的调用）。
@@ -2556,6 +2622,7 @@ window.pgSaveChanges = async function () {
   var failCount = 0;
   var savedNodes = new Set();
   var priorUndo = new Set(_pgUndoStack);
+  var priorRedo = new Set(_pgRedoStack);
   for (var i = 0; i < nodeIds.length; i++) {
     var nid = nodeIds[i];
     if (!_pgPendingChanges[nid]) continue;
@@ -2578,6 +2645,8 @@ window.pgSaveChanges = async function () {
 
   // 只清理服务端已接受的保存项；其他节点失败时，可继续编辑/撤销并重试。
   _pgUndoStack = _pgUndoStack.filter(function (op) { return !savedNodes.has(op.nodeId) || !priorUndo.has(op); });
+  _pgRedoStack = _pgRedoStack.filter(function (op) { return !savedNodes.has(op.nodeId) || !priorRedo.has(op); });
+  _pgUpdateUndoRedoButtons();
   if (failCount === 0) {
     showToast(t('图谱变更已保存（') + nodeIds.length + t(' 个节点）'), 'success');
   } else {
@@ -2588,43 +2657,216 @@ window.pgSaveChanges = async function () {
   if (saveBtn) { saveBtn.disabled = false; saveBtn.innerHTML = icon('save', { size: 13 }) + ' ' + t('保存变更'); }
 };
 
-// ── 撤销 ───────────────────────────────────────────────────────────────────
+function _pgUpdateUndoRedoButtons() {
+  var undoBtn = document.getElementById('pgUndoBtn');
+  var redoBtn = document.getElementById('pgRedoBtn');
+  if (undoBtn) {
+    undoBtn.disabled = _pgUndoStack.length === 0;
+    undoBtn.style.opacity = _pgUndoStack.length === 0 ? '0.5' : '';
+  }
+  if (redoBtn) {
+    redoBtn.disabled = _pgRedoStack.length === 0;
+    redoBtn.style.opacity = _pgRedoStack.length === 0 ? '0.5' : '';
+  }
+}
+
+function _pgClearSearchHighlight() {
+  if (_pgSearchHighlightTimer) {
+    clearTimeout(_pgSearchHighlightTimer);
+    _pgSearchHighlightTimer = null;
+  }
+  if (_pgSearchHighlightPrev && _pgGraph) {
+    var prevCell = _pgGraph.getCellById(_pgSearchHighlightPrev.nodeId);
+    if (prevCell && typeof prevCell.attr === 'function') {
+      try {
+        prevCell.attr('body/stroke', _pgSearchHighlightPrev.stroke);
+        prevCell.attr('body/strokeWidth', _pgSearchHighlightPrev.strokeWidth);
+      } catch (_) { /* ignore */ }
+    }
+  }
+  _pgSearchHighlightPrev = null;
+}
+
+function _pgHighlightCanvasNode(cell) {
+  _pgClearSearchHighlight();
+  if (!cell || typeof cell.attr !== 'function') return;
+  var origStroke = cell.attr('body/stroke');
+  var origWidth = cell.attr('body/strokeWidth');
+  _pgSearchHighlightPrev = {
+    nodeId: cell.id,
+    stroke: origStroke != null ? origStroke : '#334155',
+    strokeWidth: origWidth != null ? origWidth : 1.5,
+  };
+  try {
+    cell.attr('body/stroke', '#F59E0B');
+    cell.attr('body/strokeWidth', 3.5);
+  } catch (_) { /* ignore */ }
+  _pgSearchHighlightTimer = setTimeout(function () {
+    _pgClearSearchHighlight();
+  }, 1800);
+}
+
+function _pgCollectSearchMatches(rawQuery) {
+  var q = String(rawQuery || '').trim().toLowerCase();
+  if (!q || !_pgGraph || typeof _pgGraph.getNodes !== 'function') return [];
+  var nodes = _pgGraph.getNodes() || [];
+  var hits = [];
+  for (var i = 0; i < nodes.length; i++) {
+    var cell = nodes[i];
+    var nd = (typeof cell.getData === 'function' ? cell.getData() : {}) || {};
+    var name = String(nd.display_name || nd.node_name || '').toLowerCase();
+    var code = String(nd.node_code || '').toLowerCase();
+    var id = String(nd.node_id || cell.id || '').toLowerCase();
+    if (name.indexOf(q) !== -1 || code.indexOf(q) !== -1 || id.indexOf(q) !== -1) {
+      hits.push(cell.id);
+    }
+  }
+  return hits;
+}
+
+window.pgCanvasSearchInput = function () {
+  var inp = document.getElementById('pgCanvasSearchInput');
+  var cnt = document.getElementById('pgCanvasSearchCount');
+  var q = inp ? String(inp.value || '').trim() : '';
+  if (!q) {
+    _pgSearchMatches = [];
+    _pgSearchIndex = -1;
+    _pgClearSearchHighlight();
+    if (cnt) cnt.textContent = '';
+    return;
+  }
+  _pgSearchMatches = _pgCollectSearchMatches(q);
+  _pgSearchIndex = -1;
+  if (cnt) cnt.textContent = _pgSearchMatches.length ? ('0/' + _pgSearchMatches.length) : '0/0';
+};
+
+window.pgCanvasSearch = function (stepDelta) {
+  var inp = document.getElementById('pgCanvasSearchInput');
+  var cnt = document.getElementById('pgCanvasSearchCount');
+  var q = inp ? String(inp.value || '').trim() : '';
+  if (!q) {
+    _pgSearchMatches = [];
+    _pgSearchIndex = -1;
+    if (cnt) cnt.textContent = '';
+    showToast(t('请输入要搜索的节点名称或物理位号'), 'info');
+    return;
+  }
+  if (!_pgGraph) {
+    showToast(t('画布尚未就绪，请稍候重试'), 'info');
+    return;
+  }
+  var hits = _pgCollectSearchMatches(q);
+  _pgSearchMatches = hits;
+  if (hits.length === 0) {
+    _pgSearchIndex = -1;
+    _pgClearSearchHighlight();
+    if (cnt) cnt.textContent = '0/0';
+    showToast(t('未找到匹配的工艺节点或位号：') + q, 'info');
+    return;
+  }
+  var delta = typeof stepDelta === 'number' && stepDelta !== 0 ? stepDelta : 1;
+  if (_pgSearchIndex < 0) _pgSearchIndex = 0;
+  else _pgSearchIndex = (_pgSearchIndex + delta + hits.length) % hits.length;
+
+  var targetId = hits[_pgSearchIndex];
+  var cell = _pgGraph.getCellById(targetId);
+  if (!cell) return;
+  if (cnt) cnt.textContent = (_pgSearchIndex + 1) + '/' + hits.length;
+  _pgSelectedNodeId = targetId;
+  if (window.GwFeatureModules && window.GwFeatureModules.processGraphState) {
+    window.GwFeatureModules.processGraphState.set('selectedNodeId', targetId);
+  }
+  if (typeof _pgGraph.centerCell === 'function') _pgGraph.centerCell(cell);
+  else if (typeof _pgGraph.scrollToCell === 'function') _pgGraph.scrollToCell(cell);
+  _pgHighlightCanvasNode(cell);
+};
+
+// ── 撤销与重做 ──────────────────────────────────────────────────────────────
 window.pgUndo = function () {
   if (_pgUndoStack.length === 0) { showToast(t('没有可撤销的操作'), 'info'); return; }
   var op = _pgUndoStack.pop();
-  if (!_pgGraph || !_pgPendingChanges[op.nodeId]) return;
+  if (!_pgGraph) { _pgUpdateUndoRedoButtons(); return; }
 
   if (op.type === 'move') {
     var node = _pgGraph.getCellById(op.nodeId);
     if (node) {
+      var curPos = node.getPosition();
+      var nextX = op.nextX != null ? op.nextX : curPos.x;
+      var nextY = op.nextY != null ? op.nextY : curPos.y;
       node.setPosition(op.prevX, op.prevY);
       var nd = node.getData() || {};
       node.setData(Object.assign({}, nd, { x: op.prevX, y: op.prevY }));
-      if (_pgPendingChanges[op.nodeId]) {
-        _pgPendingChanges[op.nodeId].x = op.prevX;
-        _pgPendingChanges[op.nodeId].y = op.prevY;
-      }
+      if (!_pgPendingChanges[op.nodeId]) _pgPendingChanges[op.nodeId] = {};
+      _pgPendingChanges[op.nodeId].x = op.prevX;
+      _pgPendingChanges[op.nodeId].y = op.prevY;
+      _pgRedoStack.push({ type: 'move', nodeId: op.nodeId, prevX: op.prevX, prevY: op.prevY, nextX: nextX, nextY: nextY });
+      if (_pgRedoStack.length > 20) _pgRedoStack.shift();
     }
   } else if (op.type === 'rename') {
     var rnode = _pgGraph.getCellById(op.nodeId);
     if (rnode) {
       var rnd = rnode.getData() || {};
+      var nextName = op.nextName != null ? op.nextName : rnd.display_name;
       var _rndPrev = Object.assign({}, rnd, { display_name: op.prevName });
       rnode.setData(_rndPrev);
       _pgSetNodeLabel(rnode, _pgNodeLabelText(_rndPrev));
-      if (_pgPendingChanges[op.nodeId]) {
-        _pgPendingChanges[op.nodeId].displayName = op.prevName;
-      }
+      if (!_pgPendingChanges[op.nodeId]) _pgPendingChanges[op.nodeId] = {};
+      _pgPendingChanges[op.nodeId].displayName = op.prevName;
+      _pgRedoStack.push({ type: 'rename', nodeId: op.nodeId, prevName: op.prevName, nextName: nextName });
+      if (_pgRedoStack.length > 20) _pgRedoStack.shift();
     }
   }
 
   _pgRefreshSaveBtn();
+  _pgUpdateUndoRedoButtons();
+};
+
+window.pgRedo = function () {
+  if (_pgRedoStack.length === 0) { showToast(t('没有可重做的操作'), 'info'); return; }
+  var op = _pgRedoStack.pop();
+  if (!_pgGraph) { _pgUpdateUndoRedoButtons(); return; }
+
+  if (op.type === 'move') {
+    var node = _pgGraph.getCellById(op.nodeId);
+    if (node && op.nextX != null && op.nextY != null) {
+      node.setPosition(op.nextX, op.nextY);
+      var nd = node.getData() || {};
+      node.setData(Object.assign({}, nd, { x: op.nextX, y: op.nextY }));
+      if (!_pgPendingChanges[op.nodeId]) _pgPendingChanges[op.nodeId] = {};
+      _pgPendingChanges[op.nodeId].x = op.nextX;
+      _pgPendingChanges[op.nodeId].y = op.nextY;
+      _pgUndoStack.push({ type: 'move', nodeId: op.nodeId, prevX: op.prevX, prevY: op.prevY, nextX: op.nextX, nextY: op.nextY });
+      if (_pgUndoStack.length > 20) _pgUndoStack.shift();
+    }
+  } else if (op.type === 'rename') {
+    var rnode = _pgGraph.getCellById(op.nodeId);
+    if (rnode && op.nextName != null) {
+      var rnd = rnode.getData() || {};
+      var _rndNext = Object.assign({}, rnd, { display_name: op.nextName });
+      rnode.setData(_rndNext);
+      _pgSetNodeLabel(rnode, _pgNodeLabelText(_rndNext));
+      if (!_pgPendingChanges[op.nodeId]) _pgPendingChanges[op.nodeId] = {};
+      _pgPendingChanges[op.nodeId].displayName = op.nextName;
+      _pgUndoStack.push({ type: 'rename', nodeId: op.nodeId, prevName: op.prevName, nextName: op.nextName });
+      if (_pgUndoStack.length > 20) _pgUndoStack.shift();
+    }
+  }
+
+  _pgRefreshSaveBtn();
+  _pgUpdateUndoRedoButtons();
 };
 
 var _pgKeyHandler = function (e) {
-  if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
+  var tag = e.target && e.target.tagName ? String(e.target.tagName).toUpperCase() : '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target && e.target.isContentEditable)) return;
+  var key = String(e.key || '').toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && key === 'z') {
     e.preventDefault();
-    pgUndo();
+    if (e.shiftKey) pgRedo();
+    else pgUndo();
+  } else if ((e.ctrlKey || e.metaKey) && key === 'y') {
+    e.preventDefault();
+    pgRedo();
   }
 };
 
@@ -2940,8 +3182,10 @@ window.pgCtxRename = function (nodeId) {
     if (!_pgPendingChanges[nodeId]) _pgPendingChanges[nodeId] = {};
     _pgPendingChanges[nodeId].displayName = newName;
 
-    _pgUndoStack.push({ type: 'rename', nodeId: nodeId, prevName: prevName });
+    _pgUndoStack.push({ type: 'rename', nodeId: nodeId, prevName: prevName, nextName: newName });
     if (_pgUndoStack.length > 20) _pgUndoStack.shift();
+    _pgRedoStack = [];
+    _pgUpdateUndoRedoButtons();
     _pgRefreshSaveBtn();
   }, nd.display_name || '');
 };
@@ -2973,6 +3217,8 @@ window.pgCtxDeleteNode = function (nodeId) {
       // Q-104：删除节点已即时写库（含测点绑定），不入撤销栈（确认框已写明不可撤销）
       delete _pgPendingChanges[nodeId];
       _pgUndoStack = _pgUndoStack.filter(function (op) { return op.nodeId !== nodeId; });
+      _pgRedoStack = _pgRedoStack.filter(function (op) { return op.nodeId !== nodeId; });
+      _pgUpdateUndoRedoButtons();
       _pgRefreshSaveBtn();
       showToast(t('节点已删除'), 'success');
     } catch (e) {
@@ -3577,8 +3823,21 @@ function _pgShowDxfConfirmBanner(nodeCount, edgeCount) {
 function _pgDxfClearPendingState() {
   _pgPendingChanges = {};
   _pgUndoStack = [];
+  _pgRedoStack = [];
+  _pgUpdateUndoRedoButtons();
   if (typeof _pgRefreshSaveBtn === 'function') _pgRefreshSaveBtn();
 }
+
+/** B2-5（OPT-14）：人工点击采用邻近自由文本建议，不自动覆写。 */
+window.pgDxfApplySuggestedText = function (tempId, idx) {
+  var cand = _pgDxfCandidateNodes.find(function (c) { return c.temp_id === tempId; });
+  var list = cand && Array.isArray(cand.suggested_texts) ? cand.suggested_texts : [];
+  var item = list[Number(idx)];
+  if (!item || !item.text) return;
+  var input = document.getElementById('pgDxfCandName');
+  if (input) input.value = item.text;
+  window.pgDxfRenameCandidate(tempId);
+};
 
 /** Q-149：候选节点改名（画布标签与候选清单同步；确认入库时以画布为准）。 */
 window.pgDxfRenameCandidate = function (tempId) {
@@ -3666,7 +3925,7 @@ window.pgDxfConfirmImport = async function () {
       x:               Math.round(pos.x),
       y:               Math.round(pos.y),
       z:               n.z || 0,
-      node_code:       null,
+      node_code:       cellData.node_code || n.node_code || null,
       parent_area_code: null,
     });
   });
@@ -4149,6 +4408,9 @@ window.pgInspectorUnbindMetric = async function(nodeId, fieldCode) {
     }
     showToast(t('已解绑 ') + fieldCode, 'success');
     await _pgLoadInspectorMetrics(nodeId);
+    if (window.PgWideNodeDrawer && typeof window.PgWideNodeDrawer.refreshMetrics === 'function') {
+      await window.PgWideNodeDrawer.refreshMetrics(nodeId);
+    }
   } catch (e) { showToast(t('解绑失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
 
@@ -4670,6 +4932,9 @@ window.pgInspectorBindField = async function(nodeId, fieldCode) {
     window._pgFilterFieldPicker(nodeId);
     // 刷新属性栏测点列表
     await _pgLoadInspectorMetrics(nodeId);
+    if (window.PgWideNodeDrawer && typeof window.PgWideNodeDrawer.refreshMetrics === 'function') {
+      await window.PgWideNodeDrawer.refreshMetrics(nodeId);
+    }
     showToast(t('已绑定 ') + fieldCode, 'success');
     // 若有"已绑定其他节点"警告，给出提示
     if (res.data && res.data.alreadyBoundNodes && res.data.alreadyBoundNodes.length > 0) {
@@ -4693,6 +4958,9 @@ window.pgPickerUnbindField = async function(nodeId, fieldCode) {
     window._pgFilterFieldPicker(nodeId);
     // 刷新属性栏测点列表
     await _pgLoadInspectorMetrics(nodeId);
+    if (window.PgWideNodeDrawer && typeof window.PgWideNodeDrawer.refreshMetrics === 'function') {
+      await window.PgWideNodeDrawer.refreshMetrics(nodeId);
+    }
     showToast(t('已解绑 ') + fieldCode, 'success');
   } catch (e) { showToast(t('解绑失败：') + gwApiErr(e, t('未知错误')), 'error'); }
 };
@@ -4877,6 +5145,12 @@ async function pgOnProcessFilterChange(val) {
   _pgClearReplayPanel();
   _pgClearRootCausePath();
   _pgCurrentProcessCode = val || '';
+  _pgUndoStack = [];
+  _pgRedoStack = [];
+  _pgClearSearchHighlight();
+  _pgSearchMatches = [];
+  _pgSearchIndex = -1;
+  _pgUpdateUndoRedoButtons();
   _pgUpdateSetDefaultBtnState();
   await _pgLoadAndRender();
   // 切换工艺后重算区域／工段的可见范围；保留历史未归属标记。
@@ -7314,13 +7588,19 @@ async function _pgDictLoadPropCorr() {
   _pgDictRenderPropCorrPanel();
 }
 
-function _pgOpenWideDrawerForSelected() {
+async function _pgOpenWideDrawerForSelected() {
   if (!window.PgWideNodeDrawer) return;
   var cell = (_pgGraph && _pgSelectedNodeId) ? _pgGraph.getCellById(_pgSelectedNodeId) : null;
   var node = (cell && typeof cell.getData === 'function') ? cell.getData() : null;
   if (!node || !node.node_id) {
     if (typeof showToast === 'function') showToast(t('请先在画布上点击选中一个工艺节点'), 'info');
     return;
+  }
+  if (!Array.isArray(_pgAreaDefs) || _pgAreaDefs.length === 0 || !Array.isArray(_pgStageDefs) || _pgStageDefs.length === 0) {
+    try { await _pgLoadAreaStageDefs(); } catch (_) { /* 降级使用现有缓存 */ }
+  }
+  if (!Array.isArray(_pgEquipClassList) || _pgEquipClassList.length === 0) {
+    try { await _pgLoadEquipClasses(); } catch (_) { /* 降级使用现有缓存 */ }
   }
   var connected = [];
   try {
@@ -7342,7 +7622,14 @@ function _pgOpenWideDrawerForSelected() {
     });
   } catch (e) { /* ignore edge read failure */ }
   window.PgWideNodeDrawer.open(node, {
+    processCode: _pgCurrentProcessCode || node.process_code || '',
+    areas: _pgAreaDefs,
+    stages: _pgStageDefs,
+    equipClasses: _pgEquipClassList,
     edges: connected,
+    getEditToken: function () { return _pgRequestEditToken(); },
+    onOpenMetricPicker: function (nodeId) { return pgInspectorOpenMetricPicker(nodeId); },
+    onMetricsChanged: function (nodeId) { _pgLoadInspectorMetrics(nodeId); },
     onSaved: function () { if (typeof pgReload === 'function') pgReload(); },
     onOpenDict: function () {
       var btn = document.querySelector('[data-action="pg.toggleDictWorkbench"]');
@@ -7399,6 +7686,9 @@ gwRegisterActions({
     }
   },
   'pg.openWideNodeDrawer': function () { _pgOpenWideDrawerForSelected(); },
+  'pg.canvasSearchInput': function () { window.pgCanvasSearchInput(); },
+  'pg.canvasSearch': function () { window.pgCanvasSearch(1); },
+  'pg.canvasSearchNext': function () { window.pgCanvasSearch(1); },
   'pg.returnToEditor': function () { pgReturnToEditor(); },
   'pg.fitView': function () { pgFitView(); },
   'pg.zoomIn': function () { pgZoomIn(); },
@@ -7417,6 +7707,7 @@ gwRegisterActions({
   'pg.enterEditMode': function () { pgEnterEditMode(); },
   'pg.exitEditMode': function () { pgExitEditMode(); },
   'pg.undo': function () { pgUndo(); },
+  'pg.redo': function () { pgRedo(); },
   'pg.toggleStencil': function () { pgToggleStencil(); },
   'pg.addNodeDialog': function () { pgAddNodeDialog(); },
   'pg.doAddNodeFromDialog': function () { window._pgDoAddNodeFromDialog(); },
@@ -7460,6 +7751,7 @@ gwRegisterActions({
   'pg.dxfConfirmImport': function () { pgDxfConfirmImport(); },
   'pg.dxfRenameCandidate': function (tempId) { pgDxfRenameCandidate(tempId); },
   'pg.dxfRemoveCandidate': function (tempId) { pgDxfRemoveCandidate(tempId); },
+  'pg.dxfApplySuggestedText': function (tempId, idx) { window.pgDxfApplySuggestedText(tempId, idx); },
 
   // ── 测点标定 / 绑定 ─────────────────────────────────────────────────────
   'pg.metricInspectState': function (nodeId, fieldCode, processCode) { return pgMetricInspectState(nodeId, fieldCode, processCode); },

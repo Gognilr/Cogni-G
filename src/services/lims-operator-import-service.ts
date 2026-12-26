@@ -23,7 +23,13 @@ import {
   AutomaticMappingDecisionService,
   AutomaticMappingError,
 } from './automatic-mapping-decision-service';
-import { limsFileAdapter, type LabItemMapping, type LimsMappedResult } from './file-adapters';
+import {
+  limsFileAdapter,
+  type IndustrialValueCategory,
+  type LabItemMapping,
+  type LimsMappedResult,
+  type LimsTableFormat,
+} from './file-adapters';
 import { limsImportService, LimsImportError, type LimsImportResult, type LimsImportInput } from './lims-import-service';
 import { MappingRevisionService } from './mapping-revision-service';
 import {
@@ -38,6 +44,8 @@ export interface LimsOperatorPreview {
   fileName: string;
   fileSha256: string;
   adapterKind: 'lims';
+  /** B1-5：自动识别的化验表形态（lims-long / lims-wide） */
+  limsFormat?: LimsTableFormat;
   headerRowIndex: number;
   sheetName: null;
   /** 给操作员看的文件概况（人话计数，不含内部标识） */
@@ -46,6 +54,12 @@ export interface LimsOperatorPreview {
     itemCount: number;
     sampleCount: number;
     timeRange: { from: string | null; to: string | null };
+    /** B1-5 / B2-3：保留的原值缺失与工业特殊值/半定量标记数（不静默转 0） */
+    missingMarkerCount?: number;
+    /** B2-3：按工业五类特殊值大类汇总的计数（未检出/检出限、坏点、超量程、带不确定度、百分比） */
+    specialValueCounts?: Partial<Record<IndustrialValueCategory, number>>;
+    /** B1-5：宽表缺方法号/审核状态降级记为 UNVERIFIED 的记录数 */
+    degradedRecordCount?: number;
   };
   warnings: string[];
   /** 与时序预览同形，面板可复用同一套「识别摘要 / 逐项确认」渲染 */
@@ -113,6 +127,7 @@ export class LimsOperatorImportService {
       fileName: path.basename(filePath),
       fileSha256: parsed.sha256,
       adapterKind: 'lims',
+      limsFormat: validation.format,
       headerRowIndex: parsed.headerRowIndex,
       sheetName: null,
       summary: {
@@ -125,14 +140,43 @@ export class LimsOperatorImportService {
             to: range.to === null || row.sampledAt > range.to ? row.sampledAt : range.to,
           }), { from: null as string | null, to: null as string | null })
           : { from: null, to: null },
+        ...(probe && (validation.format === 'lims-wide' || probe.missingMarkers.length > 0) ? {
+          missingMarkerCount: probe.missingMarkers.length,
+        } : {}),
+        ...(probe?.specialValueCounts && Object.keys(probe.specialValueCounts).length > 0 ? {
+          specialValueCounts: probe.specialValueCounts,
+        } : {}),
+        ...(probe && validation.format === 'lims-wide' ? {
+          degradedRecordCount: probe.degradedRecords,
+        } : {}),
       },
-      warnings: validation.warnings,
+      warnings: [...validation.warnings],
     };
     const code = String(processCode ?? '').trim();
     if (!code) return blocked(base, '请选择本次文件所属工艺', 'AUTOMAP_PREVIEW_UNSAFE');
     const duplicate = duplicateImportPreview(db, parsed.sha256, code);
     if (duplicate) return { ...base, duplicate, automaticMapping: { status: 'READY', layout:'table', plan:null, blockReason:null, errorCode:null } };
     if (!validation.ok || !probe) return blocked(base, validation.errors.join('；'), 'LIMS_SCHEMA_INVALID');
+    if (validation.format === 'lims-wide') {
+      base.warnings = [...base.warnings,
+        `已自动识别为化验宽表（lims-wide）并逆透视展开为 ${probe.unmapped.length} 条记录（${probe.unmappedItemCounts.length} 个指标）`];
+      if (probe.degradedRecords > 0) {
+        base.warnings = [...base.warnings,
+          `有 ${probe.degradedRecords} 条记录缺少方法号或审核状态，已按 UNVERIFIED 降级保留`];
+      }
+    }
+    if (probe.missingMarkers.length > 0) {
+      const catText: string[] = [];
+      const sc = probe.specialValueCounts ?? {};
+      if (sc.below_lod) catText.push(`未检出/检出限 ${sc.below_lod} 处`);
+      if (sc.sensor_fault) catText.push(`传感器/采集坏点 ${sc.sensor_fault} 处`);
+      if (sc.out_of_range) catText.push(`超量程 ${sc.out_of_range} 处`);
+      if (sc.uncertain_reading) catText.push(`带不确定度读数 ${sc.uncertain_reading} 处`);
+      if (sc.percent) catText.push(`百分比量纲值 ${sc.percent} 处`);
+      const detailText = catText.length > 0 ? `（含${catText.join('、')}）` : '（如 <LOD、ND、空值）';
+      base.warnings = [...base.warnings,
+        `保留了 ${probe.missingMarkers.length} 处空值或工业特殊值/半定量标记${detailText}，不会静默转成 0 或作为精确读数入库`];
+    }
     // V6.9 R40：无效 / 信息不全的记录不再整份阻断，预览里如实告知「这些不会导入」，其余照常确认与导入。
     if (probe.badRows > 0 || probe.incompleteRecords > 0) {
       base.warnings = [...base.warnings,
@@ -235,7 +279,8 @@ export class LimsOperatorImportService {
     const parsed = await limsFileAdapter.parseLocalFile(input.filePath);
     input.operatorEvidence?.assertCurrent();
     if (parsed.sha256 !== preview.fileSha256) throw new LimsImportError('LIMS_FILE_CHANGED', '预览后化验文件已变化，请重新预览确认');
-    const groups = groupItems(limsFileAdapter.mapFields(parsed, new Map()).unmapped);
+    const validation = limsFileAdapter.validateSchema(parsed);
+    const groups = groupItems(limsFileAdapter.mapFields(parsed, new Map(), { validation }).unmapped);
     const mappings: Record<string, LabItemMapping> = {};
     const ignoredItems: string[] = [];
     for (const decision of plan.decisions) {

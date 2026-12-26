@@ -199,6 +199,8 @@ contextBridge.exposeInMainWorld('api', {
     getByCode: (fieldCode: string) => ipcRenderer.invoke('field:getByCode', fieldCode),
     setClassification: (params: unknown) => ipcRenderer.invoke('field:setClassification', params),
     batchSet: (items: unknown[]) => ipcRenderer.invoke('field:batchSet', items),
+    quickClassifyOutboundB: (input: unknown, capabilityToken?: string) =>
+      ipcRenderer.invoke('field:quickClassifyOutboundB', input, capabilityToken),
     markEconomicConfidential: () => ipcRenderer.invoke('field:markEconomicConfidential'),
     deleteClassification: (fieldCode: string) => ipcRenderer.invoke('field:deleteClassification', fieldCode),
     toggleClassificationEnabled: (fieldCode: string, enabled: boolean) => ipcRenderer.invoke('field:toggleClassificationEnabled', fieldCode, enabled),
@@ -297,7 +299,7 @@ contextBridge.exposeInMainWorld('api', {
     upsertEquipmentClass:  (params: unknown, token?: string)    => ipcRenderer.invoke('graph:upsertEquipmentClass', params, token),
     deleteEquipmentClass:  (classCode: string, token?: string)  => ipcRenderer.invoke('graph:deleteEquipmentClass', classCode, token),
     /** Batch 3（P2）：类 Excel 字典宽表批量原子保存 */
-    batchUpsertFields:     (input: { items: unknown[] }, token?: string) => ipcRenderer.invoke('graph:batchUpsertFields', input, token),
+    batchUpsertFields:     (input: { process_code?: string | null; items: unknown[] }, token?: string) => ipcRenderer.invoke('graph:batchUpsertFields', input, token),
     /** Batch 4D（P4-6）：选择并解析字典台账 Excel/CSV（只读预览） */
     pickAndParseDictFile:  (input?: unknown)                             => ipcRenderer.invoke('graph:pickAndParseDictFile', input),
     /** Batch 4D（P4-7）：按台账一键自动排版生成新流程图 */
@@ -381,6 +383,8 @@ contextBridge.exposeInMainWorld('api', {
     profileSummaryTable: (input: { filePath: string; sheetName?: string; headerRowIndex?: number }) => ipcRenderer.invoke('historian:profileSummaryTable', input),
     /** Batch 1（P0）：确认导入自由历史汇总表 */
     importSummaryTable: (input: { filePath: string; sheetName?: string; headerRowIndex?: number; processCode?: string; batchName?: string; columns: Array<{ index: number; header: string; zone: 'input' | 'outcome' | 'ignored'; role?: string; unit?: string | null; fieldCode?: string | null }> }) => ipcRenderer.invoke('historian:importSummaryTable', input),
+    /** B1-4（OPT-02）：自由汇总表显式选行转正式任务草稿 */
+    createDraftTaskFromSummaryRow: (input: { filePath: string; sheetName?: string; headerRowIndex?: number; selectedRowNumber: number; processCode: string; sampleTime: string; sourceLabel: string; taskName?: string; objective?: string; selectedColumns: Array<{ index: number; header: string; zone: 'input' | 'outcome'; unit: string; fieldCode?: string | null }> }) => ipcRenderer.invoke('historian:createDraftTaskFromSummaryRow', input),
   },
   desensitization: {
     previewFull: (taskId: number) => ipcRenderer.invoke('desensitization:previewFull', taskId),
@@ -496,6 +500,8 @@ contextBridge.exposeInMainWorld('api', {
     pickFile: () => ipcRenderer.invoke('tagList:pickFile'),
     preview: (input: unknown) => ipcRenderer.invoke('tagList:preview', input),
     publish: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('tagList:publish', input, capabilityToken),
+    previewDraft: (input: unknown) => ipcRenderer.invoke('tagList:previewDraft', input),
+    commitDraft: (input: unknown, capabilityToken: string) => ipcRenderer.invoke('tagList:commitDraft', input, capabilityToken),
   },
   sourceProfile: {
     receiptColumnMappings: (input: unknown) => ipcRenderer.invoke('sourceProfile:receiptColumnMappings', input),
@@ -586,10 +592,22 @@ contextBridge.exposeInMainWorld('api', {
     autoDetectPython: () => ipcRenderer.invoke('ml:autoDetectPython'),
     getBundleStatus: () => ipcRenderer.invoke('ml:getBundleStatus'),
     buildExe: () => ipcRenderer.invoke('ml:buildExe'),
-    /** Batch 2（P1）：探索轨 ML（EXPLORATORY_ONLY 隔离通道）与就地补填重复性限 r */
-    exploratoryOverview: (processCode?: string) => ipcRenderer.invoke('ml:exploratoryOverview', processCode ? { processCode } : {}),
-    exploratoryWhatIf: (input: { processCode?: string; inputs: Record<string, number>; targetValue?: number }) => ipcRenderer.invoke('ml:exploratoryWhatIf', input),
-    exploratorySimilar: (input: { processCode?: string; inputs: Record<string, number>; topK?: number }) => ipcRenderer.invoke('ml:exploratorySimilar', input),
+    /** Batch 2（P1）+ v1.1 B1-3：探索轨 ML（EXPLORATORY_ONLY 隔离通道）与就地补填重复性限 r */
+    exploratoryOverview: (input?: string | { processCode?: string; targetName?: string; includeNullProcess?: boolean }) =>
+      ipcRenderer.invoke(
+        'ml:exploratoryOverview',
+        typeof input === 'string'
+          ? (input ? { processCode: input } : {})
+          : (input && typeof input === 'object'
+            ? {
+                ...(input.processCode ? { processCode: input.processCode } : {}),
+                ...(input.targetName ? { targetName: input.targetName } : {}),
+                ...(typeof input.includeNullProcess === 'boolean' ? { includeNullProcess: input.includeNullProcess } : {}),
+              }
+            : {}),
+      ),
+    exploratoryWhatIf: (input: { processCode?: string; inputs: Record<string, number>; targetValue?: number; targetName?: string; includeNullProcess?: boolean }) => ipcRenderer.invoke('ml:exploratoryWhatIf', input),
+    exploratorySimilar: (input: { processCode?: string; inputs: Record<string, number>; topK?: number; targetName?: string; includeNullProcess?: boolean }) => ipcRenderer.invoke('ml:exploratorySimilar', input),
     saveRepeatabilityR: (input: { processCode: string; fieldCode: string; rValue: number; unit?: string | null; note?: string | null }) => ipcRenderer.invoke('ml:saveRepeatabilityR', input),
   },
   batchAlignment: {

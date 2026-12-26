@@ -272,11 +272,14 @@ function auditProvenanceBlocked(d: Database.Database, missing: string[]): void {
 }
 
 export class TaskContextBuilder {
-  build(taskDetail: TaskDetail, options?: { omitBackgroundEvidence?: boolean }): TaskContextPackage {
+  build(taskDetail: TaskDetail, options?: { omitBackgroundEvidence?: boolean; database?: Database.Database }): TaskContextPackage {
     const t = taskDetail.task;
     // M10：整包共用一个证据窗解析结果——事件时间线与历史统计包必须站在同一时间轴上，
     // 否则同一个包里会出现「按 A 时间段取的事件」配「按 B 时间段取的分位数」。
-    const evidenceWindow = resolveTaskEvidenceWindow(t.id);
+    let evidenceWindow: TaskEvidenceWindow = { start: null, end: null, source: 'none', derived: false };
+    try {
+      evidenceWindow = resolveTaskEvidenceWindow(t.id);
+    } catch { /* 无默认全局库或精简测试库时按无证据窗处理 */ }
 
     const contextPkg: TaskContextPackage = {
       task_summary: {
@@ -352,7 +355,7 @@ export class TaskContextBuilder {
         grade_result: p.grade_result,
         unit: p.unit,
       })),
-      layer6_constraint_boundary: this.buildConstraintBoundary(taskDetail),
+      layer6_constraint_boundary: this.buildConstraintBoundary(taskDetail, options?.database),
       event_timeline: this.buildEventTimeline(taskDetail.task.id, evidenceWindow),
       data_quality: this.buildDataQuality(taskDetail.task.id),
       lag_config: this.buildLagConfig(new Set([
@@ -364,7 +367,7 @@ export class TaskContextBuilder {
       // TabLLM 式语义摘要：把关键异常信号转成自然语言句，提升 LLM 少样本理解力（报告 §5.1）
       semantic_summary: this.buildSemanticSummary(taskDetail, evidenceWindow),
       // 结构因果拓扑：脱敏后的物料/能量/控制流向，供 LLM 沿真实流向反推根因（报告 §2.1/§6）
-      causal_topology: this.buildCausalTopology(t.process_code || null, t.id),
+      causal_topology: this.buildCausalTopology(t.process_code || null, t.id, options?.database),
     };
 
     switch (t.task_type as TaskType) {
@@ -398,7 +401,10 @@ export class TaskContextBuilder {
     // P0-A3：工况相位上下文（与 ML 训练侧 ml:trainFromArchived 严格同列名：
     // cycle_phase_hours / run_length_days）。顶层字段，供 _extract_feature_row 提特征 +
     // LLM 自然语言感知半连续过程相位。无周期/无健康基准时对应键缺省，不注入空块。
-    const cc = cycleRepository.getCycleContext(t.cycle_id, t.cycle_phase_hours);
+    let cc: ReturnType<typeof cycleRepository.getCycleContext> = {};
+    try {
+      cc = cycleRepository.getCycleContext(t.cycle_id, t.cycle_phase_hours);
+    } catch { /* 无周期表或精简测试库时跳过 */ }
     if (Object.keys(cc).length > 0) {
       const parts: string[] = [];
       if (cc.cycle_type != null) {
@@ -447,11 +453,15 @@ export class TaskContextBuilder {
 
     // G6：派生字段注入（is_computed=1 的字段，evaluate compute_expr）。
     // 只读操作，不修改原有层级，以 computed_fields 块追加到上下文包末尾。
-    this.injectComputedFields(contextPkg, taskDetail);
+    this.injectComputedFields(contextPkg, taskDetail, options?.database);
 
     // O1b：外发路径来源白名单——为可外发字段挂**脱敏后**的 OutboundProvenance
     // （质量等级/值性质/核验状态三维 + 泛化 source_class），真实位号/系统名永不进入外发对象。
-    this.attachOutboundProvenance(contextPkg);
+    this.attachOutboundProvenance(contextPkg, options?.database);
+
+    // V1.1 OPT-03：同工艺未绑图字典字段作为无拓扑约束普通工艺参数参与单机分析，
+    // 显式标注“未入图、跳过拓扑/物料衡算校核”语义标记，绝不伪造图谱拓扑关系。
+    this.annotateUnboundFields(contextPkg, taskDetail, options?.database);
 
     // V7.0 W3-4 底座：后台增强证据（物料衡算 / 反推 / 灵敏度 …）由异步入口在 build() 之前
     // `await analysisEnrichmentService.ensure()` 落库；这里只同步读当前输入哈希的 READY 行，
@@ -465,6 +475,114 @@ export class TaskContextBuilder {
   }
 
   /**
+   * V1.1 OPT-03：识别任务中属于当前工艺（或无工艺归属且未绑定其他工艺）但尚未绑定当前工艺图谱节点的字段，
+   * 在对应测点与顶层 `topology_check_summary` / `semantic_summary` 上显式标注“未入图、跳过拓扑/物料衡算校核”，
+   * 绝不为未入图字段伪造图谱节点或边；跨工艺字段绝不作为本工艺未绑图参数放行。
+   */
+  private annotateUnboundFields(
+    contextPkg: TaskContextPackage,
+    taskDetail: TaskDetail,
+    explicitDb?: Database.Database,
+  ): void {
+    try {
+      const db = explicitDb ?? getDatabase();
+      const hasDict = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='field_dictionary'").get();
+      const hasNodes = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cp_graph_nodes'").get();
+      const hasNodeMetrics = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cp_graph_node_metrics'").get();
+      if (!hasDict) return;
+
+      const processCode = (taskDetail.task.process_code || '').trim() || null;
+      const taskFields = this.collectTaskFieldCodes(contextPkg);
+      if (taskFields.size === 0) return;
+
+      const boundInCurrent = new Set<string>();
+      const boundInOther = new Set<string>();
+      if (hasNodes) {
+        if (hasNodeMetrics) {
+          const rows = db.prepare(`
+            SELECT nm.field_code, n.process_code
+            FROM cp_graph_node_metrics nm
+            JOIN cp_graph_nodes n ON n.node_id = nm.node_id
+            WHERE n.is_active = 1
+          `).all() as Array<{ field_code: string; process_code: string | null }>;
+          for (const row of rows) {
+            if (!row.field_code) continue;
+            if (!processCode || row.process_code === processCode) boundInCurrent.add(row.field_code);
+            else if (row.process_code !== null) boundInOther.add(row.field_code);
+          }
+        }
+        const linkedRows = db.prepare(`
+          SELECT linked_field_code AS field_code, process_code
+          FROM cp_graph_nodes
+          WHERE is_active = 1 AND linked_field_code IS NOT NULL AND linked_field_code != ''
+        `).all() as Array<{ field_code: string; process_code: string | null }>;
+        for (const row of linkedRows) {
+          if (!row.field_code) continue;
+          if (!processCode || row.process_code === processCode) boundInCurrent.add(row.field_code);
+          else if (row.process_code !== null) boundInOther.add(row.field_code);
+        }
+      }
+
+      const unboundSet = new Set<string>();
+      const readDict = db.prepare('SELECT field_code, process_code FROM field_dictionary WHERE field_code = ?');
+      for (const code of taskFields) {
+        if (boundInCurrent.has(code)) continue;
+        const dictRow = readDict.get(code) as { field_code: string; process_code: string | null } | undefined;
+        if (!dictRow) continue;
+        // 严格跨工艺安全边界：明确属于其他工艺或仅绑定在其他工艺图谱上的字段绝不作为本工艺未绑图参数接纳
+        if (processCode && dictRow.process_code !== null && dictRow.process_code !== processCode) continue;
+        if (processCode && dictRow.process_code === null && boundInOther.has(code)) continue;
+        unboundSet.add(code);
+      }
+
+      if (unboundSet.size === 0) return;
+
+      const note = '未入图、跳过拓扑/物料衡算校核';
+      const mark = (fieldCode: unknown, target: Record<string, unknown>): void => {
+        if (typeof fieldCode !== 'string' || !unboundSet.has(fieldCode)) return;
+        target.graph_unbound = true;
+        target.topology_check_skipped = true;
+        target.topology_check_note = note;
+      };
+
+      const l2 = contextPkg.layer2_raw_material as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(l2)) for (const mat of l2) {
+        const ms = mat.metrics as Array<Record<string, unknown>> | undefined;
+        if (Array.isArray(ms)) for (const m of ms) mark(m.field_code, m);
+      }
+      const l3 = contextPkg.layer3_process_dynamic as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(l3)) for (const area of l3) {
+        const stages = area.stages as Array<Record<string, unknown>> | undefined;
+        if (Array.isArray(stages)) for (const st of stages) {
+          const units = st.units as Array<Record<string, unknown>> | undefined;
+          if (Array.isArray(units)) for (const u of units) {
+            const ms = u.metrics as Array<Record<string, unknown>> | undefined;
+            if (Array.isArray(ms)) for (const m of ms) mark(m.field_code, m);
+          }
+        }
+      }
+      const l4 = contextPkg.layer4_intermediate as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(l4)) for (const r of l4) mark(r.result_code, r);
+      const l5 = contextPkg.layer5_product_quality as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(l5)) for (const p of l5) mark(p.field_code, p);
+
+      const unboundCodes = [...unboundSet].sort();
+      contextPkg.topology_check_summary = {
+        has_unbound_fields: true,
+        unbound_field_codes: unboundCodes,
+        skipped_checks: ['topology', 'material_balance'],
+        note: '未入图、跳过拓扑/物料衡算校核（作为无拓扑约束的普通工艺参数参与单机分析，未伪造图谱拓扑关系）',
+      };
+      if (!Array.isArray(contextPkg.semantic_summary)) contextPkg.semantic_summary = [];
+      contextPkg.semantic_summary.push(
+        `参数 ${unboundCodes.join('、')} 尚未绑定当前工艺图谱，作为无拓扑约束的普通工艺参数参与单机分析，已跳过拓扑与物料衡算校核。`,
+      );
+    } catch (e) {
+      log.warn(`[OPT-03] 未绑图字段语义标注失败（不阻断）:: ${e}`);
+    }
+  }
+
+  /**
    * O1b：外发路径来源白名单投影。为外发上下文包各层字段挂**脱敏后**的
    * OutboundProvenance 兄弟块（仅三维 + 泛化 source_class）；真实 source_tag（位号）/
    * source_system（系统名）/lineage_id/transformation_history/timestamp **永不进入外发对象**
@@ -474,9 +592,9 @@ export class TaskContextBuilder {
    * （external_send_allowed=0）字段的来源画像**一并不外发**（值都不出，来源更不出）。
    * 无血缘命中的字段不强挂（与 build() 既有零泄漏现状一致）。全程 try/catch 退化不阻断。
    */
-  private attachOutboundProvenance(contextPkg: TaskContextPackage): void {
+  private attachOutboundProvenance(contextPkg: TaskContextPackage, explicitDb?: Database.Database): void {
     try {
-      const db = getDatabase();
+      const db = explicitDb ?? getDatabase();
       const provByField = loadLatestProvenanceByField(db, {});
       if (provByField.size === 0) return;
       const blocked = this.loadExternalSendBlockedSet(db);
@@ -566,10 +684,10 @@ export class TaskContextBuilder {
    * G6：评估 field_dictionary 中 is_computed=1 的派生字段，将结果附加为 computed_fields 块。
    * 仅使用同步 DB 关联式（不依赖 ML 服务），全程 try/catch 退化空列表不阻断主流程。
    */
-  private injectComputedFields(contextPkg: TaskContextPackage, taskDetail: TaskDetail): void {
+  private injectComputedFields(contextPkg: TaskContextPackage, taskDetail: TaskDetail, explicitDb?: Database.Database): void {
     try {
       if (!taskDetail.task.process_code) return;
-      const db = getDatabase();
+      const db = explicitDb ?? getDatabase();
       const computedFields = db.prepare(
         `SELECT field_code, field_name, unit, compute_expr FROM field_dictionary
           WHERE process_code = ? AND is_computed = 1 AND compute_expr IS NOT NULL AND compute_expr != ''`
@@ -823,7 +941,11 @@ export class TaskContextBuilder {
    * 任意环节失败均静默退化为空数组，不阻断主流程。
    */
   private buildGoldenDeltaBlock(taskId: number): GoldenDeltaBlock[] {
-    return goldenBatchComparisonService.buildDeltaBlock(taskId);
+    try {
+      return goldenBatchComparisonService.buildDeltaBlock(taskId);
+    } catch {
+      return [];
+    }
   }
 
   private buildNegativeExperienceBlock(processCode: string | null, fieldCodes: Set<string>): string[] {
@@ -907,7 +1029,7 @@ export class TaskContextBuilder {
     };
   }
 
-  private buildConstraintBoundary(taskDetail: TaskDetail): unknown[] {
+  private buildConstraintBoundary(taskDetail: TaskDetail, explicitDb?: Database.Database): unknown[] {
     const constraints: unknown[] = [];
     for (const metric of taskDetail.process_metric_values) {
       if (metric.is_external_send) {
@@ -921,28 +1043,30 @@ export class TaskContextBuilder {
         });
       }
     }
-    const db = require('../main/database').getDatabase();
-    // E-1 修复：四层表 process_metric_definitions 已在 Phase 5 永久删除，
-    // 移除对其的 LEFT JOIN（死代码哑雷）。layer6 约束边界唯一来源为 field_dictionary。
-    for (const c of constraints as Array<Record<string, unknown>>) {
-      const def = db.prepare(`
-        SELECT
-          fd.safe_range_min  AS safe_range_min,
-          fd.safe_range_max  AS safe_range_max,
-          fd.constraint_type AS constraint_type
-        FROM (SELECT ? AS fc) x
-        LEFT JOIN field_dictionary fd ON fd.field_code = x.fc
-      `).get(c.field_code) as { safe_range_min: number | null; safe_range_max: number | null; constraint_type: string | null } | undefined;
-      if (def && (def.safe_range_min !== null || def.safe_range_max !== null || def.constraint_type)) {
-        c.safe_range = { min: def.safe_range_min ?? null, max: def.safe_range_max ?? null };
-        c.constraint_type = def.constraint_type || 'soft';
+    try {
+      const db = explicitDb ?? require('../main/database').getDatabase();
+      // E-1 修复：四层表 process_metric_definitions 已在 Phase 5 永久删除，
+      // 移除对其的 LEFT JOIN（死代码哑雷）。layer6 约束边界唯一来源为 field_dictionary。
+      for (const c of constraints as Array<Record<string, unknown>>) {
+        const def = db.prepare(`
+          SELECT
+            fd.safe_range_min  AS safe_range_min,
+            fd.safe_range_max  AS safe_range_max,
+            fd.constraint_type AS constraint_type
+          FROM (SELECT ? AS fc) x
+          LEFT JOIN field_dictionary fd ON fd.field_code = x.fc
+        `).get(c.field_code) as { safe_range_min: number | null; safe_range_max: number | null; constraint_type: string | null } | undefined;
+        if (def && (def.safe_range_min !== null || def.safe_range_max !== null || def.constraint_type)) {
+          c.safe_range = { min: def.safe_range_min ?? null, max: def.safe_range_max ?? null };
+          c.constraint_type = def.constraint_type || 'soft';
+        }
       }
-    }
-    // V6.8 H19：披露有效边界 = 字典安全范围 ∩ 作用域硬规则上下界（与第二道规则同源）；无交集不出境矛盾区间。
-    const resolver = createEffectiveBoundsResolver(db, (taskDetail.task as { process_code?: string | null }).process_code);
-    for (const c of constraints as Array<Record<string, unknown>>) {
-      applyEffectiveBounds(c, resolver);
-    }
+      // V6.8 H19：披露有效边界 = 字典安全范围 ∩ 作用域硬规则上下界（与第二道规则同源）；无交集不出境矛盾区间。
+      const resolver = createEffectiveBoundsResolver(db, (taskDetail.task as { process_code?: string | null }).process_code);
+      for (const c of constraints as Array<Record<string, unknown>>) {
+        applyEffectiveBounds(c, resolver);
+      }
+    } catch { /* 精简测试库或缺失规则表时不阻断基础约束输出 */ }
     return constraints;
   }
 
@@ -1019,7 +1143,10 @@ export class TaskContextBuilder {
   }
 
   private buildDataQuality(taskId: number): { overall_score: number; flags: unknown[] } {
-    const flags = processRepository.listDataQualityFlags(taskId);
+    let flags: ReturnType<typeof processRepository.listDataQualityFlags> = [];
+    try {
+      flags = processRepository.listDataQualityFlags(taskId);
+    } catch { flags = []; }
     const total = flags.length;
     const anomalyCount = flags.filter(f => f.quality_type === 'sensor_anomaly' || f.quality_type === 'missing').length;
     let score = total > 0 ? Math.max(0, 1 - (anomalyCount / total) * 0.3) : 1.0;
@@ -1058,8 +1185,11 @@ export class TaskContextBuilder {
 
   private buildLagConfig(taskFields?: Set<string>): unknown[] {
     // SQLite 实际返回 0/1，Repository 类型为 boolean；Boolean 兼容两种运行形态。
-    const configs = processRepository.listLagConfigs().filter(c => Boolean(c.enabled)
-      && (!taskFields || (taskFields.has(c.quality_field_code) && taskFields.has(c.process_field_code))));
+    let configs: ReturnType<typeof processRepository.listLagConfigs> = [];
+    try {
+      configs = processRepository.listLagConfigs().filter(c => Boolean(c.enabled)
+        && (!taskFields || (taskFields.has(c.quality_field_code) && taskFields.has(c.process_field_code))));
+    } catch { return []; }
     return configs.map(c => ({
       quality_field: c.quality_field_code,
       process_field: c.process_field_code,
@@ -1154,11 +1284,12 @@ export class TaskContextBuilder {
    *
    * 无图谱时返回 undefined（与"图谱为空硬阻断分析"的现状一致，不产生空拓扑）。
    */
-  private buildCausalTopology(processCode: string | null, taskId?:number): TaskContextPackage['causal_topology'] {
+  private buildCausalTopology(processCode: string | null, taskId?: number, explicitDb?: Database.Database): TaskContextPackage['causal_topology'] {
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { contextRetrievalService } = require('./context-retrieval-service') as typeof import('./context-retrieval-service');
       const scoped = contextRetrievalService.retrieve({
+        database: explicitDb,
         processCode,
         allowConfigurationPreview: !processCode,
         budget: { max_nodes: 5000, max_edges: 10000 },

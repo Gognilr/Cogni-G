@@ -29,6 +29,20 @@ export interface LocalEngineReportChapter {
   metrics?: LocalEngineReportMetric[];
 }
 
+export type LocalEngineReportChartKind = 'target_vs_actual' | 'safety_range_bullet';
+
+export interface LocalEngineReportChart {
+  kind: LocalEngineReportChartKind;
+  title: string;
+  svg: string;
+  itemCount: number;
+}
+
+export interface LocalEngineReportSkippedChart {
+  kind: LocalEngineReportChartKind | 'shap_waterfall' | 'confidence_band';
+  reason: string;
+}
+
 export interface LocalEngineReport {
   taskId: number;
   taskTitle: string;
@@ -41,5 +55,7 @@ export interface LocalEngineReport {
   headline: string;
   overallStatus: LocalEngineReportStatus;
   chapters: LocalEngineReportChapter[];
+  charts?: LocalEngineReportChart[];
+  skippedCharts?: LocalEngineReportSkippedChart[];
   disclaimer: string;
 }

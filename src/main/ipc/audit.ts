@@ -28,6 +28,8 @@ import { parseIpcInput } from '../ipc-policy';
 import { complianceReportService } from '../../services/compliance-report-service';
 import { configurationChangeSetService, ConfigurationDomain } from '../../services/configuration-change-set-service';
 import { summarizeReidentificationRisk } from '../../services/reidentification-risk-service';
+import { quickClassifyUnclassifiedFieldsToB } from '../../services/outbound/outbound-policy-coverage';
+import { pendingOutboundPreviewTask, refreshOutboundPreviewApproval } from '../outbound-preview-approval';
 
 export function registerAuditHandlers(ctx: IpcContext): void {
   const industrialCode = z.string().trim().min(1).max(200).regex(/^[^\u0000-\u001f\u007f]+$/);
@@ -385,6 +387,69 @@ export function registerAuditHandlers(ctx: IpcContext): void {
       return ipcOk(result);
     } catch (e: any) {
       return ipcErr(IPC_ERROR_CODES.INTERNAL_ERROR, e.message || '字段分级设置失败');
+    }
+  });
+
+  const quickClassifyOutboundBSchema = z.object({
+    task_id: z.number().int().positive().nullable().optional(),
+    preview_id: z.string().trim().min(1).max(80).nullable().optional(),
+    field_codes: z.array(z.string().trim().min(1).max(200)).min(1).max(500),
+    note: z.string().trim().max(300).optional(),
+  }).strict();
+
+  // B2-2（OPT-12）：外发预览就地「一键批量设 B 类脱敏外发（需二次验密确认）」
+  // 遵循服务端鉴权铁律：requireAdmin + 一次性 Capability Token（ALWAYS_STEP_UP_OPS）+ 变更集快照 + 链式审计日志；
+  // 若携带当前挂起的外发 preview_id，则同步刷新覆盖率检查、策略版本指纹与挂起预览 canSend 状态。
+  ipcMain.handle('field:quickClassifyOutboundB', (event, rawInput: unknown, capabilityToken?: string) => {
+    const parsed = parseIpcInput(quickClassifyOutboundBSchema, rawInput);
+    if (!parsed.ok) return parsed.result;
+    if (ctx.mainWindowId !== null && event.sender.id !== ctx.mainWindowId) {
+      auditRepository.writeAuditLog({
+        action_code: 'IPC_UNAUTHORIZED_SENDER',
+        action_target_type: 'field_classification',
+        action_target_id: parsed.data.task_id ?? 0,
+        operator_name: 'system',
+        detail_json: JSON.stringify({ op: 'field:quickClassifyOutboundB', senderId: event.sender.id, mainWindowId: ctx.mainWindowId }),
+      });
+      return ipcErr('IPC_UNAUTHORIZED_SENDER', '非法渲染进程来源，请求已拒绝');
+    }
+    try { ctx.requireAdmin(); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    const taskId = parsed.data.task_id ?? null;
+    if (taskId !== null) {
+      try { ctx.assertEntityAccess('task', taskId, 'execute'); } catch (e) { return ipcErr('UNAUTHORIZED', (e as Error).message); }
+    }
+    const operator = actorName();
+    const capErr = consumeCapabilityOrErr(capabilityToken, 'field:quickClassifyOutboundB', {
+      targetType: taskId ? 'analysis_task' : 'field_classification',
+      targetId: taskId ?? 0,
+      operatorName: operator,
+    });
+    if (capErr) return capErr;
+    try {
+      const result = quickClassifyUnclassifiedFieldsToB({
+        task_id: taskId,
+        field_codes: parsed.data.field_codes,
+        operator_name: operator,
+        note: parsed.data.note,
+      });
+      let refreshedPreview: ReturnType<typeof refreshOutboundPreviewApproval> = null;
+      const previewId = parsed.data.preview_id ?? null;
+      if (previewId && taskId !== null && pendingOutboundPreviewTask(previewId) === taskId) {
+        refreshedPreview = refreshOutboundPreviewApproval(previewId, taskId);
+      }
+      return ipcOk({
+        ...result,
+        preview_refreshed: refreshedPreview !== null,
+        ...(refreshedPreview ? {
+          policy_version: refreshedPreview.policy_version,
+          can_send: refreshedPreview.can_send,
+          coverage_issues: refreshedPreview.coverage_issues,
+          material_balance_evidence: refreshedPreview.material_balance_evidence,
+          analysis_evidence: refreshedPreview.analysis_evidence,
+        } : {}),
+      });
+    } catch (e) {
+      return ipcErr(IPC_ERROR_CODES.INVALID_PARAM, (e as Error).message || '一键批量设 B 类失败');
     }
   });
 

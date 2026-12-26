@@ -78,6 +78,7 @@ export class CsvFileAdapter implements FileAdapter {
       // J15：把实际采用的编码回报出去——换了编码必须让人知道并能核对，不静默。
       encoding: decoded.encoding,
       encodingLossy: decoded.lossy,
+      delimiter: parsedText.delimiter,
       sheetName: null,
     };
   }

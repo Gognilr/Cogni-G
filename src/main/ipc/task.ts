@@ -43,7 +43,7 @@ import { restoreOutboundIdentityPayload } from '../../services/outbound/outbound
 import { contextRetrievalService } from '../../services/context-retrieval-service';
 import { graphRagService } from '../../services/graph-rag-service';
 import { generateLocalEngineReport } from '../../services/local-engine-report-service';
-import { inspectAndRouteCdpr } from '../../services/summary-table-profiler';
+import { inspectCdprForInPlaceCommit, recordCdprRouteReceipt } from '../../services/summary-table-profiler';
 
 export function registerTaskHandlers(ctx: IpcContext): void {
 
@@ -493,7 +493,8 @@ export function registerTaskHandlers(ctx: IpcContext): void {
   });
 
   // 接受 jsonTexts 数组（每个元素对应一个模型的返回文件），合并后一次性写库并推进状态
-  ipcMain.handle('task:receiveOfflineResult', async (_event, taskId: number, jsonTexts: string | string[], _operatorName: string) => {
+  // B1-4：抽离同源核心函数供 task:receiveOfflineResult 与 task:autoRouteCdpr 原地确认入账共用，严守单一验签与事务路径。
+  const runReceiveOfflineResult = async (taskId: number, jsonTexts: string | string[], _operatorName: string): Promise<Record<string, unknown>> => {
     ctx.assertPositiveInt(taskId, 'taskId');
     ctx.assertTaskAccess(taskId); // P0：operator 仅可向自己的任务导入离线结果
     const operatorName = opName(_operatorName); // P0：服务端权威操作者
@@ -932,7 +933,10 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       log.error(`[task:importOfflineResult] 导入失败: ${e}`);
       return { ok: false, error: '离线结果导入失败，请确认文件格式符合 CDPR1 规范' };
     }
-  });
+  };
+
+  ipcMain.handle('task:receiveOfflineResult', async (_event, taskId: number, jsonTexts: string | string[], _operatorName: string) =>
+    runReceiveOfflineResult(taskId, jsonTexts, _operatorName));
 
   // Q184-A / Q164：默认只保存审计。第四参只对本次新笔记生效，不复用历史正文。
   ipcMain.handle('task:saveLocalNotes', (_event, taskId: unknown, notes: unknown, noteType?: unknown, allowTaskModel?: unknown) => {
@@ -989,13 +993,16 @@ export function registerTaskHandlers(ctx: IpcContext): void {
     }
   });
 
-  // Batch 1（P0）：.cdpr 离线结果文件自动识别与受控归位
+  // B1-4（OPT-02）：.cdpr 离线结果文件预检 + 原地同源事务确认入账
+  // 预检（confirm=false）仅返回验签摘要、匹配任务与建议条数，绝不写库；
+  // 确认入账（confirm=true）直接调用 task.ts 同源 runReceiveOfflineResult 事务（suggestions + export_logs + task_status 原子更新），
+  // 篡改、未签名、旧格式无 raw_completion 或指纹不匹配包严格拒收且绝不登记“已入账”回执。
   const AutoRouteCdprInput = z.object({
     filePath: z.string().trim().min(1).max(1024),
     taskId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
     confirm: z.boolean().optional(),
   }).strict();
-  ipcMain.handle('task:autoRouteCdpr', (_event, input: unknown) => {
+  ipcMain.handle('task:autoRouteCdpr', async (_event, input: unknown) => {
     const parsed = parseIpcInput(AutoRouteCdprInput, input);
     if (!parsed.ok) return parsed.result;
     try {
@@ -1004,32 +1011,88 @@ export function registerTaskHandlers(ctx: IpcContext): void {
       const actorInfo = { id: actor.id, username: actor.display_name || actor.username };
       if (parsed.data.taskId) {
         ctx.assertEntityAccess('task', parsed.data.taskId, parsed.data.confirm ? 'write' : 'read');
-      } else {
-        // 未显式指定 taskId 时先做只读预检，确保自动匹配出的目标任务同样通过实体归属授权。
-        const preview = inspectAndRouteCdpr({ filePath: parsed.data.filePath, confirm: false }, actorInfo);
-        if (preview.matchedTaskId) {
-          ctx.assertEntityAccess('task', preview.matchedTaskId, parsed.data.confirm ? 'write' : 'read');
-        }
-        if (!parsed.data.confirm) {
-          return ipcOk(preview);
-        }
       }
-      const res = inspectAndRouteCdpr(parsed.data, actorInfo);
-      if (res.committed && res.matchedTaskId) {
+      const inspected = inspectCdprForInPlaceCommit({
+        filePath: parsed.data.filePath,
+        taskId: parsed.data.taskId,
+      });
+      const { rawText, ...preview } = inspected;
+      if (!parsed.data.taskId && preview.matchedTaskId) {
+        ctx.assertEntityAccess('task', preview.matchedTaskId, parsed.data.confirm ? 'write' : 'read');
+      }
+      if (!parsed.data.confirm) {
+        return ipcOk(preview);
+      }
+      if (!preview.matchedTaskId) {
+        return ipcOk({
+          ...preview,
+          committed: false,
+          committedToTask: false,
+          mode: 'rejected',
+          errorCode: 'TASK_NOT_FOUND',
+          message: '缺少目标任务 ID，无法完成入账',
+        });
+      }
+      const targetTaskId = preview.matchedTaskId;
+      ctx.assertEntityAccess('task', targetTaskId, 'write');
+      const commitRes = await runReceiveOfflineResult(targetTaskId, [rawText], actorInfo.username);
+      if (commitRes.ok !== true) {
+        const errCode = typeof commitRes.errorCode === 'string' ? commitRes.errorCode : 'OFFLINE_IMPORT_REJECTED';
+        const errMsg = typeof commitRes.errorMsg === 'string'
+          ? commitRes.errorMsg
+          : (typeof commitRes.error === 'string' ? commitRes.error : '离线结果验签或规则校验未通过，已拒收');
+        return ipcOk({
+          ...preview,
+          matchedTaskId: targetTaskId,
+          committed: false,
+          committedToTask: false,
+          mode: 'rejected',
+          errorCode: errCode,
+          message: errMsg,
+        });
+      }
+      const recCount = typeof commitRes.rec_count === 'number' ? commitRes.rec_count : preview.recommendationCount;
+      const manifestId = typeof commitRes.manifest_id === 'number' ? commitRes.manifest_id : undefined;
+      try {
+        recordCdprRouteReceipt({
+          fileName: preview.fileName,
+          taskId: targetTaskId,
+          taskCode: preview.matchedTaskCode,
+          matchedBy: preview.matchedBy,
+          recommendationCount: recCount,
+          isCdpr1: true,
+        }, actorInfo);
+      } catch (receiptErr) {
+        log.warn(`[task:autoRouteCdpr] 同源事务已提交，但补记归位回执失败: ${(receiptErr as Error).message}`);
+      }
+      try {
         auditRepository.writeAuditLog({
           action_code: 'CDPR_AUTO_ROUTED',
           action_target_type: 'task',
-          action_target_id: res.matchedTaskId,
-          action_target_uuid: res.matchedTaskCode ?? undefined,
+          action_target_id: targetTaskId,
+          action_target_uuid: preview.matchedTaskCode ?? undefined,
           operator_name: actorInfo.username,
           detail_json: JSON.stringify({
-            file_name: res.fileName,
-            matched_by: res.matchedBy,
-            recommendation_count: res.recommendationCount,
+            file_name: preview.fileName,
+            matched_by: preview.matchedBy,
+            recommendation_count: recCount,
+            manifest_id: manifestId ?? null,
+            committed_to_task: true,
           }),
         });
-      }
-      return ipcOk(res);
+      } catch { /* 审计失败不得推翻已提交的同源事务 */ }
+      return ipcOk({
+        ...preview,
+        matchedTaskId: targetTaskId,
+        committed: true,
+        committedToTask: true,
+        mode: 'committed_offline_result',
+        signatureStatus: 'verified_envelope',
+        taskStatus: 'awaiting_expert_decision',
+        recCount,
+        manifestId,
+        message: `已完成验签并原地同事务入账 ${recCount} 条建议，任务 #${targetTaskId} 已进入「待专家决策」阶段。`,
+      });
     } catch (e) {
       const code = (e as { errorCode?: string })?.errorCode || 'CDPR_ROUTE_FAILED';
       return ipcErr(code, (e as Error).message);

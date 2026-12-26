@@ -12,16 +12,33 @@ import * as path from 'path';
 import { randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
 import { safeXlsxIngestionService } from './safe-xlsx-ingestion-service';
-import { decodeTextBuffer } from './file-adapters/shared';
+import {
+  analyzeHeaderRow,
+  decodeTextBuffer,
+  describeXlsMagicIssue,
+  detectCsvDelimiter,
+  isIndustrialSpecialValue,
+  parseIndustrialValue,
+  parseNumericDetail,
+  parseStrictFiniteNumber,
+  sniffXlsBufferKind,
+  type CsvDelimiter,
+  type HeaderDetectionResult,
+  type IndustrialValueState,
+} from './file-adapters/shared';
 import type {
   CdprAutoRouteResult,
+  CdprSignatureStatus,
   DropFileCategory,
   DropSuggestedAction,
   FileTriageResult,
   SummaryColumnProfile,
   SummaryColumnRole,
   SummaryColumnZone,
+  SummaryDraftTaskInput,
+  SummaryDraftTaskResult,
   SummarySectionKind,
+  SummarySpecialValueCategory,
   SummaryTableImportConfirmInput,
   SummaryTableImportResult,
   SummaryTableProfile,
@@ -37,6 +54,38 @@ interface ParsedSheet {
   sheetName: string;
   availableSheets: string[];
   rows: string[][];
+  detectedDelimiter?: CsvDelimiter;
+  pseudoTextXls?: boolean;
+}
+
+class XlsFormatError extends Error {
+  constructor(
+    readonly errorCode: string,
+    readonly formatHint: 'biff8_xls' | 'zip_ooxml_xls' | 'html_xml_xls' | 'unknown_binary_xls',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'XlsFormatError';
+  }
+}
+
+function delimiterDisplayLabel(delimiter: CsvDelimiter): string {
+  if (delimiter === '\t') return '制表符（Tab）';
+  if (delimiter === ';') return '分号（;）';
+  return '逗号（,）';
+}
+
+function readBoundedHead(filePath: string, maxHeadBytes = 8192): Buffer {
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const stat = fs.fstatSync(fd);
+    const len = Math.min(stat.size, maxHeadBytes);
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, 0);
+    return buf;
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 export interface ProfilerDeps {
@@ -81,9 +130,10 @@ function assertLocalRegularFile(filePath: string, maxBytes: number): { realPath:
   return { realPath: trimmed, sizeBytes: lstat.size };
 }
 
-/** 轻量稳健 CSV/TSV 解析器（支持 BOM、CRLF、双引号包裹与 "" 转义）。 */
-export function parseDelimitedText(raw: string, delimiter = ','): string[][] {
+/** 轻量稳健 CSV/TSV 解析器（支持 BOM、CRLF、双引号包裹、"" 转义与带引号分隔符嗅探）。 */
+export function parseDelimitedText(raw: string, delimiter?: string): string[][] {
   const text = raw.replace(/^\uFEFF/, '');
+  const resolvedDelimiter = delimiter ?? detectCsvDelimiter(text);
   const rows: string[][] = [];
   let row: string[] = [];
   let field = '';
@@ -106,7 +156,7 @@ export function parseDelimitedText(raw: string, delimiter = ','): string[][] {
     }
     if (ch === '"') {
       inQuotes = true;
-    } else if (ch === delimiter) {
+    } else if (ch === resolvedDelimiter) {
       row.push(field.trim());
       field = '';
     } else if (ch === '\r') {
@@ -143,13 +193,37 @@ async function readTabularFile(filePath: string, sheetName?: string): Promise<Pa
   const ext = path.extname(filePath).toLowerCase();
   if (ext === '.csv' || ext === '.tsv' || ext === '.txt') {
     const { realPath } = assertLocalRegularFile(filePath, MAX_TEXT_FILE_BYTES);
-    // 复用 file-adapters/shared 的编码识别，兼容 UTF-8（含 BOM）与中文工厂常见 GBK/GB18030 CSV
+    // 复用 file-adapters/shared 的编码与带引号分隔符识别，兼容 UTF-8/GBK 与 , ; \t
     const content = decodeTextBuffer(fs.readFileSync(realPath)).text;
-    const delimiter = ext === '.tsv' ? '\t' : detectDelimiter(content);
+    const delimiter = detectCsvDelimiter(content, ext === '.tsv' ? '\t' : ',');
     const rows = parseDelimitedText(content, delimiter);
-    return { sheetName: path.basename(realPath, ext), availableSheets: [path.basename(realPath, ext)], rows };
+    return {
+      sheetName: path.basename(realPath, ext),
+      availableSheets: [path.basename(realPath, ext)],
+      rows,
+      detectedDelimiter: delimiter,
+    };
   }
-  if (ext === '.xlsx' || ext === '.xls') {
+  if (ext === '.xls') {
+    const { realPath } = assertLocalRegularFile(filePath, MAX_TEXT_FILE_BYTES);
+    const head = readBoundedHead(realPath, 8192);
+    const magicKind = sniffXlsBufferKind(head);
+    if (magicKind !== 'plain_text') {
+      const issue = describeXlsMagicIssue(magicKind);
+      throw new XlsFormatError(issue.errorCode, issue.formatHint, issue.message);
+    }
+    const content = decodeTextBuffer(fs.readFileSync(realPath)).text;
+    const delimiter = detectCsvDelimiter(content, '\t');
+    const rows = parseDelimitedText(content, delimiter);
+    return {
+      sheetName: path.basename(realPath, ext),
+      availableSheets: [path.basename(realPath, ext)],
+      rows,
+      detectedDelimiter: delimiter,
+      pseudoTextXls: true,
+    };
+  }
+  if (ext === '.xlsx') {
     assertLocalRegularFile(filePath, MAX_TEXT_FILE_BYTES);
     const parsed = await safeXlsxIngestionService.parseFile(filePath, {
       sheet: sheetName ? sheetName : 0,
@@ -168,26 +242,8 @@ async function readTabularFile(filePath: string, sheetName?: string): Promise<Pa
   throw new Error(`暂不支持的表格扩展名：${ext || '(无)'}`);
 }
 
-function detectDelimiter(content: string): string {
-  const firstLines = content.split(/\r?\n/).slice(0, 5).join('\n');
-  const commaCount = (firstLines.match(/,/g) || []).length;
-  const tabCount = (firstLines.match(/\t/g) || []).length;
-  const semiCount = (firstLines.match(/;/g) || []).length;
-  if (tabCount > commaCount && tabCount >= semiCount) return '\t';
-  if (semiCount > commaCount && semiCount > tabCount) return ';';
-  return ',';
-}
-
 function isBlankRow(row: string[]): boolean {
   return row.every(c => !c || !c.trim());
-}
-
-function nonEmptyCount(row: string[]): number {
-  let n = 0;
-  for (const c of row) {
-    if (c && c.trim()) n++;
-  }
-  return n;
 }
 
 const SUMMARY_FOOTER_RE = /^(合计|总计|小计|平均|均值|最大|最小|中位|标准差|汇总)(?:$|[\s：:，,（(]|值|行)|^(total|sum|avg|average|mean|min|max|subtotal|summary)\b/i;
@@ -198,12 +254,9 @@ const OUTCOME_RE = /(收率|产量|产率|纯度|合格率|转化率|选择性|�
 const INPUT_RE = /(温度|压力|流量|液位|配比|比例|进料|加料|投料|原料|催化剂|转速|搅拌|反应时间|停留时间|时长|开度|阀|设定|电流|电压|ph|浓度|湿度|风量|炉温|回流比|temp|temperature|pressure|flow|level|ratio|feed|catalyst|rpm|speed|duration|valve|current|voltage|conc|reflux)/i;
 const IGNORED_RE = /(备注|说明|注释|序号|编号|操作员|操作人|班次|班组|负责人|审核人|记录人|姓名|车间|日期|时间|批号|批次|炉号|锅号|釜号|remark|note|comment|operator|shift|batch|lot|index|no\.?|id|date|time|timestamp|created|updated)/i;
 
+/** 统一数值解析：严禁全局删逗号或静默剥离 %；仅放行普通有限数与标准千分位 "1,250.5"。 */
 function parseFiniteNumber(s: string): number | null {
-  const cleaned = s.replace(/,/g, '').replace(/%$/, '').trim();
-  if (!cleaned) return null;
-  if (!/^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(cleaned)) return null;
-  const n = Number(cleaned);
-  return Number.isFinite(n) ? n : null;
+  return parseStrictFiniteNumber(s);
 }
 
 function isDateLike(s: string): boolean {
@@ -220,32 +273,27 @@ function guessUnit(header: string): string | null {
   return null;
 }
 
-function detectHeaderRow(rows: string[][], explicitIndex?: number): number {
+function resolveHeaderDetection(rows: string[][], explicitIndex?: number): HeaderDetectionResult {
   if (typeof explicitIndex === 'number' && Number.isInteger(explicitIndex) && explicitIndex >= 0 && explicitIndex < rows.length) {
-    return explicitIndex;
+    return {
+      headerRowIndex: explicitIndex,
+      sourceRowNumber: explicitIndex + 1,
+      confidence: 'high',
+      needsConfirmation: false,
+      candidates: [{
+        rowIndex: explicitIndex,
+        sourceRowNumber: explicitIndex + 1,
+        score: 100,
+        preview: (rows[explicitIndex] || []).map(c => c.trim()).filter(Boolean).slice(0, 6),
+        reasons: ['用户显式指定表头行'],
+      }],
+    };
   }
-  const limit = Math.min(rows.length, 20);
-  let bestIdx = 0;
-  let bestScore = -Infinity;
-  for (let i = 0; i < limit; i++) {
-    const r = rows[i];
-    const ne = nonEmptyCount(r);
-    if (ne < 2) continue;
-    let textCells = 0;
-    let numCells = 0;
-    for (const c of r) {
-      if (!c) continue;
-      if (parseFiniteNumber(c) !== null) numCells++;
-      else textCells++;
-    }
-    const nextNe = i + 1 < rows.length ? nonEmptyCount(rows[i + 1]) : 0;
-    const score = ne * 3 + textCells * 2 - numCells * 2 + (nextNe >= Math.max(2, Math.floor(ne * 0.6)) ? 4 : 0);
-    if (score > bestScore) {
-      bestScore = score;
-      bestIdx = i;
-    }
-  }
-  return bestIdx;
+  return analyzeHeaderRow(rows, 20);
+}
+
+function detectHeaderRow(rows: string[][], explicitIndex?: number): number {
+  return resolveHeaderDetection(rows, explicitIndex).headerRowIndex;
 }
 
 function classifyFooterOrNote(row: string[], colCount: number): 'summary_footer' | 'note' | null {
@@ -368,7 +416,26 @@ function classifyColumn(header: string, dataType: SummaryColumnProfile['dataType
   return { role: 'unknown', zone: 'ignored', confidence: 0.65, reason: '未识别文本列，默认暂存以免污染建模' };
 }
 
-function buildColumnProfile(index: number, header: string, bodyValues: string[]): SummaryColumnProfile {
+function formatSpecialValueSkipReason(raw: string, state: IndustrialValueState): string {
+  if (raw === '' || state.status === 'empty') return '单元格为空';
+  if (state.status === 'percent') return '含百分号量纲，未静默剥离';
+  if (state.status === 'ambiguous_decimal_comma') return '疑似逗号小数，未静默改写';
+  if (state.status === 'below_lod' || state.status === 'not_detected') {
+    return `${state.label}，未静默转成 0 或补造精确值`;
+  }
+  if (state.status === 'sensor_fault') return '传感器/采集坏点，不可作为精确数值';
+  if (state.status === 'out_of_range') return `${state.label}，不可作为精确数值`;
+  if (state.status === 'uncertain_reading') return '带不确定度读数，未剥离不确定度作为精确标量';
+  return '非有限数值';
+}
+
+function buildColumnProfile(index: number, header: string, bodyValues: string[]): {
+  profile: SummaryColumnProfile;
+  percentExample: string | null;
+  decimalCommaExample: string | null;
+  specialCounts: Partial<Record<SummarySpecialValueCategory, number>>;
+  specialExamplesByCat: Partial<Record<SummarySpecialValueCategory, string>>;
+} {
   const total = bodyValues.length;
   const nonEmpty = bodyValues.filter(v => v !== '');
   const missingRate = total > 0 ? Number(((total - nonEmpty.length) / total).toFixed(4)) : 1;
@@ -377,12 +444,33 @@ function buildColumnProfile(index: number, header: string, bodyValues: string[])
 
   let numCount = 0;
   let dateCount = 0;
+  let specialTotal = 0;
+  let percentCount = 0;
+  let percentExample: string | null = null;
+  let decimalCommaExample: string | null = null;
+  const specialCounts: Partial<Record<SummarySpecialValueCategory, number>> = {};
+  const specialExamplesByCat: Partial<Record<SummarySpecialValueCategory, string>> = {};
+  const specialValueExamples: string[] = [];
   const nums: number[] = [];
   for (const v of nonEmpty) {
-    const n = parseFiniteNumber(v);
-    if (n !== null) {
+    const state = parseIndustrialValue(v);
+    if (state.trainable_numeric && state.value !== null) {
       numCount++;
-      nums.push(n);
+      nums.push(state.value);
+    } else if (isIndustrialSpecialValue(state)) {
+      const cat = state.category as SummarySpecialValueCategory;
+      specialTotal++;
+      specialCounts[cat] = (specialCounts[cat] ?? 0) + 1;
+      if (!specialExamplesByCat[cat]) specialExamplesByCat[cat] = v;
+      if (specialValueExamples.length < MAX_SAMPLE_VALUES && !specialValueExamples.includes(v)) {
+        specialValueExamples.push(v);
+      }
+      if (cat === 'percent') {
+        percentCount++;
+        if (!percentExample) percentExample = v;
+      }
+    } else if (state.status === 'ambiguous_decimal_comma') {
+      if (!decimalCommaExample) decimalCommaExample = v;
     } else if (isDateLike(v)) {
       dateCount++;
     }
@@ -392,7 +480,7 @@ function buildColumnProfile(index: number, header: string, bodyValues: string[])
   if (nonEmpty.length === 0) dataType = 'empty';
   else if (numCount / nonEmpty.length >= 0.8) dataType = 'number';
   else if (dateCount / nonEmpty.length >= 0.8) dataType = 'date';
-  else if (numCount > 0) dataType = 'mixed';
+  else if (numCount > 0 || specialTotal > 0) dataType = 'mixed';
   else dataType = 'string';
 
   let min: number | null = null;
@@ -417,23 +505,31 @@ function buildColumnProfile(index: number, header: string, bodyValues: string[])
     std = Number(Math.sqrt(varSum / nums.length).toFixed(6));
   }
 
+  const unitGuess = guessUnit(header) ?? (percentCount > 0 ? '%' : null);
   const cls = classifyColumn(header, dataType, missingRate);
   return {
-    index,
-    header,
-    sampleValues,
-    dataType,
-    missingRate,
-    uniqueCount,
-    min,
-    max,
-    mean,
-    std,
-    unitGuess: guessUnit(header),
-    role: cls.role,
-    zone: cls.zone,
-    confidence: cls.confidence,
-    reason: cls.reason,
+    profile: {
+      index,
+      header,
+      sampleValues,
+      dataType,
+      missingRate,
+      uniqueCount,
+      min,
+      max,
+      mean,
+      std,
+      unitGuess,
+      ...(specialTotal > 0 ? { specialValueCounts: specialCounts, specialValueExamples } : {}),
+      role: cls.role,
+      zone: cls.zone,
+      confidence: cls.confidence,
+      reason: cls.reason,
+    },
+    percentExample,
+    decimalCommaExample,
+    specialCounts,
+    specialExamplesByCat,
   };
 }
 
@@ -482,36 +578,82 @@ interface CdprParsedInfo {
   payloadTaskCode: string | null;
   recommendationCount: number;
   summary: string;
+  schemaVersion: number | null;
+  source: string | null;
+  processCode: string | null;
+  inputManifestSha256: string | null;
+  hasRawCompletion: boolean;
+  hasOfflineEnvelope: boolean;
+  modelName: string | null;
+  modelVersion: string | null;
+}
+
+function emptyCdprInfo(summary: string, isCdpr1 = false): CdprParsedInfo {
+  return {
+    validFormat: false,
+    isCdpr1,
+    payloadTaskId: null,
+    payloadTaskCode: null,
+    recommendationCount: 0,
+    summary,
+    schemaVersion: null,
+    source: null,
+    processCode: null,
+    inputManifestSha256: null,
+    hasRawCompletion: false,
+    hasOfflineEnvelope: false,
+    modelName: null,
+    modelVersion: null,
+  };
 }
 
 function parseCdprPayload(rawText: string): CdprParsedInfo {
   const trimmed = rawText.trim();
   if (!trimmed) {
-    return { validFormat: false, isCdpr1: false, payloadTaskId: null, payloadTaskCode: null, recommendationCount: 0, summary: '文件内容为空' };
+    return emptyCdprInfo('文件内容为空');
   }
   // 支持 CDPR1: 前缀或标准 JSON 对象
   const isCdpr1Prefix = /^CDPR1\b/i.test(trimmed);
   const jsonStart = trimmed.indexOf('{');
   if (jsonStart < 0) {
-    return {
-      validFormat: false,
-      isCdpr1: isCdpr1Prefix,
-      payloadTaskId: null,
-      payloadTaskCode: null,
-      recommendationCount: 0,
-      summary: isCdpr1Prefix ? '检测到 CDPR1 标识，但缺少 JSON 载荷' : '未识别到有效的 CDPR JSON 结构',
-    };
+    return emptyCdprInfo(
+      isCdpr1Prefix ? '检测到 CDPR1 标识，但缺少 JSON 载荷' : '未识别到有效的 CDPR JSON 结构',
+      isCdpr1Prefix,
+    );
   }
   let obj: Record<string, unknown>;
   try {
     obj = JSON.parse(trimmed.slice(jsonStart)) as Record<string, unknown>;
   } catch {
-    return { validFormat: false, isCdpr1: isCdpr1Prefix, payloadTaskId: null, payloadTaskCode: null, recommendationCount: 0, summary: 'JSON 解析失败' };
+    return emptyCdprInfo('JSON 解析失败', isCdpr1Prefix);
   }
-  if (!obj || typeof obj !== 'object') {
-    return { validFormat: false, isCdpr1: false, payloadTaskId: null, payloadTaskCode: null, recommendationCount: 0, summary: '载荷不是 JSON 对象' };
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    return emptyCdprInfo('载荷不是 JSON 对象');
   }
+  const rawSchemaVer = parseInt(String(obj.schema_version), 10);
+  const schemaVersion = Number.isInteger(rawSchemaVer) ? rawSchemaVer : null;
+  const source = typeof obj.source === 'string' && obj.source.trim() ? obj.source.trim() : null;
+  const processCode = typeof obj.process_code === 'string' && obj.process_code.trim() ? obj.process_code.trim() : null;
+  const rawHash = typeof obj.input_manifest_sha256 === 'string'
+    ? obj.input_manifest_sha256.toLowerCase().replace(/^sha256:/, '').trim()
+    : '';
+  const inputManifestSha256 = rawHash.length >= 16 ? rawHash : null;
+  const hasRawCompletion = typeof obj.raw_completion === 'string';
+  const modelName = typeof obj.model_name === 'string' && obj.model_name.trim() ? obj.model_name.trim() : null;
+  const modelVersion = typeof obj.model_version === 'string' && obj.model_version.trim() ? obj.model_version.trim() : null;
+  const generatedAt = typeof obj.generated_at === 'string' ? obj.generated_at.trim() : '';
+  const hasOfflineEnvelope = schemaVersion === 2
+    && source === 'offline_gateway'
+    && hasRawCompletion
+    && !!inputManifestSha256
+    && !!processCode
+    && !!modelName
+    && !!modelVersion
+    && !!generatedAt
+    && Number.isFinite(Date.parse(generatedAt));
+
   const hasCdprMarker = isCdpr1Prefix
+    || hasOfflineEnvelope
     || String(obj.format || obj.protocol || obj.schema || '').toUpperCase().includes('CDPR')
     || Array.isArray(obj.recommendations)
     || Array.isArray(obj.items);
@@ -521,10 +663,29 @@ function parseCdprPayload(rawText: string): CdprParsedInfo {
     : (typeof rawTaskId === 'string' && /^\d+$/.test(rawTaskId) ? Number(rawTaskId) : null);
   const rawCode = obj.task_code ?? obj.taskCode;
   const payloadTaskCode = typeof rawCode === 'string' && rawCode.trim() ? rawCode.trim() : null;
-  const recs = Array.isArray(obj.recommendations) ? obj.recommendations : (Array.isArray(obj.items) ? obj.items : []);
-  const summary = hasCdprMarker
-    ? `识别到 ${recs.length} 条建议条目${payloadTaskCode ? ` · 任务 ${payloadTaskCode}` : ''}`
-    : 'JSON 缺少 CDPR 协议标识或建议条目数组';
+  let recs = Array.isArray(obj.recommendations) ? obj.recommendations : (Array.isArray(obj.items) ? obj.items : []);
+  // v2 正式离线回包将建议放在 raw_completion 内，预检阶段仅做安全计数展示，正式还原与验签一律交由 receiveOfflineResult 执行。
+  if (recs.length === 0 && hasRawCompletion) {
+    const rawStr = String(obj.raw_completion || '');
+    const m = rawStr.match(/"recommendations"\s*:\s*\[/);
+    if (m) {
+      try {
+        const innerStart = rawStr.indexOf('{');
+        const innerEnd = rawStr.lastIndexOf('}');
+        if (innerStart >= 0 && innerEnd > innerStart) {
+          const inner = JSON.parse(rawStr.slice(innerStart, innerEnd + 1)) as Record<string, unknown>;
+          if (Array.isArray(inner.recommendations)) recs = inner.recommendations;
+        }
+      } catch {
+        // 宽松文本交由主进程正式解析器裁定，此处不抛错。
+      }
+    }
+  }
+  const summary = hasOfflineEnvelope
+    ? `离线网关 v2 信封（模型 ${modelName}）· 预估 ${recs.length} 条建议${payloadTaskCode ? ` · 任务 ${payloadTaskCode}` : ''}`
+    : hasCdprMarker
+      ? `识别到 ${recs.length} 条建议条目${payloadTaskCode ? ` · 任务 ${payloadTaskCode}` : ''}（缺少 v2 完整信封或原文）`
+      : 'JSON 缺少 CDPR 协议标识或建议条目数组';
   return {
     validFormat: hasCdprMarker,
     isCdpr1: isCdpr1Prefix || String(obj.format || obj.protocol || '').toUpperCase() === 'CDPR1',
@@ -532,6 +693,14 @@ function parseCdprPayload(rawText: string): CdprParsedInfo {
     payloadTaskCode,
     recommendationCount: recs.length,
     summary,
+    schemaVersion,
+    source,
+    processCode,
+    inputManifestSha256,
+    hasRawCompletion,
+    hasOfflineEnvelope,
+    modelName,
+    modelVersion,
   };
 }
 
@@ -615,7 +784,35 @@ export async function triageDroppedFile(
 
   // 分支 2：表格文件（CSV / TSV / XLSX / XLS）
   if (ext === '.csv' || ext === '.tsv' || ext === '.xlsx' || ext === '.xls') {
-    const sheet = await readTabularFile(filePath);
+    let sheet: ParsedSheet;
+    try {
+      sheet = await readTabularFile(filePath);
+    } catch (e) {
+      if (e instanceof XlsFormatError) {
+        return {
+          filePath,
+          fileName,
+          ext,
+          sizeBytes,
+          category: 'unknown',
+          confidence: 'low',
+          reason: e.message,
+          suggestedAction: 'manual_pick',
+          formatHint: e.formatHint,
+          requiresFormatConfirmation: false,
+        };
+      }
+      return {
+        filePath,
+        fileName,
+        ext,
+        sizeBytes,
+        category: 'unknown',
+        confidence: 'low',
+        reason: (e as Error).message || '表格文件读取失败',
+        suggestedAction: 'manual_pick',
+      };
+    }
     if (!sheet.rows.length) {
       return {
         filePath,
@@ -628,15 +825,21 @@ export async function triageDroppedFile(
         suggestedAction: 'manual_pick',
         sheetNames: sheet.availableSheets,
         rowCountEstimate: 0,
+        ...(sheet.pseudoTextXls ? { formatHint: 'pseudo_text_xls' as const, requiresFormatConfirmation: true } : {}),
+        ...(sheet.detectedDelimiter ? { detectedDelimiter: sheet.detectedDelimiter } : {}),
       };
     }
     const headerIdx = detectHeaderRow(sheet.rows);
-    const headers = (sheet.rows[headerIdx] || []).map(h => h.trim()).filter(Boolean);
+    // 保留原始列索引，防止中间空列导致后续列数值占比统计错位（OPT-23）
+    const headerEntries = (sheet.rows[headerIdx] || [])
+      .map((h, colIndex) => ({ label: (h ?? '').trim(), colIndex }))
+      .filter(entry => entry.label.length > 0);
+    const headers = headerEntries.map(entry => entry.label);
     const bodyRows = sheet.rows.slice(headerIdx + 1).filter(r => !isBlankRow(r));
     const joinedHeaders = headers.join(' ');
     const hasTimeCol = headers.some(h => TIME_HEADER_RE.test(h) || /timestamp|sampled_at|采样时间|记录时间/i.test(h));
-    const numericCols = headers.filter((_, idx) => {
-      const vals = bodyRows.slice(0, 30).map(r => r[idx] || '').filter(Boolean);
+    const numericCols = headerEntries.filter(({ colIndex }) => {
+      const vals = bodyRows.slice(0, 30).map(r => (r[colIndex] ?? '').trim()).filter(Boolean);
       if (!vals.length) return false;
       return vals.filter(v => parseFiniteNumber(v) !== null).length / vals.length >= 0.8;
     }).length;
@@ -659,6 +862,10 @@ export async function triageDroppedFile(
       reason = `检测到明确时间列与 ${numericCols} 个连续数值位号列（${bodyRows.length} 行），适合走历史时序流水线`;
     }
 
+    if (sheet.pseudoTextXls && sheet.detectedDelimiter) {
+      reason = `检测到纯文本伪 .xls（${delimiterDisplayLabel(sheet.detectedDelimiter)} 分隔），请确认按文本表格解析。${reason}`;
+    }
+
     return {
       filePath,
       fileName,
@@ -671,6 +878,8 @@ export async function triageDroppedFile(
       sheetNames: sheet.availableSheets,
       previewHeaders: headers.slice(0, 12),
       rowCountEstimate: bodyRows.length,
+      ...(sheet.pseudoTextXls ? { formatHint: 'pseudo_text_xls' as const, requiresFormatConfirmation: true } : {}),
+      ...(sheet.detectedDelimiter ? { detectedDelimiter: sheet.detectedDelimiter } : {}),
     };
   }
 
@@ -711,7 +920,8 @@ export async function profileSummaryTable(input: {
     };
   }
 
-  const headerRowIndex = detectHeaderRow(sheet.rows, input.headerRowIndex);
+  const headerDetection = resolveHeaderDetection(sheet.rows, input.headerRowIndex);
+  const headerRowIndex = headerDetection.headerRowIndex;
   const { sections, bodyRowIndexes, footerRowIndexes, noteRowIndexes } = classifySections(sheet.rows, headerRowIndex);
   const rawHeaders = sheet.rows[headerRowIndex] || [];
   let maxCols = rawHeaders.length;
@@ -720,15 +930,64 @@ export async function profileSummaryTable(input: {
   }
 
   const columns: SummaryColumnProfile[] = [];
+  let percentColumnCount = 0;
+  let firstPercentExample: string | null = null;
+  let decimalCommaColumnCount = 0;
+  let firstDecimalCommaExample: string | null = null;
+  const totalSpecialCounts: Partial<Record<SummarySpecialValueCategory, number>> = {};
+  const firstSpecialExample: Partial<Record<SummarySpecialValueCategory, string>> = {};
   for (let c = 0; c < maxCols; c++) {
     const header = (rawHeaders[c] || '').trim() || `未命名列_${c + 1}`;
     const bodyValues = bodyRowIndexes.map(rIdx => (sheet.rows[rIdx][c] ?? '').trim());
-    columns.push(buildColumnProfile(c, header, bodyValues));
+    const built = buildColumnProfile(c, header, bodyValues);
+    columns.push(built.profile);
+    if (built.percentExample) {
+      percentColumnCount++;
+      if (!firstPercentExample) firstPercentExample = built.percentExample;
+    }
+    if (built.decimalCommaExample) {
+      decimalCommaColumnCount++;
+      if (!firstDecimalCommaExample) firstDecimalCommaExample = built.decimalCommaExample;
+    }
+    for (const cat of Object.keys(built.specialCounts) as SummarySpecialValueCategory[]) {
+      const cnt = built.specialCounts[cat] ?? 0;
+      if (cnt > 0) {
+        totalSpecialCounts[cat] = (totalSpecialCounts[cat] ?? 0) + cnt;
+        if (!firstSpecialExample[cat] && built.specialExamplesByCat[cat]) {
+          firstSpecialExample[cat] = built.specialExamplesByCat[cat];
+        }
+      }
+    }
   }
 
   const qualityWarnings: string[] = [];
+  if (sheet.pseudoTextXls && sheet.detectedDelimiter) {
+    qualityWarnings.push(`该文件扩展名为 .xls，但内容为纯文本（${delimiterDisplayLabel(sheet.detectedDelimiter)} 分隔），已按受限文本方式读取，请确认分列结果`);
+  }
+  if (headerDetection.needsConfirmation) {
+    const rowHints = headerDetection.candidates.map(c => `第 ${c.sourceRowNumber} 行`).join(' / ');
+    qualityWarnings.push(`表头行识别置信度较低，请核对候选源行号：${rowHints}`);
+  }
   if (headerRowIndex > 0) {
     qualityWarnings.push(`已跳过前导 ${headerRowIndex} 行标题/备注/空行，自动定位第 ${headerRowIndex + 1} 行为表头`);
+  }
+  if (percentColumnCount > 0) {
+    qualityWarnings.push(`发现 ${percentColumnCount} 列含百分号值（如 ${firstPercentExample}），已保留原值与 % 量纲语义，未静默剥离`);
+  }
+  if (totalSpecialCounts.below_lod) {
+    qualityWarnings.push(`发现 ${totalSpecialCounts.below_lod} 处未检出/检出限值（如 ${firstSpecialExample.below_lod}），已保留原值与语义状态，不会静默转为 0 或参与精确数值训练`);
+  }
+  if (totalSpecialCounts.sensor_fault) {
+    qualityWarnings.push(`发现 ${totalSpecialCounts.sensor_fault} 处传感器/采集坏点（如 ${firstSpecialExample.sensor_fault}），已按故障状态标记，不会混淆为 0 或普通空值`);
+  }
+  if (totalSpecialCounts.out_of_range) {
+    qualityWarnings.push(`发现 ${totalSpecialCounts.out_of_range} 处超量程读数（如 ${firstSpecialExample.out_of_range}），已保留原值与量程方向，不作为精确训练数值`);
+  }
+  if (totalSpecialCounts.uncertain_reading) {
+    qualityWarnings.push(`发现 ${totalSpecialCounts.uncertain_reading} 处带不确定度读数（如 ${firstSpecialExample.uncertain_reading}），已保留原值与不确定度，不作为无不确定度精确标量训练`);
+  }
+  if (decimalCommaColumnCount > 0) {
+    qualityWarnings.push(`发现 ${decimalCommaColumnCount} 列含疑似逗号小数（如 ${firstDecimalCommaExample}），已保留原文本，未按千分位静默改写`);
   }
   if (footerRowIndexes.length > 0) {
     qualityWarnings.push(`已识别并剥离 ${footerRowIndexes.length} 行汇总尾行（合计/均值/最值），不参与统计与建模`);
@@ -756,6 +1015,11 @@ export async function profileSummaryTable(input: {
     missingHighCount,
   };
 
+  const sampleRows = bodyRowIndexes.slice(0, 50).map(rIdx => ({
+    sourceRowNumber: rIdx + 1,
+    cells: (sheet.rows[rIdx] || []).slice(0, maxCols).map(c => (c ?? '').trim().slice(0, 120)),
+  }));
+
   return {
     filePath: input.filePath,
     fileName,
@@ -767,6 +1031,17 @@ export async function profileSummaryTable(input: {
     sections,
     columns,
     qualityWarnings,
+    ...(sheet.detectedDelimiter ? { detectedDelimiter: sheet.detectedDelimiter } : {}),
+    ...(sheet.pseudoTextXls ? { formatHint: 'pseudo_text_xls' as const } : {}),
+    headerConfidence: headerDetection.confidence,
+    headerNeedsConfirmation: headerDetection.needsConfirmation,
+    headerCandidates: headerDetection.candidates.map(c => ({
+      rowIndex: c.rowIndex,
+      sourceRowNumber: c.sourceRowNumber,
+      preview: c.preview,
+    })),
+    sampleRows,
+    ...(Object.keys(totalSpecialCounts).length > 0 ? { specialValueCounts: totalSpecialCounts } : {}),
     summary,
   };
 }
@@ -840,14 +1115,14 @@ export async function importSummaryTable(
       for (const col of inputCols) {
         const key = (col.fieldCode || col.header).trim();
         const raw = (row[col.index] ?? '').trim();
-        const num = parseFiniteNumber(raw);
-        inputs[key] = raw === '' ? null : (num !== null ? num : raw);
+        const state = parseIndustrialValue(raw);
+        inputs[key] = raw === '' ? null : (state.trainable_numeric && state.value !== null ? state.value : raw);
       }
       for (const col of outcomeCols) {
         const key = (col.fieldCode || col.header).trim();
         const raw = (row[col.index] ?? '').trim();
-        const num = parseFiniteNumber(raw);
-        outcomes[key] = raw === '' ? null : (num !== null ? num : raw);
+        const state = parseIndustrialValue(raw);
+        outcomes[key] = raw === '' ? null : (state.trainable_numeric && state.value !== null ? state.value : raw);
       }
       insertRow.run(batchId, rIdx + 1, JSON.stringify(inputs), JSON.stringify(outcomes));
     }
@@ -866,25 +1141,19 @@ export async function importSummaryTable(
   };
 }
 
-/** .cdpr 离线结果文件自动识别与受控归位（confirm=false 仅预检；confirm=true 写归位回执）。 */
-export function inspectAndRouteCdpr(
-  input: { filePath: string; taskId?: number; confirm?: boolean },
-  actor?: { id?: number; username?: string },
-  deps?: ProfilerDeps,
-): CdprAutoRouteResult {
-  const { realPath } = assertLocalRegularFile(input.filePath, MAX_CDPR_FILE_BYTES);
-  const fileName = path.basename(realPath);
-  const text = fs.readFileSync(realPath, 'utf8');
-  const parsed = parseCdprPayload(text);
-  const db = tryReadDbOrUndefined(deps);
-
+function resolveCdprTaskMatch(
+  db: Database.Database | undefined,
+  fileName: string,
+  parsed: CdprParsedInfo,
+  explicitTaskId?: number,
+): { matchedTaskId: number | null; matchedTaskCode: string | null; matchedBy: CdprAutoRouteResult['matchedBy']; taskStatus: string | null } {
   let matchedTaskId: number | null = null;
   let matchedTaskCode: string | null = null;
   let matchedBy: CdprAutoRouteResult['matchedBy'] = 'none';
 
-  if (typeof input.taskId === 'number' && Number.isInteger(input.taskId) && input.taskId > 0) {
-    const found = safeFindTask(db, { id: input.taskId });
-    matchedTaskId = found?.id ?? input.taskId;
+  if (typeof explicitTaskId === 'number' && Number.isInteger(explicitTaskId) && explicitTaskId > 0) {
+    const found = safeFindTask(db, { id: explicitTaskId });
+    matchedTaskId = found?.id ?? explicitTaskId;
     matchedTaskCode = found?.code ?? parsed.payloadTaskCode ?? null;
     matchedBy = 'payload_task_id';
   } else if (parsed.payloadTaskId) {
@@ -908,83 +1177,417 @@ export function inspectAndRouteCdpr(
     }
   }
 
+  let taskStatus: string | null = null;
+  if (db && matchedTaskId) {
+    try {
+      const row = db.prepare('SELECT task_status, task_code FROM analysis_tasks WHERE id = ? LIMIT 1')
+        .get(matchedTaskId) as { task_status?: string | null; task_code?: string | null } | undefined;
+      if (row) {
+        taskStatus = row.task_status ?? null;
+        if (!matchedTaskCode && row.task_code) matchedTaskCode = row.task_code;
+      }
+    } catch {
+      taskStatus = null;
+    }
+  }
+
+  return { matchedTaskId, matchedTaskCode, matchedBy, taskStatus };
+}
+
+/** B1-4：只读核验 .cdpr 原地入账资格（匹配任务、状态、export_hash 与 cdp_export_contexts）。 */
+export function inspectCdprForInPlaceCommit(
+  input: { filePath: string; taskId?: number },
+  deps?: ProfilerDeps,
+): CdprAutoRouteResult & { rawText: string } {
+  const { realPath } = assertLocalRegularFile(input.filePath, MAX_CDPR_FILE_BYTES);
+  const fileName = path.basename(realPath);
+  const rawText = fs.readFileSync(realPath, 'utf8');
+  const parsed = parseCdprPayload(rawText);
+  const db = tryReadDbOrUndefined(deps);
+  const { matchedTaskId, matchedTaskCode, matchedBy, taskStatus } = resolveCdprTaskMatch(db, fileName, parsed, input.taskId);
+
+  const base = {
+    filePath: realPath,
+    fileName,
+    matchedTaskId,
+    matchedTaskCode,
+    matchedBy,
+    validFormat: parsed.validFormat,
+    committed: false,
+    committedToTask: false,
+    mode: 'preview' as const,
+    taskStatus,
+    inputManifestSha256: parsed.inputManifestSha256,
+    recommendationCount: parsed.recommendationCount,
+    previewSummary: parsed.summary,
+    rawText,
+  };
+
   if (!parsed.validFormat) {
     return {
-      filePath: realPath,
-      fileName,
-      matchedTaskId,
-      matchedTaskCode,
-      matchedBy,
-      validFormat: false,
-      committed: false,
-      recommendationCount: 0,
-      previewSummary: parsed.summary,
+      ...base,
+      signatureStatus: 'invalid_format',
+      canCommitInPlace: false,
+      verificationSummary: `格式未通过校验：${parsed.summary}`,
       message: `文件格式未通过校验：${parsed.summary}`,
     };
   }
-
-  if (!input.confirm) {
+  if (!parsed.hasOfflineEnvelope) {
     return {
-      filePath: realPath,
-      fileName,
-      matchedTaskId,
-      matchedTaskCode,
-      matchedBy,
-      validFormat: true,
-      committed: false,
-      recommendationCount: parsed.recommendationCount,
-      previewSummary: parsed.summary,
-      message: matchedTaskId
-        ? `已匹配到任务 #${matchedTaskId}${matchedTaskCode ? `（${matchedTaskCode}）` : ''}，请确认归位`
-        : '未能自动匹配目标任务，请手动指定任务 ID 后归位',
+      ...base,
+      signatureStatus: 'unsigned_or_legacy',
+      canCommitInPlace: false,
+      verificationSummary: '未签名或旧版回包：缺少 schema_version=2、source=offline_gateway、raw_completion 或 input_manifest_sha256，将被正式入账严格拒收。',
+      message: '未签名或旧版回包不能直接入账，请使用新版网关重新处理该 .cdp。',
+    };
+  }
+  if (!matchedTaskId || !taskStatus) {
+    return {
+      ...base,
+      signatureStatus: 'task_not_found',
+      canCommitInPlace: false,
+      verificationSummary: matchedTaskId
+        ? `未在当前库中找到任务 #${matchedTaskId}`
+        : '未能自动匹配目标任务，请指定目标任务 ID',
+      message: '缺少有效的目标任务，请核对或手动指定任务 ID。',
+    };
+  }
+  if (taskStatus !== 'awaiting_offline_result') {
+    return {
+      ...base,
+      signatureStatus: 'invalid_state',
+      canCommitInPlace: false,
+      verificationSummary: `任务 #${matchedTaskId} 当前状态为 ${taskStatus}（仅「等待离线结果」允许入账）`,
+      message: `任务当前状态（${taskStatus}）不允许导入离线结果。`,
     };
   }
 
-  if (!matchedTaskId) {
-    return {
-      filePath: realPath,
-      fileName,
-      matchedTaskId: null,
-      matchedTaskCode,
-      matchedBy: 'none',
-      validFormat: true,
-      committed: false,
-      recommendationCount: parsed.recommendationCount,
-      previewSummary: parsed.summary,
-      message: '缺少目标任务 ID，无法完成归位',
-    };
+  let hashMatched = false;
+  let contextMatched = false;
+  if (db && parsed.inputManifestSha256) {
+    try {
+      const logs = db.prepare('SELECT export_hash FROM task_export_logs WHERE task_id = ?').all(matchedTaskId) as Array<{ export_hash?: string | null }>;
+      const inputHash = parsed.inputManifestSha256;
+      hashMatched = logs.some(row => {
+        const stored = String(row.export_hash || '').toLowerCase();
+        return stored.length >= 16 && (inputHash === stored || inputHash.startsWith(stored) || stored.startsWith(inputHash));
+      });
+    } catch {
+      hashMatched = false;
+    }
+    try {
+      const ctxRow = db.prepare('SELECT 1 FROM cdp_export_contexts WHERE task_id = ? AND input_manifest_sha256 = ? LIMIT 1')
+        .get(matchedTaskId, parsed.inputManifestSha256);
+      contextMatched = !!ctxRow;
+    } catch {
+      contextMatched = false;
+    }
   }
 
+  let signatureStatus: CdprSignatureStatus = 'verified_envelope';
+  let verificationSummary = `已通过预检：指纹 ${parsed.inputManifestSha256?.slice(0, 12)}… 命中任务 #${matchedTaskId} 导出记录与上下文，点击「确认入账」后将执行同源规则复核与原子事务写入。`;
+  let canCommitInPlace = true;
+  let message = `已匹配任务 #${matchedTaskId}${matchedTaskCode ? `（${matchedTaskCode}）` : ''}，可原地确认入账。`;
+
+  if (!hashMatched) {
+    signatureStatus = 'hash_mismatch';
+    canCommitInPlace = false;
+    verificationSummary = `指纹不匹配：回包 input_manifest_sha256（${parsed.inputManifestSha256?.slice(0, 12)}…）未命中任务 #${matchedTaskId} 的导出记录，确认入账将被拒收。`;
+    message = '回包指纹与本任务导出记录不匹配（疑似篡改或串包），已阻断入账。';
+  } else if (!contextMatched) {
+    signatureStatus = 'context_missing';
+    canCommitInPlace = false;
+    verificationSummary = `缺少导出上下文：未找到任务 #${matchedTaskId} 对应的 cdp_export_contexts 记录，无法安全还原与核验。`;
+    message = '缺少本机导出上下文，无法完成验签入账。';
+  }
+
+  return {
+    ...base,
+    signatureStatus,
+    verificationSummary,
+    canCommitInPlace,
+    message,
+  };
+}
+
+/** B1-4：正式入账成功后补记归位回执（失败不掩盖已提交的正式事务）。 */
+export function recordCdprRouteReceipt(
+  input: {
+    fileName: string;
+    taskId: number;
+    taskCode: string | null;
+    matchedBy: CdprAutoRouteResult['matchedBy'];
+    recommendationCount: number;
+    isCdpr1: boolean;
+  },
+  actor?: { username?: string },
+  deps?: ProfilerDeps,
+): void {
   const targetDb = resolveDb(deps);
   targetDb.prepare(`
     INSERT INTO cdpr_auto_route_receipts (
       file_name, task_id, task_code, matched_by, recommendation_count, is_cdpr1, routed_by, routed_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
-    fileName,
-    matchedTaskId,
-    matchedTaskCode,
-    matchedBy,
-    parsed.recommendationCount,
-    parsed.isCdpr1 ? 1 : 0,
+    input.fileName,
+    input.taskId,
+    input.taskCode,
+    input.matchedBy,
+    input.recommendationCount,
+    input.isCdpr1 ? 1 : 0,
     actor?.username ?? 'system',
     new Date().toISOString(),
   );
+}
 
-  const note = parsed.isCdpr1
-    ? '已登记 CDPR1 归位回执；正式强签名建议入账请在任务详情中通过离线导入核验完成。'
-    : '已登记归位回执（草稿/非强签名包不会直接覆盖正式建议表）。';
+/** .cdpr 离线结果文件自动识别与受控归位（仅登记回执；正式入账必须走 task.ts 同源 receiveOfflineResult 事务）。 */
+export function inspectAndRouteCdpr(
+  input: { filePath: string; taskId?: number; confirm?: boolean },
+  actor?: { id?: number; username?: string },
+  deps?: ProfilerDeps,
+): CdprAutoRouteResult {
+  const inspected = inspectCdprForInPlaceCommit(input, deps);
+  const { rawText: _rawText, ...preview } = inspected;
+
+  if (!preview.validFormat) {
+    return preview;
+  }
+
+  if (!input.confirm) {
+    return preview;
+  }
+
+  if (!preview.matchedTaskId) {
+    return {
+      ...preview,
+      committed: false,
+      committedToTask: false,
+      mode: 'rejected',
+      message: '缺少目标任务 ID，无法完成归位',
+    };
+  }
+
+  const parsed = parseCdprPayload(inspected.rawText);
+  recordCdprRouteReceipt({
+    fileName: preview.fileName,
+    taskId: preview.matchedTaskId,
+    taskCode: preview.matchedTaskCode,
+    matchedBy: preview.matchedBy,
+    recommendationCount: preview.recommendationCount,
+    isCdpr1: parsed.isCdpr1,
+  }, actor, deps);
 
   return {
-    filePath: realPath,
-    fileName,
-    matchedTaskId,
-    matchedTaskCode,
-    matchedBy,
-    validFormat: true,
+    ...preview,
     committed: true,
-    recommendationCount: parsed.recommendationCount,
-    previewSummary: parsed.summary,
-    message: `已归位到任务 #${matchedTaskId}。${note}`,
+    committedToTask: false,
+    mode: 'routed_receipt_only',
+    message: `已登记任务 #${preview.matchedTaskId} 归位回执（未直接写入正式建议表；正式入账请通过同源 receiveOfflineResult 事务确认）。`,
+  };
+}
+
+function makeDraftTaskCode(): string {
+  const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  return `AT-${datePart}-${randomUUID().slice(0, 8).toUpperCase()}`;
+}
+
+function hasTable(db: Database.Database, tableName: string): boolean {
+  const row = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1").get(tableName);
+  return !!row;
+}
+
+/**
+ * B1-4（OPT-02）：自由汇总表显式选行转正式任务草稿。
+ * 红线：必须由用户显式传入源行号、列清单（含单位）、采样时间、工艺与数据来源；
+ * 严禁缺省或静默取最后一行直接转正；数值解析复用 parseStrictFiniteNumber，绝不把文本静默改 0。
+ */
+export async function createDraftTaskFromSummaryRow(
+  input: SummaryDraftTaskInput,
+  actor?: { id?: number; username?: string },
+  deps?: ProfilerDeps,
+): Promise<SummaryDraftTaskResult> {
+  if (!Number.isInteger(input.selectedRowNumber) || input.selectedRowNumber <= 0) {
+    throw Object.assign(new Error('必须显式选择一行数据（源行号为正整数），禁止静默取最后一行'), { errorCode: 'EXPLICIT_ROW_REQUIRED' });
+  }
+  const processCode = typeof input.processCode === 'string' ? input.processCode.trim() : '';
+  if (!processCode) {
+    throw Object.assign(new Error('必须显式指定所属工艺'), { errorCode: 'EXPLICIT_PROCESS_REQUIRED' });
+  }
+  const sampleTime = typeof input.sampleTime === 'string' ? input.sampleTime.trim() : '';
+  if (!sampleTime || !Number.isFinite(Date.parse(sampleTime))) {
+    throw Object.assign(new Error('必须显式填写有效的采样/业务时间'), { errorCode: 'EXPLICIT_TIME_REQUIRED' });
+  }
+  const sourceLabel = typeof input.sourceLabel === 'string' ? input.sourceLabel.trim() : '';
+  if (!sourceLabel) {
+    throw Object.assign(new Error('必须显式填写或选择数据来源'), { errorCode: 'EXPLICIT_SOURCE_REQUIRED' });
+  }
+  if (!Array.isArray(input.selectedColumns) || input.selectedColumns.length === 0) {
+    throw Object.assign(new Error('请至少勾选一列输入或结果指标'), { errorCode: 'EXPLICIT_COLUMN_REQUIRED' });
+  }
+  for (const col of input.selectedColumns) {
+    if (!col || !Number.isInteger(col.index) || col.index < 0) {
+      throw Object.assign(new Error('列索引无效'), { errorCode: 'INVALID_COLUMN' });
+    }
+    if (!col.header || !col.header.trim()) {
+      throw Object.assign(new Error('列名不能为空'), { errorCode: 'INVALID_COLUMN' });
+    }
+    if (col.zone !== 'input' && col.zone !== 'outcome') {
+      throw Object.assign(new Error(`列 ${col.header} 归属无效，仅允许输入条件或结果指标`), { errorCode: 'INVALID_COLUMN_ZONE' });
+    }
+    if (typeof col.unit !== 'string' || !col.unit.trim()) {
+      throw Object.assign(new Error(`请为列「${col.header}」显式填写单位（无单位请填“无量纲”）`), { errorCode: 'EXPLICIT_UNIT_REQUIRED' });
+    }
+  }
+
+  const sheet = await readTabularFile(input.filePath, input.sheetName);
+  const headerRowIndex = detectHeaderRow(sheet.rows, input.headerRowIndex);
+  const { bodyRowIndexes } = classifySections(sheet.rows, headerRowIndex);
+  const targetZeroIndex = input.selectedRowNumber - 1;
+  if (!bodyRowIndexes.includes(targetZeroIndex)) {
+    throw Object.assign(
+      new Error(`源第 ${input.selectedRowNumber} 行不是有效的数据体行（可能是表头、汇总尾行、备注或越界）`),
+      { errorCode: 'INVALID_SELECTED_ROW' },
+    );
+  }
+  const row = sheet.rows[targetZeroIndex] || [];
+  const db = resolveDb(deps);
+  const fileName = path.basename(input.filePath);
+  const taskCode = makeDraftTaskCode();
+  const taskName = (typeof input.taskName === 'string' && input.taskName.trim())
+    ? input.taskName.trim().slice(0, 180)
+    : `${fileName.replace(/\.[^.]+$/, '')} · 第 ${input.selectedRowNumber} 行草稿`.slice(0, 180);
+  const targetSummary = (typeof input.objective === 'string' && input.objective.trim())
+    ? input.objective.trim().slice(0, 1000)
+    : `来自自由汇总表「${fileName}」第 ${input.selectedRowNumber} 行（时间：${sampleTime}，来源：${sourceLabel}），草稿待核对后分析。`;
+  const creatorName = actor?.username?.trim() || 'system';
+  const creatorUserId = typeof actor?.id === 'number' && Number.isInteger(actor.id) ? actor.id : null;
+  const nowIso = new Date().toISOString();
+
+  const skippedNonNumeric: Array<{ header: string; rawValue: string; reason: string }> = [];
+  const unmappedColumns: string[] = [];
+  let inputCount = 0;
+  let outcomeCount = 0;
+
+  const taskId = db.transaction(() => {
+    const taskCols = (db.prepare('PRAGMA table_info(analysis_tasks)').all() as Array<{ name: string }>).map(r => r.name);
+    const colMap: Array<[string, unknown]> = [
+      ['task_code', taskCode],
+      ['task_name', taskName],
+      ['task_type', 'current_optimization'],
+      ['task_source', 'manual_create'],
+      ['creator_name', creatorName],
+      ['creator_user_id', creatorUserId],
+      ['confidentiality_level', 'normal'],
+      ['task_status', 'draft'],
+      ['target_summary', targetSummary],
+      ['process_code', processCode],
+      ['expert_note', `显式选行草稿｜文件：${fileName}｜工作表：${sheet.sheetName}｜源行号：${input.selectedRowNumber}｜时间：${sampleTime}｜来源：${sourceLabel}`],
+      ['created_at', nowIso],
+      ['updated_at', nowIso],
+    ].filter(([k]) => taskCols.includes(k as string)) as Array<[string, unknown]>;
+
+    const insertTaskSql = `INSERT INTO analysis_tasks (${colMap.map(([k]) => k).join(', ')}) VALUES (${colMap.map(() => '?').join(', ')})`;
+    const info = db.prepare(insertTaskSql).run(...colMap.map(([, v]) => v));
+    const createdTaskId = Number(info.lastInsertRowid);
+
+    const inputSelections = input.selectedColumns.filter(c => c.zone === 'input');
+    const outcomeSelections = input.selectedColumns.filter(c => c.zone === 'outcome');
+
+    // 检查是否可落 task_process_metric_values（需挂载默认草稿层级节点以满足外键约束）
+    let stageId: number | null = null;
+    let unitId: number | null = null;
+    const canWriteProcessValues = inputSelections.length > 0 && hasTable(db, 'task_process_metric_values');
+    if (canWriteProcessValues) {
+      if (hasTable(db, 'task_device_areas') && hasTable(db, 'task_process_stages') && hasTable(db, 'task_process_units')) {
+        const areaInfo = db.prepare(
+          'INSERT INTO task_device_areas (task_id, area_code, area_name, area_index) VALUES (?, ?, ?, ?)',
+        ).run(createdTaskId, 'SUMMARY_DRAFT_AREA', '汇总表草稿区', 0);
+        const stageInfo = db.prepare(
+          'INSERT INTO task_process_stages (task_id, task_device_area_id, stage_code, stage_name, stage_index) VALUES (?, ?, ?, ?, ?)',
+        ).run(createdTaskId, Number(areaInfo.lastInsertRowid), 'SUMMARY_DRAFT_STAGE', '汇总表草稿工段', 0);
+        stageId = Number(stageInfo.lastInsertRowid);
+        const unitInfo = db.prepare(
+          'INSERT INTO task_process_units (task_id, task_process_stage_id, unit_code, unit_name, unit_type, unit_index) VALUES (?, ?, ?, ?, ?, ?)',
+        ).run(createdTaskId, stageId, 'SUMMARY_DRAFT_UNIT', '汇总表草稿单元', 'summary_import', 0);
+        unitId = Number(unitInfo.lastInsertRowid);
+      }
+      const pmvCols = new Set((db.prepare('PRAGMA table_info(task_process_metric_values)').all() as Array<{ name: string }>).map(r => r.name));
+      for (const col of inputSelections) {
+        const raw = (row[col.index] ?? '').trim();
+        const detail = parseNumericDetail(raw);
+        if (raw === '' || !detail.trainable_numeric || detail.value === null) {
+          skippedNonNumeric.push({
+            header: col.header,
+            rawValue: raw,
+            reason: formatSpecialValueSkipReason(raw, detail.industrial),
+          });
+          continue;
+        }
+        const fieldCode = (typeof col.fieldCode === 'string' && col.fieldCode.trim()) ? col.fieldCode.trim() : `SUMMARY_IN_${col.index + 1}`;
+        if (!col.fieldCode || !col.fieldCode.trim()) unmappedColumns.push(col.header);
+        const entries: Array<[string, unknown]> = [
+          ['task_id', createdTaskId],
+          ['task_process_stage_id', stageId ?? 0],
+          ['task_process_unit_id', unitId ?? 0],
+          ['field_code', fieldCode],
+          ['field_name', col.header.trim()],
+          ['actual_value', detail.value],
+          ['unit', col.unit.trim()],
+          ['is_external_send', 0],
+          ['sampled_at', sampleTime],
+          ['data_source', `summary_table:${sourceLabel}`],
+        ].filter(([k]) => pmvCols.has(k as string)) as Array<[string, unknown]>;
+        db.prepare(`INSERT INTO task_process_metric_values (${entries.map(([k]) => k).join(', ')}) VALUES (${entries.map(() => '?').join(', ')})`)
+          .run(...entries.map(([, v]) => v));
+        inputCount++;
+      }
+    }
+
+    if (outcomeSelections.length > 0 && hasTable(db, 'task_product_result_values')) {
+      const prvCols = new Set((db.prepare('PRAGMA table_info(task_product_result_values)').all() as Array<{ name: string }>).map(r => r.name));
+      for (const col of outcomeSelections) {
+        const raw = (row[col.index] ?? '').trim();
+        const detail = parseNumericDetail(raw);
+        if (raw === '' || !detail.trainable_numeric || detail.value === null) {
+          skippedNonNumeric.push({
+            header: col.header,
+            rawValue: raw,
+            reason: formatSpecialValueSkipReason(raw, detail.industrial),
+          });
+          continue;
+        }
+        const fieldCode = (typeof col.fieldCode === 'string' && col.fieldCode.trim()) ? col.fieldCode.trim() : `SUMMARY_OUT_${col.index + 1}`;
+        if (!col.fieldCode || !col.fieldCode.trim()) unmappedColumns.push(col.header);
+        const entries: Array<[string, unknown]> = [
+          ['task_id', createdTaskId],
+          ['field_code', fieldCode],
+          ['field_name', col.header.trim()],
+          ['actual_value_number', detail.value],
+          ['unit', col.unit.trim()],
+          ['sampled_at', sampleTime],
+          ['data_source', `summary_table:${sourceLabel}`],
+        ].filter(([k]) => prvCols.has(k as string)) as Array<[string, unknown]>;
+        db.prepare(`INSERT INTO task_product_result_values (${entries.map(([k]) => k).join(', ')}) VALUES (${entries.map(() => '?').join(', ')})`)
+          .run(...entries.map(([, v]) => v));
+        outcomeCount++;
+      }
+    }
+
+    return createdTaskId;
+  })();
+
+  return {
+    taskId,
+    taskCode,
+    taskName,
+    taskStatus: 'draft',
+    selectedRowNumber: input.selectedRowNumber,
+    processCode,
+    sampleTime,
+    sourceLabel,
+    inputCount,
+    outcomeCount,
+    skippedNonNumeric,
+    unmappedColumns,
   };
 }

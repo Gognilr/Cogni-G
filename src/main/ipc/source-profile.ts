@@ -430,6 +430,11 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
       skip: z.boolean().optional(),
     }).strict()).max(20_000),
   }).strict();
+  const TagListCommitDraftSchema = TagListPreviewSchema.extend({
+    process_name: z.string().trim().max(200).nullable().optional(),
+    selected_rows: z.array(z.number().int().min(1).max(1_000_000)).max(20_000).optional(),
+    publish_tag_mappings: z.boolean().optional(),
+  }).strict();
   const tagListService = () => {
     const database = getDatabase();
     const revisionRepository = new MappingRevisionRepository(database);
@@ -488,6 +493,41 @@ export function registerSourceProfileHandlers(ctx: IpcContext): void {
       return ipcOk(await tagListService().publish(parsed.data, actor(ctx)));
     } catch (error) {
       return tagListError(error, 'TAG_LIST_PUBLISH_FAILED');
+    }
+  });
+
+  // B2-2（OPT-13）：目标工艺尚无字段字典时，从点表生成字典草稿结构化预览（不写库）
+  ipcMain.handle('tagList:previewDraft', async (_event, raw: unknown) => {
+    const parsed = parseIpcInput(TagListPreviewSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    try {
+      ctx.requireAdmin();
+      ctx.assertSafeFilePath(parsed.data.file_path);
+      const existsProcess = getDatabase().prepare('SELECT 1 FROM process_defs WHERE process_code = ?').get(parsed.data.process_code);
+      if (existsProcess) {
+        productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);
+      }
+      return ipcOk(await tagListService().previewDictionaryDraft(parsed.data.file_path, parsed.data.process_code));
+    } catch (error) {
+      return tagListError(error, 'TAG_LIST_DRAFT_PREVIEW_FAILED');
+    }
+  });
+
+  // B2-2（OPT-13）：人工确认预览后落库字典草稿（默认「本机草稿 · 待分类」，无流程拓扑绝不生成有向边）
+  ipcMain.handle('tagList:commitDraft', async (_event, raw: unknown, capabilityToken?: string) => {
+    const parsed = parseIpcInput(TagListCommitDraftSchema, raw);
+    if (!parsed.ok) return parsed.result;
+    const auth = requireAdminWrite(ctx, capabilityToken);
+    if (auth) return auth;
+    try {
+      ctx.assertSafeFilePath(parsed.data.file_path);
+      const existsProcess = getDatabase().prepare('SELECT 1 FROM process_defs WHERE process_code = ?').get(parsed.data.process_code);
+      if (existsProcess) {
+        productionBatchAccessService.assertProcessScope(ctx.currentUser(), parsed.data.process_code);
+      }
+      return ipcOk(await tagListService().commitDictionaryDraft(parsed.data, actor(ctx)));
+    } catch (error) {
+      return tagListError(error, 'TAG_LIST_DRAFT_COMMIT_FAILED');
     }
   });
 }

@@ -98,12 +98,23 @@
     });
   }
 
+  function _currentProcessCode() {
+    var raw = _state.opts && _state.opts.processCode;
+    return (typeof raw === 'string' && raw.trim()) ? raw.trim() : null;
+  }
+
+  function _formatRenameHint(renamedCodes) {
+    if (!Array.isArray(renamedCodes) || !renamedCodes.length) return '';
+    return ' · ' + _t('已自动为同名字段保留命名空间编码') + ' (' + renamedCodes.length + ')';
+  }
+
   async function _batchSave() {
     var codes = Object.keys(_state.dirty);
     if (!codes.length) {
       _state.notice = _t('当前没有需要保存的修改');
       return _render();
     }
+    var targetProcessCode = _currentProcessCode();
     var items = codes.map(function (code) {
       var orig = _state.rows.find(function (r) { return r.field_code === code; }) || { field_code: code, field_name: code };
       var patch = _state.dirty[code];
@@ -115,6 +126,7 @@
         safe_range_max: 'safe_range_max' in patch ? patch.safe_range_max : (orig.safe_range_max ?? null),
         repeatability_r: 'repeatability_r' in patch ? patch.repeatability_r : (orig.repeatability_r ?? null),
         test_method: 'test_method' in patch ? patch.test_method : (orig.test_method ?? null),
+        description: 'description' in patch ? patch.description : (orig.description ?? null),
       };
     });
 
@@ -124,11 +136,16 @@
     _render();
     try {
       var token = await _acquireGraphEditToken(_t('批量保存参数字典变更'));
-      var res = await window.api.graph.batchUpsertFields({ items: items }, token);
+      var res = await window.api.graph.batchUpsertFields({
+        process_code: targetProcessCode,
+        items: items,
+      }, token);
       if (!res || !res.ok) {
         _state.error = (res && res.errorMsg) || _t('批量保存失败');
       } else {
-        _state.notice = _t('批量保存完成') + ' (' + ((res.data && res.data.savedCount) || items.length) + ')';
+        var saved = (res.data && res.data.savedCount) || items.length;
+        var renameHint = _formatRenameHint(res.data && res.data.renamedCodes);
+        _state.notice = _t('批量保存完成') + ' (' + saved + ')' + renameHint;
         await _loadRows();
         return;
       }
@@ -179,6 +196,7 @@
       _state.error = _t('预览中没有可导入的有效字典记录');
       return _render();
     }
+    var targetProcessCode = _currentProcessCode();
     var payloadItems = validItems.map(function (it) {
       return {
         field_code: it.field_code,
@@ -188,6 +206,7 @@
         safe_range_max: it.safe_range_max ?? null,
         repeatability_r: it.repeatability_r ?? null,
         test_method: it.test_method ?? null,
+        description: it.description ?? null,
       };
     });
     _state.busy = true;
@@ -196,13 +215,18 @@
     _render();
     try {
       var token = await _acquireGraphEditToken(_t('批量导入参数字典台账'));
-      var res = await window.api.graph.batchUpsertFields({ items: payloadItems }, token);
+      var res = await window.api.graph.batchUpsertFields({
+        process_code: targetProcessCode,
+        items: payloadItems,
+      }, token);
       if (!res || !res.ok) {
         _state.error = (res && res.errorMsg) || _t('导入参数字典失败');
       } else {
         _state.lastLedgerItems = validItems;
         _state.importPreview = null;
-        _state.notice = _t('台账字典导入完成') + ' (' + ((res.data && res.data.savedCount) || payloadItems.length) + ')';
+        var saved = (res.data && res.data.savedCount) || payloadItems.length;
+        var renameHint = _formatRenameHint(res.data && res.data.renamedCodes);
+        _state.notice = _t('台账字典导入完成') + ' (' + saved + ')' + renameHint;
         await _loadRows();
         return;
       }

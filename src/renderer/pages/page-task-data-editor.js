@@ -1855,8 +1855,34 @@ function _recognitionBlockedLabel(reason) {
     case 'LOW_OCR_CONFIDENCE': return t('文字识别置信度不足，请手工核对');
     case 'NO_SOURCE_EVIDENCE': return t('原文中找不到这条完整数值证据');
     case 'CONFLICTING_READINGS': return t('同一字段出现冲突读数，请手工核对');
+    case 'NON_EXACT_VALUE': return t('原文为半定量、坏点或歧义数字，不可冒充精确读数');
+    case 'NEGATED_CONTEXT': return t('原文为否定或未执行语境，已拦截并请人工核对');
+    case 'NON_ACTUAL_CONTEXT': return t('原文为历史值、目标值、计划值或限值，不可冒充当前实测值');
+    case 'CROSS_PARAMETER_VALUE': return t('原文该数值归属其他参数，已拦截防同值串用');
     default: return t('无法按明确读数解析原文');
   }
+}
+
+function _renderRecognitionSourceHtml(item) {
+  if (!item) return '';
+  var anchor = item.highlight_anchor;
+  if (anchor && typeof anchor.clause_text === 'string' && anchor.clause_text.length > 0) {
+    var relStart = typeof anchor.start === 'number' && typeof anchor.clause_start === 'number'
+      ? Math.max(0, Math.min(anchor.clause_text.length, anchor.start - anchor.clause_start)) : -1;
+    var relEnd = typeof anchor.end === 'number' && typeof anchor.clause_start === 'number'
+      ? Math.max(0, Math.min(anchor.clause_text.length, anchor.end - anchor.clause_start)) : -1;
+    var snippetHtml = (relStart >= 0 && relEnd > relStart)
+      ? escapeHtml(anchor.clause_text.slice(0, relStart)) +
+        '<mark style="background:var(--warning-10);color:var(--text-primary);padding:0 2px;border-radius:2px">' +
+          escapeHtml(anchor.clause_text.slice(relStart, relEnd)) +
+        '</mark>' +
+        escapeHtml(anchor.clause_text.slice(relEnd))
+      : escapeHtml(anchor.clause_text);
+    var lineBadge = Number.isInteger(anchor.line_number) && anchor.line_number > 0
+      ? '<span style="color:var(--text-muted);margin-right:4px">[' + t('第 {n} 行', { n: anchor.line_number }) + ']</span>' : '';
+    return '<div class="source-item-raw">' + lineBadge + snippetHtml + '</div>';
+  }
+  return item.source_text ? '<div class="source-item-raw">' + escapeHtml(item.source_text) + '</div>' : '';
 }
 
 function _recognitionCanUse(item, taskId) {
@@ -1910,8 +1936,10 @@ function _renderSourcePanelBody() {
       '<div class="source-item-name">' + escapeHtml(item.raw_label || t('原文')) + '</div>' +
       '<div>' + t('来源读数：') + escapeHtml(item.value != null ? String(item.value) : '—') + ' ' + escapeHtml(item.source_unit || '—') + '</div>' +
       (target ? '<div>' + t('目标测点与单位：') + escapeHtml(target.field_name || target.field_code) + ' · ' + escapeHtml(target.unit || '—') + '</div>' : '') +
+      (item.match_mode === 'row_cluster' && Array.isArray(item.source_boxes) && item.source_boxes.length > 1
+        ? '<div style="font-size:calc(11px*var(--font-scale));color:var(--text-muted)">' + t('同行多框重组（{n} 框）', { n: item.source_boxes.length }) + '</div>' : '') +
       (conf ? '<div>' + t('文字识别置信度：') + escapeHtml(conf) + '</div>' : '') +
-      (item.source_text ? '<div class="source-item-raw">' + escapeHtml(item.source_text) + '</div>' : '') +
+      _renderRecognitionSourceHtml(item) +
       (item.saved ? '<span role="status">' + t('已保存到实际观察值') + '</span>' :
         (ready ? '<button class="btn btn-outline btn-xs" ' + gwAction('tde.fillSourceItem', index) + (item.pending ? ' disabled' : '') +
           '>' + t('核对并保存') + '</button>' : '<div role="status">' + _recognitionBlockedLabel(item.block_reason) + '</div>')) +
@@ -5063,7 +5091,7 @@ function _showLlmExtractResultModal(data, taskId) {
         (!ready ? _recognitionBlockedLabel(evidence && evidence.block_reason) : t('原文与目标单位一致')) +
       '</td>' +
       '<td style="padding:6px 8px;text-align:right">' + escapeHtml(String(v.value)) + ' ' + escapeHtml(v.unit || '—') +
-        (evidence && evidence.source_text ? '<div class="source-item-raw">' + escapeHtml(evidence.source_text) + '</div>' : '') +
+        _renderRecognitionSourceHtml(evidence) +
       '</td></tr>';
   }).join('');
 

@@ -737,13 +737,13 @@ export class HistorianImportService {
     }
     if (parsed.rows.length === 0) throw new Error('文件为空或无法解析出任何行');
     // V6.9 I1：读法与正式导入同一判定函数、同一开头窗口
-    let recipe = sniffTimeSeriesRecipe(parsed.rows, parsed.headerRowIndex, { dateOrder: opts?.dateOrder ?? null });
+    let recipe = sniffTimeSeriesRecipe(parsed.rows, parsed.headerRowIndex, { dateOrder: opts?.dateOrder ?? null, delimiter: parsed.delimiter });
     parsed.dataStartIndex = recipe.dataStartIndex;
     parsed.tagStartColumn = recipe.tagStartColumn;
     const validation = adapter.validateSchema(parsed);
     if (validation.layout === 'long' && parsed.kind !== 'csv' && parsed.truncated) {
       parsed = await adapter.parseLocalFile(filePath,{maxRows:IMPORT_BUDGET.maxRows,sheet:parsed.sheetName ?? undefined});
-      recipe = sniffTimeSeriesRecipe(parsed.rows.slice(0,IMPORT_BUDGET.recipeHeadRows),parsed.headerRowIndex,{dateOrder:opts?.dateOrder ?? null});
+      recipe = sniffTimeSeriesRecipe(parsed.rows.slice(0,IMPORT_BUDGET.recipeHeadRows),parsed.headerRowIndex,{dateOrder:opts?.dateOrder ?? null, delimiter: parsed.delimiter});
       parsed.dataStartIndex=recipe.dataStartIndex;
     }
     const result: PreviewResult = {
@@ -781,7 +781,7 @@ export class HistorianImportService {
       const profile = result.automaticMapping.plan?.source_profile;
       if (recipe.time.ambiguous && !opts.dateOrder && profile) {
         const remembered = rememberedDateOrder(profile);
-        if (remembered) recipe = sniffTimeSeriesRecipe(parsed.rows, parsed.headerRowIndex, { dateOrder: remembered });
+        if (remembered) recipe = sniffTimeSeriesRecipe(parsed.rows, parsed.headerRowIndex, { dateOrder: remembered, delimiter: parsed.delimiter });
       }
     }
     const encoding = parsed.encoding ?? null;

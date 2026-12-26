@@ -10,6 +10,10 @@
 import type { NodeType } from '../repositories/graph-repository';
 import { normalizeNodeType } from './dict-excel-import-service';
 
+export const DEFAULT_LOCAL_DRAFT_OUTBOUND_STATUS = 'LOCAL_DRAFT_UNCLASSIFIED' as const;
+export const DEFAULT_LOCAL_DRAFT_OUTBOUND_LABEL = '本机草稿 · 待分类' as const;
+export const UNGROUPED_AREA_LABEL = '未分组' as const;
+
 export interface LedgerAutoLayoutItem {
   field_code: string;
   field_name: string;
@@ -21,12 +25,17 @@ export interface LedgerAutoLayoutItem {
   equipment_tag?: string | null;
   node_type?: string | null;
   upstream_tag?: string | null;
+  parent_area_code?: string | null;
 }
 
 export interface AutoLayoutPlannedNode {
   equipment_tag: string;
   display_name: string;
   node_type: NodeType;
+  /** 缺分区时诚实标注「未分组」，绝不伪造工业分区。 */
+  parent_area_code: string;
+  draft_status: typeof DEFAULT_LOCAL_DRAFT_OUTBOUND_STATUS;
+  draft_status_label: typeof DEFAULT_LOCAL_DRAFT_OUTBOUND_LABEL;
   layer: number;
   x: number;
   y: number;
@@ -67,6 +76,10 @@ export interface AutoGenerateGraphResult {
   bound_metrics: number;
   skipped_bindings: string[];
   warnings: string[];
+  /** OPT-12：自动生图新建字段与节点默认「本机草稿 · 待分类」，绝不默认允许外发。 */
+  default_outbound_status: typeof DEFAULT_LOCAL_DRAFT_OUTBOUND_STATUS;
+  default_outbound_label: typeof DEFAULT_LOCAL_DRAFT_OUTBOUND_LABEL;
+  unclassified_field_codes: string[];
   plan: AutoLayoutPlan;
 }
 
@@ -134,14 +147,24 @@ function splitUpstreamTags(raw: string | null | undefined): string[] {
     .filter(Boolean);
 }
 
+export interface AutoLayoutPlanOptions {
+  /** 无显式 upstream_tag 时是否按标准工艺流推导主连线；默认 true（兼容既有台账生图），设为 false 时无流程拓扑绝不生成有向边。 */
+  inferEdgesWhenMissingTopology?: boolean;
+}
+
 /**
  * 纯函数：根据台账计算拓扑分层方案与严格无重叠的确定性 (x, y) 坐标。
  */
-export function computeAutoLayoutPlan(items: readonly LedgerAutoLayoutItem[]): AutoLayoutPlan {
+export function computeAutoLayoutPlan(
+  items: readonly LedgerAutoLayoutItem[],
+  options?: AutoLayoutPlanOptions,
+): AutoLayoutPlan {
+  const inferEdgesWhenMissingTopology = options?.inferEdgesWhenMissingTopology !== false;
   const warnings: string[] = [];
   const nodeMap = new Map<string, {
     equipment_tag: string;
     node_type: NodeType;
+    parent_area_code: string | null;
     metrics: string[];
     upstreams: Set<string>;
   }>();
@@ -151,18 +174,25 @@ export function computeAutoLayoutPlan(items: readonly LedgerAutoLayoutItem[]): A
     if (!fieldCode) continue;
     const nodeType = normalizeNodeType(raw.node_type, raw.equipment_tag || raw.field_name);
     const eqTag = String(raw.equipment_tag || '').trim() || defaultEquipmentTagForType(nodeType);
+    const areaCode = String(raw.parent_area_code || '').trim() || null;
 
     let entry = nodeMap.get(eqTag);
     if (!entry) {
       entry = {
         equipment_tag: eqTag,
         node_type: nodeType,
+        parent_area_code: areaCode,
         metrics: [],
         upstreams: new Set<string>(),
       };
       nodeMap.set(eqTag, entry);
-    } else if (entry.node_type === 'unit' && nodeType !== 'unit') {
-      entry.node_type = nodeType;
+    } else {
+      if (entry.node_type === 'unit' && nodeType !== 'unit') {
+        entry.node_type = nodeType;
+      }
+      if (!entry.parent_area_code && areaCode) {
+        entry.parent_area_code = areaCode;
+      }
     }
 
     if (!entry.metrics.includes(fieldCode)) {
@@ -187,6 +217,7 @@ export function computeAutoLayoutPlan(items: readonly LedgerAutoLayoutItem[]): A
       nodeMap.set(up, {
         equipment_tag: up,
         node_type: normalizeNodeType(undefined, up),
+        parent_area_code: null,
         metrics: [],
         upstreams: new Set<string>(),
       });
@@ -277,8 +308,8 @@ export function computeAutoLayoutPlan(items: readonly LedgerAutoLayoutItem[]): A
     layers[compacted].push(tag);
   }
 
-  // 无显式上游时，在相邻层间生成主工艺流连线（避免节点散落孤立）
-  if (!usedTopologySort && layers.length > 1) {
+  // 无显式上游时，仅在调用方允许推导时生成相邻层主工艺流连线；禁止推导时保持零边。
+  if (!usedTopologySort && inferEdgesWhenMissingTopology && layers.length > 1) {
     for (let li = 0; li < layers.length - 1; li++) {
       const curr = layers[li];
       const next = layers[li + 1];
@@ -322,6 +353,9 @@ export function computeAutoLayoutPlan(items: readonly LedgerAutoLayoutItem[]): A
         equipment_tag: tag,
         display_name: tag,
         node_type: entry.node_type,
+        parent_area_code: entry.parent_area_code || UNGROUPED_AREA_LABEL,
+        draft_status: DEFAULT_LOCAL_DRAFT_OUTBOUND_STATUS,
+        draft_status_label: DEFAULT_LOCAL_DRAFT_OUTBOUND_LABEL,
         layer: col,
         x,
         y,
@@ -375,7 +409,10 @@ export function autoGenerateGraphFromLedger(input: AutoGenerateGraphInput): Auto
     `).run(processCode, processName);
 
     // 2. 批量 upsert 字段字典（记录跨工艺命名空间后的真实 field_code）
+    // OPT-12 安全口径：新建字段默认「本机草稿 · 待分类」，绝不自动写入允许外发的
+    // field_classification 记录，也不按单位强推控制/观测角色（variable_role / is_manipulable）。
     const resolvedFieldCodeByRaw = new Map<string, string>();
+    const savedFieldCodes: string[] = [];
     let savedFields = 0;
     for (const item of input.items) {
       const rawCode = String(item.field_code || '').trim();
@@ -394,10 +431,11 @@ export function autoGenerateGraphFromLedger(input: AutoGenerateGraphInput): Auto
         process_code: processCode,
       });
       resolvedFieldCodeByRaw.set(rawCode, saved.field_code);
+      if (!savedFieldCodes.includes(saved.field_code)) savedFieldCodes.push(saved.field_code);
       savedFields++;
     }
 
-    // 3. 写入或复用节点
+    // 3. 写入或复用节点（缺分区时诚实标注「未分组」）
     const existingNodes = graphRepository.listAllNodes(processCode);
     const existingByCode = new Map<string, string>();
     let maxExistingY = 0;
@@ -423,6 +461,7 @@ export function autoGenerateGraphFromLedger(input: AutoGenerateGraphInput): Auto
           nodeType: pn.node_type,
           displayName: pn.display_name,
           nodeCode: pn.equipment_tag,
+          parentAreaCode: pn.parent_area_code || UNGROUPED_AREA_LABEL,
           x: pn.x,
           y: pn.y + appendYOffset,
           z: 0,
@@ -472,6 +511,21 @@ export function autoGenerateGraphFromLedger(input: AutoGenerateGraphInput): Auto
       }
     }
 
+    // 核查本次保存字段中尚未登记有效 A/B/C 分级的字段（默认即本机草稿·待分类，不可直接外发）
+    const unclassifiedFieldCodes: string[] = [];
+    const hasClsTable = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='field_classification'").get();
+    if (hasClsTable) {
+      const clsStmt = db.prepare('SELECT classification, enabled FROM field_classification WHERE field_code = ?');
+      for (const code of savedFieldCodes) {
+        const row = clsStmt.get(code) as { classification?: string; enabled?: number } | undefined;
+        if (!row || !['A', 'B', 'C'].includes(String(row.classification || '').toUpperCase()) || Number(row.enabled ?? 1) !== 1) {
+          unclassifiedFieldCodes.push(code);
+        }
+      }
+    } else {
+      unclassifiedFieldCodes.push(...savedFieldCodes);
+    }
+
     auditRepository.writeAuditLog({
       action_code: 'GRAPH_AUTO_GENERATED_FROM_LEDGER',
       action_target_type: 'process',
@@ -486,10 +540,12 @@ export function autoGenerateGraphFromLedger(input: AutoGenerateGraphInput): Auto
         created_edges: createdEdges,
         saved_fields: savedFields,
         bound_metrics: boundMetrics,
+        default_outbound_status: DEFAULT_LOCAL_DRAFT_OUTBOUND_STATUS,
+        unclassified_count: unclassifiedFieldCodes.length,
       }),
     });
 
-    return { createdNodes, reusedNodes, createdEdges, savedFields, boundMetrics };
+    return { createdNodes, reusedNodes, createdEdges, savedFields, boundMetrics, unclassifiedFieldCodes };
   })();
 
   industrialQuantityService.clearCache();
@@ -505,6 +561,9 @@ export function autoGenerateGraphFromLedger(input: AutoGenerateGraphInput): Auto
     bound_metrics: txResult.boundMetrics,
     skipped_bindings: skippedBindings,
     warnings,
+    default_outbound_status: DEFAULT_LOCAL_DRAFT_OUTBOUND_STATUS,
+    default_outbound_label: DEFAULT_LOCAL_DRAFT_OUTBOUND_LABEL,
+    unclassified_field_codes: txResult.unclassifiedFieldCodes,
     plan,
   };
 }

@@ -54,6 +54,36 @@ module.exports = {
         { wait: 300 },
       ],
     },
+    {
+      // B2-5（OPT-14）：画布节点搜索定位 + 宽屏 4-Tab 抽屉打开/切 Tab/关闭交互
+      desc: 'B2-5 画布搜索定位与宽屏 4-Tab 抽屉（含下拉控件与测点 Tab）',
+      steps: [
+        { select: ['#pgViewMode', 'config'] },
+        { wait: 400 },
+        { expectVisible: '#pgCanvasSearchInput' },
+        { fill: ['#pgCanvasSearchInput', 'NO_SUCH_NODE_B25'] },
+        { click: '[data-action="pg.canvasSearch"]' },
+        { wait: 250 },
+        // 搜索任意单字符（命中图谱中任一内置节点并选中，随后打开宽屏 4-Tab 抽屉）
+        { fill: ['#pgCanvasSearchInput', 'a'] },
+        { click: '[data-action="pg.canvasSearch"]' },
+        { wait: 300 },
+        { click: '[data-action="pg.canvasSearchNext"]' },
+        { wait: 200 },
+        { click: '[data-action="pg.openWideNodeDrawer"]' },
+        { wait: 500 },
+        // 若内置图谱存在节点则宽屏抽屉打开，校验 4-Tab 切换与关闭；若空库则 clickIf 安全跳过
+        { clickIf: '#pgWideNodeDrawerRoot [data-wnd-tab="metrics"]' },
+        { wait: 300 },
+        { clickIf: '#pgWideNodeDrawerRoot [data-wnd-tab="safety"]' },
+        { wait: 200 },
+        { clickIf: '#pgWideNodeDrawerRoot [data-wnd-tab="edges"]' },
+        { wait: 200 },
+        { clickIf: '#pgWideNodeDrawerRoot [data-wnd-action="close"]' },
+        { wait: 250 },
+        { expectGone: '#pgWideNodeDrawerRoot [data-wnd-backdrop]' },
+      ],
+    },
   ],
 
   'page-rules-center': [
@@ -97,6 +127,20 @@ module.exports = {
   ],
 
   'page-data-gateway': [
+    {
+      // B1-4（OPT-01）：默认呈现单一醒目主入口「一拖即喂」，手工导入与「本机核对」留作次入口
+      desc: 'B1-4 单一主入口默认可见 + 本机核对次入口切回',
+      steps: [
+        { click: '[data-action="dg.switchTab"][data-action-args=\'["pipeline"]\']' },
+        { wait: 300 },
+        { expectVisible: '#dgSmartDropHost [data-sdi-dropzone="1"]' },
+        { click: '[data-action="dg.switchTab"][data-action-args=\'["workbook-review"]\']' },
+        { wait: 300 },
+        { click: '[data-action="dg.switchTab"][data-action-args=\'["pipeline"]\']' },
+        { wait: 300 },
+        { expectVisible: '#dgSmartDropHost [data-sdi-dropzone="1"]' },
+      ],
+    },
     {
       // R51：旧 mapping 已下线；走实际的接入配置 → 映射规则，只查看，不提议或发布。
       desc: '高级数据工具轮巡（接入配置/映射规则/数据浏览/批量入库）',

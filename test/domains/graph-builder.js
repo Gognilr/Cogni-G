@@ -344,6 +344,275 @@ async function run(ctx) {
       assertNotNull(pkg4.layer3_process_dynamic, 'layer3 存在');
     });
   }
+
+  // ══ S30-B1-1 字典宽表工艺作用域 + 位号表/自动映射可见性 + 快照精准失效 ═════
+  section('S30-B1-1 字典宽表工艺作用域与生产证据快照精准失效（OPT-11 / OPT-21）');
+  if (!graphRepo) { skip('graphRepo 未加载'); }
+  else {
+    const { getDatabase } = require(path.join(R, 'dist/main/database'));
+    const { TagListService } = require(path.join(R, 'dist/services/tag-list-service'));
+    const { AutomaticMappingDecisionService } = require(path.join(R, 'dist/services/automatic-mapping-decision-service'));
+    const dbB11 = getDatabase();
+    const PA = 'b11_proc_a';
+    const PB = 'b11_proc_b';
+    const NEW_CODE = 'B11_REACT_TEMP_A';
+    const SHARED_CODE = 'B11_SAME_TAG';
+    const GLOBAL_CODE = 'B11_LEGACY_GLOBAL';
+    const NS_CODE = PB + '__' + SHARED_CODE;
+    const cleanup = () => {
+      for (const fc of [NEW_CODE, SHARED_CODE, NS_CODE, GLOBAL_CODE]) {
+        try { dbB11.prepare('DELETE FROM field_dictionary WHERE field_code = ?').run(fc); } catch (_) {}
+      }
+      try { dbB11.prepare('DELETE FROM production_evidence_snapshots WHERE id IN (?, ?)').run('B11_SNAP_A', 'B11_SNAP_B'); } catch (_) {}
+      try { dbB11.prepare('DELETE FROM analysis_tasks WHERE task_code IN (?, ?)').run('B11_TASK_A', 'B11_TASK_B'); } catch (_) {}
+    };
+    cleanup();
+
+    await t('B1-1 新建字段写入目标 process_code 且在位号表/自动映射可见', () => {
+      const res = graphRepo.batchUpsertFields({
+        process_code: PA,
+        items: [{
+          field_code: NEW_CODE,
+          field_name: 'B11 反应温度',
+          unit: '℃',
+          safe_range_min: 100,
+          safe_range_max: 400,
+        }],
+      });
+      assertEq(res.savedCount, 1, '应保存 1 条字段');
+      const row = graphRepo.getField(NEW_CODE);
+      assertNotNull(row, '新建字段应存在');
+      assertEq(row.process_code, PA, '新建字段必须写入目标 process_code');
+      assertEq(row.sensitivity_level, 'medium', '默认安全敏感度不变');
+      assertEq(row.masking_required, 0, '默认外发脱敏标记不变');
+
+      // 位号表服务按 process_code 过滤必须可见
+      const tagSvc = new TagListService(dbB11);
+      const tagFields = tagSvc.fields(PA);
+      assert(tagFields.some(f => f.field_code === NEW_CODE), '位号表按工艺 A 查询必须可见新建字段');
+      assert(!tagSvc.fields(PB).some(f => f.field_code === NEW_CODE), '位号表按工艺 B 查询不应看到工艺 A 字段');
+
+      // 自动映射服务候选索引必须可见（同时验证公开 readFields 索引与绑图后 changeCandidates）
+      const mappingSvc = new AutomaticMappingDecisionService(dbB11);
+      const mappingRows = mappingSvc.readFields();
+      assert(mappingRows.some(f => f.field_code === NEW_CODE && f.process_code === PA), '自动映射应加载带目标工艺归属的新建字段');
+      const nodeA = graphRepo.addNode({ nodeType: 'reactor', displayName: 'B11反应器A', processCode: PA });
+      graphRepo.bindMetric({ node_id: nodeA.node_id, field_code: NEW_CODE });
+      const decision = mappingSvc.changeCandidates({ raw_tag: NEW_CODE, source_unit: '℃' }, PA);
+      assert(decision.candidates.some(c => c.field_code === NEW_CODE), '绑图后自动映射候选应可见新建字段');
+      graphRepo.softDeleteNode(nodeA.node_id);
+    });
+
+    await t('B1-1 工艺 A/B 同码不串写、保留命名空间代码且旧全局字段不被劫持', () => {
+      // 预置旧全局字段（process_code IS NULL）
+      graphRepo.upsertField({
+        field_code: GLOBAL_CODE,
+        field_name: '旧全局压力',
+        unit: 'MPa',
+        process_code: null,
+      });
+      // 工艺 A 写入 SHARED_CODE
+      const rA = graphRepo.batchUpsertFields({
+        process_code: PA,
+        items: [{ field_code: SHARED_CODE, field_name: 'A温度', unit: '℃' }],
+      });
+      assertEq(rA.savedFieldCodes[0], SHARED_CODE, '首个工艺保留原码');
+      assertEq(rA.renamedCodes.length, 0, '无撞码不重命名');
+
+      // 工艺 B 写入同码 SHARED_CODE + 同时编辑旧全局字段 GLOBAL_CODE
+      const rB = graphRepo.batchUpsertFields({
+        process_code: PB,
+        items: [
+          { field_code: SHARED_CODE, field_name: 'B温度', unit: 'K' },
+          { field_code: GLOBAL_CODE, field_name: '旧全局压力', unit: 'MPa', description: '宽表备注' },
+        ],
+      });
+      assert(rB.savedFieldCodes.includes(NS_CODE), '工艺 B 同码应自动命名空间化');
+      assertEq(rB.renamedCodes.length, 1, '应报告 1 个命名空间重命名');
+      assertEq(rB.renamedCodes[0].savedCode, NS_CODE, '重命名记录应包含命名空间代码');
+
+      const rowA = graphRepo.getField(SHARED_CODE);
+      const rowB = graphRepo.getField(NS_CODE);
+      const rowG = graphRepo.getField(GLOBAL_CODE);
+      assertEq(rowA.process_code, PA, '工艺 A 原字段归属未被覆盖');
+      assertEq(rowA.field_name, 'A温度', '工艺 A 原字段名称未被覆盖');
+      assertEq(rowA.unit, '℃', '工艺 A 原字段单位未被覆盖');
+      assertEq(rowB.process_code, PB, '工艺 B 命名空间字段归属正确');
+      assertEq(rowB.field_name, 'B温度', '工艺 B 命名空间字段名称正确');
+      assertEq(rowG.process_code, null, '旧全局字段 process_code 必须保持 NULL，绝不被工艺 B 劫持');
+
+      // 工艺 B 再次以命名空间码保存，不应生成双前缀
+      const rB2 = graphRepo.batchUpsertFields({
+        process_code: PB,
+        items: [{ field_code: NS_CODE, field_name: 'B温度修订', unit: 'K' }],
+      });
+      assertEq(rB2.savedFieldCodes[0], NS_CODE, '命名空间码原地更新无双前缀');
+      assertEq(rB2.renamedCodes.length, 0, '命名空间码原地更新不触发二次重命名');
+      assertEq(graphRepo.getField(NS_CODE).field_name, 'B温度修订', '命名空间码内容已更新');
+
+      // 未指定工艺批量保存工艺 A 字段，不应清空既有非空归属
+      graphRepo.batchUpsertFields({
+        items: [{ field_code: SHARED_CODE, field_name: 'A温度无工艺编辑', unit: '℃' }],
+      });
+      assertEq(graphRepo.getField(SHARED_CODE).process_code, PA, '未传工艺不得清空既有非空 process_code');
+    });
+
+    await t('B1-1 修改工艺 A 字典不误伤工艺 B 的活跃生产证据快照', () => {
+      const hasPes = Boolean(dbB11.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='production_evidence_snapshots' LIMIT 1").get());
+      if (!hasPes) { skip('production_evidence_snapshots 表不存在'); return; }
+      const cols = new Set(dbB11.prepare('PRAGMA table_info(production_evidence_snapshots)').all().map(c => c.name));
+      if (!cols.has('snapshot_status') || !cols.has('invalidated_at')) { skip('快照状态列不存在'); return; }
+
+      // 绕过 v2 插入契约触发器，验证 v1 LEGACY_V1 精简行不可测时改为直接检验仓储函数
+      const { invalidateEvidenceSnapshotsForFieldBatch } = require(path.join(R, 'dist/repositories/graph-repository'));
+      const DatabaseCtor = require('better-sqlite3');
+      const mem = new DatabaseCtor(':memory:');
+      try {
+        mem.exec(`
+          CREATE TABLE analysis_tasks (id INTEGER PRIMARY KEY, process_code TEXT);
+          CREATE TABLE production_evidence_snapshots (
+            id TEXT PRIMARY KEY,
+            task_id INTEGER,
+            process_code TEXT,
+            snapshot_status TEXT NOT NULL,
+            evidence_json TEXT,
+            invalidated_at TEXT,
+            invalidation_reason TEXT
+          );
+          INSERT INTO analysis_tasks VALUES (1, '${PA}'), (2, '${PB}');
+          INSERT INTO production_evidence_snapshots (id, task_id, process_code, snapshot_status, evidence_json)
+            VALUES
+              ('S_A', 1, '${PA}', 'VALID', '{"fields":["${SHARED_CODE}"]}'),
+              ('S_B', 2, '${PB}', 'VALID', '{"fields":["${NS_CODE}"]}'),
+              ('S_B_ACT', 2, '${PB}', 'ACTIVE', '{"fields":["${NS_CODE}"]}');
+        `);
+        const res = invalidateEvidenceSnapshotsForFieldBatch(mem, [
+          { fieldCode: SHARED_CODE, oldProcessCode: PA, newProcessCode: PA },
+        ]);
+        assertEq(res.invalidatedSnapshots, 1, '仅应失效工艺 A 的 1 条快照');
+        assertEq(mem.prepare("SELECT snapshot_status FROM production_evidence_snapshots WHERE id='S_A'").get().snapshot_status, 'STALE', '工艺 A 快照应标记 STALE');
+        assertEq(mem.prepare("SELECT snapshot_status FROM production_evidence_snapshots WHERE id='S_B'").get().snapshot_status, 'VALID', '工艺 B VALID 快照不得误伤');
+        assertEq(mem.prepare("SELECT snapshot_status FROM production_evidence_snapshots WHERE id='S_B_ACT'").get().snapshot_status, 'ACTIVE', '工艺 B ACTIVE 快照不得误伤');
+      } finally {
+        mem.close();
+      }
+    });
+
+    cleanup();
+  }
+
+  // ══ S30-B2-5 DXF 块内 ATTRIB 解析、自由文本建议隔离与宽屏抽屉全局唯一约束 ═══
+  section('S30-B2-5 DXF ATTRIB 优先解析、自由文本隔离与测点全局唯一（OPT-14）');
+  {
+    const fs = require('fs');
+    const os = require('os');
+    const { parseDxf } = require(path.join(R, 'dist/services/dxf-parser'));
+
+    await t('B2-5 DXF INSERT 优先提取块内 ATTRIB（保留原始块名），邻近自由 TEXT/MTEXT 仅标建议且隔离标题栏/远距文本', () => {
+      const tmpDxf = path.join(os.tmpdir(), `cognig-b25-test-${Date.now()}.dxf`);
+      const dxfContent = [
+        '0', 'SECTION', '2', 'ENTITIES',
+        // 节点 1：通用块名 BLK_GENERIC_EQ，附带 TAG=P-101A 与 DESC=进料离心泵
+        '0', 'INSERT', '8', 'EQUIP', '2', 'BLK_GENERIC_EQ', '66', '1', '10', '100', '20', '200', '30', '0',
+        '0', 'ATTRIB', '8', 'EQUIP', '10', '105', '20', '205', '1', 'P-101A', '2', 'TAG',
+        '0', 'ATTRIB', '8', 'EQUIP', '10', '105', '20', '195', '1', '进料离心泵', '2', 'DESC',
+        '0', 'SEQEND', '8', 'EQUIP',
+        // 节点 2：无 ATTRIB 的块 R-201，旁边有邻近自由 TEXT
+        '0', 'INSERT', '8', 'EQUIP', '2', 'R-201', '10', '600', '20', '200', '30', '0',
+        // 邻近节点 2 的自由 TEXT（距离约 60，应进入 suggested_texts，不得静默覆写 display_name）
+        '0', 'TEXT', '8', 'ANNO', '10', '660', '20', '210', '1', '主反应器R-201备用标注',
+        // 邻近节点 1 的自由 MTEXT（带格式符，应清理后仅进入 suggested_texts，不得覆写 ATTRIB）
+        '0', 'MTEXT', '8', 'ANNO', '10', '140', '20', '220', '1', '{\\fSimSun;检修备注\\P禁止误标}',
+        // 标题栏图层上的文本（即便距节点很近也必须过滤隔离）
+        '0', 'TEXT', '8', 'TITLE_BLOCK', '10', '110', '20', '205', '1', '某某化工厂一车间P&ID总图',
+        // 远距自由文本（距两个节点均 > 1000，不得进入任何节点的 suggested_texts）
+        '0', 'TEXT', '8', 'ANNO', '10', '3000', '20', '3000', '1', '远距角落注记XYZ',
+        // 标题栏关键字文本（非标题栏图层但文本为图号元数据，应被隔离）
+        '0', 'TEXT', '8', 'ANNO', '10', '610', '20', '205', '1', '图号: PID-001',
+        // 连接节点 1 与节点 2 的管道线
+        '0', 'LINE', '8', 'PROCESS_PIPE', '10', '100', '20', '200', '11', '600', '21', '200',
+        '0', 'ENDSEC', '0', 'EOF',
+      ].join('\n');
+
+      fs.writeFileSync(tmpDxf, dxfContent, 'utf-8');
+      try {
+        const parsed = parseDxf(tmpDxf);
+        assertEq(parsed.nodes.length, 2, '应解析出 2 个 INSERT 节点');
+        assertEq(parsed.edges.length, 1, '两节点间的管线应成功碰撞生成 1 条边');
+
+        const n1 = parsed.nodes[0];
+        assertEq(n1.block_name, 'BLK_GENERIC_EQ', '节点 1 必须保留原始块名');
+        assertEq(n1.label_source, 'attrib', '节点 1 名称来源必须标记为 attrib');
+        assertEq(n1.node_code, 'P-101A', '节点 1 位号应从 ATTRIB TAG 提取');
+        assertEq(n1.display_name, 'P-101A 进料离心泵', '节点 1 名称应优先由 ATTRIB TAG+DESC 组合');
+        assertEq(n1.node_type, 'pump', '应依据提取位号 P-101A 推断节点类型为 pump');
+        assertEq(n1.attributes.TAG, 'P-101A', 'attributes 应保留 TAG');
+        assert(Array.isArray(n1.suggested_texts) && n1.suggested_texts.length === 1, '节点 1 应仅保留 1 条邻近自由文本建议');
+        assertEq(n1.suggested_texts[0].text, '检修备注 禁止误标', 'MTEXT 格式符应被清理');
+        assert(!n1.suggested_texts.some(s => s.text.includes('总图')), '标题栏图层文本不得进入建议');
+        assert(!n1.suggested_texts.some(s => s.text.includes('远距')), '远距文本不得进入建议');
+
+        const n2 = parsed.nodes[1];
+        assertEq(n2.block_name, 'R-201', '节点 2 原始块名正确');
+        assertEq(n2.label_source, 'block_name', '无 ATTRIB 时名称来源应为 block_name');
+        assertEq(n2.display_name, 'R-201', '邻近自由文本绝不得静默覆写 display_name');
+        assertEq(n2.node_code, null, '邻近自由文本绝不得静默写入 node_code');
+        assert(Array.isArray(n2.suggested_texts) && n2.suggested_texts.length === 1, '节点 2 应保留 1 条邻近自由文本建议');
+        assertEq(n2.suggested_texts[0].text, '主反应器R-201备用标注', '邻近自由文本应进入 suggested_texts 供人工确认');
+        assert(!n2.suggested_texts.some(s => s.text.includes('图号')), '图号元数据文本不得进入建议');
+      } finally {
+        try { fs.unlinkSync(tmpDxf); } catch (_) {}
+      }
+    });
+
+    await t('B2-5 宽屏抽屉区域/工段/类目更新持久化 + 测点绑定/解绑严守 field_code 全局唯一', () => {
+      if (!graphRepo) { skip('graphRepo 未加载'); return; }
+      const { getDatabase } = require(path.join(R, 'dist/main/database'));
+      const db = getDatabase();
+      const fc = 'B25_UNIQUE_METRIC';
+      const nA = graphRepo.addNode({ nodeType: 'reactor', displayName: 'B25测试节点A', x: 10, y: 20 });
+      const nB = graphRepo.addNode({ nodeType: 'pump', displayName: 'B25测试节点B', x: 100, y: 20 });
+      try {
+        // 1. 验证宽屏抽屉提交的驼峰字段能正确更新区域/工段/设备类目
+        const updated = graphRepo.updateNode(nA.node_id, {
+          displayName: 'B25测试节点A-已更新',
+          nodeCode: 'R-999',
+          parentAreaCode: 'B25_AREA',
+          parentStageCode: 'B25_STAGE',
+          equipmentClass: 'REACTOR_STD',
+        });
+        assert(updated, 'updateNode 应返回 true');
+        const reloaded = graphRepo.getNode(nA.node_id);
+        assertEq(reloaded.display_name, 'B25测试节点A-已更新', 'display_name 已更新');
+        assertEq(reloaded.node_code, 'R-999', 'node_code 已更新');
+        assertEq(reloaded.parent_area_code, 'B25_AREA', 'parent_area_code 已更新');
+        assertEq(reloaded.parent_stage_code, 'B25_STAGE', 'parent_stage_code 已更新');
+        assertEq(reloaded.equipment_class, 'REACTOR_STD', 'equipment_class 已更新');
+
+        // 2. 绑定测点到节点 A，再尝试绑定同一 field_code 到节点 B 必须因全局唯一被阻断
+        graphRepo.upsertField({ field_code: fc, field_name: 'B25唯一测试测点', unit: '℃' });
+        graphRepo.bindMetric({ node_id: nA.node_id, field_code: fc });
+        let blocked = false;
+        try {
+          graphRepo.bindMetric({ node_id: nB.node_id, field_code: fc });
+        } catch (err) {
+          blocked = true;
+        }
+        assert(blocked, '同一 field_code 绑定到另一节点必须被全局唯一约束阻断');
+
+        // 3. 节点 A 解绑后，节点 B 方可成功绑定
+        assert(graphRepo.unbindMetric(nA.node_id, fc), '节点 A 解绑应成功');
+        const boundB = graphRepo.bindMetric({ node_id: nB.node_id, field_code: fc });
+        assertEq(boundB.node_id, nB.node_id, '解绑后节点 B 可成功绑定');
+      } finally {
+        try { graphRepo.unbindMetric(nA.node_id, fc); } catch (_) {}
+        try { graphRepo.unbindMetric(nB.node_id, fc); } catch (_) {}
+        try { graphRepo.softDeleteNode(nA.node_id); } catch (_) {}
+        try { graphRepo.softDeleteNode(nB.node_id); } catch (_) {}
+        try { db.prepare('DELETE FROM field_dictionary WHERE field_code = ?').run(fc); } catch (_) {}
+      }
+    });
+  }
 }
 
 module.exports = { run };

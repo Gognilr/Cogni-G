@@ -52,12 +52,20 @@ export function registerMlDiscoveryHandlers(ctx?: IpcContext): void {
     }
   });
 
-  // Batch 2（P1）：双轨 ML 探索概览 / What-if / 相似批次 / 就地补填重复性限 r
+  // Batch 2（P1）+ v1.1 B1-3：双轨 ML 探索概览 / What-if / 相似批次 / 就地补填重复性限 r
+  const TargetNameSchema = z.string().trim().min(1).max(128).optional();
   ipcMain.handle('ml:exploratoryOverview', async (_event, input?: unknown) => {
-    const parsed = parseIpcInput(z.object({ processCode: ProcessCode }).strict().optional(), input);
+    const parsed = parseIpcInput(z.object({
+      processCode: ProcessCode,
+      targetName: TargetNameSchema,
+      includeNullProcess: z.boolean().optional(),
+    }).strict().optional(), input);
     if (!parsed.ok) return parsed.result;
     try {
-      return ipcOk(await getExploratoryOverviewAsync(parsed.data?.processCode || undefined));
+      return ipcOk(await getExploratoryOverviewAsync(parsed.data?.processCode || undefined, {
+        targetName: parsed.data?.targetName,
+        includeNullProcess: parsed.data?.includeNullProcess,
+      }));
     } catch (e) {
       return ipcErr('EXPLORATORY_OVERVIEW_FAILED', (e as Error).message);
     }
@@ -69,10 +77,20 @@ export function registerMlDiscoveryHandlers(ctx?: IpcContext): void {
       processCode: ProcessCode,
       inputs: NumericInputsSchema,
       targetValue: z.number().finite().optional(),
+      targetName: TargetNameSchema,
+      includeNullProcess: z.boolean().optional(),
     }).strict(), input);
     if (!parsed.ok) return parsed.result;
     try {
-      return ipcOk(await runExploratoryWhatIfAsync(parsed.data.processCode || 'default', parsed.data.inputs, parsed.data.targetValue));
+      return ipcOk(await runExploratoryWhatIfAsync(
+        parsed.data.processCode || 'default',
+        parsed.data.inputs,
+        parsed.data.targetValue,
+        {
+          targetName: parsed.data.targetName,
+          includeNullProcess: parsed.data.includeNullProcess,
+        },
+      ));
     } catch (e) {
       return ipcErr('EXPLORATORY_WHATIF_FAILED', (e as Error).message);
     }
@@ -83,10 +101,20 @@ export function registerMlDiscoveryHandlers(ctx?: IpcContext): void {
       processCode: ProcessCode,
       inputs: NumericInputsSchema,
       topK: z.number().int().min(1).max(20).optional(),
+      targetName: TargetNameSchema,
+      includeNullProcess: z.boolean().optional(),
     }).strict(), input);
     if (!parsed.ok) return parsed.result;
     try {
-      return ipcOk(await findSimilarExploratoryBatchesAsync(parsed.data.processCode || 'default', parsed.data.inputs, parsed.data.topK ?? 5));
+      return ipcOk(await findSimilarExploratoryBatchesAsync(
+        parsed.data.processCode || 'default',
+        parsed.data.inputs,
+        parsed.data.topK ?? 5,
+        {
+          targetName: parsed.data.targetName,
+          includeNullProcess: parsed.data.includeNullProcess,
+        },
+      ));
     } catch (e) {
       return ipcErr('EXPLORATORY_SIMILAR_FAILED', (e as Error).message);
     }

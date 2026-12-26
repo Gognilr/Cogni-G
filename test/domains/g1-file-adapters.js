@@ -469,6 +469,33 @@ async function run({
         assertEq(failStateG1.conflictKept, true, '原库数据必须原样保留（迁移失败不得动用户数据）');
       });
 
+      await t('SG1-19 B1-2 方言统一与表头定位：分号/制表符预览流式一致、含空备注列真表头、千分位/逗号小数/%语义', async () => {
+        const { csvRows } = require(path.join(R, 'dist/services/file-adapters/csv-rows'));
+        const { locateHeaderRow } = require(path.join(R, 'dist/services/file-adapters/read-recipe'));
+        const semiPath = path.join(g1Dir, 'sg1-semi.csv');
+        fs.writeFileSync(semiPath, [
+          '时间戳;产量;温度',
+          '2026-03-01 08:00:00;"1,250.5";"12,5"',
+          '2026-03-01 08:01:00;"1,300.0";"99.8%"',
+        ].join('\r\n') + '\r\n', 'utf8');
+        const semiParsed = await adapters.csvFileAdapter.parseLocalFile(semiPath);
+        assertEq(semiParsed.delimiter, ';', '分号 CSV 应自动嗅探为 ;');
+        const streamed = [];
+        for await (const row of csvRows(semiPath, 'utf8', semiParsed.delimiter)) streamed.push(row);
+        assertEq(JSON.stringify(streamed), JSON.stringify(semiParsed.rows), '预览与流式解析应逐格一致');
+        assertEq(adapters.parseStrictFiniteNumber('1,250.5'), 1250.5, '千分位应正确解析');
+        assertEq(adapters.parseStrictFiniteNumber('12,5'), null, '逗号小数不得静默变成 125');
+        assertEq(adapters.parseStrictFiniteNumber('99.8%'), null, '百分号字符串不得静默剥离量纲');
+        assertEq(adapters.parseNumericDetail('99.8%').unitHint, '%', '百分号应保留 % 量纲语义');
+
+        const titleBlankColRows = [
+          ['运行汇总报表', '', '', ''],
+          ['时间', 'SG1-TAG-A', '', 'SG1-TAG-B'],
+          ['2026-03-01 08:00:00', 10, '正常', 20],
+        ];
+        assertEq(locateHeaderRow(titleBlankColRows), 1, '带标题前缀且含空备注列时应选中真表头行');
+      });
+
       // 复原主库单例（上面多次 initDatabase 已把全局 db 指向 fixture）
       try { db = dbMod.initDatabase(path.join(testDir, 'gongzhice.db')); }
       catch (e) { console.log(`${C.yellow}⚠ SG1 复原主库失败: ${e.message}${C.reset}`); }

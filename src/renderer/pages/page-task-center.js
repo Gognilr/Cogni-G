@@ -4051,6 +4051,26 @@ window.outboundPreviewCountdown = function(expiresAtMs, nowMs, maxExpiresAtMs) {
       '</tbody></table>' + end;
   }
 
+  function isUnclassifiedCoverageIssue(issue) {
+    if (!issue || !issue.field_code) return false;
+    if (issue.issue_kind === 'UNCLASSIFIED') return true;
+    return !issue.issue_kind && /尚未登记有效的\s*A\/B\/C\s*分级/.test(String(issue.reason || ''));
+  }
+
+  function extractUnclassifiedIssues(issues) {
+    var list = Array.isArray(issues) ? issues : [];
+    var seen = Object.create(null);
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (!isUnclassifiedCoverageIssue(item)) continue;
+      if (seen[item.field_code]) continue;
+      seen[item.field_code] = true;
+      out.push(item);
+    }
+    return out;
+  }
+
   function render(request) {
     var requestId = String(request.preview_id || '');
     var taskId = Number(request.task_id);
@@ -4063,170 +4083,328 @@ window.outboundPreviewCountdown = function(expiresAtMs, nowMs, maxExpiresAtMs) {
       return;
     }
 
-    var identityMappings = Array.isArray(request.identity_mappings) ? request.identity_mappings : [];
-    var fieldMappings = Array.isArray(request.field_mappings) ? request.field_mappings : [];
-    var newIdentityIndexes = new Set(Array.isArray(request.new_identity_mapping_indexes) ? request.new_identity_mapping_indexes : []);
-    var newFieldIndexes = new Set(Array.isArray(request.new_field_mapping_indexes) ? request.new_field_mapping_indexes : []);
-    var headerSummary = Array.isArray(request.header_summary) ? request.header_summary : [];
-    var coverageIssues = Array.isArray(request.coverage_issues) ? request.coverage_issues : [];
-    var coverageHtml = coverageIssues.length
-      ? '<div role="alert" style="padding:10px 12px;margin-bottom:10px;border:1px solid var(--danger,#E24B4A);border-radius:8px;background:rgba(226,75,74,.08);color:var(--text-primary)">' +
-          '<b>' + t('策略未覆盖，已阻断发送') + '</b><ul style="margin:6px 0 0;padding-left:22px">' +
-          coverageIssues.map(function(issue) {
-            return '<li>' + escapeHtml((issue.field_name || issue.field_code || '') + ' [' + (issue.field_code || '') + ']：' + (issue.reason || '策略覆盖待补齐')) +
-              '<br><b>' + t('处理岗位：{role}', { role: escapeHtml(issue.required_role || t('系统管理员（维护字段分级与脱敏策略）')) }) + '</b></li>';
-          }).join('') + '</ul><div style="margin-top:6px">' + t('完成分级和策略配置后，请重新发起分析。') + '</div></div>'
-      : '';
-    var requiresNewScopeReview = request.binding_reason === 'new_destination' || request.binding_reason === 'new_aliases';
-    var previewDetailsOpen = request.previously_confirmed && !requiresNewScopeReview && coverageIssues.length === 0 ? '' : ' open';
-    var bindingNotice = request.binding_reason === 'new_destination'
-      ? '<div role="status" style="padding:9px 12px;margin-bottom:10px;border:1px solid var(--warning,#EF9F27);border-radius:6px;background:color-mix(in srgb, var(--warning) 8%, transparent)">' + t('目的地址发生变化，本次请求需重新确认；新地址下的标识和字段别名已全部标出。') + '</div>'
-      : request.binding_reason === 'new_aliases'
-        ? '<div role="status" style="padding:9px 12px;margin-bottom:10px;border:1px solid var(--warning,#EF9F27);border-radius:6px;background:color-mix(in srgb, var(--warning) 8%, transparent)">' + t('本次请求包含尚未批准的标识或字段别名，已在清单中标出；确认后才会发送。') + '</div>'
-        : '';
-    var body = '<div style="font-size:calc(12px * var(--font-scale));line-height:1.65;color:var(--text-secondary)">' +
-      '<div style="padding:10px 12px;margin-bottom:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-secondary)">' +
-        (request.previously_confirmed && !requiresNewScopeReview && coverageIssues.length === 0
-          ? '<b style="color:var(--success,#198754)">' + t('与上次确认的预览一致') + '</b>'
-          : '<b style="color:var(--warning,#b7791f)">' + t('请核对本次即将发送的完整请求') + '</b>') +
-        '<div>' + t('任务 #{id} · {stage}', { id: taskId, stage: stageLabel(request.call_stage) }) + '</div>' +
-        '<div data-outbound-preview-countdown style="font-weight:600"></div>' +
-        '<div style="overflow-wrap:anywhere">' + t('发送目标：{url}', { url: escapeHtml(String(request.destination_url || '—')) }) + '</div>' +
-        '<div>' + t('请求编号：{id}', { id: escapeHtml(String(request.request_id || '—')) }) + '</div>' +
-        '<div style="font-family:var(--font-mono);overflow-wrap:anywhere">' + t('正文 SHA-256：{hash}', { hash: escapeHtml(String(request.content_sha256)) }) + '</div>' +
-        '<div style="font-family:var(--font-mono);overflow-wrap:anywhere">' + t('请求 SHA-256：{hash}', { hash: escapeHtml(String(request.request_sha256)) }) + '</div>' +
-        '<div style="font-family:var(--font-mono);overflow-wrap:anywhere">' + t('策略版本指纹：{hash}', { hash: escapeHtml(String(request.policy_version || '—')) }) + '</div>' +
-        '<p style="margin:6px 0 0">' + t('本地原文和映射只在本机窗口展示；确认后，主进程仅发送上述请求并在发送前复核指纹。') + '</p>' +
-      '</div>' +
-      '<div role="status" data-experience-scope-exclusions style="margin-bottom:10px">' + escapeHtml(t('因未指定适用范围排除了 {n} 条手工经验。', { n: Number.isSafeInteger(request.excluded_unscoped_experience_count) && request.excluded_unscoped_experience_count >= 0 ? request.excluded_unscoped_experience_count : 0 })) + '</div>' +
-      bindingNotice + coverageHtml +
-      materialBalanceEvidenceHtml(request.material_balance_evidence, request.can_send === true && coverageIssues.length === 0) +
-      (request.can_send === true && coverageIssues.length === 0 ? taskBackgroundEvidenceHtml(request.analysis_evidence, true) : '') +
-      '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('完整出境请求体') + '</summary>' +
-        '<pre style="max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:var(--bg-tertiary);border-radius:6px;color:var(--text-primary)">' + escapeHtml(request.outbound_body) + '</pre></details>' +
-      '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('发送头（凭据值已隐藏）') + '</summary>' +
-        '<table class="data-table"><thead><tr><th>' + t('名称') + '</th><th>' + t('发送值') + '</th></tr></thead><tbody>' +
-        (headerSummary.length ? headerSummary.map(function(row) {
-          return '<tr><td>' + escapeHtml(row.name == null || row.name === '' ? '—' : String(row.name)) + '</td>' +
-            '<td>' + escapeHtml(row.value == null || row.value === '' ? '—' : String(row.value)) + '</td></tr>';
-        }).join('') : '') +
-        '</tbody></table>' + (!headerSummary.length ? '<div style="color:var(--text-muted)">' + escapeHtml(t('无额外请求头')) + '</div>' : '') + '</details>' +
-      '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('标识映射：本地原文 → 出境代号 → 策略（{n} 项）', { n: identityMappings.length }) + '</summary>' +
-        '<div style="max-height:32vh;overflow:auto"><table class="data-table"><thead><tr><th>' + t('类别') + '</th><th>' + t('本地原文') + '</th><th>' + t('出境形态') + '</th><th>' + t('依据策略') + '</th></tr></thead><tbody>' +
-        (identityMappings.length ? identityMappings.map(function(row, index) {
-          return '<tr' + (newIdentityIndexes.has(index) ? ' style="background:color-mix(in srgb, var(--warning) 12%, transparent)"' : '') + '><td>' + escapeHtml(row.label == null || row.label === '' ? '—' : String(row.label)) +
-            (newIdentityIndexes.has(index) ? ' <span class="gw-tag tag-warning">' + t('本次新增') + '</span>' : '') + '</td>' +
-            '<td>' + escapeHtml(row.local_value == null || row.local_value === '' ? '—' : String(row.local_value)) + '</td>' +
-            '<td>' + escapeHtml(row.outbound_value == null || row.outbound_value === '' ? '—' : String(row.outbound_value)) + '</td>' +
-            '<td>' + escapeHtml(strategyLabel(row.policy)) + '</td></tr>';
-        }).join('') : '') +
-        '</tbody></table>' + (!identityMappings.length ? '<div style="color:var(--text-muted)">' + escapeHtml(t('本次请求没有身份标识映射')) + '</div>' : '') + '</div></details>' +
-      '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('字段映射：本地值 → 出境值 → 策略（{n} 项）', { n: fieldMappings.length }) + '</summary>' +
-        '<div style="max-height:32vh;overflow:auto"><table class="data-table"><thead><tr><th>' + t('类别 / 字段') + '</th><th>' + t('本地原文和值') + '</th><th>' + t('出境形态') + '</th><th>' + t('依据策略') + '</th></tr></thead><tbody>' +
-        (fieldMappings.length ? fieldMappings.map(function(row, index) {
-          return '<tr' + (newFieldIndexes.has(index) ? ' style="background:color-mix(in srgb, var(--warning) 12%, transparent)"' : '') + '><td>' + escapeHtml((row.category || '') + ' / ' + (row.field_name || row.field_code || '—')) +
-            (newFieldIndexes.has(index) ? ' <span class="gw-tag tag-warning">' + t('本次新增') + '</span>' : '') + '</td>' +
-            '<td>' + escapeHtml((row.field_code || '') + ' · ' + (row.local_value == null ? '—' : String(row.local_value))) + '</td>' +
-            '<td>' + escapeHtml((row.field_code || '') + ' · ' + String(row.outbound_value == null ? '—' : row.outbound_value)) + '</td>' +
-            '<td>' + escapeHtml(strategyLabel(row.policy)) + '</td></tr>';
-        }).join('') : '') +
-        '</tbody></table>' + (!fieldMappings.length ? '<div style="color:var(--text-muted)">' + escapeHtml(t('本次请求没有数值字段映射')) + '</div>' : '') + '</div></details>' +
-      '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('本地完整任务上下文（仅本机）') + '</summary>' +
-        '<pre style="max-height:34vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:var(--bg-tertiary);border-radius:6px;color:var(--text-primary)">' + escapeHtml(String(request.local_context_json || '')) + '</pre></details>' +
-      '</div>';
-    var footer = '<button type="button" class="btn btn-outline" data-outbound-preview-extend style="display:none">' + t('延长 10 分钟') + '</button>' +
-      '<button type="button" class="btn btn-outline" data-outbound-preview-cancel>' + t('取消并阻断本次发送') + '</button>' +
-      '<button type="button" class="btn btn-primary" data-outbound-preview-approve' + (coverageIssues.length ? ' disabled' : '') + '>' +
-        (coverageIssues.length ? t('发送已阻断，请先处理未覆盖项') : t('确认并发送此完整请求')) + '</button>';
-    // ⑲：只能用底部两个显式按钮结束；点遮罩/按 Esc 不再等于「拒绝并取消整次分析」。
-    showModal(icon('shield-check', { size: 16 }) + ' ' + t('完整外发预览'), body, footer, true, { dismissible: false });
-    var dialog = document.getElementById('globalModal');
-    if (!dialog) {
-      active = false;
-      window.api.model.resolveOutboundPreview(requestId, null).catch(function() { /* 忽略非关键回退异常 */ });
-      setTimeout(next, 0);
-      return;
-    }
-    var buttons = dialog.querySelectorAll('[data-outbound-preview-approve], [data-outbound-preview-cancel]');
+    var state = Object.assign({}, request);
     var settled = false;
+    var reRendering = false;
     var countdownTimer = null;
-    var expiresAtMs = Date.parse(request.expires_at);
-    var maxExpiresAtMs = Date.parse(request.max_expires_at);
+    var expiresAtMs = Date.parse(state.expires_at);
+    var maxExpiresAtMs = Date.parse(state.max_expires_at);
     // 主进程没给到期时间（旧版本）时按 10 分钟兜底显示；真正的超时仍由主进程定时器执行
     if (!isFinite(expiresAtMs)) expiresAtMs = Date.now() + 10 * 60 * 1000;
     if (!isFinite(maxExpiresAtMs)) maxExpiresAtMs = expiresAtMs;
-    var countdownEl = dialog.querySelector('[data-outbound-preview-countdown]');
-    var extendBtn = dialog.querySelector('[data-outbound-preview-extend]');
     var extendNote = '';
+    var quickClassifyOpen = false;
+    var quickClassifyBusy = false;
+    var quickClassifyError = '';
+    var quickClassifySuccessNote = '';
+
     function stopCountdown() { if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; } }
-    function expirePreview() {
-      if (settled) return;
-      settled = true;
+
+    function mountDialog() {
       stopCountdown();
-      // 主进程的定时器同时到期并按「未确认」处理；这里只负责收起窗口并如实告知，什么都没发送
-      window.api.model.resolveOutboundPreview(requestId, null).catch(function() { /* 主进程定时器同样会到期并按未确认处理，这里失败无需处理 */ });
-      active = false;
-      closeModal();
-      showToast(t('完整外发预览已超时，本次未发送任何内容，请重新发起分析'), 'warning');
-      setTimeout(next, 0);
-    }
-    function tick() {
-      var state = window.outboundPreviewCountdown(expiresAtMs, Date.now(), maxExpiresAtMs);
-      if (state.expired) { expirePreview(); return; }
-      if (countdownEl) {
-        countdownEl.textContent = t('剩余 {time}', { time: state.text }) + (extendNote ? ' · ' + extendNote : '');
-        countdownEl.style.color = state.warn ? 'var(--warning,#b7791f)' : 'var(--text-secondary)';
-      }
-      if (extendBtn) extendBtn.style.display = (state.warn && state.canExtend && !settled) ? '' : 'none';
-    }
-    if (extendBtn) extendBtn.addEventListener('click', function() {
-      if (settled) return;
-      extendBtn.disabled = true;
-      window.api.model.extendOutboundPreview(requestId).then(function(result) {
-        var data = result && result.ok ? result.data : null;
-        if (data && data.ok) {
-          expiresAtMs = Date.parse(data.expires_at);
-        } else if (data && data.reason === 'MAX_REACHED') {
-          extendNote = t('已达延长上限（累计 60 分钟）');
-          maxExpiresAtMs = expiresAtMs;
+      var identityMappings = Array.isArray(state.identity_mappings) ? state.identity_mappings : [];
+      var fieldMappings = Array.isArray(state.field_mappings) ? state.field_mappings : [];
+      var newIdentityIndexes = new Set(Array.isArray(state.new_identity_mapping_indexes) ? state.new_identity_mapping_indexes : []);
+      var newFieldIndexes = new Set(Array.isArray(state.new_field_mapping_indexes) ? state.new_field_mapping_indexes : []);
+      var headerSummary = Array.isArray(state.header_summary) ? state.header_summary : [];
+      var coverageIssues = Array.isArray(state.coverage_issues) ? state.coverage_issues : [];
+      var unclassifiedIssues = extractUnclassifiedIssues(coverageIssues);
+      var isAdmin = typeof currentUserInfo !== 'undefined' && currentUserInfo && currentUserInfo.role === 'admin';
+      var canQuickClassify = isAdmin
+        && unclassifiedIssues.length > 0
+        && window.api && window.api.field && typeof window.api.field.quickClassifyOutboundB === 'function'
+        && window.api.auth && typeof window.api.auth.requestCapability === 'function';
+
+      var quickClassifyHtml = '';
+      if (unclassifiedIssues.length > 0) {
+        if (canQuickClassify) {
+          var codePreview = unclassifiedIssues.slice(0, 6).map(function(it) {
+            return escapeHtml((it.field_name || it.field_code) + ' [' + it.field_code + ']');
+          }).join('、') + (unclassifiedIssues.length > 6 ? t(' 等 {n} 项', { n: unclassifiedIssues.length }) : '');
+          quickClassifyHtml = '<div data-outbound-quick-b-panel style="margin-top:8px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg-secondary)">' +
+            '<div style="font-size:calc(12px * var(--font-scale));color:var(--text-primary);margin-bottom:6px">' +
+              escapeHtml(t('以下 {n} 个新建/待分类字段默认处于「本机草稿 · 待分类」且禁止直接外发：', { n: unclassifiedIssues.length })) + codePreview +
+            '</div>' +
+            (!quickClassifyOpen
+              ? '<button type="button" class="btn btn-primary" data-outbound-quick-b-open>' +
+                  escapeHtml(t('一键将本次未分级字段批量设为 B 类脱敏外发（需二次验密确认）')) +
+                '</button>'
+              : '<div style="margin-top:6px">' +
+                  '<div style="font-size:calc(11px * var(--font-scale));color:var(--text-secondary);margin-bottom:6px">' +
+                    escapeHtml(t('B 类脱敏外发：允许脱敏后出境、不进入原文还原白名单，并写入链式审计日志。请输入管理员密码完成二次验密：')) +
+                  '</div>' +
+                  '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+                    '<input type="password" class="form-input" data-outbound-quick-b-password autocomplete="current-password" ' +
+                      'placeholder="' + escapeHtml(t('请输入管理员密码确认')) + '" style="flex:1;min-width:180px" ' + (quickClassifyBusy ? 'disabled' : '') + ' />' +
+                    '<button type="button" class="btn btn-primary" data-outbound-quick-b-submit' + (quickClassifyBusy ? ' disabled' : '') + '>' +
+                      escapeHtml(quickClassifyBusy ? t('正在验密并刷新…') : t('验证密码并批量设为 B 类')) +
+                    '</button>' +
+                    '<button type="button" class="btn btn-outline" data-outbound-quick-b-cancel' + (quickClassifyBusy ? ' disabled' : '') + '>' +
+                      escapeHtml(t('取消')) +
+                    '</button>' +
+                  '</div>' +
+                  (quickClassifyError
+                    ? '<div role="alert" data-outbound-quick-b-error style="margin-top:6px;color:var(--danger,#E24B4A);font-size:calc(12px * var(--font-scale))">' + escapeHtml(quickClassifyError) + '</div>'
+                    : '') +
+                '</div>') +
+          '</div>';
         } else {
-          showToast(t('延长失败：预览已失效，请重新发起分析'), 'error');
+          quickClassifyHtml = '<div style="margin-top:6px;color:var(--text-secondary)">' +
+            escapeHtml(t('未分级字段默认处于「本机草稿 · 待分类」，需要系统管理员完成二次验密分级后方可外发。')) +
+          '</div>';
         }
-      }).catch(function(error) {
-        showToast(t('延长失败：{error}', { error: gwApiErr(error, t('未知错误')) }), 'error');
-      }).then(function() { extendBtn.disabled = false; tick(); });
-    });
-    tick();
-    countdownTimer = setInterval(tick, 1000);
-    function resolvePreview(approvedHash) {
-      if (settled) return;
-      settled = true;
-      stopCountdown();
-      buttons.forEach(function(button) { button.disabled = true; });
-      window.api.model.resolveOutboundPreview(requestId, approvedHash).then(function(result) {
-        if (!result || !result.ok || !result.data) {
-          active = false;
-          closeModal();
-          showToast(t('预览审批已失效，请重新发起分析'), 'error');
-          setTimeout(next, 0);
-          return;
-        }
+      }
+
+      var coverageHtml = coverageIssues.length
+        ? '<div role="alert" style="padding:10px 12px;margin-bottom:10px;border:1px solid var(--danger,#E24B4A);border-radius:8px;background:rgba(226,75,74,.08);color:var(--text-primary)">' +
+            '<b>' + t('策略未覆盖，已阻断发送') + '</b><ul style="margin:6px 0 0;padding-left:22px">' +
+            coverageIssues.map(function(issue) {
+              return '<li>' + escapeHtml((issue.field_name || issue.field_code || '') + ' [' + (issue.field_code || '') + ']：' + (issue.reason || '策略覆盖待补齐')) +
+                '<br><b>' + t('处理岗位：{role}', { role: escapeHtml(issue.required_role || t('系统管理员（维护字段分级与脱敏策略）')) }) + '</b></li>';
+            }).join('') + '</ul>' + quickClassifyHtml +
+            (unclassifiedIssues.length === 0 ? '<div style="margin-top:6px">' + t('完成分级和策略配置后，请重新发起分析。') + '</div>' : '') +
+          '</div>'
+        : (quickClassifySuccessNote
+          ? '<div role="status" data-outbound-quick-b-success style="padding:9px 12px;margin-bottom:10px;border:1px solid var(--success,#198754);border-radius:8px;background:rgba(25,135,84,.08);color:var(--text-primary)">' +
+              '<b>' + escapeHtml(t('就地分级已完成，覆盖率复检通过')) + '</b> · ' + escapeHtml(quickClassifySuccessNote) +
+            '</div>'
+          : '');
+      var requiresNewScopeReview = state.binding_reason === 'new_destination' || state.binding_reason === 'new_aliases';
+      var previewDetailsOpen = state.previously_confirmed && !requiresNewScopeReview && coverageIssues.length === 0 ? '' : ' open';
+      var bindingNotice = state.binding_reason === 'new_destination'
+        ? '<div role="status" style="padding:9px 12px;margin-bottom:10px;border:1px solid var(--warning,#EF9F27);border-radius:6px;background:color-mix(in srgb, var(--warning) 8%, transparent)">' + t('目的地址发生变化，本次请求需重新确认；新地址下的标识和字段别名已全部标出。') + '</div>'
+        : state.binding_reason === 'new_aliases'
+          ? '<div role="status" style="padding:9px 12px;margin-bottom:10px;border:1px solid var(--warning,#EF9F27);border-radius:6px;background:color-mix(in srgb, var(--warning) 8%, transparent)">' + t('本次请求包含尚未批准的标识或字段别名，已在清单中标出；确认后才会发送。') + '</div>'
+          : '';
+      var body = '<div style="font-size:calc(12px * var(--font-scale));line-height:1.65;color:var(--text-secondary)">' +
+        '<div style="padding:10px 12px;margin-bottom:10px;border:1px solid var(--border);border-radius:8px;background:var(--bg-secondary)">' +
+          (state.previously_confirmed && !requiresNewScopeReview && coverageIssues.length === 0
+            ? '<b style="color:var(--success,#198754)">' + t('与上次确认的预览一致') + '</b>'
+            : '<b style="color:var(--warning,#b7791f)">' + t('请核对本次即将发送的完整请求') + '</b>') +
+          '<div>' + t('任务 #{id} · {stage}', { id: taskId, stage: stageLabel(state.call_stage) }) + '</div>' +
+          '<div data-outbound-preview-countdown style="font-weight:600"></div>' +
+          '<div style="overflow-wrap:anywhere">' + t('发送目标：{url}', { url: escapeHtml(String(state.destination_url || '—')) }) + '</div>' +
+          '<div>' + t('请求编号：{id}', { id: escapeHtml(String(state.request_id || '—')) }) + '</div>' +
+          '<div style="font-family:var(--font-mono);overflow-wrap:anywhere">' + t('正文 SHA-256：{hash}', { hash: escapeHtml(String(state.content_sha256)) }) + '</div>' +
+          '<div style="font-family:var(--font-mono);overflow-wrap:anywhere">' + t('请求 SHA-256：{hash}', { hash: escapeHtml(String(state.request_sha256)) }) + '</div>' +
+          '<div style="font-family:var(--font-mono);overflow-wrap:anywhere">' + t('策略版本指纹：{hash}', { hash: escapeHtml(String(state.policy_version || '—')) }) + '</div>' +
+          '<p style="margin:6px 0 0">' + t('本地原文和映射只在本机窗口展示；确认后，主进程仅发送上述请求并在发送前复核指纹。') + '</p>' +
+        '</div>' +
+        '<div role="status" data-experience-scope-exclusions style="margin-bottom:10px">' + escapeHtml(t('因未指定适用范围排除了 {n} 条手工经验。', { n: Number.isSafeInteger(state.excluded_unscoped_experience_count) && state.excluded_unscoped_experience_count >= 0 ? state.excluded_unscoped_experience_count : 0 })) + '</div>' +
+        bindingNotice + coverageHtml +
+        materialBalanceEvidenceHtml(state.material_balance_evidence, state.can_send === true && coverageIssues.length === 0) +
+        (state.can_send === true && coverageIssues.length === 0 ? taskBackgroundEvidenceHtml(state.analysis_evidence, true) : '') +
+        '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('完整出境请求体') + '</summary>' +
+          '<pre style="max-height:42vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:var(--bg-tertiary);border-radius:6px;color:var(--text-primary)">' + escapeHtml(state.outbound_body) + '</pre></details>' +
+        '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('发送头（凭据值已隐藏）') + '</summary>' +
+          '<table class="data-table"><thead><tr><th>' + t('名称') + '</th><th>' + t('发送值') + '</th></tr></thead><tbody>' +
+          (headerSummary.length ? headerSummary.map(function(row) {
+            return '<tr><td>' + escapeHtml(row.name == null || row.name === '' ? '—' : String(row.name)) + '</td>' +
+              '<td>' + escapeHtml(row.value == null || row.value === '' ? '—' : String(row.value)) + '</td></tr>';
+          }).join('') : '') +
+          '</tbody></table>' + (!headerSummary.length ? '<div style="color:var(--text-muted)">' + escapeHtml(t('无额外请求头')) + '</div>' : '') + '</details>' +
+        '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('标识映射：本地原文 → 出境代号 → 策略（{n} 项）', { n: identityMappings.length }) + '</summary>' +
+          '<div style="max-height:32vh;overflow:auto"><table class="data-table"><thead><tr><th>' + t('类别') + '</th><th>' + t('本地原文') + '</th><th>' + t('出境形态') + '</th><th>' + t('依据策略') + '</th></tr></thead><tbody>' +
+          (identityMappings.length ? identityMappings.map(function(row, index) {
+            return '<tr' + (newIdentityIndexes.has(index) ? ' style="background:color-mix(in srgb, var(--warning) 12%, transparent)"' : '') + '><td>' + escapeHtml(row.label == null || row.label === '' ? '—' : String(row.label)) +
+              (newIdentityIndexes.has(index) ? ' <span class="gw-tag tag-warning">' + t('本次新增') + '</span>' : '') + '</td>' +
+              '<td>' + escapeHtml(row.local_value == null || row.local_value === '' ? '—' : String(row.local_value)) + '</td>' +
+              '<td>' + escapeHtml(row.outbound_value == null || row.outbound_value === '' ? '—' : String(row.outbound_value)) + '</td>' +
+              '<td>' + escapeHtml(strategyLabel(row.policy)) + '</td></tr>';
+          }).join('') : '') +
+          '</tbody></table>' + (!identityMappings.length ? '<div style="color:var(--text-muted)">' + escapeHtml(t('本次请求没有身份标识映射')) + '</div>' : '') + '</div></details>' +
+        '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('字段映射：本地值 → 出境值 → 策略（{n} 项）', { n: fieldMappings.length }) + '</summary>' +
+          '<div style="max-height:32vh;overflow:auto"><table class="data-table"><thead><tr><th>' + t('类别 / 字段') + '</th><th>' + t('本地原文和值') + '</th><th>' + t('出境形态') + '</th><th>' + t('依据策略') + '</th></tr></thead><tbody>' +
+          (fieldMappings.length ? fieldMappings.map(function(row, index) {
+            return '<tr' + (newFieldIndexes.has(index) ? ' style="background:color-mix(in srgb, var(--warning) 12%, transparent)"' : '') + '><td>' + escapeHtml((row.category || '') + ' / ' + (row.field_name || row.field_code || '—')) +
+              (newFieldIndexes.has(index) ? ' <span class="gw-tag tag-warning">' + t('本次新增') + '</span>' : '') + '</td>' +
+              '<td>' + escapeHtml((row.field_code || '') + ' · ' + (row.local_value == null ? '—' : String(row.local_value))) + '</td>' +
+              '<td>' + escapeHtml((row.field_code || '') + ' · ' + String(row.outbound_value == null ? '—' : row.outbound_value)) + '</td>' +
+              '<td>' + escapeHtml(strategyLabel(row.policy)) + '</td></tr>';
+          }).join('') : '') +
+          '</tbody></table>' + (!fieldMappings.length ? '<div style="color:var(--text-muted)">' + escapeHtml(t('本次请求没有数值字段映射')) + '</div>' : '') + '</div></details>' +
+        '<details' + previewDetailsOpen + ' style="margin-bottom:8px"><summary style="cursor:pointer;font-weight:600">' + t('本地完整任务上下文（仅本机）') + '</summary>' +
+          '<pre style="max-height:34vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:var(--bg-tertiary);border-radius:6px;color:var(--text-primary)">' + escapeHtml(String(state.local_context_json || '')) + '</pre></details>' +
+        '</div>';
+      var footer = '<button type="button" class="btn btn-outline" data-outbound-preview-extend style="display:none">' + t('延长 10 分钟') + '</button>' +
+        '<button type="button" class="btn btn-outline" data-outbound-preview-cancel>' + t('取消并阻断本次发送') + '</button>' +
+        '<button type="button" class="btn btn-primary" data-outbound-preview-approve' + (coverageIssues.length ? ' disabled' : '') + '>' +
+          (coverageIssues.length ? t('发送已阻断，请先处理未覆盖项') : t('确认并发送此完整请求')) + '</button>';
+      // ⑲：只能用底部两个显式按钮结束；点遮罩/按 Esc 不再等于「拒绝并取消整次分析」。
+      reRendering = true;
+      showModal(icon('shield-check', { size: 16 }) + ' ' + t('完整外发预览'), body, footer, true, { dismissible: false });
+      reRendering = false;
+      var dialog = document.getElementById('globalModal');
+      if (!dialog) {
+        active = false;
+        window.api.model.resolveOutboundPreview(requestId, null).catch(function() { /* 忽略非关键回退异常 */ });
+        setTimeout(next, 0);
+        return;
+      }
+      var buttons = dialog.querySelectorAll('[data-outbound-preview-approve], [data-outbound-preview-cancel]');
+      var countdownEl = dialog.querySelector('[data-outbound-preview-countdown]');
+      var extendBtn = dialog.querySelector('[data-outbound-preview-extend]');
+
+      function expirePreview() {
+        if (settled) return;
+        settled = true;
+        stopCountdown();
+        // 主进程的定时器同时到期并按「未确认」处理；这里只负责收起窗口并如实告知，什么都没发送
+        window.api.model.resolveOutboundPreview(requestId, null).catch(function() { /* 主进程定时器同样会到期并按未确认处理，这里失败无需处理 */ });
         active = false;
         closeModal();
+        showToast(t('完整外发预览已超时，本次未发送任何内容，请重新发起分析'), 'warning');
         setTimeout(next, 0);
-      }).catch(function(error) {
-        settled = false;
-        buttons.forEach(function(button) { button.disabled = false; });
-        showToast(t('提交预览确认失败：{error}', { error: gwApiErr(error, t('未知错误')) }), 'error');
+      }
+      function tick() {
+        var cState = window.outboundPreviewCountdown(expiresAtMs, Date.now(), maxExpiresAtMs);
+        if (cState.expired) { expirePreview(); return; }
+        if (countdownEl) {
+          countdownEl.textContent = t('剩余 {time}', { time: cState.text }) + (extendNote ? ' · ' + extendNote : '');
+          countdownEl.style.color = cState.warn ? 'var(--warning,#b7791f)' : 'var(--text-secondary)';
+        }
+        if (extendBtn) extendBtn.style.display = (cState.warn && cState.canExtend && !settled) ? '' : 'none';
+      }
+      if (extendBtn) extendBtn.addEventListener('click', function() {
+        if (settled) return;
+        extendBtn.disabled = true;
+        window.api.model.extendOutboundPreview(requestId).then(function(result) {
+          var data = result && result.ok ? result.data : null;
+          if (data && data.ok) {
+            expiresAtMs = Date.parse(data.expires_at);
+          } else if (data && data.reason === 'MAX_REACHED') {
+            extendNote = t('已达延长上限（累计 60 分钟）');
+            maxExpiresAtMs = expiresAtMs;
+          } else {
+            showToast(t('延长失败：预览已失效，请重新发起分析'), 'error');
+          }
+        }).catch(function(error) {
+          showToast(t('延长失败：{error}', { error: gwApiErr(error, t('未知错误')) }), 'error');
+        }).then(function() { extendBtn.disabled = false; tick(); });
       });
+      tick();
+      countdownTimer = setInterval(tick, 1000);
+
+      function resolvePreview(approvedHash) {
+        if (settled) return;
+        settled = true;
+        stopCountdown();
+        buttons.forEach(function(button) { button.disabled = true; });
+        window.api.model.resolveOutboundPreview(requestId, approvedHash).then(function(result) {
+          if (!result || !result.ok || !result.data) {
+            active = false;
+            closeModal();
+            showToast(t('预览审批已失效，请重新发起分析'), 'error');
+            setTimeout(next, 0);
+            return;
+          }
+          active = false;
+          closeModal();
+          setTimeout(next, 0);
+        }).catch(function(error) {
+          settled = false;
+          buttons.forEach(function(button) { button.disabled = false; });
+          showToast(t('提交预览确认失败：{error}', { error: gwApiErr(error, t('未知错误')) }), 'error');
+        });
+      }
+
+      var openQuickBtn = dialog.querySelector('[data-outbound-quick-b-open]');
+      if (openQuickBtn) {
+        openQuickBtn.addEventListener('click', function() {
+          if (settled || quickClassifyBusy) return;
+          quickClassifyOpen = true;
+          quickClassifyError = '';
+          mountDialog();
+          var pwInput = document.querySelector('#globalModal [data-outbound-quick-b-password]');
+          if (pwInput) pwInput.focus();
+        });
+      }
+      var cancelQuickBtn = dialog.querySelector('[data-outbound-quick-b-cancel]');
+      if (cancelQuickBtn) {
+        cancelQuickBtn.addEventListener('click', function() {
+          if (settled || quickClassifyBusy) return;
+          quickClassifyOpen = false;
+          quickClassifyError = '';
+          mountDialog();
+        });
+      }
+      var submitQuickBtn = dialog.querySelector('[data-outbound-quick-b-submit]');
+      var quickPwEl = dialog.querySelector('[data-outbound-quick-b-password]');
+      async function runQuickClassify() {
+        if (settled || quickClassifyBusy) return;
+        var pwd = quickPwEl ? String(quickPwEl.value || '') : '';
+        if (quickPwEl) quickPwEl.value = '';
+        if (!pwd.trim()) {
+          quickClassifyError = t('请输入管理员密码');
+          mountDialog();
+          return;
+        }
+        var codes = unclassifiedIssues.map(function(it) { return it.field_code; });
+        quickClassifyBusy = true;
+        quickClassifyError = '';
+        mountDialog();
+        try {
+          var capRes = await window.api.auth.requestCapability(pwd, 'field:quickClassifyOutboundB');
+          if (settled) return;
+          if (!capRes || !capRes.ok || !capRes.data || typeof capRes.data.token !== 'string' || !capRes.data.token) {
+            quickClassifyBusy = false;
+            quickClassifyError = t((capRes && (capRes.errorMsg || capRes.error)) || '密码错误或无管理员权限，请重试');
+            mountDialog();
+            return;
+          }
+          var res = await window.api.field.quickClassifyOutboundB({
+            task_id: taskId,
+            preview_id: requestId,
+            field_codes: codes,
+          }, capRes.data.token);
+          if (settled) return;
+          quickClassifyBusy = false;
+          if (!res || !res.ok || !res.data) {
+            quickClassifyError = gwApiErr(res, t('批量设为 B 类脱敏外发失败'));
+            mountDialog();
+            return;
+          }
+          var data = res.data;
+          quickClassifyOpen = false;
+          quickClassifyError = '';
+          if (data.preview_refreshed) {
+            if (typeof data.policy_version === 'string') state.policy_version = data.policy_version;
+            if (Array.isArray(data.coverage_issues)) state.coverage_issues = data.coverage_issues;
+            state.can_send = data.can_send === true && (!Array.isArray(data.coverage_issues) || data.coverage_issues.length === 0);
+            if (Object.prototype.hasOwnProperty.call(data, 'material_balance_evidence')) {
+              state.material_balance_evidence = data.material_balance_evidence;
+            }
+            if (Object.prototype.hasOwnProperty.call(data, 'analysis_evidence')) {
+              state.analysis_evidence = data.analysis_evidence;
+            }
+          }
+          quickClassifySuccessNote = t('已将 {n} 个未分级字段批量设为 B 类脱敏外发并记录审计日志', { n: data.updated_count || codes.length });
+          showToast(quickClassifySuccessNote, 'success');
+          mountDialog();
+        } catch (err) {
+          if (settled) return;
+          quickClassifyBusy = false;
+          quickClassifyError = t('批量设为 B 类失败：{error}', { error: gwApiErr(err, t('未知错误')) });
+          mountDialog();
+        }
+      }
+      if (submitQuickBtn) submitQuickBtn.addEventListener('click', runQuickClassify);
+      if (quickPwEl) {
+        quickPwEl.addEventListener('keydown', function(e) {
+          if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); runQuickClassify(); }
+        });
+      }
+
+      var approve = dialog.querySelector('[data-outbound-preview-approve]');
+      var cancel = dialog.querySelector('[data-outbound-preview-cancel]');
+      if (approve) approve.addEventListener('click', function() { resolvePreview(String(state.request_sha256)); });
+      if (cancel) cancel.addEventListener('click', function() { resolvePreview(null); });
+      dialog.addEventListener('close', function() {
+        if (!settled && !reRendering) resolvePreview(null);
+      }, { once: true });
     }
-    var approve = dialog.querySelector('[data-outbound-preview-approve]');
-    var cancel = dialog.querySelector('[data-outbound-preview-cancel]');
-    if (approve) approve.addEventListener('click', function() { resolvePreview(String(request.request_sha256)); });
-    if (cancel) cancel.addEventListener('click', function() { resolvePreview(null); });
-    dialog.addEventListener('close', function() {
-      if (!settled) resolvePreview(null);
-    }, { once: true });
+
+    mountDialog();
   }
 
   function next() {
@@ -4277,14 +4455,19 @@ function _ctAttachLabReview(taskId, actor, dialog) {
       }
       content.textContent = rows.length ? t('请逐项核对原始回执。仅追加独立实测凭证，不修改分析结果或模型资格。') : t('当前没有您可核验的实测值。');
       rows.forEach(function(row) {
+        var isSelf = row.verificationStatus === 'SELF_VERIFIED';
+        var modeBadge = isSelf
+          ? ' <span class="badge badge-warn">' + escapeHtml(t('单人自核（仅单机档，非独立异人核验）')) + '</span>'
+          : '';
         var line = document.createElement('div');
         line.className = 'gw-card p-3';
         line.innerHTML = '<strong>' + escapeHtml(row.fieldCode) + ' · ' + escapeHtml(String(row.value)) + ' ' + escapeHtml(row.unit) +
-          '</strong><p>' + t('回执编号') + ' ' + escapeHtml(row.receiptId) + ' · ' + t('来源行') + ' ' + escapeHtml(row.sourceRow) +
+          '</strong>' + modeBadge + '<p>' + t('回执编号') + ' ' + escapeHtml(row.receiptId) + ' · ' + t('来源行') + ' ' + escapeHtml(row.sourceRow) +
           ' · ' + t('批号') + ' ' + escapeHtml(row.batchNo) + '</p><p>' + t('采样时间（UTC）') + ' ' + escapeHtml(row.sampledAtUtc) +
           '</p><label><input type="checkbox" ' + gwAction.on('change', 'task.labChecked') + '> ' +
           t('我已核对回执、批号、字段、采样时间、数值和单位') + '</label> ' +
-          '<button type="button" class="btn btn-outline btn-sm" disabled ' + gwAction('task.labVerify') + '>' + t('确认核验') + '</button>';
+          '<button type="button" class="btn btn-outline btn-sm" disabled ' + gwAction('task.labVerify') + '>' +
+          escapeHtml(isSelf ? t('确认单人自核') : t('确认核验')) + '</button>';
         content.appendChild(line);
         var button = line.querySelector('button'), checked = line.querySelector('input');
         checked._labCheck = function () { if (current() && !busy) button.disabled = !checked.checked; };
@@ -4296,7 +4479,9 @@ function _ctAttachLabReview(taskId, actor, dialog) {
             var receipt = await window.api.labCellReview.verifyReceipt({ taskId:taskId, ticket:row.ticket });
             if (!current()) return;
             if (!receipt || receipt.ok !== true || !receipt.data || receipt.data.verified !== true) { failure(); return; }
-            content.textContent = t('本项核验已记录。请重新读取其余待核验项。');
+            content.textContent = receipt.data.verificationStatus === 'SELF_VERIFIED'
+              ? t('本项单人自核（SELF_VERIFIED）已记录，不作为独立异人核验凭证。请重新读取其余待核验项。')
+              : t('本项核验已记录。请重新读取其余待核验项。');
             busy = false; load.disabled = false;
           } catch (_) { if (current()) failure(); }
         };
