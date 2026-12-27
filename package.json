@@ -42,7 +42,7 @@
     "perf:slowquery": "electron scripts/slow-query-sample.js",
     "perf:dom": "node scripts/dom-perf.js",
     "sbom": "python scripts/gen-sbom.py",
-    "test:audit-v70": "node --test --test-concurrency=1 test/audit-outbound-desens-restore.test.js test/audit-ingestion-units-packs.test.js test/audit-rules-scaleup-evidence.test.js test/audit-ml-governance-python.test.js test/audit-delivery-backup-license.test.js",
+    "test:audit-v70": "node --test --test-concurrency=1 test/audit-outbound-desens-restore.test.js test/audit-ingestion-units-packs.test.js test/audit-rules-scaleup-evidence.test.js test/audit-ml-governance-python.test.js test/audit-delivery-backup-license.test.js test/license-tool-session.test.js",
     "test:ipc-contract": "node test/v57-w1-w2-ipc-contract.js",
     "test:p0a-rule-governance": "electron --no-sandbox test/p0a-rule-governance.js",
     "test:p0b-safe-xlsx": "node scripts/ensure-built.js && node test/p0b-safe-xlsx.js",

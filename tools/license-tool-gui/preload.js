@@ -7,7 +7,6 @@ contextBridge.exposeInMainWorld('licenseToolApi', {
   checkEnv: () => ipcRenderer.invoke('lt:checkEnv'),
   unlockEmbeddedKey: (passphrase) => ipcRenderer.invoke('lt:unlockEmbeddedKey', passphrase),
   lockEmbeddedKey: () => ipcRenderer.invoke('lt:lockEmbeddedKey'),
-  touchActivity: () => ipcRenderer.invoke('lt:touchActivity'),
   onKeyAutoLocked: (handler) => {
     const cb = (_event, payload) => handler(payload);
     ipcRenderer.on('lt:keyAutoLocked', cb);
