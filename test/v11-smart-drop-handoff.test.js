@@ -393,6 +393,20 @@ test('OPT-02（.cdpr）：task:autoRouteCdpr 原地确认走同源 receiveOfflin
     const autoRoute = handlers.get('task:autoRouteCdpr');
     assert.ok(autoRoute, '应注册 task:autoRouteCdpr handler');
 
+    // No explicit ID, payload match or filename match: reject inside the successful IPC envelope.
+    const unmatchedFile = path.join(dir, 'unmatched.cdpr');
+    fs.writeFileSync(unmatchedFile, JSON.stringify({ format: 'CDPR1', recommendations: [] }), 'utf8');
+    const unmatched = await autoRoute({}, { filePath: unmatchedFile, confirm: true });
+    assert.equal(unmatched.ok, true);
+    assert.equal(unmatched.data.mode, 'rejected');
+    assert.equal(unmatched.data.committed, false);
+    assert.equal(unmatched.data.committedToTask, false);
+    assert.equal(unmatched.data.errorCode, 'TASK_NOT_FOUND');
+    assert.equal(unmatched.data.messageCode, 'TASK_NOT_FOUND');
+    assert.equal(unmatched.data.message, '缺少目标任务 ID，无法完成入账');
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM cdpr_auto_route_receipts').get().c, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM recommendations').get().c, 0);
+
     // A) 未签名/旧版回包（无 raw_completion / 无 schema_version=2）必须严格拒收
     const unsignedFile = path.join(dir, `unsigned_${taskCode}.cdpr`);
     fs.writeFileSync(unsignedFile, JSON.stringify({
@@ -458,7 +472,11 @@ test('OPT-02（.cdpr）：task:autoRouteCdpr 原地确认走同源 receiveOfflin
     assert.equal(tamperedConfirm.ok, true);
     assert.equal(tamperedConfirm.data.committed, false);
     assert.equal(tamperedConfirm.data.committedToTask, false);
+    assert.equal(tamperedConfirm.data.mode, 'rejected');
     assert.equal(tamperedConfirm.data.errorCode, 'SOURCE_HASH_MISMATCH');
+    assert.equal(tamperedConfirm.data.messageCode, 'SOURCE_HASH_MISMATCH');
+    assert.equal(tamperedConfirm.data.message, '输入 Manifest Hash 与本任务已导出的 CDP 记录不匹配');
+    assert.equal(db.prepare('SELECT COUNT(*) AS c FROM cdpr_auto_route_receipts').get().c, 0);
     assert.equal(db.prepare('SELECT COUNT(*) AS c FROM recommendations WHERE task_id = ?').get(taskId).c, 0);
     assert.equal(db.prepare('SELECT import_status FROM task_export_logs WHERE task_id = ?').get(taskId).import_status, 'pending');
     assert.equal(db.prepare('SELECT task_status FROM analysis_tasks WHERE id = ?').get(taskId).task_status, 'awaiting_offline_result');
