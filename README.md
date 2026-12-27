@@ -26,7 +26,7 @@ Cogni-G/
 ├── test/                 # 核心单元测试、V1.0.0 聚合审计回归与 UI 冒烟套件
 ├── docs/                 # 精简核心文档（架构、核心裁定、路线图、工程基线与协作契约）
 ├── README.md             # 项目总览（本文件）
-├── AGENTS.md / CLAUDE.md # AI 工程协作入口
+├── AGENTS.md # AI 工程协作入口
 └── package.json          # 主程序依赖、打包配置与精简两级门禁脚本
 ```
 

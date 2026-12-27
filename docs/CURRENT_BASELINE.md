@@ -1,6 +1,6 @@
 # 工智策（Cogni-G）当前工程基线
 
-> 本文件是随源码变化的动态事实单一来源。`AGENTS.md`、`CLAUDE.md` 与 `README.md` 只引用本文件，不重复复制版本号、迁移头、端口或 Electron 版本。`npm run test:docs-truth` 会把下列机器标记与源码、依赖清单逐项比对。
+> 本文件是随源码变化的动态事实单一来源。`AGENTS.md` 与 `README.md` 只引用本文件，不重复复制版本号、迁移头、端口或 Electron 版本。`npm run test:docs-truth` 会把下列机器标记与源码、依赖清单逐项比对。
 
 <!-- current-baseline:active-status=docs/ROADMAP.md -->
 <!-- current-baseline:migration-head=132 -->

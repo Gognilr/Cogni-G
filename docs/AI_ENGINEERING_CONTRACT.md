@@ -1,6 +1,6 @@
 # 工智策（Cogni-G）AI 共同工程契约
 
-> 本文件是 `AGENTS.md` 与 `CLAUDE.md` 的共同规则源。所有开发者与 AI 协作代理在仓库内开工前必须阅读。
+> 本文件是 `AGENTS.md` 引用的工程规则源。所有开发者与 AI 协作代理在仓库内开工前必须阅读。
 > 动态事实只认 [CURRENT_BASELINE.md](CURRENT_BASELINE.md)，任务状态只认其中 `current-baseline:active-status` 指向的路线图文档；源码事实始终优先于文档说明。
 
 ---
@@ -47,7 +47,7 @@
 
 ## 四、任务协作与 Git
 
-1. 开工前依次阅读：平台入口文件（`AGENTS.md` 或 `CLAUDE.md`）→ 本契约 → [CURRENT_BASELINE.md](CURRENT_BASELINE.md) → [ROADMAP.md](ROADMAP.md) → 对应模块源码。
+1. 开工前依次阅读：平台入口文件（`AGENTS.md`）→ 本契约 → [CURRENT_BASELINE.md](CURRENT_BASELINE.md) → [ROADMAP.md](ROADMAP.md) → 对应模块源码。
 2. 保留用户和其他执行者的工作区改动，不覆盖无关差异。仓库外的临时产物（打包暂存、旧安装包、userData 备份、装机日志）统一放仓库外临时目录，不得散落在仓库根目录。
 3. 全程使用简体中文沟通。用户自行处理 Git commit/push；未经用户明确要求，AI 不自动提交或推送。
 

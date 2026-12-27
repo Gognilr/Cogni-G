@@ -7,7 +7,7 @@
  * 从此不再信任手册——比没有手册更糟。
  *
  * 覆盖范围（有意收窄，避免噪声）：
- *  · 检查 `CLAUDE.md`、`AGENTS.md` 与 `docs/**` 下的 `.md`；
+ *  · 检查 `AGENTS.md` 与 `docs/**` 下的 `.md`；
  *  · 只校验**相对路径**链接。外链（http/https/mailto）不联网校验；纯锚点（`#x`）不校验；
  *  · 带锚点的相对链接只校验文件部分（`a.md#节` → 校验 `a.md`）；
  *  · `path.ts:123` 这类**带行号**的源码引用只校验文件部分（行号是给人看的定位）；
@@ -26,7 +26,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const ROOTS = ['README.md', 'CLAUDE.md', 'AGENTS.md', 'docs'];
+const ROOTS = ['README.md', 'AGENTS.md', 'docs'];
 
 /**
  * 历史范围：已收口版本的记录性文档，只报告不 gate。

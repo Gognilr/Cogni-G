@@ -11,7 +11,7 @@
  * 文档可用机器可读断言：<!-- docs-truth:table=name -->，另支持 source/test/method/ipc/migration。
  *
  * 2026-07-19 增补：架构书逐列核验（validateArchitectureColumns）。
- * 起因——docs/V4.0/系统架构书-源码核验版.md 被 CLAUDE.md 定为"schema/契约权威事实底座"，
+ * 起因——docs/V4.0/系统架构书-源码核验版.md 曾被旧工程说明定为"schema/契约权威事实底座"，
  * 却从未被本门覆盖；抽查发现 11 条列断言失败，其中 `causal_edges.cpt_params_json`
  * 全仓零命中（凭空虚构）、`historian_samples` 三列全错（长表被写成 JSON 宽表）。
  * 这与该书 §10 自己记录的 BUG-1 完全同型：照错文档写 SQL → prepare 抛 no such column
@@ -296,7 +296,7 @@ function validateArchitectureColumns(source) {
       if (ARCH_NON_COLUMN_TOKENS.has(name)) continue;
       if (!name.includes('_') && name.length <= 2) continue;     // x/y/z 之类单字母另行判断
       if (known.has(name)) continue;
-      errors.push(`${at} ${table} 无 \`${name}\` 列（架构书被 CLAUDE.md 定为 schema 权威，必须逐列属实）`);
+      errors.push(`${at} ${table} 无 \`${name}\` 列（架构书曾被旧工程说明定为 schema 权威，必须逐列属实）`);
     }
   });
   return errors;
@@ -425,7 +425,9 @@ function validateCurrentBaseline(source) {
   if (contract && !contract.includes('CURRENT_BASELINE.md')) {
     errors.push('AI 共同工程契约未引用 docs/CURRENT_BASELINE.md');
   }
-  for (const handoff of ['AGENTS.md', 'CLAUDE.md']) {
+  if (fs.existsSync(path.join(ROOT, 'CLAUDE.md'))) errors.push('仅允许 AGENTS.md 作为根目录开发入口');
+  {
+    const handoff = 'AGENTS.md';
     const handoffPath = path.join(ROOT, handoff);
     const text = read(handoffPath);
     if (!text.includes('docs/CURRENT_BASELINE.md')) errors.push(`${handoff} 未引用 docs/CURRENT_BASELINE.md`);
