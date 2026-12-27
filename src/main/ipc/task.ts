@@ -1024,13 +1024,15 @@ export function registerTaskHandlers(ctx: IpcContext): void {
         return ipcOk(preview);
       }
       if (!preview.matchedTaskId) {
+        const { errorCode, messageCode, errorMsg } = ipcErr('TASK_NOT_FOUND', '缺少目标任务 ID，无法完成入账');
         return ipcOk({
           ...preview,
           committed: false,
           committedToTask: false,
           mode: 'rejected',
-          errorCode: 'TASK_NOT_FOUND',
-          message: '缺少目标任务 ID，无法完成入账',
+          errorCode,
+          messageCode,
+          message: errorMsg,
         });
       }
       const targetTaskId = preview.matchedTaskId;
@@ -1041,14 +1043,16 @@ export function registerTaskHandlers(ctx: IpcContext): void {
         const errMsg = typeof commitRes.errorMsg === 'string'
           ? commitRes.errorMsg
           : (typeof commitRes.error === 'string' ? commitRes.error : '离线结果验签或规则校验未通过，已拒收');
+        const { errorCode, messageCode, errorMsg } = ipcErr(errCode, errMsg);
         return ipcOk({
           ...preview,
           matchedTaskId: targetTaskId,
           committed: false,
           committedToTask: false,
           mode: 'rejected',
-          errorCode: errCode,
-          message: errMsg,
+          errorCode,
+          messageCode,
+          message: errorMsg,
         });
       }
       const recCount = typeof commitRes.rec_count === 'number' ? commitRes.rec_count : preview.recommendationCount;
